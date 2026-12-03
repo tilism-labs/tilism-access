@@ -16,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -51,7 +52,7 @@ func waitingPairWorld(t *testing.T) *addWorld {
 	return a
 }
 
-func (a *addWorld) reportCA(k hostreport.CAKeys, shift time.Duration) {
+func (a *addWorld) reportCA(k hostreport.CAKeys) {
 	a.co.mu.Lock()
 	defer a.co.mu.Unlock()
 	if a.co.reports == nil {
@@ -59,8 +60,7 @@ func (a *addWorld) reportCA(k hostreport.CAKeys, shift time.Duration) {
 	}
 	a.co.reports["web1"] = func(r *hostreport.AppliedReport) {
 		r.SetCAKeys(k)
-		at := uint64(int64(r.TS) + int64(shift/time.Second)) //nolint:gosec // G115: the fake's clock is far from 0
-		r.TS, r.TimeMark = at, at
+		r.TimeMark = r.TS
 	}
 }
 
@@ -79,32 +79,158 @@ func (a *addWorld) commandsWith(marker string) []enroltest.Conn {
 	return out
 }
 
+func caReportAt(t *testing.T, k hostreport.CAKeys, at time.Time) hostreport.AppliedReport {
+	t.Helper()
+	r := hostreport.AppliedReport{TS: uint64(at.Unix()), FetcherKey: keyLineOf(t)} //nolint:gosec // G115: the test's clock is far from 0
+	r.SetCAKeys(k)
+	return r
+}
+
+func TestCAOfReportHoldsTheReportToSteps2To6OfTheReportSpec(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+	head := caHeadDoc(t, caMove(t))
+	adminKey, err := names.KeyLine(head.AdminKeys.At(0).Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpm, file := caKeysOf(t, hostreport.CustodyTPM), caKeysOf(t, hostreport.CustodyFile)
+	heldRelay, heldCA := caKeysOf(t, hostreport.CustodyTPM), caKeysOf(t, hostreport.CustodyFile)
+	heldRelay.RelayPub, heldCA.Pub = adminKey, adminKey
+	tests := []struct {
+		name    string
+		keys    hostreport.CAKeys
+		age     time.Duration
+		head    policydoc.Doc
+		removed []ssh.PublicKey
+		noTPM   bool
+		wantErr error
+		want    string
+	}{
+		{name: "a TPM key in a report of this minute", keys: tpm, head: head},
+		{name: "a report exactly 10 minutes old", keys: tpm, head: head, age: 10 * time.Minute},
+		{name: "a report exactly 10 minutes ahead", keys: tpm, head: head, age: -10 * time.Minute},
+		{name: "a key in a file with --no-tpm", keys: file, head: head, noTPM: true},
+		{name: "a TPM key with --no-tpm", keys: tpm, head: head, noTPM: true},
+		{name: "a report more than 10 minutes old", keys: tpm, head: head, age: 10*time.Minute + time.Second, wantErr: ErrOldReport, want: "hasn't reported in the last 10 minutes"},
+		{name: "a report more than 10 minutes ahead", keys: tpm, head: head, age: -10*time.Minute - time.Second, wantErr: ErrOldReport},
+		{name: "a report with no routine CA key", head: head, wantErr: ErrCAKey, want: "It makes one on its next run"},
+		{name: "a report whose relay key the removal mark holds", keys: tpm, head: head, removed: []ssh.PublicKey{tpm.RelayPub}, wantErr: ErrCARemoved},
+		{name: "a report whose CA key the removal mark holds", keys: tpm, head: head, removed: []ssh.PublicKey{tpm.Pub}, wantErr: ErrCARemoved},
+		{name: "a report whose relay key is a key of the head", keys: heldRelay, head: head, wantErr: ErrCAKeyHeld},
+		{name: "a report whose CA key is a key of the head", keys: heldCA, head: head, noTPM: true, wantErr: ErrCAKeyHeld},
+		{name: "a report whose pair the head names on another server", keys: tpm, head: withCA(head, CAMove{CA: tpm.Pub, Relay: tpm.RelayPub, Name: "ca1"}), wantErr: ErrCAKeyHeld},
+		{name: "a report whose pair the head names on this server", keys: tpm, head: withCA(head, CAMove{CA: tpm.Pub, Relay: tpm.RelayPub, Name: "web1"}), wantErr: ErrCAUnchanged},
+		{name: "a key in a file and no --no-tpm", keys: file, head: head, wantErr: ErrCACustody, want: "Run it again with --no-tpm"},
+		{name: "a report that is old and has no key", head: head, age: 11 * time.Minute, wantErr: ErrOldReport},
+		{name: "a key that the removal mark and the head both hold is the removal's refusal", keys: heldRelay, head: head, removed: []ssh.PublicKey{heldRelay.RelayPub}, wantErr: ErrCARemoved},
+		{name: "a key in a file that the head holds is the head's refusal, not the custody's", keys: heldCA, head: head, wantErr: ErrCAKeyHeld},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			report := caReportAt(t, tc.keys, now.Add(-tc.age))
+			got, err := caOfReport(HostCAArgs{Server: "web1", NoTPM: tc.noTPM}, tc.head, report, tc.removed, now)
+			switch {
+			case !errors.Is(err, tc.wantErr), tc.want != "" && !strings.Contains(err.Error(), tc.want):
+				t.Fatalf("caOfReport = %v, want %v with text %q", err, tc.wantErr, tc.want)
+			case err != nil:
+				return
+			case keyLine(got.CA) != keyLine(tc.keys.Pub) || keyLine(got.Relay) != keyLine(tc.keys.RelayPub) || got.Name != "web1":
+				t.Errorf("caOfReport made the move %+v, want the report's pair on web1", got)
+			}
+		})
+	}
+}
+
+func TestCheckCAServerNamesOnlyAServerThatThisDeviceAddedAndThePolicyNames(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		server    string
+		pin       hosts.Pin
+		policy    string
+		mustVouch bool
+		wantErr   error
+		usage     bool
+		want      string
+	}{
+		{name: "a server added with a known_hosts pin", server: "web1", pin: hosts.PinKnownHosts, policy: namedPolicy, mustVouch: true},
+		{name: "a name that is no host name", server: "Web 1", pin: hosts.PinKnownHosts, policy: namedPolicy, usage: true, want: "is not a host name"},
+		{name: "a server with no record", server: "web1", policy: namedPolicy, wantErr: ErrCANotAdded, want: "tilism host add web1"},
+		{name: "a first-use pin where the server's words are trusted", server: "web1", pin: hosts.PinFirstUse, policy: namedPolicy, mustVouch: true, wantErr: ErrCAPinUnconfirmed},
+		{name: "a first-use pin where nothing of the server is trusted", server: "web1", pin: hosts.PinFirstUse, policy: namedPolicy},
+		{name: "a policy.yaml that no longer names the server", server: "web1", pin: hosts.PinKnownHosts, policy: addPolicy, mustVouch: true, want: "names no host web1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			owner := t.TempDir()
+			if tc.pin != "" {
+				store := hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: tc.pin, EnrolledAt: 1}}
+				if err := hosts.Save(owner, store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(owner, policy.FileName), []byte(tc.policy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := checkCAServer(localstate.Paths{Owner: owner}, tc.server, tc.mustVouch)
+			var usage *UsageError
+			switch {
+			case tc.want == "" && tc.wantErr == nil && !tc.usage:
+				if err != nil {
+					t.Errorf("checkCAServer = %v, want none", err)
+				}
+			case err == nil:
+				t.Error("checkCAServer succeeded")
+			case tc.usage != errors.As(err, &usage), tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
+				t.Errorf("checkCAServer = %v, want usage: %v, %v and text %q", err, tc.usage, tc.wantErr, tc.want)
+			}
+		})
+	}
+}
+
+// TestTheCAVerbsRefuseABadNameAndNoTerminalBeforeTheyTouchAnyState uses a publisher whose Getenv names no config directory, so
+// that any read of its state fails with ErrNoConfigDir, which no row wants.
+func TestTheCAVerbsRefuseABadNameAndNoTerminalBeforeTheyTouchAnyState(t *testing.T) {
+	t.Parallel()
+	p := Publisher{Life: DefaultLife, Admin: keys.Admin{Getenv: func(string) string { return "" }}}
+	tests := []struct {
+		name    string
+		run     func() error
+		usage   bool
+		wantErr error
+		want    string
+	}{
+		{name: "ca host with a name that is no host name", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "Web 1"}) }, usage: true, want: "is not a host name"},
+		{name: "ca host with no terminal", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1"}) }, wantErr: ErrNeedsTerminal, want: "Run tilism ca host web1 in one"},
+		{name: "ca host with no terminal and --no-tpm", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1", NoTPM: true}) }, wantErr: ErrNeedsTerminal, want: "Run tilism ca host web1 --no-tpm in one"},
+		{name: "ca uninstall with a name that is no host name", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "Web 1", Yes: true}) }, usage: true, want: "is not a host name"},
+		{name: "ca uninstall with no terminal and no --yes", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "web1"}) }, usage: true, wantErr: ErrNeedsTerminal, want: "or add --yes"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.run()
+			var usage *UsageError
+			if err == nil || tc.usage != errors.As(err, &usage) || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the verb = %v, want usage: %v, %v and text %q", err, tc.usage, tc.wantErr, tc.want)
+			}
+		})
+	}
+}
+
 func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 	t.Parallel()
-	tpm := func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 0) }
+	tpm := func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM)) }
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *addWorld
 		report  func(t *testing.T, a *addWorld)
-		args    func(h *HostCAArgs)
 		wantErr error
 		want    string
-		usage   bool
 	}{
-		{name: "a name that is no host name", usage: true, want: "is not a host name", world: addedWorld, args: func(h *HostCAArgs) { h.Server = "Web 1" }},
-		{name: "no terminal", wantErr: ErrNeedsTerminal, world: func(t *testing.T) *addWorld {
-			a := addedWorld(t)
-			a.admin.Terminal = false
-			return a
-		}},
-		{name: "a server that the head names and this device did not add", wantErr: ErrCANotAdded, want: "tilism host add web1", world: func(t *testing.T) *addWorld {
-			a := newAddWorld(t)
-			a.co.keyHost(t, "web1")
-			if _, err := a.publishFile(t, namedPolicy); err != nil {
-				t.Fatalf("publishing a policy that names web1: %v", err)
-			}
-			return a
-		}},
 		{name: "a record that the head does not name", wantErr: ErrNotHeadHost, world: func(t *testing.T) *addWorld {
 			a := newAddWorld(t)
 			a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
@@ -130,7 +256,6 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 			a.setState(t, func(s *keys.State) { s.Published, s.Head, s.NewAccount = false, nil, true })
 			return a
 		}},
-		{name: "a signed pair that waits", wantErr: ErrCAPairFirst, world: waitingPairWorld},
 		{name: "a head that has lapsed", wantErr: policydoc.ErrExpired, world: func(t *testing.T) *addWorld {
 			a := addedWorld(t)
 			a.later(2 * DefaultLife)
@@ -141,23 +266,8 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 			defer a.co.mu.Unlock()
 			a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
 		}},
-		{name: "a report more than 10 minutes old", wantErr: ErrOldReport, want: "hasn't reported in the last 10 minutes", world: addedWorld,
-			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), -11*time.Minute) }},
-		{name: "a report more than 10 minutes ahead", wantErr: ErrOldReport, world: addedWorld,
-			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 11*time.Minute) }},
-		{name: "a report with no routine CA key", wantErr: ErrCAKey, want: "It makes one on its next run", world: addedWorld,
-			report: func(_ *testing.T, a *addWorld) { a.reportCA(hostreport.CAKeys{}, 0) }},
-		{name: "a report whose key the removal mark holds", wantErr: ErrCARemoved, world: addedWorld, report: func(t *testing.T, a *addWorld) {
-			k := caKeysOf(t, hostreport.CustodyTPM)
-			a.reportCA(k, 0)
-			if err := markCARemoved(a.paths.Owner, "web1", k.RelayPub); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "a report whose key the head holds", wantErr: ErrCAKeyHeld, world: addedWorld,
-			report: func(t *testing.T, a *addWorld) { a.reportCA(heldCAKeys(t, a), 0) }},
 		{name: "a key in a file and no --no-tpm", wantErr: ErrCACustody, want: "Run it again with --no-tpm", world: addedWorld,
-			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyFile), 0) }},
+			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyFile)) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,18 +278,13 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 				report = tpm
 			}
 			report(t, a)
-			args := HostCAArgs{Server: "web1"}
-			if tc.args != nil {
-				tc.args(&args)
-			}
 			seen, policies := len(a.host.Seen()), len(a.co.requests)
-			err := a.hostCA(t, args)
-			var usage *UsageError
+			err := a.hostCA(t, HostCAArgs{Server: "web1"})
 			switch {
 			case err == nil:
 				t.Fatal("HostCA succeeded")
-			case tc.usage != errors.As(err, &usage), tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
-				t.Fatalf("HostCA = %v, want usage: %v, %v and text %q", err, tc.usage, tc.wantErr, tc.want)
+			case tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
+				t.Fatalf("HostCA = %v, want %v and text %q", err, tc.wantErr, tc.want)
 			}
 			if got := len(a.host.Seen()) - seen; got != 0 || len(a.co.requests) != policies {
 				t.Errorf("the host was connected to %d more times and the coordinator took %d policies, want none", got, len(a.co.requests)-policies)
@@ -203,7 +308,7 @@ func TestCAHostPublishesTheReportedKeysInOneApprovalWithNoSSH(t *testing.T) {
 			t.Parallel()
 			a := addedWorld(t)
 			k := caKeysOf(t, tc.custody)
-			a.reportCA(k, 0)
+			a.reportCA(k)
 			approvals := t.TempDir()
 			a.helper.set(t, signertest.StateEnv, approvals)
 			seen, policies := len(a.host.Seen()), len(a.co.requests)
@@ -238,7 +343,7 @@ func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 	t.Parallel()
 	a := addedWorld(t)
 	k := caKeysOf(t, hostreport.CustodyTPM)
-	a.reportCA(k, 0)
+	a.reportCA(k)
 	move, err := a.publisher().reportedCA(t.Context(), HostCAArgs{Server: "web1"})
 	if err != nil {
 		t.Fatalf("the checks of ca host: %v", err)
@@ -314,7 +419,7 @@ func TestCAUninstallMarksTheKeysThatItRemovesBeforeItsSSH(t *testing.T) {
 	a := caNamedWorld(t)
 	head := a.headDoc(t)
 	old := caKeysOf(t, hostreport.CustodyTPM)
-	a.reportCA(old, 0)
+	a.reportCA(old)
 	a.host.ScriptContaining(uninstallMarker, enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"})
 	if err := a.uninstallCA(t, a.uninstallArgs(t, true)); err == nil {
 		t.Fatal("a removal that the host failed succeeded")
@@ -337,7 +442,7 @@ func TestCAUninstallMarksTheKeysThatItRemovesBeforeItsSSH(t *testing.T) {
 		t.Fatalf("ca host over the removed pair = %v with %d policies, want %v and none", err, len(a.co.requests)-policies, ErrCARemoved)
 	}
 	fresh := caKeysOf(t, hostreport.CustodyTPM)
-	a.reportCA(fresh, 0)
+	a.reportCA(fresh)
 	if err := a.hostCA(t, HostCAArgs{Server: "web1"}); err != nil {
 		t.Fatalf("ca host over the new pair: %v\n%s", err, a.out)
 	}
@@ -385,25 +490,51 @@ func TestARemovalMarkRefusesAFileThatIsNotItsKeysName(t *testing.T) {
 	}
 }
 
+func TestStoredCAIsTheHeadsPairOnlyOnTheServerThatItNames(t *testing.T) {
+	t.Parallel()
+	web1 := CAMove{CA: caMove(t).CA, Relay: caMove(t).Relay, Name: "web1"}
+	named := caHeadDoc(t, web1)
+	tests := []struct {
+		name string
+		head policydoc.Doc
+		want []ssh.PublicKey
+		says string
+	}{
+		{name: "a head that names the server", head: named, want: []ssh.PublicKey{web1.CA, web1.Relay}},
+		{name: "a head that names another server", head: withCA(named, caMove(t))},
+		{name: "a head with no CA", head: policydoc.Doc{}},
+		{name: "a head whose CA key does not read", head: func() policydoc.Doc { d := named; d.RoutineCA = "not a key"; return d }(), says: "the routine CA of the stored policy"},
+		{name: "a head whose relay key does not read", head: func() policydoc.Doc { d := named; d.CAHost.RelayKey = "not a key"; return d }(), says: "the relay key of the stored policy"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := storedCA(tc.head, "web1")
+			if (err != nil) != (tc.says != "") || err != nil && !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("storedCA = %v, want an error with %q", err, tc.says)
+			}
+			var gotLines, wantLines []string
+			for _, k := range got {
+				gotLines = append(gotLines, keyLine(k))
+			}
+			for _, k := range tc.want {
+				wantLines = append(wantLines, keyLine(k))
+			}
+			if !slices.Equal(gotLines, wantLines) {
+				t.Errorf("storedCA = %v, want %v", gotLines, wantLines)
+			}
+		})
+	}
+}
+
 func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *addWorld
-		args    func(h *UninstallCAArgs)
 		wantErr error
 		want    string
-		usage   bool
 	}{
-		{name: "a name that is no host name", usage: true, want: "is not a host name", world: addedWorld, args: func(h *UninstallCAArgs) { h.Server = "Web 1" }},
-		{name: "a server that the head names and this device did not add", wantErr: ErrCANotAdded, want: "tilism host add web1", world: func(t *testing.T) *addWorld {
-			a := newAddWorld(t)
-			a.co.keyHost(t, "web1")
-			if _, err := a.publishFile(t, namedPolicy); err != nil {
-				t.Fatalf("publishing a policy that names web1: %v", err)
-			}
-			return a
-		}},
 		{name: "a policy.yaml that no longer names the server", want: "names no host web1", world: func(t *testing.T) *addWorld {
 			a := addedWorld(t)
 			a.writePolicy(t, addPolicy)
@@ -427,18 +558,13 @@ func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 			t.Parallel()
 			a := tc.world(t)
 			a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
-			args := a.uninstallArgs(t, true)
-			if tc.args != nil {
-				tc.args(&args)
-			}
 			seen := len(a.host.Seen())
-			err := a.uninstallCA(t, args)
-			var usage *UsageError
+			err := a.uninstallCA(t, a.uninstallArgs(t, true))
 			switch {
 			case err == nil:
 				t.Fatal("UninstallCA succeeded")
-			case tc.usage != errors.As(err, &usage), tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
-				t.Fatalf("UninstallCA = %v, want usage: %v, %v and text %q", err, tc.usage, tc.wantErr, tc.want)
+			case tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
+				t.Fatalf("UninstallCA = %v, want %v and text %q", err, tc.wantErr, tc.want)
 			}
 			if got := len(a.host.Seen()) - seen; got != 0 {
 				t.Errorf("the host was connected to %d more times, want none: nothing runs as root for a refusal", got)
@@ -450,26 +576,21 @@ func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 func TestCAUninstallRemovesNothingWithoutAYes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name     string
-		terminal bool
-		answer   string
-		want     string
-		usage    bool
+		name   string
+		answer string
 	}{
-		{name: "no terminal and no --yes", answer: "y\n", want: "or add --yes", usage: true},
-		{name: "an answer of n", terminal: true, answer: "n\n", want: "not removed"},
-		{name: "no answer", terminal: true, answer: "", want: "not removed"},
+		{name: "an answer of n", answer: "n\n"},
+		{name: "no answer", answer: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := addedWorld(t)
 			a.host.ScriptContaining(uninstallMarker, enroltest.Reply{})
-			a.admin.Terminal, a.admin.In = tc.terminal, strings.NewReader(tc.answer)
-			err := a.uninstallCA(t, a.uninstallArgs(t, false))
+			a.admin.Terminal, a.admin.In = true, strings.NewReader(tc.answer)
 			var usage *UsageError
-			if err == nil || !strings.Contains(err.Error(), tc.want) || tc.usage != errors.As(err, &usage) || tc.usage != errors.Is(err, ErrNeedsTerminal) {
-				t.Fatalf("UninstallCA = %v, want usage and a terminal refusal: %v, and text %q", err, tc.usage, tc.want)
+			if err := a.uninstallCA(t, a.uninstallArgs(t, false)); err == nil || !strings.Contains(err.Error(), "not removed") || errors.As(err, &usage) {
+				t.Fatalf("UninstallCA = %v, want an error that says that it is not removed and is no usage error", err)
 			}
 			if got := a.uninstalls(); len(got) != 0 {
 				t.Errorf("the host was asked to remove the CA %d times, want none", len(got))
@@ -497,14 +618,6 @@ func TestCAUninstallSaysWhatRemovingTheCAStops(t *testing.T) {
 		key       bool
 	}{
 		{name: "a stored head that names the server", world: caNamedWorld, key: true, want: []string{claim, strong, stale, "If you think the key was stolen"}, not: []string{mild, waits}},
-		{name: "a stored head that names another server", world: func(t *testing.T) *addWorld {
-			a := addedWorld(t)
-			if err := a.moveCA(t, caMove(t)); err != nil {
-				t.Fatalf("naming ca1 as the CA: %v", err)
-			}
-			a.admin.In = strings.NewReader("y\n")
-			return a
-		}, want: []string{mild}, not: []string{strong, stale, waits}},
 		{name: "a signed policy that waits", world: waitingPairWorld, want: []string{mild, waits}, not: []string{strong, stale}},
 	}
 	for _, tc := range tests {

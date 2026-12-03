@@ -243,7 +243,7 @@ func (j *agentJourney) hostAddPinned(ctx context.Context, name string, server *s
 }
 
 func (j *agentJourney) makeRoutineCA(ctx context.Context) error {
-	if _, err := j.run(ctx, 0, []string{caHostName + " is now your routine CA."}, []journey.Rule{journey.Typed(promptSign, "y")},
+	if _, err := j.run(ctx, 0, []string{caHostName + " is now your routine CA, which it starts once it applies this policy."}, []journey.Rule{journey.Typed(promptSign, "y")},
 		"ca", "host", caHostName, "--no-tpm"); err != nil {
 		return err
 	}

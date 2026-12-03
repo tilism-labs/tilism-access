@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
@@ -86,6 +87,37 @@ func TestUninstallStopsTheUnitFirstAndARerunFinishesWhatAFailureLeft(t *testing.
 			}
 			if _, err := os.Stat(w.l.UnitFile()); err != nil {
 				t.Errorf("the unit that the release installed is gone: %v", err)
+			}
+		})
+	}
+}
+
+func TestUninstallOnAReadOnlyOldLayoutPassesOnlyWhenItsDirectoryIsGone(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		legacy bool
+		want   error
+	}{
+		{"no old layout", false, nil},
+		{"an old layout's key", true, syscall.EROFS},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			w := newT0World(t)
+			w.running()
+			if row.legacy {
+				must(t, os.MkdirAll(w.l.LegacyStateDir, 0o700))
+				must(t, os.WriteFile(filepath.Join(w.l.LegacyStateDir, calayout.CAKeyName), []byte("key"), 0o600))
+			}
+			readOnly := w.l.LegacyStateDir
+			t.Cleanup(func() { removeTree = os.RemoveAll })
+			removeTree = func(dir string) error {
+				if dir == readOnly {
+					return &os.PathError{Op: "unlinkat", Path: dir, Err: syscall.EROFS}
+				}
+				return os.RemoveAll(dir)
+			}
+			if err := Uninstall(t.Context(), w.target(), TakeApplyLock); !errors.Is(err, row.want) {
+				t.Fatalf("Uninstall = %v, want %v", err, row.want)
 			}
 		})
 	}

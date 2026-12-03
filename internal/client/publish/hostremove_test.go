@@ -461,7 +461,7 @@ func isLookWithNoLock(err error) bool {
 
 func caServer(check enroltest.Reply, then ...func(t *testing.T, a *addWorld, force *bool)) func(t *testing.T, a *addWorld, force *bool) {
 	return func(t *testing.T, a *addWorld, force *bool) {
-		a.reportCA(caKeysOf(t, hostreport.CustodyTPM), 0)
+		a.reportCA(caKeysOf(t, hostreport.CustodyTPM))
 		if err := a.hostCA(t, HostCAArgs{Server: "web1"}); err != nil {
 			t.Fatalf("ca host: %v\n%s", err, a.out)
 		}

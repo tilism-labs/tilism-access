@@ -2,6 +2,9 @@ package publish
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -61,6 +65,145 @@ func holdsMove(ca, operator string, host policydoc.CAHost, m CAMove) string {
 	return ""
 }
 
+func caHeadDoc(t *testing.T, was CAMove) policydoc.Doc {
+	t.Helper()
+	_, macKey := ed25519Signer(t)
+	_, phoneKey := ed25519Signer(t)
+	_, readKey := ed25519Signer(t)
+	return policydoc.Doc{
+		Tenant: tenant, Version: 2, Previous: "sha256:" + strings.Repeat("a", 64), Expires: 2_000_000_000,
+		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: macKey, Label: "mac", Kind: "software"},
+			policydoc.AdminKey{Key: phoneKey, Label: "phone", Kind: "software"}), AdminThreshold: 1,
+		ReadKeys:          policydoc.NewList(policydoc.ReadKey{Key: readKey, Device: "mac"}),
+		RoutineCA:         keyLine(was.CA),
+		RoutineCAOperator: names.OperatorCustomer,
+		CAHost:            policydoc.CAHost{Name: was.Name, RelayKey: keyLine(was.Relay)},
+		SyncKeys:          policydoc.NewList(keyLineOf(t)),
+		RoutineSyncHours:  24,
+		Hosts:             entries(t, policydoc.Entry[policydoc.Host]{Name: was.Name, Value: policydoc.Host{Target: "root@" + was.Name}}),
+	}
+}
+
+func withCA(d policydoc.Doc, m CAMove) policydoc.Doc {
+	d.RoutineCA, d.RoutineCAOperator, d.CAHost = keyLine(m.CA), names.OperatorCustomer, policydoc.CAHost{Name: m.Name, RelayKey: keyLine(m.Relay)}
+	return d
+}
+
+func TestOnlyCADiffersRefusesWhatTheMoveWouldSignBesidesTheCA(t *testing.T) {
+	t.Parallel()
+	was, moved := caMove(t), caMove(t)
+	head := caHeadDoc(t, was)
+	tests := []struct {
+		name    string
+		edit    func(d *policydoc.Doc)
+		wantErr error
+	}{
+		{name: "a compile that is the head", edit: func(*policydoc.Doc) {}},
+		{name: "a compile with another CA, relay key and host", edit: func(d *policydoc.Doc) { *d = withCA(*d, moved) }},
+		{name: "a compile with no CA", edit: func(d *policydoc.Doc) { d.RoutineCA, d.RoutineCAOperator, d.CAHost = "", "", policydoc.CAHost{} }},
+		{name: "a compile with a later version, link and expiry", edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, moved)
+			d.Version, d.Previous, d.Expires = d.Version+1, "sha256:"+strings.Repeat("b", 64), d.Expires+1
+		}},
+		{name: "a policy.yaml with a role that is not published", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			d.Roles = entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}})
+		}},
+		{name: "a staged admin key", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: keyLineOf(t), Label: "added", Kind: "device"})...)
+		}},
+		{name: "a key require 2", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.AdminThreshold = 2 }},
+		{name: "a coordinator that offers a new narrowing key", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.NarrowingKey = keyLineOf(t) }},
+		{name: "a coordinator that rotated its sync keys", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.SyncKeys = policydoc.NewList(keyLineOf(t)) }},
+		{name: "a move that also changes the sync hours", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, moved)
+			d.RoutineSyncHours = 12
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc := head
+			tc.edit(&doc)
+			if err := onlyCADiffers(head, doc); !errors.Is(err, tc.wantErr) {
+				t.Errorf("onlyCADiffers = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestACAMoveVetRunsTheMakersCheckOnlyOverACompileThatDiffersByTheCA(t *testing.T) {
+	t.Parallel()
+	errMaker := errors.New("the maker's check")
+	was, moved := caMove(t), caMove(t)
+	head := caHeadDoc(t, was)
+	other := head
+	other.AdminThreshold = 2
+	tests := []struct {
+		name      string
+		doc       policydoc.Doc
+		beforeAsk func(policydoc.Doc) error
+		wantErr   error
+		wantRuns  int
+	}{
+		{name: "a move with no check of its own", doc: withCA(head, moved)},
+		{name: "a check that passes", doc: withCA(head, moved), beforeAsk: func(policydoc.Doc) error { return nil }, wantRuns: 1},
+		{name: "a check that refuses", doc: withCA(head, moved), beforeAsk: func(policydoc.Doc) error { return errMaker }, wantErr: errMaker, wantRuns: 1},
+		{name: "a compile that differs by more than the CA, whatever the check says", doc: other, wantErr: ErrCAMoveDiffers,
+			beforeAsk: func(policydoc.Doc) error { return errMaker }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runs := 0
+			m := CAMove{CA: moved.CA, Relay: moved.Relay, Name: moved.Name}
+			if tc.beforeAsk != nil {
+				m.beforeAsk = func(h policydoc.Doc) error {
+					runs++
+					if keyLine(moved.CA) == h.RoutineCA {
+						t.Error("the check was given the compile, want the head that the compile follows")
+					}
+					return tc.beforeAsk(h)
+				}
+			}
+			if err := m.vet(head, compiled{doc: tc.doc}); !errors.Is(err, tc.wantErr) || runs != tc.wantRuns {
+				t.Errorf("vet = %v after %d runs of the check, want %v after %d", err, runs, tc.wantErr, tc.wantRuns)
+			}
+		})
+	}
+}
+
+func TestACAMoveWithNoKeyIsRefusedAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	m := caMove(t)
+	tests := []struct {
+		name    string
+		move    CAMove
+		wantErr error
+	}{
+		{name: "a move with both keys", move: m},
+		{name: "a move with no CA key", move: CAMove{Relay: m.Relay, Name: m.Name}, wantErr: ErrCAKeys},
+		{name: "a move with no relay key", move: CAMove{CA: m.CA, Name: m.Name}, wantErr: ErrCAKeys},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var src policy.Sources
+			err := tc.move.setOn(&src)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("setOn = %v, want %v", err, tc.wantErr)
+			}
+			var want policy.Sources
+			if tc.wantErr == nil {
+				want.RoutineCA, want.RoutineCAOperator = keyLine(m.CA), names.OperatorCustomer
+				want.CAHost = policydoc.CAHost{Name: m.Name, RelayKey: keyLine(m.Relay)}
+			}
+			if !reflect.DeepEqual(src, want) {
+				t.Errorf("the sources are %+v, want %+v", src, want)
+			}
+		})
+	}
+}
+
 func TestACAMovePublishesOnlyTheCAThisRunNamed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -72,22 +215,6 @@ func TestACAMovePublishesOnlyTheCAThisRunNamed(t *testing.T) {
 	}{
 		{name: "a policy.yaml with a role that is not published", wantErr: ErrCAMoveDiffers, prepare: func(t *testing.T, w *world, _ CAMove) {
 			w.writePolicy(t, serversChanged)
-		}},
-		{name: "a staged admin key", wantErr: ErrCAMoveDiffers, prepare: func(t *testing.T, w *world, _ CAMove) {
-			w.setState(t, func(s *keys.State) {
-				s.Keys = append(s.Keys, keys.Key{Label: "added", Pub: keyLineOf(t), Storage: "device", Kind: "device", Staged: true})
-			})
-		}},
-		{name: "a key require 2", wantErr: ErrCAMoveDiffers, prepare: func(t *testing.T, w *world, _ CAMove) {
-			w.setState(t, func(s *keys.State) { s.Require = 2 })
-		}},
-		{name: "a coordinator that offers a new narrowing key", wantErr: ErrCAMoveDiffers, prepare: func(t *testing.T, w *world, _ CAMove) {
-			var sync []string
-			for _, k := range w.headDoc(t).SyncKeys.All() {
-				sync = append(sync, k)
-			}
-			narrowing := keyLineOf(t)
-			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: sync, NarrowingKey: &narrowing})
 		}},
 		{name: "a move with no relay key", wantErr: ErrCAKeys, noRelay: true},
 		{name: "a head with no CA", sent: 1},
@@ -213,6 +340,33 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 	})
 }
 
+func TestAPairThatWaitsIsTheCallersPairWaitsAndNoPairIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	errNoHead, errPairWaits := errors.New("no head"), errors.New("a pair waits")
+	published := keys.State{Published: true, Head: &keys.Head{Version: 1}}
+	for _, tc := range []struct {
+		name string
+		pair bool
+		want error
+	}{
+		{name: "no pair", want: nil},
+		{name: "a pair that waits", pair: true, want: errPairWaits},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			owner := t.TempDir()
+			if tc.pair {
+				if err := os.WriteFile(filepath.Join(owner, localstate.PendingPublishFile), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := checkLaterWithNoPair(localstate.Paths{Owner: owner}, published, errNoHead, errPairWaits); !errors.Is(err, tc.want) {
+				t.Errorf("checkLaterWithNoPair = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestACAMoveRefusesAStateThatNoMoveCanFollow(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -225,7 +379,6 @@ func TestACAMoveRefusesAStateThatNoMoveCanFollow(t *testing.T) {
 			w.setState(t, func(s *keys.State) { s.Published, s.Head, s.NewAccount = false, nil, true })
 			return w
 		}, ErrCANoHead},
-		{"a signed pair that waits", failedLaterWorld, ErrCAPairFirst},
 		{"a head that has lapsed", func(t *testing.T) *world {
 			w := publishedWorld(t)
 			w.later(2 * DefaultLife)
@@ -268,43 +421,80 @@ func (w *world) keepSignedPair(t *testing.T, edit func(*policydoc.Doc)) {
 
 func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
 	t.Parallel()
+	was, moved := caMove(t), caMove(t)
+	head := caHeadDoc(t, was)
+	web1 := policydoc.Entry[policydoc.Host]{Name: "web1", Value: policydoc.Host{Target: "root@web1"}}
+	addsWeb1 := func(d *policydoc.Doc) {
+		d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: was.Name, Value: policydoc.Host{Target: "root@" + was.Name}}, web1)
+	}
+	onWeb1 := CAMove{CA: moved.CA, Relay: moved.Relay, Name: "web1"}
 	tests := []struct {
 		name    string
-		first   bool
-		edit    func(d *policydoc.Doc, m CAMove)
+		edit    func(d *policydoc.Doc)
+		want    *CAMove
 		wantErr error
-		want    string
+		says    string
 	}{
-		{name: "a move that also changes the sync hours", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc, m CAMove) {
-			d.RoutineCA, d.RoutineCAOperator, d.CAHost = keyLine(m.CA), names.OperatorCustomer, policydoc.CAHost{Name: m.Name, RelayKey: keyLine(m.Relay)}
+		{name: "a pair that holds the head's own CA", edit: func(*policydoc.Doc) {}},
+		{name: "a pair that moves the CA and nothing else", edit: func(d *policydoc.Doc) { *d = withCA(*d, moved) }, want: &moved},
+		{name: "a pair that removes the CA's server, and its host with it", edit: func(d *policydoc.Doc) {
+			d.CAHost, d.Hosts = policydoc.CAHost{}, policydoc.Entries[policydoc.Host]{}
+		}},
+		{name: "a pair that makes a server that it adds the CA, with more changed", edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, onWeb1)
+			addsWeb1(d)
+			d.RoutineSyncHours = 12
+		}, want: &onWeb1},
+		{name: "a pair that also changes the sync hours", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, moved)
 			d.RoutineSyncHours = 12
 		}},
-		{name: "a pair that drops the CA of the head", first: true, want: "the routine CA of the saved policy", edit: func(d *policydoc.Doc, _ CAMove) {
+		{name: "a pair that names a CA host that it has no entry for, with more changed", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, onWeb1)
+			d.RoutineSyncHours = 12
+		}},
+		{name: "a pair that removes the CA's server and changes the CA key", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			d.RoutineCA, d.CAHost, d.Hosts = keyLine(moved.CA), policydoc.CAHost{}, policydoc.Entries[policydoc.Host]{}
+		}},
+		{name: "a pair that drops the CA of the head", says: "the routine CA of the saved policy", edit: func(d *policydoc.Doc) {
 			d.RoutineCA, d.RoutineCAOperator, d.CAHost = "", "", policydoc.CAHost{}
 		}},
+		{name: "a pair that drops the CA host and keeps its server", says: "the relay key of the saved policy", edit: func(d *policydoc.Doc) {
+			d.CAHost = policydoc.CAHost{}
+		}},
+		{name: "a pair whose CA key does not read", says: "the routine CA of the saved policy", edit: func(d *policydoc.Doc) { d.RoutineCA = "not a key" }},
+		{name: "a pair whose relay key does not read", says: "the relay key of the saved policy", edit: func(d *policydoc.Doc) { d.CAHost.RelayKey = "not a key" }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w, m := serversPublished(t), caMove(t)
-			if tc.first {
-				if err := w.moveCA(t, caMove(t)); err != nil {
-					t.Fatalf("the first move: %v", err)
-				}
-			}
-			w.keepSignedPair(t, func(d *policydoc.Doc) { tc.edit(d, m) })
-			policies, asked := len(w.co.requests), len(w.asked(t))
-			err := w.publish(t)
+			saved := head
+			tc.edit(&saved)
+			got, err := caMoveOf(head, saved)
+			refused := tc.wantErr != nil || tc.says != ""
 			switch {
-			case err == nil:
-				t.Fatal("the kept pair was sent")
-			case tc.wantErr != nil && !errors.Is(err, tc.wantErr), !strings.Contains(err.Error(), tc.want):
-				t.Fatalf("the publish failed with %v, want %v and %q", err, tc.wantErr, tc.want)
-			}
-			if len(w.co.requests) != policies || len(w.asked(t)) != asked {
-				t.Errorf("the coordinator took %d policies and the helper was asked %d more times, want none", len(w.co.requests)-policies, len(w.asked(t))-asked)
+			case refused != (err != nil), tc.wantErr != nil && !errors.Is(err, tc.wantErr), tc.says != "" && !strings.Contains(err.Error(), tc.says):
+				t.Fatalf("caMoveOf = %v, want a refusal: %t, wrapping %v and saying %q", err, refused, tc.wantErr, tc.says)
+			case !reflect.DeepEqual(got, tc.want):
+				t.Errorf("caMoveOf = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAKeptPairThatChangesMoreThanTheCAIsNeitherSentNorSigned(t *testing.T) {
+	t.Parallel()
+	w, m := serversPublished(t), caMove(t)
+	w.keepSignedPair(t, func(d *policydoc.Doc) {
+		*d = withCA(*d, m)
+		d.RoutineSyncHours = 12
+	})
+	policies, asked := len(w.co.requests), len(w.asked(t))
+	if err := w.publish(t); !errors.Is(err, ErrCAMoveDiffers) {
+		t.Fatalf("the publish of the kept pair = %v, want %v", err, ErrCAMoveDiffers)
+	}
+	if len(w.co.requests) != policies || len(w.asked(t)) != asked {
+		t.Errorf("the coordinator took %d policies and the helper was asked %d more times, want none", len(w.co.requests)-policies, len(w.asked(t))-asked)
 	}
 }
 

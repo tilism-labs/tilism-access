@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	caUnit     = "tlmaccess-ca.service"
-	caUnitFile = "/etc/systemd/system/" + caUnit
-	caStandIn  = "[Service]\nExecStart=/bin/sleep infinity\n"
+	caUnit = "tlmaccess-ca.service"
+	// caStandInFile is a drop-in for the unit that the release installs, because install.sh writes that unit over any
+	// unit of the CA's name and leaves a drop-in alone.
+	caStandInFile = "/etc/systemd/system/" + caUnit + ".d/stand-in.conf"
+	caStandIn     = "[Unit]\nConditionPathExists=\n\n[Service]\nExecStart=\nExecStart=/bin/sleep infinity\nUser=\nGroup=\nReadWritePaths=\n"
 )
 
 func guestOutput(t *testing.T, g *vm.Guest, argv ...string) string {
@@ -37,8 +39,8 @@ func TestT3AnInstallRestartsACAThatRunsAndLeavesOneThatIsStopped(t *testing.T) {
 	citier.Require(t)
 	g := startGuest(t)
 	installBuild(t, g)
-	step(t, "put the CA's unit in the guest", func(ctx context.Context) error {
-		return g.Put(ctx, lab.File{Path: caUnitFile, Data: []byte(caStandIn), Mode: 0o644})
+	step(t, "put the stand-in for the CA in the guest", func(ctx context.Context) error {
+		return g.Put(ctx, lab.File{Path: caStandInFile, Data: []byte(caStandIn), Mode: 0o644})
 	})
 	guestOutput(t, g, "systemctl", "daemon-reload")
 	mainPID := func() string { return guestOutput(t, g, "systemctl", "show", "--property=MainPID", "--value", caUnit) }

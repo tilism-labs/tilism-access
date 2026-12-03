@@ -85,11 +85,21 @@ T0_TEST_GOGC ?= 25
 # T0_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
 # TEST_SHORT).
 T0_TEST_SHORT ?= 1
+# A PR's t0 (TEST_SKIP_UNREACHED set, see test below) skips decode and licences when ci/check-needed.sh says that
+# the diff cannot reach them. The script runs here, when make reads this file, because the recipe needs its answers to
+# choose the targets, and only for `make t0` itself, not for the sub-makes that t0 starts. It prints each decision and
+# reason to the log, and anything but "false" leaves the check in. Pushes to main, the nightly and manual runs leave the
+# variable empty and run every check. vuln is never skipped: govulncheck takes about 3 s, and any .go change can make a
+# known vulnerability reachable.
+T0_SKIPPABLE := decode licences
+ifneq ($(and $(filter t0,$(MAKECMDGOALS)),$(TEST_SKIP_UNREACHED)),)
+T0_SKIPPED := $(foreach c,$(T0_SKIPPABLE),$(if $(filter false,$(shell bash ci/check-needed.sh $(c))),$(c)))
+endif
 T0_CHECKS := test cross vuln lint decode-cargo-home cache-isolation anyuid licences tidy proto offline
 t0:
 	$(BUILD_T0_IMAGES)
-	$(MAKE) BUILD= decode
-	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) $(T0_CHECKS)
+	$(if $(filter decode,$(T0_SKIPPED)),echo "make t0: decode skipped",$(MAKE) BUILD= decode)
+	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) $(filter-out $(T0_SKIPPED),$(T0_CHECKS))
 
 ## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
 # Only a tla-ci runner whose Docker daemon is rootless may run it, because the root service lets a test act as root with
@@ -227,9 +237,10 @@ lint: | download
 	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tilism/...
 	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags difffuzz ./internal/difffuzz/...
 
-## test: run every package's tests, except pkg/bundle's when TEST_SKIP_UNREACHED is set and ci/bundle-needed.sh finds the diff cannot reach it
-# pkg/bundle's tests are most of this target's time, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs
-# leave it empty and run every package. The script prints anything but "false" when it cannot decide, and that runs them.
+## test: run every package's tests, or only the packages that ci/test-pkgs.sh says the diff can reach when TEST_SKIP_UNREACHED is set
+# Most of a PR's diff is a few packages, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs leave it
+# empty and run every package. The script prints "./..." when it cannot decide, and an empty or failed answer runs every
+# package too, so only a list that it printed can leave one out.
 # TEST_TIMEOUT is per package. internal/client/publish took 1,075 s under -race on a loaded CI runner (#1509), near a
 # 20-minute bound, and no test in it takes over 30 s alone, so none moves behind the heavy gate. 30 minutes leaves the
 # package room under t0's 45-minute job timeout, and a slow runner then fails no package with no test at fault (#1024
@@ -246,8 +257,15 @@ TEST_GOGC ?=
 # passed. The `v*` tag push runs the workflow again after the tag exists, which makes that run a check and not the
 # gate. Release prep is not written yet; it is a release-only item.
 TEST_SHORT ?=
+# go test -json goes through ci/testlines, which prints go test's own output, 1 TLA-TESTFAIL line per failed test that
+# has no failed subtest and 1 TLA-TESTPKG line per package, for the flake collector (tilism/access#1677; the contract is
+# in ci/testlines). The recipe runs in bash and not sh, because the image's sh is dash, which has no pipefail, and
+# without pipefail the pipe would end with testlines' status and hide a failed test. With it the status is go test's, or
+# testlines' when that fails, and testlines fails only on input that is not go test -json or a pipe it can't read or
+# write. GOGC goes to go test alone,
+# so that testlines' build does not run under t0's small-heap setting.
 test: | download
-	$(RUN) sh -c 'set -e; pkgs=./...; if [ -n "$$1" ] && [ "$$(bash ci/bundle-needed.sh)" = false ]; then echo "make test: skipping pkg/bundle, the diff cannot reach it"; pkgs=$$(go list ./... | grep -vxF "$$(go list -m)/pkg/bundle"); fi; exec env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -race $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs' sh '$(TEST_SKIP_UNREACHED)'
+	$(RUN) bash -c 'set -eo pipefail; pkgs=./...; if [ -n "$$1" ]; then pkgs=$$(bash ci/test-pkgs.sh) || pkgs=; pkgs=$${pkgs:-./...}; fi; env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -json -race $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs | go run ./ci/testlines' bash '$(TEST_SKIP_UNREACHED)'
 
 ## test-heavy: run every test, the heavy ones included, with t0's memory settings (nightly.yml's heavy job)
 # A one-job CI VM has 3,584 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same
