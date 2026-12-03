@@ -84,7 +84,7 @@ func (t Token) SignJoin(doc []byte, agent ssh.Signer) ([][]byte, error) {
 
 // ErrInviteKeyProcedure is a token that the invite key was asked to sign for a procedure that it may not call. It repeats
 // nothing of the procedure.
-var ErrInviteKeyProcedure = errors.New("the invite key signs only the tokens of JoinInvite and GetInvite")
+var ErrInviteKeyProcedure = errors.New("the invite key signs only the tokens of JoinInvite, GetInvite and, for a device invite, ProveInvite")
 
 // ReadSigner signs the read token of the invite key for GetInvite, the 1 procedure that the key reads with. The key is made
 // from the secret on each call, so a cleared secret signs nothing, and a token for any other procedure is

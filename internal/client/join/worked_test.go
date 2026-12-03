@@ -82,6 +82,11 @@ func TestTheWorkedInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 	if err != nil || !bytes.Equal(m.Key().Marshal(), agentKey.Marshal()) {
 		t.Errorf("the approver gave %v for the code that the agent shows, want the join's key", err)
 	}
+	// An agent-invite's code crosses by typing alone, so a scan of it is no input at all.
+	scan := "tlmaccess-pair:1:device-invite:" + strings.Repeat("1f", 16) + ":laptop:code:65E6H7P0"
+	if _, err := expected.MatchScan([]byte(scan), frozen); !errors.Is(err, ErrWayClosed) {
+		t.Errorf("the agent's approver took a scan with %v, want %v", err, ErrWayClosed)
+	}
 	expected.Forget()
 	if _, err := expected.Match([]byte("65E6-H7P0"), frozen); !errors.Is(err, ErrNoJoin) {
 		t.Errorf("a forgotten code gave %v for the code that the agent shows, want %v, which counts as no miss", err, ErrNoJoin)
@@ -102,7 +107,7 @@ func TestTheWorkedDeviceInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 	if err != nil || code != "4143E0PF" {
 		t.Fatalf("the device's code is %q (%v), want pairing.md's 4143E0PF", code, err)
 	}
-	expected, err := workedDeviceJoined(t).ExpectDevice("laptop", nonce, workedHead)
+	expected, err := workedDeviceJoined(t).ExpectDevice("laptop", nonce, workedHead, openPins(t, t.TempDir(), frozen))
 	if err != nil {
 		t.Fatal(err)
 	}

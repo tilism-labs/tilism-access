@@ -1222,6 +1222,29 @@ pub fn policy_account(document: Vec<u8>) -> Result<PolicyAccount, DecodeError> {
         .map_err(|refusal| DecodeError::from(&refusal))
 }
 
+/// The servers that the policy whose canonical bytes are `document` names, each by the host name that the policy keys it
+/// under, in the key order of the document and with none twice. The app compares them with the bundles that it holds, so
+/// that it can drop the bundle of a server that a newer policy no longer names and keep that bundle's head as its
+/// no-downgrade record, and it parses no policy. The app gives it the `document` of the `PolicyHead` in its
+/// data-protection keychain item.
+///
+/// The list is only for that comparison and grants nothing: it says nothing about who may log in to a server, which
+/// [`who_can_log_in`] answers. Like [`policy_account`], this reads no signature and no hash, because that item is the
+/// app's own copy, and it is no check of a document that any other source gave.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with the text of the policy reader's refusal for bytes that are no policy document. A policy
+/// that names no server gives an empty list, which is no refusal.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes only as owned values"
+)]
+pub fn policy_servers(document: Vec<u8>) -> Result<Vec<String>, DecodeError> {
+    core::policy::servers_of(&document).map_err(|refusal| DecodeError::from(&refusal))
+}
+
 /// Whose grant a login is. It is the core's `LoginSource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum LoginSource {

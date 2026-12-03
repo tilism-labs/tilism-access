@@ -1,7 +1,8 @@
 //! The documents that an owner's admin key signs to enrol something with the coordinator: the host key document, the
-//! agent invite, the device invite, the key handle document, and the device join, which a new device's admin key signs.
-//! Each is a canonical JSON object, read with [`crate::document`]. The submodules hold the schema, the rules and the
-//! description of 1 document each, and `invite` the rules that the 2 invites share.
+//! agent invite, the device invite, the key handle document, and the device join and the join request, which a new
+//! device's admin key signs. Each is a canonical JSON object, read with [`crate::document`]. The submodules hold the
+//! schema, the rules and the description of 1 document each, `invite` the rules that the 2 invites share, and
+//! `new_device` those that the device join and the join request share.
 //!
 //! The rules here are those of the decoder alone (names, keys and the header of a key file). What compares a document
 //! with a clock or a held document belongs to the reader that has that state, which the signing helper does not. The 1
@@ -14,7 +15,9 @@ pub(crate) mod device_join;
 mod handle_file;
 pub(crate) mod host_key;
 mod invite;
+pub(crate) mod join_request;
 pub(crate) mod key_handle;
+mod new_device;
 
 #[cfg(test)]
 mod tests {
@@ -29,6 +32,7 @@ mod tests {
             ("agent invite", &agent_invite::FIELDS[..]),
             ("device invite", &device_invite::FIELDS[..]),
             ("device join", &device_join::FIELDS[..]),
+            ("join request", &join_request::FIELDS[..]),
             ("key handle", &key_handle::FIELDS[..]),
         ] {
             if let Err(rule) = check_schema(fields) {

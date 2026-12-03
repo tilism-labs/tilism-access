@@ -21,6 +21,8 @@ const READ: &str = "tlmaccess-read";
 const CALL: &str = "tlmaccess-call";
 
 const TENANT: &str = "01234567-89ab-cdef-0123-456789abcdef";
+/// What a screen shows of `TENANT`: its first 8 hex digits.
+const ACCOUNT_NAME: &str = "01234567";
 const SERVICE: &str = "https://coord.example.org:8443";
 const LIST_RECORDS: &str = "/tilism.access.owner.v1.OwnerService/ListRecords";
 const DENY_REQUEST: &str = "/tilism.access.owner.v1.OwnerService/DenyRequest";
@@ -165,7 +167,7 @@ fn a_read_token_is_described_by_its_procedure_service_and_window_for_either_key(
         [
             ("procedure", LIST_RECORDS),
             ("service", SERVICE),
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("pin", pin().as_str()),
             ("signed by", fingerprint("ed25519").as_str()),
             ("issued", "2023-11-14 22:13:20 UTC"),
@@ -195,7 +197,7 @@ fn a_call_token_is_described_by_its_procedure_service_and_body_hash() {
         [
             ("procedure", LIST_RECORDS),
             ("service", SERVICE),
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("pin", pin().as_str()),
             ("body hash", body_hash().as_str()),
             ("signed by", fingerprint("ed25519").as_str()),

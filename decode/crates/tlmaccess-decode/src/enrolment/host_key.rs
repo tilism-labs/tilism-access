@@ -10,6 +10,7 @@ use crate::key_line::KeyLine;
 use crate::names::{check_server_name, check_tenant_uuid};
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::show::account_name;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 use crate::utc::moment;
@@ -106,7 +107,7 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
             Detail::labelled("server", escape(&document.host)),
             Detail::labelled("key fingerprint", escape(&document.key.fingerprint())),
             Detail::labelled("key type", Text::fixed(document.key.key_type().name())),
-            Detail::labelled("tenant", escape(&document.tenant)),
+            Detail::labelled("tenant", account_name(&document.tenant)),
             Detail::labelled("signed at", document.signed_at_text()),
         ],
     )?;

@@ -343,8 +343,23 @@ pub fn is_banned(word: &str) -> bool {
     word.starts_with("publish") || word == "head" || word == "heads"
 }
 
+/// Whether `text` holds a tenant ID in full: 36 bytes of lower-case hexadecimal digits with a hyphen at the offsets 8,
+/// 13, 18 and 23 (readauth.md's audience). A screen names an account by the first 8 digits only (signer.md, "Approval
+/// headlines"), so no approval text holds one.
+pub fn holds_full_tenant_id(text: &str) -> bool {
+    text.as_bytes().windows(36).any(|window| {
+        window.iter().enumerate().all(|(at, byte)| {
+            if [8, 13, 18, 23].contains(&at) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+            }
+        })
+    })
+}
+
 /// Whether the reason, kind, every headline, change and every detail of `description` are free of the banned words (see
-/// [`is_banned`]), whatever their case.
+/// [`is_banned`]), whatever their case, and of a full tenant ID.
 ///
 /// It scans the whole text, escaped document values included, since it can't tell them from the decoder's fixed text.
 /// So the names of the corpus hold neither word: no tenant, server, label or key comment of its documents is
@@ -364,6 +379,9 @@ pub fn hold_plain_words(description: &Description) -> Result<(), String> {
                 .flat_map(|detail| [detail.label(), detail.value()]),
         );
     for text in texts {
+        if holds_full_tenant_id(text) {
+            return Err(format!("an approval shows a full tenant ID: {text}"));
+        }
         let lowered = text.to_lowercase();
         let found = lowered
             .split(|c: char| !c.is_alphanumeric())

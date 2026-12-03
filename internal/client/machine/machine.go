@@ -123,8 +123,22 @@ const TerminalWaitS = DefaultWaitS
 // names, and WaitS, from 1 to [MaxWaitS] and [DefaultWaitS] when it was not given. The terminal's form has no File, because its
 // token is [SetupInput.Token], and its WaitS is [TerminalWaitS].
 type DeviceJoinFlags struct {
-	File  string
-	WaitS int
+	File      string
+	WaitS     int
+	ScanStdin bool
+	ScanFile  string
+}
+
+// ScanSettingRefusal is the rule for the scan flags of every form that takes a scan: --scan-file PATH in a call into the app,
+// which has no stdin, and --scan-stdin outside one.
+func ScanSettingRefusal(scanStdin bool, scanFile string, inCall bool) error {
+	switch {
+	case scanStdin && inCall:
+		return errors.New("--scan-stdin is for a run that has a stdin, and a call into the app has none. Pass the scan with --scan-file")
+	case scanFile != "" && !inCall:
+		return errors.New("--scan-file is for a call into the app, which has no stdin. A run outside one passes the scan with --scan-stdin")
+	}
+	return nil
 }
 
 func (f DeviceJoinFlags) Terminal() bool { return f.File == "" }

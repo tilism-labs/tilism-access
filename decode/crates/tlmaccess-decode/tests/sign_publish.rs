@@ -22,9 +22,9 @@ use common::{
 };
 use publish_kit::bundle::{Cert, Doc, bundle_part};
 use publish_kit::{
-    ADMIN_1, ADMIN_3, Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, READ_KEY, Request,
-    TENANT, World, at_threshold_1, edited, head, host_key, key_list, mismatched, next, part,
-    sealed, sealed_pair,
+    ACCOUNT_NAME, ADMIN_1, ADMIN_3, Admin, GRANTS, HOST_KEY, KEY_LIST, NOW, POLICY, Part, READ_KEY,
+    Request, TENANT, World, at_threshold_1, edited, head, host_key, key_list, mismatched, next,
+    part, sealed, sealed_pair,
 };
 use sha2::{Digest, Sha256};
 use stdin::{preimage, string};
@@ -1546,7 +1546,7 @@ fn a_first_publish_is_refused_for_a_held_tenant_and_signs_for_another_tenants_cr
             "the policy's tenant among others, listed twice",
             held(&[TENANT, OTHER_TENANT, TENANT]),
             Some(publish(PublishFault::HeldTenant {
-                tenant: Quoted::new(TENANT),
+                tenant: Quoted::new(ACCOUNT_NAME),
             })),
         ),
         ("another tenant only", held(&[OTHER_TENANT]), None),
@@ -1583,7 +1583,7 @@ fn a_plain_sign_of_a_version_1_policy_is_refused_for_a_held_tenant_and_described
         )
     };
     let held = Refusal::Publish(PublishFault::HeldTenant {
-        tenant: Quoted::new(TENANT),
+        tenant: Quoted::new(ACCOUNT_NAME),
     });
     let mut rows = Rows::default();
     rows.is("the policy's tenant", &sign(&[TENANT]).err(), &Some(held));

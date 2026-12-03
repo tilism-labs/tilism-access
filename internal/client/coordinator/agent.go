@@ -137,6 +137,14 @@ func JoinInvite(ctx context.Context, s *svc.Service, tenant string, sign Signer,
 		agentv1connect.AgentServiceClient.JoinInvite, &agentv1.JoinInviteRequest{Join: join})
 }
 
+// ProveInvite sends proof, the new device's 32-byte proof of the role swap, as the machine that holds the invite key. The first
+// proof of a run stands, the same bytes again are a duplicate, and other bytes or an invite that no longer waits for a proof
+// are refused.
+func ProveInvite(ctx context.Context, s *svc.Service, tenant string, sign Signer, proof []byte) (*agentv1.ProveInviteResponse, error) {
+	return callOn(ctx, s, tenant, readauth.CallHeader, sign, agentv1connect.NewAgentServiceClient,
+		agentv1connect.AgentServiceClient.ProveInvite, &agentv1.ProveInviteRequest{Proof: proof})
+}
+
 // GetInvite returns the state that the AgentService of s gives the invite of the key that signed the token. The service
 // answers until the invite expires, and after that the token is refused, for which [Unauthenticated] holds.
 func GetInvite(ctx context.Context, s *svc.Service, tenant string, sign Signer) (*agentv1.GetInviteResponse, error) {

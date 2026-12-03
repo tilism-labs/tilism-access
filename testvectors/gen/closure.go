@@ -98,14 +98,13 @@ func (g *gen) closureCases() ([]*rec, error) {
 	}
 	cases := []closureCase{
 		{"closure-accept-head", closureStoredHead, "", k.payload(k.aud, closureHead)},
-		{"closure-accept-anchor", closureStoredAnchor, "", k.payload(k.aud, anchor)},
+		{"closure-refuse-anchor", closureStoredAnchor, "Head", k.payload(k.aud, anchor)},
 		{"closure-refuse-unknown-field", closureStoredHead, "Malformed", k.unchecked(&withKey{Aud: head.Aud, Exp: head.Exp, Head: head.Head, Iat: head.Iat,
 			Key: anchor.Anchor[0], Version: head.Version})},
 		{"closure-refuse-life-301", closureStoredHead, "Malformed", k.unchecked(&life301)},
 		{"closure-refuse-both-forms", closureStoredHead, "Malformed", k.unchecked(&bothForms)},
 		{"closure-refuse-other-tenant", closureStoredHead, "Audience", k.payload(k.audience(closureOtherTenant), closureHead)},
 		{"closure-refuse-previous-head", closureStoredHead, "Head", k.payload(k.aud, closurePrevious)},
-		{"closure-refuse-anchor-missing-key", closureStoredAnchor, "Head", k.payload(k.aud, readauth.Named{Anchor: anchor.Anchor[:1]})},
 	}
 	g.writes[closureFamily+"/"+closureStoredHead] = k.unchecked(&testvectors.ClosureStored{Head: closureHead.Head, Version: closureHead.Version})
 	g.writes[closureFamily+"/"+closureStoredAnchor] = k.unchecked(&testvectors.ClosureStored{Anchor: anchor.Anchor})

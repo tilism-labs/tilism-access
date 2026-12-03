@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{fingerprint, generated_key, hash_text, quoted, seal_key_of};
 use publish_kit::{
-    ADMIN_1, ADMIN_3, Admin, KEY_LIST, NOW, POLICY, READ_KEY, Request, Rows, TENANT, mismatched,
-    part,
+    ACCOUNT_NAME, ADMIN_1, ADMIN_3, Admin, KEY_LIST, NOW, POLICY, READ_KEY, Request, Rows, TENANT,
+    mismatched, part,
 };
 use sha2::{Digest, Sha256};
 use signing::{Signer, accepting, corpus_policy};
@@ -381,7 +381,7 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
             "this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes effect ",
             "only on top of version 1."
         ),
-        tenant = TENANT,
+        tenant = ACCOUNT_NAME,
         mac = mac,
         read = fingerprint(READ_KEY),
         laptop = fingerprint(ADMIN_1),

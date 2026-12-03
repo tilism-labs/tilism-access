@@ -46,8 +46,8 @@ var (
 	// or a key handle document for another tenant than the head's, or for a key that is no admin key of the head under
 	// its label.
 	ErrScope = errors.New("policydoc: outside the scope of the delegation")
-	// ErrCannotClose is a head or an anchor that no set of its signers can close ([ClosureShortfall]). It is never an
-	// [ErrQuorum], so a caller tells a closure that more keys can still sign from one that no key can.
+	// ErrCannotClose is a head that no set of its signers can close ([ClosureShortfall]). It is never an [ErrQuorum], so
+	// a caller tells a closure that more keys can still sign from one that no key can.
 	ErrCannotClose = errors.New("policydoc: the account can't be closed under this head or anchor")
 )
 

@@ -2,7 +2,7 @@ reason: apply policy version 2 with 2 bundles
 kind: Apply
 headline: This applies version 2 of the policy, which follows the stored version 1. It signs the grants of 2 servers: db1, web1.
 change: Compared with the stored version 1, this changes the admin keys (1 removed), the narrowing key and the sync keys (1 changed) and the agents (2 removed). It needs 1 of 3 admin keys, and 1 of its own 2 admin keys. The key list confirms the keys of the new policy: it removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server db1: Compared with the stored version 1, this changes the admin keys (1 removed), the coordinator's keys (1 changed) and the agents (2 removed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ, agent key SHA256:XjZ1Mo7qWk+5S936rSMWVG0u75z5U3PoWnu8wwUhOg4 and agent key SHA256:3Xet9DEPHIUzkXHknemEkmnm3b2OlJdAzueRlMmEYRY. Grants for server web1: Compared with the stored version 1, this changes the admin keys (1 removed), the coordinator's keys (1 changed) and the agents (2 removed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ, agent key SHA256:XjZ1Mo7qWk+5S936rSMWVG0u75z5U3PoWnu8wwUhOg4 and agent key SHA256:3Xet9DEPHIUzkXHknemEkmnm3b2OlJdAzueRlMmEYRY. The dropped key's record sha256:660be9fdd893eecc8e25d291d97cd59fdb2055f8b22bd3bf80a7c7ea0ea01582 has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it. An entry revokes the key SHA256:qksewMo7RBgzDBiy8qteciXkp7lgOUftcEZXUCdSW6Y (ssh-ed25519), wherever a host uses it. It is kept at tenant scope, and it acted under the stored policy on db1, web1. The narrowing key is dropped, and a carried entry of it can act on a server that refused it for its cap. A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect.
-detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: tenant = 0b9c7a0e
 detail: version = 2
 detail: stored version = 1
 detail: expires = 2025-06-15 15:06:40 UTC
@@ -15,7 +15,7 @@ detail: agent = removed ci
 detail: agent = removed deploy
 detail: admin keys in the key list = 2
 detail: read keys in the key list = 0
-detail: db1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: db1 grants tenant = 0b9c7a0e
 detail: db1 grants server = db1
 detail: db1 grants version = 2
 detail: db1 grants stored version = 1
@@ -28,7 +28,7 @@ detail: db1 grants admin key = removed SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJ
 detail: db1 grants narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
 detail: db1 grants agent = removed ci
 detail: db1 grants agent = removed deploy
-detail: web1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: web1 grants tenant = 0b9c7a0e
 detail: web1 grants server = web1
 detail: web1 grants version = 2
 detail: web1 grants stored version = 1

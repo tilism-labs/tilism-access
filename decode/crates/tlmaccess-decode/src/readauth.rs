@@ -16,6 +16,7 @@ use crate::names::{Audience, check_audience, check_hash, check_procedure};
 use crate::readauth_audience::hold;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::show::account_name;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 use crate::utc::{self, signed_moment};
@@ -138,29 +139,46 @@ struct Checked<'a> {
     window: Window,
 }
 
-/// The times of a token and the key that it names, once they pass, in the form that the owner reads. A read token, a
-/// call token and a console sign-in token (signin.md, step 4 of "Checking a token") are held to them alike.
+/// The times of a document and the key that signs it, once they pass, in the form that the owner reads. A read token, a
+/// call token and a console sign-in token (signin.md, step 4 of "Checking a token") are held to them alike, and so is a
+/// sign-in method change, which names no key.
 pub(crate) struct Window {
     /// In seconds.
     lifetime: u64,
-    /// The fingerprint of the key of this call, which [`Window::check`] held the token's `key` to, so that a row of
-    /// `signed by` shows only a key that was checked.
+    /// The fingerprint of the key of this call, which [`Window::check`] holds a token's `key` to, so that a row of
+    /// `signed by` shows the key that signs.
     signer: Text,
     issued: Text,
     expires: Text,
 }
 
+/// The sentences with which [`Window::times`] refuses a document's times, in the words of the document that it holds.
+pub(crate) struct TimeWords {
+    /// For an `iat` more than 30 seconds past the clock.
+    pub(crate) ahead: &'static str,
+    /// For an `exp` that is not past the clock.
+    pub(crate) ended: &'static str,
+}
+
+/// The words of a read, call or console sign-in token.
+static TOKEN_WORDS: TimeWords = TimeWords {
+    ahead: "the token starts more than 30 seconds from now",
+    ended: "the token has already ended",
+};
+
 impl Window {
-    /// Holds `iat` and `exp` to a lifetime of 1 to 300 seconds and to the helper's clock, and `key` to the fingerprint
-    /// of the key of this call. The refusal is the sentence of the first that fails, and it never holds a time.
+    /// Holds `iat` and `exp` to a lifetime of 1 to 300 seconds and to the helper's clock, which is readauth.md's rule
+    /// for a token and signin.md's for a sign-in method change ("The audience and the lifetime are those of
+    /// readauth.md"). The refusal is the sentence of the first that fails, from `words` for the clock, and it never
+    /// holds a time. The row of `signed by` is the key of this call.
     ///
     /// Only the lifetime and the clock bound the times, because readauth.md lets `exp` and `iat` be negative, so a time
     /// that no calendar date holds is shown as its seconds.
-    pub(crate) fn check(
+    pub(crate) fn times(
         context: &Context,
         iat: i64,
         exp: i64,
-        key: &str,
+        words: &'static TimeWords,
     ) -> Result<Self, &'static str> {
         let lifetime = exp
             .checked_sub(iat)
@@ -171,22 +189,34 @@ impl Window {
         // past it (readauth.md:160), and a signer writes `iat` as its own clock (readauth.md:126), so an honest token
         // passes. `saturating_add` keeps a clock at the top of `i64` from wrapping.
         if iat > context.now.saturating_add(MAX_AHEAD) {
-            return Err("the token starts more than 30 seconds from now");
+            return Err(words.ahead);
         }
         if exp <= context.now {
-            return Err("the token has already ended");
+            return Err(words.ended);
         }
+        Ok(Self {
+            lifetime,
+            signer: escape(&context.key.fingerprint()),
+            issued: signed_moment(iat),
+            expires: signed_moment(exp),
+        })
+    }
+
+    /// [`Window::times`] for a token, and `key` held to the fingerprint of the key of this call, which is the key that
+    /// the row of `signed by` names.
+    pub(crate) fn check(
+        context: &Context,
+        iat: i64,
+        exp: i64,
+        key: &str,
+    ) -> Result<Self, &'static str> {
+        let window = Self::times(context, iat, exp, &TOKEN_WORDS)?;
         // The claim selects the verifier's key, so a token that names another key than the one that signs it is one that
         // no verifier would accept as this call's.
         if key != context.key.fingerprint() {
             return Err("the key is not the fingerprint of the key of this call");
         }
-        Ok(Self {
-            lifetime,
-            signer: escape(key),
-            issued: signed_moment(iat),
-            expires: signed_moment(exp),
-        })
+        Ok(window)
     }
 
     /// How long the token lasts, in seconds.
@@ -255,7 +285,7 @@ pub(crate) fn audience_details(audience: Audience<'_>) -> [Detail; 3] {
     } = audience;
     [
         Detail::labelled("service", escape(service)),
-        Detail::labelled("tenant", escape(tenant)),
+        Detail::labelled("tenant", account_name(tenant)),
         Detail::labelled("pin", escape(pin)),
     ]
 }

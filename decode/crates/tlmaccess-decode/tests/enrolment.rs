@@ -157,6 +157,8 @@ fn host_key_fields() -> Fields {
 }
 
 const TENANT_UUID: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
+/// What a screen shows of `TENANT_UUID`: its first 8 hex digits.
+const ACCOUNT_NAME: &str = "0b9c7a0e";
 
 fn invite_fields() -> Fields {
     vec![
@@ -330,7 +332,7 @@ fn a_host_key_document_is_described_by_its_server_and_the_fingerprint_of_its_key
             ("server", "s2"),
             ("key fingerprint", fingerprint),
             ("key type", "ssh-ed25519"),
-            ("tenant", "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"),
+            ("tenant", "0b1f4c9e"),
             ("signed at", "2023-11-14 22:13:20 UTC"),
         ]
     );
@@ -364,7 +366,7 @@ fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_li
             ("expires", "2023-11-14 22:28:20 UTC"),
             ("invite id", "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"),
             ("invite key fingerprint", fingerprint),
-            ("tenant", TENANT_UUID),
+            ("tenant", ACCOUNT_NAME),
             ("signed at", "2023-11-14 22:13:20 UTC"),
         ]
     );
@@ -390,7 +392,7 @@ fn a_key_handle_document_is_described_by_the_label_and_the_fingerprint_of_its_ba
         [
             ("label", "backup-1"),
             ("key fingerprint", fingerprint),
-            ("tenant", "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"),
+            ("tenant", "0b1f4c9e"),
             ("signed at", "2023-11-14 22:13:20 UTC"),
         ]
     );

@@ -14,7 +14,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 
-use common::{MANIFEST_LIMITS, corpus, corpus_key, held_bases, hold_plain_words, manifest};
+use common::{
+    MANIFEST_LIMITS, corpus, corpus_key, held_bases, hold_plain_words, holds_full_tenant_id,
+    manifest,
+};
 use sha2::{Digest, Sha256};
 use tlmaccess_decode::canonical::{Field, Limits, Object, Schema, Value, read};
 use tlmaccess_decode::follow::{Origin, Verdict};
@@ -422,6 +425,9 @@ fn chunks(mut stdin: &[u8]) -> Result<Vec<&[u8]>, String> {
 
 fn hold_refusal(case: &Object, answers: &[String], refusal: &Refusal) -> Result<(), String> {
     let stderr = refusal.to_string();
+    if holds_full_tenant_id(&stderr) {
+        return Err(format!("a refusal shows a full tenant ID: {stderr}"));
+    }
     let answer = case.string("answer").map_err(|err| err.to_string())?;
     let starts = answers
         .iter()

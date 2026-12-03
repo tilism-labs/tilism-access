@@ -93,6 +93,19 @@ func Commitment(flow Flow, tenant, runID string, nonce, extra []byte) (string, e
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// JoinCommitExtra is the extra of a sign-in join's [Commitment], S(wire(joinerKey)) || S(head), with head spelled "sha256:"
+// and 64 lower-case hex digits. It is the 1 builder of that extra for the joiner and the coordinator alike.
+func JoinCommitExtra(joinerKey ssh.PublicKey, head string) ([]byte, error) {
+	if joinerKey == nil {
+		return nil, invalid("the joiner's key is missing")
+	}
+	h, err := policydoc.ParseHash(head)
+	if err != nil {
+		return nil, invalid("the head: %v", err)
+	}
+	return frame(joinerKey.Marshal(), h[:]), nil
+}
+
 func checkNonce(nonce []byte) error {
 	if len(nonce) != NonceSize {
 		return invalid("the nonce is %d bytes, and a nonce is %d", len(nonce), NonceSize)

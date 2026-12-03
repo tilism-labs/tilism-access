@@ -257,7 +257,7 @@ func TestExpectDeviceDiffersAtAnotherHead(t *testing.T) {
 	for i, row := range heads {
 		for j, typed := range heads {
 			t.Run(row.head[7:15]+" takes "+typed.code, func(t *testing.T) {
-				expected, err := joined.ExpectDevice("laptop", nonce, row.head)
+				expected, err := joined.ExpectDevice("laptop", nonce, row.head, openPins(t, t.TempDir(), frozen))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -289,7 +289,7 @@ func TestADeviceMatchCarriesTheVerifiedJoinsKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := joined.ExpectDevice("mac", deviceNonce, h.Hash())
+	expected, err := joined.ExpectDevice("mac", deviceNonce, h.Hash(), openPins(t, t.TempDir(), frozen))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,9 @@ func TestExpectRefusesTheOtherFlowsJoin(t *testing.T) {
 		expect func() (*Expected, error)
 	}{
 		{"Expect on a device join", func() (*Expected, error) { return deviceJoined.Expect("mac", deviceNonce) }},
-		{"ExpectDevice on an agent join", func() (*Expected, error) { return agentJoined.ExpectDevice("mac", deviceNonce, h.Hash()) }},
+		{"ExpectDevice on an agent join", func() (*Expected, error) {
+			return agentJoined.ExpectDevice("mac", deviceNonce, h.Hash(), openPins(t, t.TempDir(), frozen))
+		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if e, err := row.expect(); !errors.Is(err, errNotThisFlow) || e != nil {
@@ -382,7 +384,7 @@ func TestADeviceInviteEndsAtItsExpiresInVerifyAndMatch(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			expected, err := joined.ExpectDevice("mac", deviceNonce, h.Hash())
+			expected, err := joined.ExpectDevice("mac", deviceNonce, h.Hash(), openPins(t, t.TempDir(), frozen))
 			if err != nil {
 				return err
 			}

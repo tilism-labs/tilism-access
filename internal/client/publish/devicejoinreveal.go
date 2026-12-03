@@ -13,6 +13,9 @@ import (
 // the code at exit 3. A first reveal that fails its commitment ends `reveal-refused` with no code, and a run whose record holds
 // a reveal takes no other. A failed read is the run's error, at exit 1.
 func (r deviceJoinRun) reveal(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord) error {
+	if rec.Approver != "" && r.scanGiven() {
+		return r.swap(ctx, key, rec)
+	}
 	until := r.waitUntil(rec.Expires)
 	w, err := r.calls.Wait(ctx, until, rec.Approver == "")
 	switch {
@@ -49,9 +52,21 @@ func (r deviceJoinRun) waitUntil(expires uint64) time.Time {
 // showCode prints the code of rec's reveal and ends the run at exit 3. The code is computed again on every run because
 // the state keeps no code, and it reaches stdout alone, never an error.
 func (r deviceJoinRun) showCode(key keys.Key, rec join.DeviceJoinRecord) error {
-	code, err := r.start.token.Code(rec.Approver, r.start.keys.AdminPub, rec.Nonce)
+	doc, err := r.codeDoc(key, rec)
 	if err != nil {
 		return err
 	}
-	return r.print(codeDocOf(key, rec, code))
+	return r.print(doc)
+}
+
+func (r deviceJoinRun) codeDoc(key keys.Key, rec join.DeviceJoinRecord) (deviceJoinDoc, error) {
+	code, err := r.start.token.Code(rec.Approver, r.start.keys.AdminPub, rec.Nonce)
+	if err != nil {
+		return deviceJoinDoc{}, err
+	}
+	payload, err := r.start.token.Payload(rec.Approver, code)
+	if err != nil {
+		return deviceJoinDoc{}, err
+	}
+	return codeDocOf(key, rec, code, payload), nil
 }

@@ -3,7 +3,7 @@ kind: Revocation
 headline: the key SHA256:KXjcVhzsAoX8CJcHnXrBXlcrSNtHdEmz0ND5yDPCwP8 regains every login it gives on web1.
 headline: This signs a revocation record, which applies on the server web1.
 change: A retire ends the record sha256:5bcb921e58d77d68c328b22b7120cf1d5911d0e5570ebd02f52f57b44486e294 of the role agent, which applies on the server web1 and holds the key SHA256:KXjcVhzsAoX8CJcHnXrBXlcrSNtHdEmz0ND5yDPCwP8 (ssh-ed25519), wherever a host uses it. It needs 1 of 2 admin keys of the stored policy to sign it.
-detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: tenant = 0b9c7a0e
 detail: scope = the server web1
 detail: written at = 2023-11-14 22:13:20 UTC
 detail: signatures needed = 1 of 2 admin keys

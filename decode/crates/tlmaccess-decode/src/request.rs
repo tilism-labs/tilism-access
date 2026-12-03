@@ -11,9 +11,9 @@ use crate::key_line::KeyLine;
 use crate::names::check_tenant_uuid;
 use crate::refusal::Refusal;
 use crate::seal_key::SealKey;
+use crate::show::quoted_account;
 use crate::sign_publish::PublishFault;
 use crate::signed_entry::{SecondVerifier, Verifier};
-use crate::text::Quoted;
 
 /// Which of the device's keys a call uses. Each key signs only the namespaces that `namespaces` lists for its role. The
 /// read key's are the tokens, the agent revocation and the device invite, and the admin key's are the other owner
@@ -335,7 +335,7 @@ impl Context {
     pub(crate) fn refuse_held_tenant(&self, tenant: &str) -> Result<(), Refusal> {
         if self.held_tenants.contains(tenant) {
             return Err(Refusal::Publish(PublishFault::HeldTenant {
-                tenant: Quoted::new(tenant),
+                tenant: quoted_account(tenant),
             }));
         }
         Ok(())

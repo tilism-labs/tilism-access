@@ -20,6 +20,8 @@ use crate::common::{base64, corpus, generated_key, hash_text, quoted};
 use crate::stdin::{preimage, string};
 
 pub const TENANT: &str = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74";
+/// What a screen shows of `TENANT`: its first 8 hex digits.
+pub const ACCOUNT_NAME: &str = "0b1f4c9e";
 pub const NOW: i64 = 1_700_000_000;
 pub const EXPIRES: i64 = 2_000_000_000;
 pub const POLICY: &str = "tlmaccess-policy";

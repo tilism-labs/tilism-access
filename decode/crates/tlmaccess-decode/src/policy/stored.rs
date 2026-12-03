@@ -68,6 +68,30 @@ pub fn account_of(document: &[u8]) -> Result<Account, Refusal> {
     })
 }
 
+/// The servers that the policy `document` names: the key of each host, which is the name that a bundle is stored and
+/// signed under and that [`crate::who_can_log_in`] is asked about. The names are in the key order of the document with
+/// none twice, because the policy reader holds the hosts to that and to the grammar of a server name.
+///
+/// The app compares the list with the bundles it holds, to drop the bundle of a server that a newer policy no longer
+/// names. It is a list of names and grants nothing: it says nothing about who may log in to a server.
+///
+/// This reads no signature and no hash, as [`account_of`] does, and the caller must trust where `document` came from. It
+/// is meant for the app's data-protection keychain item, which only the app's signed binary can write.
+///
+/// # Errors
+///
+/// [`Refusal::Policy`] for bytes that the policy reader refuses. A policy that names no server is no refusal: the list
+/// is empty.
+pub fn servers_of(document: &[u8]) -> Result<Vec<String>, Refusal> {
+    let policy = Policy::parse(NAMESPACE, document)?;
+    Ok(policy
+        .doc()
+        .hosts
+        .members()
+        .map(|(name, _)| name.to_owned())
+        .collect())
+}
+
 /// A stored policy that has been held to what the head says it is. It borrows the head the app gave, or owns the head of
 /// a policy that the decoder verified itself (see [`Stored::verified`]).
 pub(crate) struct Stored<'a> {

@@ -107,8 +107,8 @@ func checkDeviceJoin(head policydoc.Parsed, joined *join.Joined) error {
 
 // expectDevice binds the code to the join's admin key and to the hash of the head that this run verified, so that an
 // approver on another head than the new device's token names shows a code that does not match.
-func expectDevice(joined *join.Joined, device string, nonce []byte, head policydoc.Parsed) (*join.Expected, error) {
-	return joined.ExpectDevice(device, nonce, head.Hash())
+func expectDevice(joined *join.Joined, device string, nonce []byte, head policydoc.Parsed, pins *join.Pins) (*join.Expected, error) {
+	return joined.ExpectDevice(device, nonce, head.Hash(), pins)
 }
 
 // HeadMoved is that the head that this run follows is not the head that the invite's seal was made under, so the code that the
@@ -394,12 +394,19 @@ func (r *deviceRun) endOfListed(ctx context.Context, a *Approval, paths localsta
 	return r.endHeld(ctx, paths, s, end)
 }
 
+// isAgentInvite is whether stored holds an agent's invite, by its form alone, before any signature is read, so that
+// every reader of a listing tells the 2 kinds apart the same way.
+func isAgentInvite(stored *ownerv1.StoredInvite) bool {
+	_, err := agentdoc.DecodeInvite(stored.GetInvite().GetPayload())
+	return err == nil
+}
+
 // verifyDeviceInvite verifies the invite that stored serves, alone, under the read keys of the head that the run holds, and
 // returns it with the device whose read key signed it. It holds the served invite to the bytes and invite_id that want holds,
 // because a listing row is advisory and the invite's own bytes decide ([join.ErrNotThisInvite]).
 func (r *Approval) verifyDeviceInvite(ctx context.Context, stored *ownerv1.StoredInvite, want join.Want) (agentdoc.VerifiedInvite, string, error) {
 	label := canon.ShellWord(r.name)
-	if _, err := agentdoc.DecodeInvite(stored.GetInvite().GetPayload()); err == nil {
+	if isAgentInvite(stored) {
 		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the open invite for %s is an agent's invite, so this device approves no device for it. Run tilism agent approve %[1]s, which approves it", label)
 	}
 	want.Tenant, want.Label = r.sess.tenant, r.name

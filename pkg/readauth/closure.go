@@ -40,18 +40,17 @@ type ClosureClaims struct {
 	Version uint64 `bundle:"version,omitempty"`
 }
 
-// Named is what a closure closes: the Hash and version of the tenant's stored policy head, or, for a tenant with no
-// head, its anchor's admin key fingerprints ([NamedAnchor]). Exactly 1 of the 2 is set, or [ClosurePayload] refuses it
-// and [Closure.Check] matches no closure to it.
+// Named is what a closure names: the Hash and version of the tenant's stored policy head, or, for a tenant with no head, its
+// anchor's admin key fingerprints ([NamedAnchor]). Exactly 1 of the 2 is set, and [Closure.Check] matches no closure to an
+// anchor, because a tenant that has no head can't close.
 type Named struct {
 	Head    string
 	Version uint64
 	Anchor  []string
 }
 
-// NamedAnchor is the [Named] of an anchor that has no head: the SHA256 fingerprint of each of a.Keys, in their order.
-// It is the 1 place that writes those fingerprints, so the device that makes a closure and the coordinator that checks
-// it name an anchor alike.
+// NamedAnchor is the [Named] of an anchor that has no head: the SHA256 fingerprint of each of a.Keys, in their order. No
+// device makes that form, which a closure check always refuses, so it serves refusal cases and tests.
 func NamedAnchor(a policydoc.Anchor) (Named, error) {
 	keys, err := keyLines("anchor", a.Keys, maxClosureAnchor)
 	if err != nil {
@@ -65,8 +64,9 @@ func NamedAnchor(a policydoc.Anchor) (Named, error) {
 }
 
 // ClosurePayload returns the bytes that the owner's admin keys sign in [ClosureNamespace] to close the account, for the
-// audience aud, issued at now and valid for [Life]. It refuses a zero now and a closure that [ParseClosure] would
-// refuse, and wraps [ErrMalformed] for each.
+// audience aud, issued at now and valid for [Life]. It refuses a zero now and a closure that [ParseClosure] would refuse,
+// and wraps [ErrMalformed] for each. A device passes only a head, because [Closure.Check] refuses every closure of the
+// anchor form.
 func ClosurePayload(aud string, named Named, now time.Time) ([]byte, error) {
 	iat, exp, err := times(now)
 	if err != nil {
@@ -114,8 +114,9 @@ func (c *Closure) Tenant() string {
 }
 
 // Check requires the audience to equal, byte for byte, what [Audience] writes for tenant and 1 of services
-// ([ErrAudience]), the time to hold by now ([ErrExpired], [ErrNotYetValid]), and the closure to name stored, the
-// tenant's stored head or anchor ([ErrHead]). Whether it can close, and the signatures, are checked after it.
+// ([ErrAudience]), the time to hold by now ([ErrExpired], [ErrNotYetValid]), and the closure to name stored, the tenant's
+// stored head ([ErrHead]). A closure of the anchor form is always [ErrHead], because a tenant that has no head can't
+// close. Signatures are checked after it.
 func (c *Closure) Check(tenant string, services []*svc.Service, stored Named, now time.Time) error {
 	e := Expect{Tenant: tenant, Services: services, Now: now}
 	if !e.audience(c.claims.Aud) {
@@ -130,10 +131,10 @@ func (c *Closure) Check(tenant string, services []*svc.Service, stored Named, no
 	return nil
 }
 
-// names compares every field, so a closure of 1 form never names a stored state of the other, and a stored state of both
-// forms or neither is named by no closure.
+// names compares Hash and version, so a closure of the anchor form names nothing, and a stored state with no head, or
+// with an anchor besides, is named by no closure.
 func (c *ClosureClaims) names(stored Named) bool {
-	return c.Head == stored.Head && c.Version == stored.Version && slices.Equal(c.Anchor, stored.Anchor)
+	return stored.Head != "" && len(stored.Anchor) == 0 && c.Head == stored.Head && c.Version == stored.Version
 }
 
 // validate is what [ParseClosure] and [ClosurePayload] share, so a closure that is made is one that parses.

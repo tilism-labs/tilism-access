@@ -608,8 +608,8 @@ do {
     expect(false, "a device join for another tenant than the anchor's was described")
 } catch DecodeError.Refused(let line) {
     expect(
-        line == "refusing to sign this join: it joins tenant \"\(joinTenant)\", and the anchor that "
-            + "this device holds, which the owner compared, is tenant \"\(otherTenant)\"",
+        line == "refusing to sign this join: it joins the account \"0b9c7a0e\", and the anchor that "
+            + "this device holds, which the owner compared, is for the account \"fedcba98\", so the 2 accounts differ",
         "a device join for another tenant than the anchor's reads \(line)"
     )
 } catch {
@@ -654,7 +654,7 @@ do {
     expect(false, "a first publish of a held tenant was described")
 } catch DecodeError.Refused(let line) {
     expect(
-        line == "refusing to sign the first publish: this device has held the account \"\(corpusPolicyTenant)\", whose chain "
+        line == "refusing to sign the first publish: this device has held the account \"0b1f4c9e\", whose chain "
             + "may hold this device's key, and a device whose key an account already holds takes its first baseline by a "
             + "device invite, a recovery or a move",
         "a first publish of a held tenant reads \(line)"

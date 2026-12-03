@@ -3,7 +3,7 @@ kind: Apply
 headline: the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 regains every login it gives on every server enrolled later when this takes effect; the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 may regain every login it gives on web1.
 headline: This applies version 2 of the policy, which follows the stored version 1. It signs the grants of 2 servers: db1, web1. It shows the grants of web1 in full, because nothing stored here is what they follow or replace.
 change: Compared with the stored version 1, this changes the admin keys (1 removed) and the narrowing key and the sync keys (1 changed). It needs 1 of 3 admin keys, and 1 of its own 2 admin keys. The key list confirms the keys of the new policy: it removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server db1: Compared with the stored version 1, this changes the admin keys (1 removed) and the coordinator's keys (1 changed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server web1: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:qNT6Kp8zmgiHh7HITnAgWlCrP1i9y5c1/K9uS3c0TXc, admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs and routine CA key SHA256:0p63hKWZyewMZwaM8pG36EesPLjqxro5frM7W/Ky2bY. The dropped key's record sha256:d2a34bfbca9cb67841cf2d9fa7d8796cf71ffa2c6e9c1cecf90cac619872cc3a has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it. An entry revokes the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 (ssh-ed25519), wherever a host uses it. It is kept on db1, and it acted under the stored policy on db1. The narrowing key is dropped, and a carried entry of it can act on a server that refused it for its cap. A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect.
-detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: tenant = 0b9c7a0e
 detail: version = 2
 detail: stored version = 1
 detail: expires = 2025-06-15 15:06:40 UTC
@@ -14,7 +14,7 @@ detail: admin key = removed key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaS
 detail: narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
 detail: admin keys in the key list = 2
 detail: read keys in the key list = 0
-detail: db1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: db1 grants tenant = 0b9c7a0e
 detail: db1 grants server = db1
 detail: db1 grants version = 2
 detail: db1 grants stored version = 1
@@ -25,7 +25,7 @@ detail: db1 grants host certificate = none
 detail: db1 grants document hash = sha256:2de4ac0b919172f4b9beb3b135b7f124b02c5ca826a401acb290adf03a1fabe1
 detail: db1 grants admin key = removed SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ (ssh-ed25519)
 detail: db1 grants narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
-detail: web1 grants tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
+detail: web1 grants tenant = 0b9c7a0e
 detail: web1 grants server = web1
 detail: web1 grants version = 2
 detail: web1 grants expires = 2025-06-15 15:06:40 UTC

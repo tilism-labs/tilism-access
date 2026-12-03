@@ -78,6 +78,20 @@ impl Document {
         KeyLine::parse(self.string(field)?).map_err(|_| self.refuse(why))
     }
 
+    /// The key lines of the array of strings in the field `field`, in the document's order, parsed by the reader that the
+    /// policy uses, with `why` as the refusal of an element that is not exactly 1 public key in its 1 spelling.
+    pub(crate) fn key_lines(
+        &self,
+        field: &str,
+        why: &'static str,
+    ) -> Result<Vec<KeyLine>, Refusal> {
+        let values = self
+            .object
+            .list(field)
+            .map_err(|error| fault(self.namespace, &error))?;
+        super::typed::key_lines(values, field).map_err(|_| self.refuse(why))
+    }
+
     /// Each object of the array in the field `field`, in the document's order, typed by `read`. A read that the schema
     /// does not allow is a bug of the describer, as for every other accessor.
     pub(crate) fn objects<'a, T>(

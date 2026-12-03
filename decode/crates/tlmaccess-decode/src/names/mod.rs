@@ -25,6 +25,7 @@ mod identifier;
 mod procedure;
 mod scope;
 mod service;
+mod signin;
 
 use std::fmt;
 
@@ -35,7 +36,7 @@ pub use account::{
 };
 pub(crate) use account::{OWNER, check_delegated_role_id};
 pub use address::{check_address, check_from_list, check_line_from};
-pub use audience::{Audience, check_audience};
+pub use audience::{Audience, SignupAudience, check_audience, check_signup_audience};
 pub use command::{
     check_cert_id, check_command, check_line_command, check_printable_text, check_sudo_command,
 };
@@ -47,6 +48,7 @@ pub use identifier::{check_hex16, check_tenant_uuid};
 pub use procedure::check_procedure;
 pub use scope::{RevocationScope, check_revocation_scope};
 pub use service::check_service_url;
+pub use signin::{check_credential_id, check_email, check_github_login, check_subject};
 
 /// The grammar that a value is outside of. The Go core reports all of these as `Name`, except a key line, which is
 /// [`crate::KeyFault`], and a `previous` that is not a hash, which is `Invalid`; a reader that needs those verdicts
@@ -102,6 +104,16 @@ pub enum NameFault {
     Audience,
     /// Not the procedure of a token.
     Procedure,
+    /// Not the audience of a sign-up.
+    SignupAudience,
+    /// Not the subject of its sign-in provider.
+    Subject,
+    /// Not an email that a sign-in method change holds.
+    Email,
+    /// Not a GitHub login.
+    GithubLogin,
+    /// Not a passkey's credential ID.
+    CredentialId,
 }
 
 impl fmt::Display for NameFault {
@@ -133,6 +145,13 @@ impl fmt::Display for NameFault {
             Self::SudoCommand => "not a sudo command",
             Self::Audience => "not a tenant, a service URL and a pin",
             Self::Procedure => "not the name of a Connect procedure",
+            Self::SignupAudience => "not a service URL and a pin",
+            Self::Subject => "not the stable subject of its sign-in provider",
+            Self::Email => "not 3 to 254 printable ASCII bytes with exactly 1 @ inside",
+            Self::GithubLogin => "not 1 to 39 ASCII letters, digits and hyphens",
+            Self::CredentialId => {
+                "not 1 to 1,023 bytes in unpadded URL-safe base64, in its 1 spelling"
+            }
         })
     }
 }

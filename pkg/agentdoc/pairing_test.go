@@ -64,6 +64,29 @@ func TestCommitmentIsTheFormulaOfPairingMd(t *testing.T) {
 	}
 }
 
+func TestJoinCommitExtraIsTheExtraOfPairingMdsSigninJoin(t *testing.T) {
+	key := parseKey(t, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X")
+	const head = "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
+	for _, row := range []struct {
+		name string
+		key  ssh.PublicKey
+		head string
+		want string
+		err  error
+	}{
+		{"desktop's key and head", key, head, signinExtra, nil},
+		{"no key", nil, head, "", bundle.ErrInvalid},
+		{"a head with no sha256: prefix", key, strings.TrimPrefix(head, "sha256:"), "", bundle.ErrInvalid},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := JoinCommitExtra(row.key, row.head)
+			if hex.EncodeToString(got) != row.want || !errors.Is(err, row.err) {
+				t.Errorf("got %x and %v, want %s and %v", got, err, row.want, row.err)
+			}
+		})
+	}
+}
+
 func TestInviteCodeIsTheFormulaOfPairingMd(t *testing.T) {
 	tenant, id := baseAsk().Tenant, strings.Repeat("1f", 16)
 	agent, inviteKey := exampleAgentKey(t), seededSigner(t, seedInvite).PublicKey()

@@ -216,7 +216,7 @@ impl fmt::Display for JoinFault {
             ),
             Self::Tenant { join, anchor } => write!(
                 f,
-                "it joins tenant {join}, and the anchor that this device holds, which the owner compared, is tenant {anchor}"
+                "it joins the account {join}, and the anchor that this device holds, which the owner compared, is for the account {anchor}, so the 2 accounts differ"
             ),
             Self::SealKeyNotAnswered => f.write_str(
                 "it gives this device no seal key, or one other than the one that this helper holds",

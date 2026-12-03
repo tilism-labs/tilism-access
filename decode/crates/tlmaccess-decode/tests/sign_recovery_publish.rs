@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{fingerprint, seal_key_of};
 use publish_kit::{
-    ADMIN_1, ADMIN_3, Admin, KEY_LIST, NOW, POLICY, Request, Rows, TENANT, World, head, next, part,
-    sealed_pair,
+    ACCOUNT_NAME, ADMIN_1, ADMIN_3, Admin, KEY_LIST, NOW, POLICY, Request, Rows, TENANT, World,
+    head, next, part, sealed_pair,
 };
 use sha2::{Digest, Sha256};
 use signing::{Signer, accepting};
@@ -234,7 +234,7 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
         phone = fingerprint(&kit.admin().line),
         read = fingerprint(read),
         recovery = fingerprint(&kit.recovery.line()),
-        tenant = TENANT,
+        tenant = ACCOUNT_NAME,
     );
     let change = description.change().unwrap_or_default();
     rows.is(

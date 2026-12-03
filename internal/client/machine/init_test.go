@@ -170,6 +170,8 @@ func TestTheDeviceTokenFormRefusesEveryFlagOutsideIt(t *testing.T) {
 		{"--wait-s with no file", "--device-token-file", []string{"--wait-s", "30"}, false},
 		{"--device-token-file twice", "", []string{"--device-token-file", "VAL-FILE"}, false},
 		{"--wait-s twice", "", []string{"--wait-s", "30", "--wait-s", "30"}, false},
+		{"--scan-stdin with no file", "--device-token-file", []string{"--scan-stdin"}, false},
+		{"a relative --scan-file", "", []string{"--scan-file", "VAL-SCAN"}, false},
 		{"--signer-cmd and --read-signer-cmd with no --pub", "--pub", nil, true},
 	}
 	for _, tc := range tests {
@@ -206,6 +208,32 @@ func TestTheDeviceTokenFormReachesItsSetupWithItsFlags(t *testing.T) {
 			if in.Owner != wantKey || !in.JSON || in.Token != nil || in.Confirmed != (ConfirmedAccount{Tenant: "VAL-TENANT", URL: "VAL-URL", Pin: "VAL-PIN"}) ||
 				in.DeviceJoin == nil || *in.DeviceJoin != (DeviceJoinFlags{File: "VAL-FILE", WaitS: DefaultWaitS}) {
 				t.Errorf("the setup was given %+v and %+v, want the flags of the form, no token and --wait-s %d", in, in.DeviceJoin, DefaultWaitS)
+			}
+		})
+	}
+}
+
+func TestTheScanFlagsFollowTheRunsSetting(t *testing.T) {
+	tests := []struct {
+		name   string
+		inCall bool
+		extra  []string
+		want   *DeviceJoinFlags
+	}{
+		{"--scan-stdin outside a call", false, []string{"--scan-stdin"}, &DeviceJoinFlags{File: "VAL-FILE", WaitS: DefaultWaitS, ScanStdin: true}},
+		{"--scan-file in a call", true, []string{"--scan-file", "/scan"}, &DeviceJoinFlags{File: "VAL-FILE", WaitS: DefaultWaitS, ScanFile: "/scan"}},
+		{"--scan-stdin in a call", true, []string{"--scan-stdin"}, nil},
+		{"--scan-file outside a call", false, []string{"--scan-file", "/scan"}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r, ctx := deviceRig(t, tc.inCall, nil)
+			err := r.m.Init(ctx, deviceArgs(tc.inCall, "", tc.extra...))
+			switch {
+			case tc.want == nil && (!errors.Is(err, ErrUsage) || len(r.calls) != 0):
+				t.Errorf("Init = %v and the setups ran %v, want a usage error and none run", err, r.calls)
+			case tc.want != nil && (err != nil || len(r.inputs) != 1 || *r.inputs[0].DeviceJoin != *tc.want):
+				t.Errorf("Init = %v and the setups were given %+v, want %+v", err, r.inputs, tc.want)
 			}
 		})
 	}

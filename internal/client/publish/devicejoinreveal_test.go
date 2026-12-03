@@ -2,7 +2,11 @@ package publish
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +85,110 @@ func TestARunEndsAtWaitSWithTheDocumentOfWhatItWaitsFor(t *testing.T) {
 	}
 	if doc := w.doc(t); !slices.Equal(doc.WaitingFor, []string{waitReveal}) || doc.End != nil || w.paused != time.Second {
 		t.Errorf("the run waited %v and printed %s, want 1s and the wait for a reveal", w.paused, w.out.String())
+	}
+}
+
+func TestTheRoleSwapSendsAProofOnlyForThisDevicesOwnCode(t *testing.T) {
+	secret := [agentdoc.SwapSecretSize]byte(bytes.Repeat([]byte{0x5c}, agentdoc.SwapSecretSize))
+	own := strings.ReplaceAll(laptopCode(t), "-", "")
+	swapPayload := func(inviteID, code string) string {
+		p, err := agentdoc.Payload(agentdoc.FlowDeviceInvite, inviteID, "laptop", agentdoc.KindCode, code, &secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	other := "ABCDEFGH"
+	if other == own {
+		t.Fatal("the other code is laptop's own, so the row of a code that differs proves nothing")
+	}
+	tests := []struct {
+		name, scan, found, reason string
+		proofs                    int
+	}{
+		{"laptop's payload of this device's own code", swapPayload(joinInviteID, own), scanProofSent, "", 1},
+		{"a payload whose code is another run's", swapPayload(joinInviteID, other), scanDiffers, "", 0},
+		{"a payload of another invite", swapPayload(strings.Repeat("4e", 16), own), scanPayloadRefused, DevicePayloadOtherRun, 0},
+		{"a confirmation's 7 fields, which an invite never has", "tlmaccess-pair:1:device-invite:" + joinInviteID + ":laptop:confirm:" + own, scanPayloadRefused, DevicePayloadNotACode, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newJoinWorld(t, false)
+			w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])} })
+			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+				t.Fatalf("the first run = %v, want laptop's code at exit 3", err)
+			}
+			var stderr bytes.Buffer
+			w.publisher.Admin.Err = &stderr
+			w.publisher.Admin.In = strings.NewReader(tc.scan)
+			w.in.DeviceJoin.ScanStdin = true
+			err := w.run(t, nil)
+			if !errors.Is(err, machine.ErrSetupWaiting) {
+				t.Fatalf("the run with the scan = %v, want the code's document at exit 3", err)
+			}
+			doc := w.doc(t)
+			if doc.ScanResult == nil || *doc.ScanResult != tc.found || (doc.PayloadReason == nil) != (tc.reason == "") ||
+				(tc.reason != "" && *doc.PayloadReason != tc.reason) || doc.Code == nil || strings.Contains(w.out.String(), `"confirm`) {
+				t.Errorf("the run printed %s, want laptop's code with scan_result %q and payload_reason %q, and no confirmation", w.out.String(), tc.found, tc.reason)
+			}
+			w.agent.mu.Lock()
+			proofs := slices.Clone(w.agent.proofs)
+			w.agent.mu.Unlock()
+			if len(proofs) != tc.proofs {
+				t.Fatalf("the service got %d proofs, want %d", len(proofs), tc.proofs)
+			}
+			if tc.proofs == 1 {
+				ok, err := agentdoc.VerifySwapProof(proofs[0], secret, agentdoc.FlowDeviceInvite, exampleTenant, joinInviteID, "laptop", signertest.PublicKey(), revealOf("laptop", sealedNonce["laptop"]).GetReveal(), nil, joinAnchorHash)
+				if err != nil || !ok {
+					t.Errorf("laptop's check of the proof = %v, %v, want true", ok, err)
+				}
+			}
+			assertSecretAbsent(t, hex.EncodeToString(secret[:]), w.out.String(), stderr.String(), err.Error(), w.paths.Owner)
+		})
+	}
+}
+
+func TestAProofForACancelledInviteEndsTheJoinCancelled(t *testing.T) {
+	secret := [agentdoc.SwapSecretSize]byte(bytes.Repeat([]byte{0x5c}, agentdoc.SwapSecretSize))
+	scan, err := agentdoc.Payload(agentdoc.FlowDeviceInvite, joinInviteID, "laptop", agentdoc.KindCode, strings.ReplaceAll(laptopCode(t), "-", ""), &secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newJoinWorld(t, false)
+	w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", sealedNonce["laptop"])} })
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the first run = %v, want laptop's code at exit 3", err)
+	}
+	w.agent.script(func(a *deviceAgent) { a.cancelAtProof = true })
+	w.publisher.Admin.In = strings.NewReader(scan)
+	w.in.DeviceJoin.ScanStdin = true
+	if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
+		t.Fatalf("the run with the scan = %v, want the end `cancelled` at exit 3", err)
+	}
+	if rec, _ := w.record(t); rec.End != endCancelled {
+		t.Errorf("the record's end = %q, want %q", rec.End, endCancelled)
+	}
+}
+
+func assertSecretAbsent(t *testing.T, marker, stdout, stderr, runErr, dir string) {
+	t.Helper()
+	for name, text := range map[string]string{"stdout": stdout, "stderr": stderr, "the run's error": runErr} {
+		if strings.Contains(text, marker) {
+			t.Errorf("%s holds the role swap's secret", name)
+		}
+	}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path) //nolint:gosec // G304: a file of the state directory that this test made
+		if err == nil && bytes.Contains(b, []byte(marker)) {
+			t.Errorf("%s holds the role swap's secret", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

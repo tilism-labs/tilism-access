@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -45,6 +46,8 @@ func TestDeviceAddRefusesTheCodeFlagOfTheOtherSetting(t *testing.T) {
 	}{
 		{"--code-stdin in a call", true, []string{"--code-stdin"}, "--code-stdin is for a run that has a stdin"},
 		{"--code-file outside a call", false, []string{"--code-file", "/app/code"}, "--code-file is for a call into the app"},
+		{"--scan-stdin in a call", true, []string{"--scan-stdin"}, "--scan-stdin is for a run that has a stdin"},
+		{"--scan-file outside a call", false, []string{"--scan-file", "/app/scan"}, "--scan-file is for a call into the app"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,7 +106,7 @@ func TestDeviceAddWithoutATerminalOrJSONIsExit2(t *testing.T) {
 }
 
 func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`")
+	examples := jsondoctest.Examples(t, "`tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`")
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7, AnchorCheck: "0668b55b7b6def802a9fc267eb1304d3",
@@ -120,6 +123,8 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 		{"a head that moved", publish.DeviceResult{Waiting: publish.DeviceWaitHeadMoved}, ExitLook, ""},
 		{"a reveal that waits for the code", publish.DeviceResult{Approver: "laptop", TriesLeft: 3, Waiting: publish.DeviceWaitCode}, ExitLook, ""},
 		{"a code that differed", publish.DeviceResult{Approver: "laptop", CodeResult: publish.DeviceCodeDiffers, TriesLeft: 2, Waiting: publish.DeviceWaitCode}, ExitLook, ""},
+		{"a code shown for compare and confirm", publish.DeviceResult{Approver: "laptop", TriesLeft: 3, Waiting: publish.DeviceWaitCode, Way: join.WayText, Code: "PDD2-6SCP"}, ExitLook, ""},
+		{"a role swap that waits for the proof", publish.DeviceResult{Approver: "laptop", Waiting: publish.DeviceWaitProof, Way: join.WaySwap, Payload: "tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:PDD26SCP:5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", ProofResult: publish.DeviceProofWaiting}, ExitLook, ""},
 		{"a follow that a rerun can retry", publish.DeviceResult{Approver: "laptop", Waiting: publish.DeviceWaitFollow, Retry: publish.RetryService, Refusal: unfetched}, ExitLook, unfetched.Error()},
 		{"an invite that is done", publish.DeviceResult{Approver: "laptop", End: publish.DeviceEndJoined}, ExitDone, ""},
 		{"the 3rd code that differed", publish.DeviceResult{Approver: "laptop", CodeResult: publish.DeviceCodeDiffers, End: publish.DeviceEndMismatch}, ExitLook, ""},
@@ -145,7 +150,7 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 }
 
 func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --cancel]`")
+	examples := jsondoctest.Examples(t, "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`")
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7,

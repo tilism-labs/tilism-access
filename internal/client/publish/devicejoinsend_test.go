@@ -39,7 +39,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-const deviceJoinHeading = "`tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N]`"
+const deviceJoinHeading = "`tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`"
 
 const (
 	exampleTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
@@ -56,16 +56,18 @@ type deviceAgent struct {
 	invite   *commonv1.Signed
 	chain    *deviceChain
 
-	mu        sync.Mutex
-	served    []byte
-	state     ownerv1.InviteState
-	getErr    error
-	answer    *agentv1.JoinInviteResponse
-	reveals   []*ownerv1.InviteReveal
-	sent      [][]byte
-	stored    []byte
-	cancelled bool
-	gets      int
+	mu            sync.Mutex
+	served        []byte
+	state         ownerv1.InviteState
+	getErr        error
+	answer        *agentv1.JoinInviteResponse
+	reveals       []*ownerv1.InviteReveal
+	sent          [][]byte
+	stored        []byte
+	cancelled     bool
+	cancelAtProof bool
+	gets          int
+	proofs        [][]byte
 }
 
 func startDeviceAgent(t *testing.T) (*deviceAgent, keys.Account) {
@@ -178,6 +180,24 @@ func (a *deviceAgent) JoinInvite(ctx context.Context, req *agentv1.JoinInviteReq
 	}
 	a.cancelled = true
 	return refusedJoin(ownerv1.Refusal_REFUSAL_STALE), nil
+}
+
+func (a *deviceAgent) ProveInvite(_ context.Context, req *agentv1.ProveInviteRequest) (*agentv1.ProveInviteResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelled = a.cancelled || a.cancelAtProof
+	if s := a.inviteState(); s != ownerv1.InviteState_INVITE_STATE_OPEN && s != ownerv1.InviteState_INVITE_STATE_JOINED {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "the invite key works for ProveInvite only while the invite is open or joined")
+	}
+	a.proofs = append(a.proofs, bytes.Clone(req.GetProof()))
+	switch {
+	case len(a.proofs) == 1:
+		return &agentv1.ProveInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}, nil
+	case bytes.Equal(a.proofs[0], req.GetProof()):
+		return &agentv1.ProveInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE}, nil
+	}
+	stale := ownerv1.Refusal_REFUSAL_STALE
+	return &agentv1.ProveInviteResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &stale}, nil
 }
 
 func refusedJoin(r ownerv1.Refusal) *agentv1.JoinInviteResponse {

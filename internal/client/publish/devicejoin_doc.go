@@ -52,6 +52,10 @@ type deviceJoinDoc struct {
 	ForkBy        *string          `json:"fork_by"`
 	// Stop is the id of the cause of an exit 1 after the join was recorded, and null at every other end.
 	Stop *string `json:"stop"`
+	// Payload is the 7-field scan payload of Code, set exactly when Code is.
+	Payload       *string `json:"payload"`
+	ScanResult    *string `json:"scan_result"`
+	PayloadReason *string `json:"payload_reason"`
 }
 
 // deviceJoinInvite is the document's `invite`. Expires is null only for an invite key that the service refused before it
@@ -86,12 +90,10 @@ func deviceJoinDocOf(key keys.Key, rec join.DeviceJoinRecord, waiting, end strin
 	return doc
 }
 
-// codeDocOf is the document of rec waiting for the owner to type code on rec's approver. It is the 1 document that holds a
-// code.
-func codeDocOf(key keys.Key, rec join.DeviceJoinRecord, code string) deviceJoinDoc {
+func codeDocOf(key keys.Key, rec join.DeviceJoinRecord, code, payload string) deviceJoinDoc {
 	doc := deviceJoinDocOf(key, rec, waitCode, "")
 	shown := join.FormatCode(code)
-	doc.Code = &shown
+	doc.Code, doc.Payload = &shown, &payload
 	return doc
 }
 

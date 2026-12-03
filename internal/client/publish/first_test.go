@@ -106,6 +106,9 @@ type coordinatorFake struct {
 	// onReport runs on each GetHostReport before the service takes mu, so that it may call the service itself.
 	onReport atomic.Pointer[func(host string)]
 
+	joinRequests     *ownerv1.ListJoinRequestsResponse
+	joinRequestsFail error
+
 	mu       sync.Mutex
 	head     *commonv1.Entry
 	stored   map[uint64]*commonv1.Entry

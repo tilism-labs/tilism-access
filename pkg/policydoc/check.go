@@ -263,14 +263,6 @@ func ClosureShortfall(head Doc, signers []ssh.PublicKey) error {
 	return closureShortfall(outside(adminLines(head), recovery), recovery, int(head.AdminThreshold), signers) //nolint:gosec // the threshold is at most 15
 }
 
-// AnchorClosureShortfall is [ClosureShortfall] for a tenant that has no head, under its anchor a and the recovery keys
-// that the coordinator stores with it. Count 1 is a.Threshold of a's keys not among recovery and count 2 is 1 key of
-// recovery, so a phone's software recovery key never closes the account alone. An anchor that no set of signers can
-// close, or with a threshold under 1, is a [*CannotCloseError].
-func AnchorClosureShortfall(a Anchor, recovery []string, signers []ssh.PublicKey) error {
-	return closureShortfall(outside(a.Keys, recovery), recovery, a.Threshold, signers)
-}
-
 // closureShortfall is the count of a closure's need: threshold of the keys of admin and 1 of the keys of recovery, each
 // counted by identity with [signedBy]. Whether the need can be met at all is decided first, so that a line that is no
 // key can stand for none.
@@ -304,7 +296,7 @@ func outside(lines, recovery []string) []string {
 	return kept
 }
 
-// CannotCloseError is the refusal of [ClosureShortfall] for a head or an anchor that no set of signers can close, an
+// CannotCloseError is the refusal of [ClosureShortfall] for a head that no set of signers can close, an
 // [ErrCannotClose] that names the count that can't be met. Count 1 is too few admin keys outside the recovery keys,
 // which adding a device mends, and count 2 is no recovery key, which no device can mend.
 type CannotCloseError struct {

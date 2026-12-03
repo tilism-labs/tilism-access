@@ -50,7 +50,7 @@ fn a_held_tenant_refuses_a_first_publish_and_the_answer_names_its_tenant() {
     let held = DecodeError::from(&Refusal::Batch {
         answer: FIRST,
         cause: Box::new(Refusal::Publish(PublishFault::HeldTenant {
-            tenant: Quoted::new(TENANT),
+            tenant: Quoted::new("0b9c7a0e"),
         })),
     });
     let rows = [

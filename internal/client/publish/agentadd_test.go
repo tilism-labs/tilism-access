@@ -535,7 +535,11 @@ func deviceMatchOfInvite(t *testing.T, w *world, head policydoc.Parsed, id strin
 		t.Fatal(err)
 	}
 	nonce := bytes.Repeat([]byte{0x44}, agentdoc.NonceSize)
-	expected, err := joined.ExpectDevice("mac", nonce, head.Hash())
+	pins, err := join.OpenPins(t.TempDir(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := joined.ExpectDevice("mac", nonce, head.Hash(), pins)
 	if err != nil {
 		t.Fatal(err)
 	}

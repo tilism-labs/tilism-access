@@ -8,7 +8,7 @@ use crate::head::Step;
 use crate::headline::{Line, reason_from};
 use crate::policy::Doc;
 use crate::refusal::Refusal;
-use crate::show::{number, sentence_list};
+use crate::show::{account_name, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc::signed_moment;
 
@@ -262,7 +262,7 @@ pub(super) fn changes(report: &Report, was: &Text) -> Text {
 fn details(facts: &Facts<'_>) -> Vec<Detail> {
     let doc = facts.doc;
     let mut details = vec![
-        Detail::labelled("tenant", escape(&doc.tenant)),
+        Detail::labelled("tenant", account_name(&doc.tenant)),
         Detail::labelled("version", number(doc.version)),
     ];
     if let Some(against) = &facts.against {

@@ -18,7 +18,7 @@ var (
 	ErrExpired     = errors.New("readauth: token has expired")
 	ErrNotYetValid = errors.New("readauth: token is issued in the future")
 	ErrKey         = errors.New("readauth: key is not the one the token names")
-	// ErrHead is a closure that names a head other than the tenant's stored policy head, an anchor other than its stored
-	// anchor, or the form that the tenant's state does not have.
+	// ErrHead is a closure that names a head other than the tenant's stored policy head, names an anchor, or is for a
+	// tenant that has no head.
 	ErrHead = errors.New("readauth: closure names another head or anchor than the stored one")
 )

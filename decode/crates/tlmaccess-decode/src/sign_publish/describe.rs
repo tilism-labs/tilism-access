@@ -25,7 +25,9 @@ use crate::policy::describe::{changed, confirmed_keys, listed_apart};
 use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
 use crate::request::{Context, SealRule};
-use crate::show::{by_count, counted, joined, key, list, number, sentence_list, tenant_sentence};
+use crate::show::{
+    account_name, by_count, counted, joined, key, list, number, sentence_list, tenant_sentence,
+};
 use crate::text::{Text, escape};
 use crate::utc;
 
@@ -314,7 +316,7 @@ pub(super) fn describe_recovery(
     let checks = [
         Text::join([
             Text::fixed("Check that "),
-            escape(&doc.tenant),
+            account_name(&doc.tenant),
             Text::fixed(
                 " is the account that you are recovering, because a recovery policy of another account can name your labels.",
             ),

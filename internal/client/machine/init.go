@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -267,23 +268,35 @@ func (f *initFlags) deviceFlags() *DeviceJoinFlags {
 }
 
 var (
-	errRepeatedDeviceFlag = usageError("--device-token-file and --wait-s each come once. Run tilism help init for the forms")
+	errRepeatedDeviceFlag = usageError("--device-token-file, --wait-s and --scan-file each come once. Run tilism help init for the forms")
 	errWaitS              = usageError(fmt.Sprintf("--wait-s takes a whole number of seconds from %d to %d. Run tilism help init for the forms", MinWaitS, MaxWaitS))
+	errScanFileRelative   = usageError("--scan-file takes an absolute path. Run tilism help init for the forms")
 )
 
-// deviceFlag reads --device-token-file or --wait-s at args[i] and returns the index of the last word that it used. Its
-// refusals repeat no value.
+// deviceFlag reads --device-token-file, --scan-file or --wait-s at args[i] and returns the index of the last word that it
+// used. Its refusals repeat no value.
 func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
 	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
 	if err != nil {
 		return i, err
 	}
 	device := f.deviceFlags()
-	if name == "device-token-file" {
+	switch name {
+	case "device-token-file":
 		if device.File != "" {
 			return i, errRepeatedDeviceFlag
 		}
 		device.File = value
+		return i, nil
+	case "scan-file":
+		switch {
+		case device.ScanFile != "":
+			return i, errRepeatedDeviceFlag
+		case !filepath.IsAbs(value):
+			// The app's working directory is not this run's, so a relative PATH would name another file.
+			return i, errScanFileRelative
+		}
+		device.ScanFile = value
 		return i, nil
 	}
 	if device.WaitS != 0 {
@@ -390,7 +403,9 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			if *fl.signUpFlags().flag(name), i, err = flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms")); err != nil {
 				return nil, initFlags{}, err
 			}
-		case name == "device-token-file" || name == "wait-s":
+		case name == "scan-stdin" && !hasValue:
+			fl.deviceFlags().ScanStdin = true
+		case name == "device-token-file" || name == "wait-s" || name == "scan-file":
 			if i, err = fl.deviceFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
 			}
@@ -438,7 +453,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 }
 
 var errCallForm = usageError("a call into the app runs init only as tilism init owner --label LABEL [--json], or as tilism init --device-token-file FILE" +
-	" --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N], whose keys the app holds. Run the other forms of init in a terminal")
+	" --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N] [--scan-file PATH], whose keys the app holds. Run the other forms of init in a terminal")
 
 // callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its 2 forms are `init owner --label
 // LABEL [--json]` and the device-token form without its key flags ([deviceFormRefusal]). Everything else is refused before
@@ -454,14 +469,14 @@ func callFormRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-// deviceFormRefusal is the rule for the device-token form: FILE, the 3 confirm flags and --json, and outside a call the 3
-// key flags with them. In a call the app's signer holds every key, so any key flag is refused, and everything else is
-// refused because the form sets up an owner from the token alone. Its messages repeat no value.
+// deviceFormRefusal is the rule for the device-token form: FILE, the 3 confirm flags and --json, and outside a call the 3 key
+// flags with them. In a call the app's signer holds every key, so any key flag is refused, and everything else is refused because
+// the form sets up an owner from the token alone. Its messages repeat no value.
 func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	keys := OwnerKey{SignerCmd: fl.key.SignerCmd, ReadSignerCmd: fl.key.ReadSignerCmd, Pub: fl.key.Pub}
 	switch {
 	case fl.device.File == "":
-		return usageError("--wait-s goes with --device-token-file alone. Run tilism help init for the forms")
+		return usageError("--wait-s, --scan-stdin and --scan-file go with --device-token-file alone. Run tilism help init for the forms")
 	case inCall && keys.set() > 0:
 		return errCallForm
 	case len(modes) > 0 || fl != (initFlags{key: keys, confirm: fl.confirm, json: fl.json, device: fl.device}):
@@ -472,6 +487,9 @@ func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 		return usageError("--device-token-file needs --json, because only the app runs this form. Run tilism help init for the forms")
 	case !inCall && keys.set() < 3:
 		return usageError("--device-token-file needs --signer-cmd, --read-signer-cmd and --pub together outside a call. Run tilism help init for the forms")
+	}
+	if err := ScanSettingRefusal(fl.device.ScanStdin, fl.device.ScanFile, inCall); err != nil {
+		return usageError(err.Error())
 	}
 	return nil
 }

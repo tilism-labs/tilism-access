@@ -11,12 +11,31 @@ use crate::text::{Quoted, Text, escape};
 /// cannot read as an absence.
 pub(crate) const HOST: &str = "host ";
 
+/// How many leading digits of a tenant ID name its account on a screen, which is the form of the passkey user name.
+const ACCOUNT_NAME_DIGITS: usize = 8;
+
+/// How every describer names an account: the first 8 hex digits of its tenant ID (signer.md, "Approval headlines"). It
+/// only shortens what is shown. Every describer has checked the whole ID against the tenant by the time it calls this,
+/// so a tenant that is no UUID never reaches a screen, and a longer string could not either, because it stops at 8.
+pub(crate) fn account_name(tenant: &str) -> Text {
+    escape(&account_digits(tenant))
+}
+
+/// The same name for a refusal's reason, which carries [`Quoted`] text and never raw input.
+pub(crate) fn quoted_account(tenant: &str) -> Quoted {
+    Quoted::new(&account_digits(tenant))
+}
+
+fn account_digits(tenant: &str) -> String {
+    tenant.chars().take(ACCOUNT_NAME_DIGITS).collect()
+}
+
 /// The open value that tells an account of an attacker that lists the owner's keys from the owner's own (signer.md,
 /// "Approval headlines", item 5 of the open values), as 1 sentence.
 pub(crate) fn tenant_sentence(tenant: &str) -> Text {
     Text::join([
         Text::fixed("Your account's tenant is "),
-        escape(tenant),
+        account_name(tenant),
         Text::fixed("."),
     ])
 }

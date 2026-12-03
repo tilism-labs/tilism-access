@@ -17,6 +17,8 @@ use tlmaccess_decode::grants::FIELDS as GRANTS;
 use tlmaccess_decode::keylist::FIELDS as KEY_LIST;
 use tlmaccess_decode::policy::FIELDS as POLICY;
 use tlmaccess_decode::revocation::FIELDS as REVOCATION;
+use tlmaccess_decode::signin_method::{FIELDS as SIGNIN_METHOD, LIMITS as SIGNIN_METHOD_LIMITS};
+use tlmaccess_decode::signup::{FIELDS as SIGNUP, LIMITS as SIGNUP_LIMITS};
 
 /// A document must be charged no more than 3/4 of its bound, so that a legal document of a shape that the Go builders
 /// did not think of still fits.
@@ -402,17 +404,20 @@ fn revocation() -> Vec<u8> {
     .into_bytes()
 }
 
+/// The longest key line as JSON writes it, the `n`th of its kind: 80 bytes of key, 1 space and a comment of 943
+/// backslashes, each of which is written as 2 characters, so 1,024 bytes that are 1,969 with their quotes.
+fn longest_key_line(n: usize) -> String {
+    text(&format!(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{n:043} {}",
+        r"\\".repeat(943)
+    ))
+}
+
 /// The largest legal key list of policydoc.md: 16 admin keys and 16 read keys, each key line written at 1,024 bytes with
 /// a comment of backslashes, each read key with a seal key, each label at 32 bytes, and a tenant and a version at their
 /// caps. The reader checks no grammar, so the tenant and the seal keys only have their lengths.
 fn key_list() -> Vec<u8> {
-    let key = |n: usize| {
-        // 80 bytes of key, 1 space and 943 backslashes, each of which is written as 2 characters.
-        text(&format!(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{n:043} {}",
-            r"\\".repeat(943)
-        ))
-    };
+    let key = longest_key_line;
     let label = |i: usize| format!("a{i:031}");
     let admin_keys = list((0..16).map(|i| {
         object(&[
@@ -434,6 +439,50 @@ fn key_list() -> Vec<u8> {
         ("read_keys", read_keys),
         ("tenant", text(&"a".repeat(64))),
         ("version", "9007199254740991".to_owned()),
+    ])
+    .into_bytes()
+}
+
+/// signin.md's largest legal sign-in method change, a passkey's removal: an audience of 224 bytes, a credential ID of
+/// 1,364 characters, which spells 1,023 bytes, and both times at 17 bytes, a minus sign and 16 digits.
+fn signin_method() -> Vec<u8> {
+    // 8 + 63 + 1 + 38 + 5 = 115 bytes of service URL, which with the tenant, the pin and 2 spaces is 224.
+    let service = format!("https://{}.{}.test", "a".repeat(63), "b".repeat(38));
+    let iat: i64 = -9_007_199_254_740_991;
+    object(&[
+        (
+            "aud",
+            text(&format!(
+                "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 {service} sha256:{}",
+                "ab".repeat(32)
+            )),
+        ),
+        ("change", text(&"c".repeat(32))),
+        ("credential", text(&"A".repeat(1364))),
+        ("exp", (iat + 300).to_string()),
+        ("iat", iat.to_string()),
+        ("key_hash", text(&format!("sha256:{}", "d".repeat(64)))),
+        ("op", text("remove")),
+        ("provider", text("passkey")),
+    ])
+    .into_bytes()
+}
+
+/// signin.md's largest legal sign-up claims: 24 of the longest key lines, 16 admin keys, 4 read keys and 4 recovery
+/// keys, an audience of 187 bytes, the code's hash and a threshold of 15.
+fn signup() -> Vec<u8> {
+    // 8 + 63 + 1 + 38 + 5 = 115 bytes of service URL, which with the pin and a space is 187.
+    let service = format!("https://{}.{}.test", "a".repeat(63), "b".repeat(38));
+    object(&[
+        ("admin_keys", list((0..16).map(longest_key_line))),
+        (
+            "aud",
+            text(&format!("{service} sha256:{}", "ab".repeat(32))),
+        ),
+        ("code_hash", text(&format!("sha256:{}", "2d".repeat(32)))),
+        ("read_keys", list((16..20).map(longest_key_line))),
+        ("recovery_keys", list((20..24).map(longest_key_line))),
+        ("threshold", "15".to_owned()),
     ])
     .into_bytes()
 }
@@ -566,6 +615,20 @@ fn the_largest_legal_documents_pass_their_memory_bound_with_room_to_spare() {
             bytes: 66_824,
             fields: &KEY_LIST,
             limits: Limits::KEY_LIST,
+        },
+        Row {
+            name: "sign-in method change",
+            doc: signin_method(),
+            bytes: 1_826,
+            fields: &SIGNIN_METHOD,
+            limits: SIGNIN_METHOD_LIMITS,
+        },
+        Row {
+            name: "sign-up",
+            doc: signup(),
+            bytes: 47_625,
+            fields: &SIGNUP,
+            limits: SIGNUP_LIMITS,
         },
     ];
     for Row {

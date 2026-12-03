@@ -38,6 +38,7 @@ use crate::names::RevocationScope;
 use crate::policy::Stored;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::show::account_name;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 use crate::utc::moment;
@@ -143,7 +144,7 @@ fn scope_line(scope: &RevocationScope) -> Result<Line, Refusal> {
 /// The rows that every record of the 2 roles starts its details with.
 fn record_details(record: &Record) -> Vec<Detail> {
     vec![
-        Detail::labelled("tenant", escape(&record.tenant)),
+        Detail::labelled("tenant", account_name(&record.tenant)),
         Detail::labelled("scope", scope_text(&record.scope)),
         Detail::labelled("written at", moment(record.ts)),
     ]

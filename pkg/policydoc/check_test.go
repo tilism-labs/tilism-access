@@ -275,9 +275,6 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 		d.AdminKeys, d.AdminThreshold = NewList(admins...), threshold
 		return func(signers []ssh.PublicKey) error { return ClosureShortfall(d, signers) }
 	}
-	phoneAnchor := func(signers []ssh.PublicKey) error {
-		return AnchorClosureShortfall(Anchor{Keys: []string{keyN(1), keyN(5)}, Threshold: 1}, []string{keyN(5)}, signers)
-	}
 	by := func(ns ...int) []ssh.PublicKey {
 		keys := make([]ssh.PublicKey, len(ns))
 		for i, n := range ns {
@@ -299,11 +296,6 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 			[]ssh.PublicKey{signerN(1).PublicKey(), fidoTwinOf(t, signerN(1).PublicKey()), signerN(5).PublicKey()}, ErrQuorum, 1},
 		{"a head at threshold 2 with 1 device and 1 recovery key, which both sign", head(2, laptop, r1), by(1, 5), ErrCannotClose, 1},
 		{"a head with 2 devices and no recovery key, before anyone signs", head(1, laptop, phone), nil, ErrCannotClose, 2},
-		{"a phone's anchor that its device and its recovery key sign", phoneAnchor, by(1, 5), nil, 0},
-		{"a phone's anchor that its recovery key alone signs", phoneAnchor, by(5), ErrQuorum, 1},
-		{"an anchor whose only key is its recovery key, which signs", func(signers []ssh.PublicKey) error {
-			return AnchorClosureShortfall(Anchor{Keys: []string{keyN(5)}, Threshold: 1}, []string{keyN(5)}, signers)
-		}, by(5), ErrCannotClose, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			err := row.need(row.signers)

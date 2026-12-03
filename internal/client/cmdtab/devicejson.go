@@ -10,15 +10,20 @@ const deviceVersion = 1
 // deviceDoc is the document that `device add --json` prints. Every key is always present, so a key that the result gives no
 // value is a nil pointer, which is null.
 type deviceDoc struct {
-	V          int             `json:"v"`
-	Label      string          `json:"label"`
-	Invite     deviceInviteDoc `json:"invite"`
-	Approver   *string         `json:"approver"`
-	CodeResult *string         `json:"code_result"`
-	TriesLeft  *int            `json:"tries_left"`
-	WaitingFor []string        `json:"waiting_for"`
-	Retry      *string         `json:"retry"`
-	End        *string         `json:"end"`
+	V             int             `json:"v"`
+	Label         string          `json:"label"`
+	Invite        deviceInviteDoc `json:"invite"`
+	Approver      *string         `json:"approver"`
+	CodeResult    *string         `json:"code_result"`
+	TriesLeft     *int            `json:"tries_left"`
+	WaitingFor    []string        `json:"waiting_for"`
+	Retry         *string         `json:"retry"`
+	End           *string         `json:"end"`
+	Ways          []string        `json:"ways"`
+	Code          *string         `json:"code"`
+	Payload       *string         `json:"payload"`
+	ProofResult   *string         `json:"proof_result"`
+	PayloadReason *string         `json:"payload_reason"`
 }
 
 // deviceInviteDoc is the `invite` of a document. It holds no word of the device token but the invite's ID, its tenant and its
@@ -40,6 +45,10 @@ func newDeviceDoc(r publish.DeviceResult) deviceDoc {
 		V: deviceVersion, Label: r.Label, WaitingFor: []string{},
 		Invite:   deviceInviteDoc{ID: r.Invite.ID, Expires: jsondoc.Time(r.Invite.Expires), Tenant: r.Invite.Tenant, Version: r.Invite.Version, AnchorCheck: orNull(r.Invite.AnchorCheck)},
 		Approver: orNull(r.Approver), CodeResult: orNull(r.CodeResult), Retry: orNull(r.Retry), End: orNull(r.End),
+		Ways: []string{}, Code: orNull(r.Code), Payload: orNull(r.Payload), ProofResult: orNull(r.ProofResult), PayloadReason: orNull(r.PayloadReason),
+	}
+	if ways := r.Ways(); ways != nil {
+		doc.Ways = ways
 	}
 	if by := r.Invite.InvitedBy; by != nil {
 		at := jsondoc.Time(by.At)

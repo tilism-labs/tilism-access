@@ -24,6 +24,8 @@ const KEY_LINE: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM7MFQfcHd1ylZUcKQiI8JWtuQRNG3PWlubfBl1oO9T8";
 const FINGERPRINT: &str = "SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M";
 const TENANT: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
+/// What a screen shows of `TENANT`: its first 8 hex digits.
+const ACCOUNT_NAME: &str = "0b9c7a0e";
 const SERVICE: &str = "https://coordinator.example.com:8443";
 const SITE: &str = "https://console.example.com";
 const CHALLENGE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -152,7 +154,7 @@ fn the_example_of_signin_md_is_described_as_1_browser_signed_in_to_the_console_o
         description.change(),
         Some(
             format!(
-                "Your account's tenant is {TENANT}. The console is at https://console.example.com."
+                "Your account's tenant is {ACCOUNT_NAME}. The console is at https://console.example.com."
             )
             .as_str()
         )
@@ -163,7 +165,7 @@ fn the_example_of_signin_md_is_described_as_1_browser_signed_in_to_the_console_o
             ("console", SITE),
             ("return path", "/servers"),
             ("service", SERVICE),
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("pin", pin().as_str()),
             ("signed by", FINGERPRINT),
             ("issued", "2027-01-15 08:00:00 UTC"),

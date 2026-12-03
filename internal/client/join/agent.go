@@ -440,6 +440,29 @@ func (c *DeviceCalls) SendJoin(ctx context.Context, entry *commonv1.Entry) (Join
 	})
 }
 
+// ErrProofRefused is a role swap's proof that the service did not store: it holds another proof of this invite already, or the
+// invite no longer waits for one. The first proof stands, so no rerun changes it.
+var ErrProofRefused = errors.New("the coordination service holds another proof for this invite, or the invite no longer waits for one, so this device's proof was not stored. Cancel the invite on the inviting device and invite again")
+
+// SendProof sends this device's proof of the role swap once with ProveInvite. A stored proof or a duplicate of the same bytes
+// is nil, a refusal is [ErrProofRefused], and a failed call is its error, which a rerun sends again with the same bytes.
+func (c *DeviceCalls) SendProof(ctx context.Context, proof [32]byte) error {
+	ctx, cancel := context.WithTimeout(ctx, c.bounds.sendTimeout)
+	defer cancel()
+	resp, err := coordinator.ProveInvite(ctx, c.service, c.tenant, c.tok.ProveSigner(c.now), proof[:])
+	if err != nil {
+		return err
+	}
+	switch resp.GetVerdict() {
+	case ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE:
+		return nil
+	case ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
+		return fmt.Errorf("%w (%s)", ErrProofRefused, resp.GetRefusal())
+	case ownerv1.UploadVerdict_UPLOAD_VERDICT_UNSPECIFIED:
+	}
+	return fmt.Errorf("the coordination service answered this device's proof with the verdict %s, which breaks the protocol, so the proof may not be stored. Run the same command again", resp.GetVerdict())
+}
+
 // settled is the agent's end of a join by the invite's state after the sends: nil only when the invite is joined, which
 // means this machine's own join stood.
 func settled(state ownerv1.InviteState) error {

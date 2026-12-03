@@ -123,7 +123,7 @@ impl<'a> Invite<'a> {
             Detail::labelled("expires", moment(self.expires)),
             Detail::labelled("invite id", escape(self.id)),
             Detail::labelled("invite key fingerprint", escape(&self.key.fingerprint())),
-            Detail::labelled("tenant", escape(self.tenant)),
+            Detail::labelled("tenant", show::account_name(self.tenant)),
             Detail::labelled("signed at", moment(self.signed_at)),
         ]
     }

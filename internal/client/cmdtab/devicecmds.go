@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
@@ -28,6 +29,11 @@ var deviceRunFlags = []Flag{
 	{Name: "continue", Kind: Bool, Help: "answer yes to the warning that this device's head moved after the invite was made"},
 	{Name: "code-stdin", Kind: Bool, Help: "outside a call into the app, read the pairing code that the new device shows from the first line of stdin"},
 	{Name: "code-file", Kind: String, Value: "PATH", Help: "in a call into the app, read the pairing code that the new device shows from the first line of the file at the absolute PATH"},
+	{Name: "scan-stdin", Kind: Bool, Help: "outside a call into the app, read the bytes that the camera read from the new device's QR code from stdin, unchanged"},
+	{Name: "scan-file", Kind: String, Value: "PATH", Help: "in a call into the app, read the bytes that the camera read from the new device's QR code from the file at the absolute PATH, unchanged"},
+	{Name: "compare", Kind: Bool, Help: "show the code that this device expects as text, for the owner to compare with the new device's and approve with --approve"},
+	{Name: "swap", Kind: Bool, Help: "show the role swap's QR code for the new device's camera, and wait for its proof"},
+	{Name: "approve", Kind: Bool, Help: "the owner's Approve, after --compare showed the code or the role swap's proof matched"},
 }
 
 var deviceAddFlags = slices.Concat(
@@ -37,14 +43,14 @@ var deviceAddFlags = slices.Concat(
 )
 
 var deviceApproveFlags = slices.Concat(
-	[]Flag{{Name: "invite-id", Kind: String, Value: "ID", Help: "act only on the invite ID, the id of the invite of a document that this command printed, which the app passes on every run after the first"}},
+	[]Flag{{Name: "invite-id", Kind: String, Value: "ID", Help: "act only on the invite ID, the id of the invite of a document that this command printed or of an invite that device pending listed, which the app passes on every run"}},
 	deviceRunFlags,
 	[]Flag{{Name: "cancel", Kind: Bool, Help: "cancel the open invite for LABEL, or with --invite-id the invite ID only"}},
 )
 
 // deviceActFlags are the flags of `device add` and `device approve` that each say what the run does next, of which a run takes
 // at most 1.
-var deviceActFlags = []string{"continue", "code-stdin", "code-file", "cancel"}
+var deviceActFlags = []string{"continue", "code-stdin", "code-file", "scan-stdin", "scan-file", "compare", "swap", "approve", "cancel"}
 
 func deviceAddHandler(ctx context.Context, c *Call) error {
 	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}
@@ -143,9 +149,9 @@ func (c *Call) deviceLabel(command string) (string, error) {
 	return label, nil
 }
 
-// deviceArgs is what step 1 of command, `device add --json` or `device approve --json`, holds every run to. The code flag is
-// --code-file in a call into the app and --code-stdin outside one, because a call has no stdin and a run outside one has no
-// file that the app writes.
+// deviceArgs is what step 1 of command, `device add --json` or `device approve --json`, holds every run to. The code and scan
+// flags are --code-file and --scan-file in a call into the app and --code-stdin and --scan-stdin outside one, because a call
+// has no stdin and a run outside one has no file that the app writes.
 func (c *Call) deviceArgs(ctx context.Context, command string, flags []Flag) (publish.DeviceArgs, error) {
 	label, err := c.deviceLabel(command)
 	if err != nil {
@@ -167,8 +173,14 @@ func (c *Call) deviceArgs(ctx context.Context, command string, flags []Flag) (pu
 	if err != nil {
 		return publish.DeviceArgs{}, err
 	}
+	scanFile, err := c.absolutePath("scan-file")
+	if err != nil {
+		return publish.DeviceArgs{}, err
+	}
 	return publish.DeviceArgs{
-		Label: label, Wait: wait, Continue: c.Has("continue"), CodeStdin: c.Has("code-stdin"), CodeFile: codeFile, Cancel: c.Has("cancel"),
+		Label: label, Wait: wait, Continue: c.Has("continue"), CodeStdin: c.Has("code-stdin"), CodeFile: codeFile,
+		ScanStdin: c.Has("scan-stdin"), ScanFile: scanFile, Compare: c.Has("compare"), Swap: c.Has("swap"), Approve: c.Has("approve"),
+		Cancel: c.Has("cancel"),
 	}, nil
 }
 
@@ -204,11 +216,15 @@ func (c *Call) checkAct(command string, inCall bool) error {
 	}
 	switch {
 	case given > 1:
-		return fmt.Errorf("%s takes at most 1 of --continue, --code-stdin, --code-file and --cancel", command)
+		return fmt.Errorf("%s takes at most 1 of --%s", command, strings.Join(deviceActFlags, ", --"))
 	case c.Has("code-stdin") && inCall:
 		return errors.New("--code-stdin is for a run that has a stdin, and a call into the app has none. Pass the code with --code-file")
 	case c.Has("code-file") && !inCall:
 		return errors.New("--code-file is for a call into the app, which has no stdin. A run outside one passes the code with --code-stdin")
 	}
-	return nil
+	scanFile := ""
+	if v := c.Values("scan-file"); len(v) > 0 {
+		scanFile = v[0]
+	}
+	return machine.ScanSettingRefusal(c.Has("scan-stdin"), scanFile, inCall)
 }

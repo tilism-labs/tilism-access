@@ -2,6 +2,7 @@ package join
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,11 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -144,6 +148,43 @@ func (t DeviceToken) ServedInvite(raw []byte) (agentdoc.TokenInvite, error) {
 // served, so that an approver on another head computes another code.
 func (t DeviceToken) Code(device string, adminKey ssh.PublicKey, nonce []byte) (string, error) {
 	return agentdoc.DeviceInviteCode(t.acct.Tenant, t.inviteID, device, adminKey, nonce, t.hash)
+}
+
+// ProveSigner is [tokenBody.CallSigner] for ProveInvite, which the invite key calls only for a device invite, because the
+// agent invite has no role swap.
+func (t DeviceToken) ProveSigner(now func() time.Time) coordinator.Signer {
+	return t.pinned(agentv1connect.AgentServiceProveInviteProcedure, now, readauth.MakeCall)
+}
+
+// Payload is the scan payload of the 7 fields of code, the [DeviceToken.Code] of the reveal of device, which the new device
+// shows as a QR code beside the code's text. It holds no secret.
+func (t DeviceToken) Payload(device, code string) (string, error) {
+	return agentdoc.Payload(agentdoc.FlowDeviceInvite, t.inviteID, device, agentdoc.KindCode, code, nil)
+}
+
+// ReadSwap reads scan, the bytes that the camera read from the approver device's role-swap QR code, held to this
+// token's invite and the device of the reveal that the run took. It returns the code and the secret that the payload
+// holds, and a refusal is a [*agentdoc.PayloadError].
+func (t DeviceToken) ReadSwap(scan []byte, device string) (string, *[agentdoc.SwapSecretSize]byte, error) {
+	return agentdoc.ReadPayload(scan, agentdoc.PayloadWant{Flow: agentdoc.FlowDeviceInvite, RunID: t.inviteID, Device: device, Kind: agentdoc.KindCode, Swap: true})
+}
+
+// SwapProof is the proof of the role swap that the new device sends when scanned, the code in the approver's payload, is its
+// own [DeviceToken.Code] of the reveal of device, compared in constant time. A code that differs is [ErrMismatch], for which
+// nothing is sent. It clears secret before it returns, whatever the answer, because the secret is used only as this HMAC key.
+func (t DeviceToken) SwapProof(device string, adminKey ssh.PublicKey, nonce []byte, scanned string, secret *[agentdoc.SwapSecretSize]byte) ([32]byte, error) {
+	if secret == nil {
+		return [32]byte{}, errors.New("the role swap's payload holds no secret, so no proof can be made")
+	}
+	defer clear(secret[:])
+	own, err := t.Code(device, adminKey, nonce)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if subtle.ConstantTimeCompare([]byte(own), []byte(scanned)) != 1 {
+		return [32]byte{}, ErrMismatch
+	}
+	return agentdoc.SwapProof(*secret, agentdoc.FlowDeviceInvite, t.acct.Tenant, t.inviteID, device, adminKey, nonce, nil, t.hash)
 }
 
 // Forget clears the secret of the token and of every copy of it.

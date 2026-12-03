@@ -163,6 +163,7 @@ func TestTheTokenSignersSignAsTheInviteKeyForTheirOwnProcedureOnly(t *testing.T)
 		{"the read signer for no procedure", tok.ReadSigner(clock), ""},
 		{"the device token's read signer for an owner procedure", dtok.ReadSigner(clock), ownerv1connect.OwnerServiceGetPolicyProcedure},
 		{"the device token's call signer for GetInvite", dtok.CallSigner(clock), getInvite},
+		{"the device token's proof signer for JoinInvite", dtok.ProveSigner(clock), joinInvite},
 	} {
 		if got, err := row.sign(aud, row.proc, []byte("{}")); !errors.Is(err, ErrInviteKeyProcedure) || got != "" {
 			t.Errorf("%s gave a token of %d bytes and %v, want no token and %v", row.name, len(got), err, ErrInviteKeyProcedure)

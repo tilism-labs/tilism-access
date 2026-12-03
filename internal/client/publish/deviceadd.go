@@ -42,12 +42,32 @@ const (
 	DeviceEndExpired          = "expired"
 	DeviceEndApproveElsewhere = "approve-elsewhere"
 
-	DeviceCodeTypo    = "typo"
-	DeviceCodeDiffers = "differs"
+	DeviceCodeTypo           = "typo"
+	DeviceCodeDiffers        = "differs"
+	DeviceCodeStopReading    = "stop-reading"
+	DeviceCodePayloadRefused = "payload-refused"
 )
 
-// DeviceArgs is what `device add` and `device approve` are asked, with at most 1 of the owner's answers: the yes to the warning
-// that the head moved, the code that the owner typed, or the cancel of the invite.
+const (
+	DeviceWaitProof = "proof"
+
+	DeviceProofWaiting = "waiting"
+	DeviceProofMatched = "matched"
+	DeviceProofDiffers = "differs"
+
+	DeviceWayScan    = "scan"
+	DeviceWaySwap    = "swap"
+	DeviceWayCompare = "compare"
+	DeviceWayTyped   = "typed"
+
+	DevicePayloadOtherDeviceScans = "other-device-scans"
+	DevicePayloadNotACode         = "not-a-code"
+	DevicePayloadOtherRun         = "other-run"
+	DevicePayloadDevice           = "device:"
+)
+
+// DeviceArgs is what `device add` and `device approve` are asked. It holds at most 1 of the owner's answers, such as the code
+// that the owner typed, the bytes that the app's camera read, the owner's Approve, or the cancel of the invite.
 type DeviceArgs struct {
 	Label     string
 	File      string
@@ -56,6 +76,11 @@ type DeviceArgs struct {
 	Continue  bool
 	CodeStdin bool
 	CodeFile  string
+	ScanStdin bool
+	ScanFile  string
+	Compare   bool
+	Swap      bool
+	Approve   bool
 	Cancel    bool
 
 	// askCode is the terminal's question for the code, put just before the line is read from stdin, so that a run that stops
@@ -63,7 +88,30 @@ type DeviceArgs struct {
 	askCode func()
 }
 
+// Ways is the ways that a run that waits for the owner's input or the role swap's proof still takes, and nil for every
+// other document. Its order never puts compare and confirm before the scan or the role swap.
+func (r DeviceResult) Ways() []string {
+	if r.Waiting != DeviceWaitCode && r.Waiting != DeviceWaitProof {
+		return nil
+	}
+	switch r.Way {
+	case join.WayText:
+		return []string{DeviceWayCompare}
+	case join.WaySwap:
+		return []string{DeviceWaySwap}
+	case join.WayNone:
+		return []string{DeviceWayScan, DeviceWaySwap, DeviceWayCompare, DeviceWayTyped}
+	}
+	return nil
+}
+
 func (a DeviceArgs) hasCode() bool { return a.CodeStdin || a.CodeFile != "" }
+
+func (a DeviceArgs) hasScan() bool { return a.ScanStdin || a.ScanFile != "" }
+
+func (a DeviceArgs) hasInput() bool {
+	return a.hasCode() || a.hasScan() || a.Compare || a.Swap || a.Approve
+}
 
 // DeviceInvite is what a document of `device add` says of the invite that it is about. Its anchor check is "" in `device
 // approve`, because only the device that made the invite knows the head that its token names.
@@ -82,18 +130,22 @@ type Inviter struct {
 	At     time.Time
 }
 
-// DeviceResult is where a run of `device add` stopped, which cmdtab prints as the document. Exactly 1 of Waiting and End is set,
-// and Refusal is the run's 1 line on stderr that goes with the document, or nil.
+// DeviceResult is where a run of `device add` stopped, which cmdtab prints as the document. Exactly 1 of Waiting and End is set, and Refusal is the run's 1 line on stderr that goes with the document, or nil.
 type DeviceResult struct {
-	Label      string
-	Invite     DeviceInvite
-	Approver   string
-	CodeResult string
-	TriesLeft  int
-	Waiting    string
-	Retry      string
-	End        string
-	Refusal    error
+	Label         string
+	Invite        DeviceInvite
+	Approver      string
+	CodeResult    string
+	TriesLeft     int
+	Waiting       string
+	Retry         string
+	End           string
+	Refusal       error
+	Way           join.Way
+	Code          string
+	Payload       string
+	ProofResult   string
+	PayloadReason string
 }
 
 type deviceStep int
@@ -701,14 +753,7 @@ func (r *deviceRun) approve(ctx context.Context, a *Approval, stored *ownerv1.St
 			return DeviceResult{}, err
 		}
 	}
-	if !r.args.hasCode() {
-		left, err := triesLeft(pins, a.id)
-		if err != nil {
-			return DeviceResult{}, err
-		}
-		return r.waitsForCode("", left)
-	}
-	return r.takeCode(ctx, a, expected, pins)
+	return r.takeInput(ctx, codeStep{a: a, expected: expected, pins: pins, stored: stored})
 }
 
 func (r *deviceRun) recordJoin(ctx context.Context, joined *join.Joined) error {
@@ -723,55 +768,207 @@ func (r *deviceRun) recordJoin(ctx context.Context, joined *join.Joined) error {
 	return err
 }
 
-func (r *deviceRun) takeCode(ctx context.Context, a *Approval, expected *join.Expected, pins *join.Pins) (DeviceResult, error) {
-	if !r.p.Admin.Now().Before(a.expires) {
+type codeStep struct {
+	a        *Approval
+	expected *join.Expected
+	pins     *join.Pins
+	stored   *ownerv1.StoredInvite
+}
+
+// takeInput takes the owner's input by the way that the run's act flag names, after the clock against the invite's expires.
+// Every input reaches 1 Match method of [join.Expected] and goes through [Approval.Count], so no input reads or compares a
+// code here.
+func (r *deviceRun) takeInput(ctx context.Context, s codeStep) (DeviceResult, error) {
+	way, err := s.expected.Shown()
+	switch {
+	case err != nil:
+		return DeviceResult{}, err
+	case !r.args.hasInput() && way != join.WaySwap:
+		return r.waitsForCode(s, "")
+	case !r.p.Admin.Now().Before(s.a.expires):
 		return r.end(ctx, DeviceEndExpired, nil)
 	}
-	typed, err := r.typedCode()
-	if err != nil {
-		return DeviceResult{}, err
-	}
-	defer clear(typed)
-	m, err := a.Check(ctx, expected, typed)
-	var miss *MismatchError
 	switch {
-	case errors.Is(err, agentdoc.ErrTypo):
-		left, err := triesLeft(pins, a.id)
+	case r.args.Compare:
+		return r.showText(s)
+	case r.args.Swap:
+		return r.showSwap(s)
+	case r.args.hasCode():
+		typed, err := r.typedCode()
 		if err != nil {
 			return DeviceResult{}, err
 		}
-		return r.waitsForCode(DeviceCodeTypo, left)
-	case errors.As(err, &miss):
-		return r.waitsForCode(DeviceCodeDiffers, miss.TriesLeft)
-	case errors.Is(err, join.ErrExpired):
-		return r.end(ctx, DeviceEndExpired, nil)
-	case err != nil:
-		return r.refused(ctx, a, err)
+		defer clear(typed)
+		return r.answered(ctx, s, DeviceCodeDiffers)(s.a.Check(ctx, s.expected, typed))
+	case r.args.hasScan():
+		scan, err := r.scanned()
+		if err != nil {
+			return DeviceResult{}, err
+		}
+		defer clear(scan)
+		return r.answered(ctx, s, DeviceCodeStopReading)(s.a.Count(ctx, func(now time.Time) (join.Matched, error) { return s.expected.MatchScan(scan, now) }))
+	case r.args.Approve && way == join.WaySwap:
+		return r.answered(ctx, s, "")(s.a.Count(ctx, func(now time.Time) (join.Matched, error) { return s.expected.MatchProof(s.stored.GetProof(), now) }))
+	case r.args.Approve:
+		return r.answered(ctx, s, "")(s.a.Count(ctx, s.expected.MatchShown))
 	}
-	return r.publish(ctx, a, m)
+	return r.judgeProof(ctx, s)
 }
 
-// typedCode reads the line that the owner typed, from stdin or from PATH, which [localstate.OpenPrivateFile] opens and refuses
-// unless it is a private regular file of this user's. No error repeats a byte of what was read.
-func (r *deviceRun) typedCode() ([]byte, error) {
-	if r.args.CodeStdin {
-		if r.args.askCode != nil {
-			r.args.askCode()
-		}
-		return join.ReadCodeInput(r.p.Admin.In)
+func (r *deviceRun) showText(s codeStep) (DeviceResult, error) {
+	if _, err := s.expected.ShowText(); err != nil {
+		return DeviceResult{}, wayClosed(err)
 	}
-	f, err := localstate.OpenPrivateFile(r.args.CodeFile)
+	return r.waitsForCode(s, "")
+}
+
+func (r *deviceRun) showSwap(s codeStep) (DeviceResult, error) {
+	if _, err := s.expected.ShowSwap(rand.Reader); err != nil {
+		return DeviceResult{}, wayClosed(err)
+	}
+	return r.waitsForProof(s)
+}
+
+// judgeProof judges the first proof that it reads, once ([join.Expected.MatchProof]). A proof that verifies waits for the
+// owner's Approve, and one that does not cancels the invite at once.
+func (r *deviceRun) judgeProof(ctx context.Context, s codeStep) (DeviceResult, error) {
+	proof := s.stored.GetProof()
+	if len(proof) == 0 {
+		var err error
+		if proof, err = s.a.WaitProof(ctx, r.deadline); err != nil {
+			return DeviceResult{}, err
+		}
+	}
+	_, err := s.a.Count(ctx, func(now time.Time) (join.Matched, error) { return s.expected.MatchProof(proof, now) })
 	if err != nil {
-		return nil, fmt.Errorf("the code that was typed can't be read, so nothing was approved: %w", err)
+		return r.answered(ctx, s, "")(join.Matched{}, err)
+	}
+	res, err := r.waitsForCode(s, "")
+	res.ProofResult = DeviceProofMatched
+	return res, err
+}
+
+// answered ends step 11 for 1 input that [Approval.Count] has counted, where differs is the `code_result` of a well-formed
+// code that differs: `differs` for a typed code and `stop-reading` for a scan. The 3rd code that differs and a proof that does
+// not verify are Count's cancel and so [deviceRun.refused]'s.
+func (r *deviceRun) answered(ctx context.Context, s codeStep, differs string) func(join.Matched, error) (DeviceResult, error) {
+	return func(m join.Matched, err error) (DeviceResult, error) {
+		var miss *MismatchError
+		var refused *agentdoc.PayloadError
+		switch {
+		case errors.Is(err, agentdoc.ErrTypo):
+			return r.waitsForCode(s, DeviceCodeTypo)
+		case errors.As(err, &refused):
+			res, err := r.waitsForCode(s, DeviceCodePayloadRefused)
+			res.PayloadReason, res.Refusal = payloadReason(refused)
+			return res, err
+		case errors.As(err, &miss):
+			return r.waitsForCode(s, differs)
+		case errors.Is(err, join.ErrNoProof):
+			return r.waitsForProof(s)
+		case errors.Is(err, join.ErrWayClosed):
+			return DeviceResult{}, wayClosed(err)
+		case errors.Is(err, join.ErrExpired):
+			return r.end(ctx, DeviceEndExpired, nil)
+		case err != nil:
+			res, endErr := r.refused(ctx, s.a, err)
+			if errors.Is(err, join.ErrSwapFailed) && endErr == nil && res.End == DeviceEndMismatch {
+				res.ProofResult = DeviceProofDiffers
+			}
+			return res, endErr
+		}
+		return r.publish(ctx, s.a, m)
+	}
+}
+
+func wayClosed(err error) error {
+	if !errors.Is(err, join.ErrWayClosed) {
+		return err
+	}
+	return fmt.Errorf("%w, so nothing was counted or approved. Pass the input of the way that the document's ways lists, or cancel the invite with --cancel", err)
+}
+
+// payloadReason is the reason word of a refused scan for the document, and the owner's words for it. Only DEVICE, which step 2
+// held to the account name grammar, is repeated.
+func payloadReason(refused *agentdoc.PayloadError) (string, error) {
+	switch {
+	case refused.ForOtherReader:
+		return DevicePayloadOtherDeviceScans, errors.New("this code is for the other device to scan, so nothing was counted")
+	case refused.Device != "":
+		return DevicePayloadDevice + refused.Device, fmt.Errorf("this code is for %[1]s. Scan it on %[1]s", refused.Device)
+	case refused.Step == 3:
+		return DevicePayloadOtherRun, errors.New("this code is for another run or another step, so nothing was counted")
+	}
+	return DevicePayloadNotACode, errors.New("this is no pairing code of Tilism Access, so nothing was counted")
+}
+
+func (r *deviceRun) typedCode() ([]byte, error) {
+	if r.args.CodeStdin && r.args.askCode != nil {
+		r.args.askCode()
+	}
+	return r.input(r.args.CodeStdin, r.args.CodeFile, "the code that was typed", join.ReadCodeInput)
+}
+
+// scanned is the bytes that the app's camera read, from stdin or from PATH, read unchanged by [join.ReadScanInput], the 1
+// reader of a scan.
+func (r *deviceRun) scanned() ([]byte, error) {
+	return r.input(r.args.ScanStdin, r.args.ScanFile, "the scan", join.ReadScanInput)
+}
+
+// input is what read takes from stdin when fromStdin is set, and otherwise from path, which [localstate.OpenPrivateFile] opens
+// and refuses unless it is a private regular file of this user's. No error repeats a byte of what was read.
+func (r *deviceRun) input(fromStdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
+	if fromStdin {
+		return read(r.p.Admin.In)
+	}
+	f, err := localstate.OpenPrivateFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s can't be read, so nothing was approved: %w", what, err)
 	}
 	defer func() { _ = f.Close() }()
-	return join.ReadCodeInput(f)
+	return read(f)
 }
 
-func (r *deviceRun) waitsForCode(found string, left int) (DeviceResult, error) {
+func (r *deviceRun) waitsForCode(s codeStep, found string) (DeviceResult, error) {
 	res, err := r.at(DeviceWaitCode)
-	res.CodeResult, res.TriesLeft = found, left
-	return res, err
+	if err != nil {
+		return res, err
+	}
+	res.CodeResult = found
+	if res.TriesLeft, err = triesLeft(s.pins, s.a.id); err != nil {
+		return DeviceResult{}, err
+	}
+	return r.ways(res, s.expected)
+}
+
+func (r *deviceRun) waitsForProof(s codeStep) (DeviceResult, error) {
+	res, err := r.at(DeviceWaitProof)
+	if err != nil {
+		return res, err
+	}
+	res.ProofResult = DeviceProofWaiting
+	return r.ways(res, s.expected)
+}
+
+// ways is res with the way that the run showed its code in and what that way carries, which every later document of the run
+// shows again, because the app draws the screen from the last document.
+func (r *deviceRun) ways(res DeviceResult, expected *join.Expected) (DeviceResult, error) {
+	way, err := expected.Shown()
+	if err != nil {
+		return DeviceResult{}, err
+	}
+	res.Way = way
+	switch way {
+	case join.WayNone:
+	case join.WayText:
+		res.Code, err = expected.ShowText()
+	case join.WaySwap:
+		res.Payload, err = expected.ShowSwap(rand.Reader)
+	}
+	if err != nil {
+		return DeviceResult{}, err
+	}
+	return res, nil
 }
 
 // triesLeft is the codes that this device still takes for the invite id, counted in the pin store that every run and both

@@ -47,6 +47,8 @@ mod sign_host_certs;
 mod sign_publish;
 mod sign_record;
 mod signed_entry;
+pub mod signin_method;
+pub mod signup;
 pub mod sshsig;
 mod text;
 mod texts;

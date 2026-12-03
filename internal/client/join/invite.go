@@ -43,7 +43,25 @@ var (
 	// ErrMismatch is a well-formed pairing code that is not the one this device computes, which counts toward the 3 tries. It
 	// names no code, so that no code reaches a log.
 	ErrMismatch = errors.New("that is not the pairing code")
+	// ErrWayClosed is an input of a way that the run no longer takes, because the approver has shown its code as text or its
+	// role swap's QR code in it, or an Approve in a run that showed neither. It counts for nothing, because no code crossed by
+	// that way.
+	ErrWayClosed = errors.New("this run has shown the pairing code another way, so it takes no input of this way")
+	// ErrNoProof is a role swap whose new device has sent no proof yet, so the approver still waits for it and offers no
+	// Approve. It counts for nothing.
+	ErrNoProof = errors.New("the new device has sent no proof of the role swap yet")
+	// ErrSwapFailed is a role swap's proof that does not verify under this run's secret and view, so the approver cancels
+	// the run at once with MISMATCH. It is an [ErrMismatch] too.
+	ErrSwapFailed error = swapFailed{}
 )
+
+type swapFailed struct{}
+
+func (swapFailed) Error() string {
+	return "the proof of the role swap that the new device sent does not verify, so the new device did not read this device's QR code"
+}
+
+func (swapFailed) Is(target error) bool { return target == ErrMismatch }
 
 // errOtherFlow is a verified invite, or a join of one, of a pairing flow other than the one that the call approves. Each
 // call names its flow, so no value of one flow reaches the other flow's publish.
@@ -430,21 +448,31 @@ func (j *Joined) Expect(device string, nonce []byte) (*Expected, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Expected{joined: j, code: []byte(code)}, nil
+	return &Expected{code: []byte(code), end: j.expires, matched: j.matched()}, nil
 }
 
 // ExpectDevice is [Joined.Expect] for a device invite, whose code also binds head, this approver's verified head hash. The
 // caller passes its own verified head's hash and no field of the stored invite or token, so an approver on another head
-// shows a mismatching code. It refuses an agent invite's join with [errOtherFlow].
-func (j *Joined) ExpectDevice(device string, nonce []byte, head string) (*Expected, error) {
+// shows a mismatching code. It refuses an agent invite's join with [errOtherFlow], and a nil pins, because a device run
+// with no store of its way would take every way at once.
+func (j *Joined) ExpectDevice(device string, nonce []byte, head string, pins *Pins) (*Expected, error) {
 	if err := j.readyFor(agentdoc.FlowDeviceInvite); err != nil {
 		return nil, err
+	}
+	if pins == nil {
+		return nil, errors.New("join: a device invite's code needs the pin store that keeps the way that it crossed")
 	}
 	code, err := agentdoc.DeviceInviteCode(j.tenant, j.inviteID, device, j.key, nonce, head)
 	if err != nil {
 		return nil, err
 	}
-	return &Expected{joined: j, code: []byte(code)}, nil
+	view := &runView{tenant: j.tenant, runID: j.inviteID, device: device, key: j.key, nonce: bytes.Clone(nonce), head: head}
+	return &Expected{code: []byte(code), end: j.expires, matched: j.matched(), pins: pins, view: view}, nil
+}
+
+// matched is the [Matched] of j, which only an [Expected] of j hands out, on a match.
+func (j *Joined) matched() Matched {
+	return Matched{flow: j.verified.Flow(), agent: j.agent, label: j.label, key: j.key, inviteID: j.inviteID, deviceKeys: j.deviceKeys}
 }
 
 // readyFor is [ErrNoJoin] for a Joined that holds no verified join, and [errOtherFlow] for one of another flow, which
@@ -459,41 +487,184 @@ func (j *Joined) readyFor(flow agentdoc.Flow) error {
 	return nil
 }
 
-// Expected is the code that the approver expects for a join, which only [Expected.Match] reads.
+// Expected is the 1 checker of the pairing code on an approver: every way's input reaches 1 of its Match methods, which
+// answer the same [Matched] or errors, so the caller counts every way's miss as 1 count.
 type Expected struct {
-	joined *Joined
-	code   []byte
+	code    []byte
+	end     time.Time
+	matched Matched
+	pins    *Pins
+	view    *runView
+}
+
+// runView is the approver's own view of a device run, the inputs of its code, over which the role swap's proof
+// verifies.
+type runView struct {
+	tenant, runID, device, head string
+	key                         ssh.PublicKey
+	nonce                       []byte
 }
 
 // Match compares typed, the owner's line without its line ending, with the expected code in constant time; a differing code
-// is [ErrMismatch], which counts as a miss. Input that is no code is [agentdoc.ErrTypo] and counts for nothing. It refuses
-// with [ErrExpired] at or after expires, before reading anything, and with [ErrNoJoin] once [Expected.Forget] has run.
+// is [ErrMismatch], which counts as a miss. [agentdoc.ErrTypo] for input that is no code and [ErrWayClosed] for a run that
+// showed its code another way count for nothing. It refuses with [ErrExpired] at or after expires, before reading anything,
+// and with [ErrNoJoin] once [Expected.Forget] has run.
 func (e *Expected) Match(typed []byte, now time.Time) (Matched, error) {
-	if e == nil || e.joined == nil || e.code == nil {
-		return Matched{}, ErrNoJoin
-	}
-	j := e.joined
-	if !now.Before(j.expires) {
-		return Matched{}, ErrExpired
+	if err := e.takes(WayNone, now); err != nil {
+		return Matched{}, err
 	}
 	got, err := agentdoc.ReadCode(typed)
 	if err != nil {
 		return Matched{}, err
 	}
+	return e.compare(got)
+}
+
+// MatchScan is [Expected.Match] for scan, the bytes the approver's camera read. A payload of another run, device or count of
+// fields is a [*agentdoc.PayloadError], which counts for nothing, and agent-invite or a run that showed its code another way
+// is [ErrWayClosed].
+func (e *Expected) MatchScan(scan []byte, now time.Time) (Matched, error) {
+	if err := e.takesDevice(WayNone, now); err != nil {
+		return Matched{}, err
+	}
+	want := agentdoc.PayloadWant{Flow: e.matched.flow, RunID: e.view.runID, Device: e.view.device, Kind: agentdoc.KindCode}
+	got, _, err := agentdoc.ReadPayload(scan, want)
+	if err != nil {
+		return Matched{}, err
+	}
+	return e.compare(got)
+}
+
+// MatchShown is the owner's Approve in compare and confirm, which counts as 1 matching input. It is [ErrWayClosed] unless
+// the run has shown its code as text ([Expected.ShowText]), because an Approve with no code shown crossed nothing.
+func (e *Expected) MatchShown(now time.Time) (Matched, error) {
+	if err := e.takesDevice(WayText, now); err != nil {
+		return Matched{}, err
+	}
+	return e.matched, nil
+}
+
+// MatchProof verifies proof, the role swap's proof that the coordination service stored, in constant time against the
+// run's secret and this device's view of the run. An empty proof is [ErrNoProof] and counts for nothing, a proof that does
+// not verify is [ErrSwapFailed], on which the caller cancels at once, and a run that has not shown its role swap's QR code
+// is [ErrWayClosed].
+func (e *Expected) MatchProof(proof []byte, now time.Time) (Matched, error) {
+	if err := e.takesDevice(WaySwap, now); err != nil {
+		return Matched{}, err
+	}
+	if len(proof) == 0 {
+		return Matched{}, ErrNoProof
+	}
+	_, secret, err := e.pins.readWay(e.view.runID)
+	defer clear(secret[:])
+	if err != nil {
+		return Matched{}, err
+	}
+	v := e.view
+	ok, err := agentdoc.VerifySwapProof(proof, secret, e.matched.flow, v.tenant, v.runID, v.device, v.key, v.nonce, nil, v.head)
+	switch {
+	case err != nil:
+		return Matched{}, fmt.Errorf("join: the role swap's proof could not be checked against this device's view of the run: %w", err)
+	case !ok:
+		return Matched{}, ErrSwapFailed
+	}
+	return e.matched, nil
+}
+
+// ShowText records that the run shows its code as text and returns that text ([FormatCode]). The record is kept with the run's
+// pin, so from then on the run takes no typed code, no scan and no role swap; a run that showed its role swap's QR code first,
+// or agent-invite, is [ErrWayClosed].
+func (e *Expected) ShowText() (string, error) {
+	if err := e.device(); err != nil {
+		return "", err
+	}
+	if err := e.pins.ShowText(e.view.runID); err != nil {
+		return "", err
+	}
+	return FormatCode(string(e.code)), nil
+}
+
+// ShowSwap records that the run shows its role swap's QR code and returns the payload it carries, drawing the run's secret from
+// rand the first time; from then on the run takes no other way. A run that showed its code as text first is [ErrWayClosed], as is
+// agent-invite. The payload holds the secret, so the caller puts it in no log.
+func (e *Expected) ShowSwap(rand io.Reader) (string, error) {
+	if err := e.device(); err != nil {
+		return "", err
+	}
+	secret, err := e.pins.ShowSwap(e.view.runID, rand)
+	defer clear(secret[:])
+	if err != nil {
+		return "", err
+	}
+	return agentdoc.Payload(e.matched.flow, e.view.runID, e.view.device, agentdoc.KindCode, string(e.code), &secret)
+}
+
+func (e *Expected) Shown() (Way, error) {
+	if e == nil || e.code == nil {
+		return WayNone, ErrNoJoin
+	}
+	if e.view == nil {
+		return WayNone, nil
+	}
+	return e.pins.Way(e.view.runID)
+}
+
+// takes is the check before every input: an Expected that holds a code ([ErrNoJoin] once [Expected.Forget] has run), a clock
+// before the run's end ([ErrExpired]), and a run whose shown way is want ([ErrWayClosed] otherwise).
+func (e *Expected) takes(want Way, now time.Time) error {
+	if e == nil || e.code == nil {
+		return ErrNoJoin
+	}
+	if !now.Before(e.end) {
+		return ErrExpired
+	}
+	way, err := e.Shown()
+	switch {
+	case err != nil:
+		return err
+	case way != want:
+		return ErrWayClosed
+	}
+	return nil
+}
+
+func (e *Expected) takesDevice(want Way, now time.Time) error {
+	if err := e.device(); err != nil {
+		return err
+	}
+	return e.takes(want, now)
+}
+
+// device is [ErrNoJoin] for an Expected that holds no code and [ErrWayClosed] for one of agent-invite, whose code crosses by
+// typing alone.
+func (e *Expected) device() error {
+	switch {
+	case e == nil || e.code == nil:
+		return ErrNoJoin
+	case e.view == nil:
+		return ErrWayClosed
+	}
+	return nil
+}
+
+// compare checks got, a well-formed code, in constant time: the match, or [ErrMismatch].
+func (e *Expected) compare(got string) (Matched, error) {
 	if subtle.ConstantTimeCompare([]byte(got), e.code) != 1 {
 		return Matched{}, ErrMismatch
 	}
-	return Matched{
-		flow: j.verified.Flow(), agent: j.agent, label: j.label, key: j.key, inviteID: j.inviteID, deviceKeys: j.deviceKeys,
-	}, nil
+	return e.matched, nil
 }
 
-// Forget clears the expected code once the prompt has ended, matched or cancelled, so the code is held no longer than needed.
-// [Expected.Match] then refuses with [ErrNoJoin], which counts as no miss.
+// Forget clears the expected code and this device's E once the prompt has ended, matched or cancelled, so neither is held
+// longer than needed. Every Match method then refuses with [ErrNoJoin], which counts as no miss.
 func (e *Expected) Forget() {
 	if e != nil {
 		clear(e.code)
 		e.code = nil
+		if e.view != nil {
+			clear(e.view.nonce)
+			e.view.nonce = nil
+		}
 	}
 }
 
@@ -511,6 +682,9 @@ type Matched struct {
 	label    string
 	key      ssh.PublicKey
 	inviteID string
+	// requestID is the join request's request_id for the flow device-signin, and empty in the invite flows, so that each
+	// publish holds a match to its own run.
+	requestID string
 	deviceKeys
 }
 
@@ -523,3 +697,5 @@ func (m Matched) Label() string { return m.label }
 func (m Matched) Key() ssh.PublicKey { return m.key }
 
 func (m Matched) InviteID() string { return m.inviteID }
+
+func (m Matched) RequestID() string { return m.requestID }

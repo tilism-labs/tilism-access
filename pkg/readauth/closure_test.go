@@ -186,8 +186,8 @@ func TestClosureRefusesWhatSigninMdRefuses(t *testing.T) {
 		{"a closure of the head that the previous release stored, before a publish that dropped a key", checked(tenantA, v6, v7, issued), ErrHead},
 		{"a closure that names the stored version with another head's hash", checked(tenantA, Named{Head: v6.Head, Version: v7.Version}, v7, issued), ErrHead},
 		{"a closure that names the stored head's hash with another version", checked(tenantA, Named{Head: v7.Head, Version: v6.Version}, v7, issued), ErrHead},
-		{"a closure that names the anchor with 1 fingerprint missing", checked(tenantA, Named{Anchor: anchor.Anchor[:1]}, anchor, issued), ErrHead},
-		{"a closure that names the anchor's fingerprints in another order", checked(tenantA, anchorOf(t, 2, 1), anchor, issued), ErrHead},
+		{"a closure of the anchor form checked for a tenant with neither form", checked(tenantA, anchor, Named{}, issued), ErrHead},
+		{"a closure of the stored head checked for a stored state with an anchor besides", checked(tenantA, v7, Named{Head: v7.Head, Version: v7.Version, Anchor: anchor.Anchor}, issued), ErrHead},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.run(t); !errors.Is(err, c.want) {
@@ -198,9 +198,8 @@ func TestClosureRefusesWhatSigninMdRefuses(t *testing.T) {
 }
 
 var closureCorpusIDs = []string{
-	"closure-accept-anchor",
 	"closure-accept-head",
-	"closure-refuse-anchor-missing-key",
+	"closure-refuse-anchor",
 	"closure-refuse-both-forms",
 	"closure-refuse-life-301",
 	"closure-refuse-other-tenant",

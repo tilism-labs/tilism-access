@@ -11,6 +11,7 @@ use crate::names::{check_account_name, check_tenant_uuid};
 use crate::policy::Stored;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::show::account_name;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 use crate::utc::moment;
@@ -86,7 +87,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         vec![
             Detail::labelled("label", escape(label)),
             Detail::labelled("key fingerprint", escape(&key.fingerprint())),
-            Detail::labelled("tenant", escape(tenant)),
+            Detail::labelled("tenant", account_name(tenant)),
             Detail::labelled("signed at", moment(signed_at)),
         ],
     )?;

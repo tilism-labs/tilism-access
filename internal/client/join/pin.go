@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -153,6 +154,122 @@ func (p *Pins) Miss(id string) (int, error) {
 	}
 	return MaxMisses, nil
 }
+
+// Way is what an approver has shown of the pairing code in 1 run, which decides the inputs that the run still takes.
+type Way int
+
+const (
+	WayNone Way = iota
+	// WayText is a run that has shown its code as text, in compare and confirm, which takes only the owner's Approve.
+	WayText
+	// WaySwap is a run that has shown its role swap's QR code, which takes only the proof that the new device sends.
+	WaySwap
+)
+
+// The 2 spellings of a way mark, the side file `<id>.way`. The swap's holds the run's secret after a space, as 32 lower-case
+// hex digits.
+const (
+	wayTextLine = "text\n"
+	waySwapWord = "swap "
+)
+
+// ShowText records that the run id, which must be pinned, shows its code as text. The first way that any run records
+// stands: it returns nil when the run shows text, and [ErrWayClosed] when an earlier run showed the role swap's QR code.
+func (p *Pins) ShowText(id string) error {
+	if err := p.mark(id, []byte(wayTextLine)); err != nil {
+		return err
+	}
+	switch way, err := p.Way(id); {
+	case err != nil:
+		return err
+	case way != WayText:
+		return ErrWayClosed
+	}
+	return nil
+}
+
+// ShowSwap records that the run id, which must be pinned, shows its role swap's QR code, and returns the run's secret. The
+// first call draws the secret from rand and keeps it, so every QR code of the run carries 1 secret; a run that showed its
+// code as text first is [ErrWayClosed].
+func (p *Pins) ShowSwap(id string, rand io.Reader) ([agentdoc.SwapSecretSize]byte, error) {
+	way, secret, err := p.readWay(id)
+	switch {
+	case err != nil:
+		return secret, err
+	case way == WaySwap:
+		return secret, nil
+	case way == WayText:
+		return secret, ErrWayClosed
+	}
+	if _, err := io.ReadFull(rand, secret[:]); err != nil {
+		return secret, fmt.Errorf("join: the role swap's secret could not be drawn: %w", err)
+	}
+	line := []byte(waySwapWord + hex.EncodeToString(secret[:]) + "\n")
+	clear(secret[:])
+	err = p.mark(id, line)
+	clear(line)
+	if err != nil {
+		return secret, err
+	}
+	switch way, secret, err = p.readWay(id); {
+	case err != nil:
+		return secret, err
+	case way != WaySwap:
+		return secret, ErrWayClosed
+	}
+	return secret, nil
+}
+
+func (p *Pins) Way(id string) (Way, error) {
+	way, secret, err := p.readWay(id)
+	clear(secret[:])
+	return way, err
+}
+
+// mark makes the way mark of the pinned run id with line, by create-if-absent, and takes a mark that is there already as
+// the run's.
+func (p *Pins) mark(id string, line []byte) error {
+	if err := ownerv1.CheckID(id); err != nil {
+		return fmt.Errorf("join: the invite pin: %w", err)
+	}
+	if _, err := os.Lstat(filepath.Join(p.dir, id)); err != nil {
+		return fmt.Errorf("join: a way is recorded only with its run's pin: %w", err)
+	}
+	if err := p.create(wayName(id), line); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
+// readWay is the way mark of the run id and, for [WaySwap], the secret that it keeps. A mark in no spelling of the 2 is
+// refused, because something other than a run wrote it.
+func (p *Pins) readWay(id string) (Way, [agentdoc.SwapSecretSize]byte, error) {
+	var secret [agentdoc.SwapSecretSize]byte
+	if err := ownerv1.CheckID(id); err != nil {
+		return WayNone, secret, fmt.Errorf("join: the invite pin: %w", err)
+	}
+	raw, err := p.read(wayName(id))
+	defer clear(raw)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return WayNone, secret, nil
+	case err != nil:
+		return WayNone, secret, err
+	case string(raw) == wayTextLine:
+		return WayText, secret, nil
+	}
+	hexSecret, ok := bytes.CutPrefix(raw, []byte(waySwapWord))
+	hexSecret, nl := bytes.CutSuffix(hexSecret, []byte("\n"))
+	// The secret is checked as bytes, so that no copy of it is made that clear can't reach.
+	if ok && nl && len(hexSecret) == hex.EncodedLen(len(secret)) && !bytes.ContainsAny(hexSecret, "ABCDEF") {
+		if _, err := hex.Decode(secret[:], hexSecret); err == nil {
+			return WaySwap, secret, nil
+		}
+	}
+	return WayNone, secret, fmt.Errorf("join: the way mark %s is not one that a run writes. Move it away", filepath.Join(p.dir, wayName(id)))
+}
+
+func wayName(id string) string { return id + ".way" }
 
 // create makes the file name of the store with data, by create-if-absent. An error that [errors.Is] matches with [fs.ErrExist]
 // is a file there already.

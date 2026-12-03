@@ -229,7 +229,7 @@ func TestARerunOfTheTerminalJoinGoesOnFromWhereCtrlCStopped(t *testing.T) {
 func TestTheTerminalSaysTheCodeOnce(t *testing.T) {
 	var out bytes.Buffer
 	term := &deviceJoinTerminal{out: &out, errOut: &bytes.Buffer{}}
-	doc := codeDocOf(keys.Key{Label: "desktop"}, joinRecordOf("laptop"), "ABCDEFGH")
+	doc := codeDocOf(keys.Key{Label: "desktop"}, joinRecordOf("laptop"), "ABCDEFGH", "")
 	for range 2 {
 		if err := term.show(doc, nil); err != nil {
 			t.Fatal(err)

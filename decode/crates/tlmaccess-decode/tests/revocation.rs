@@ -31,6 +31,8 @@ const OWNER: &str = "tlmaccess-revoke-owner";
 const AGENT: &str = "tlmaccess-revoke-agent";
 /// The tenant of `policy-accept-base`.
 const TENANT: &str = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74";
+/// What a screen shows of `TENANT`: its first 8 hex digits.
+const ACCOUNT_NAME: &str = "0b1f4c9e";
 /// The tenant ID of another deployment.
 const OTHER_TENANT: &str = "5e2f0c1d-8a3b-4f6e-b7c9-1d2e3f4a5b6c";
 /// The `ts` of every record, and a clock 100 seconds after it.
@@ -556,7 +558,7 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     assert_eq!(
         rows,
         [
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("scope", "every server of the tenant"),
             ("written at", "2023-11-14 22:13:20 UTC"),
             ("signatures needed", "2 of 3 admin keys"),
@@ -753,7 +755,7 @@ fn an_owner_record_with_no_stored_policy_is_described_with_its_tenant_and_nothin
         "{:?}",
         description.change()
     );
-    assert_eq!(detail(&decoded, "tenant"), TENANT);
+    assert_eq!(detail(&decoded, "tenant"), ACCOUNT_NAME);
     assert_eq!(detail(&decoded, "scope"), "the server s2");
     assert!(
         description
@@ -1053,7 +1055,7 @@ fn an_agent_record_is_described_by_the_agents_it_revokes_and_signs_only_the_prei
     assert_eq!(
         rows,
         [
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("scope", "every server of the tenant"),
             ("written at", "2023-11-14 22:13:20 UTC"),
             ("add 0", n_key.as_str()),
@@ -1252,7 +1254,7 @@ fn signs_headline(scope: &str) -> String {
 /// least that 1.
 fn record_rows(scope: &str, rest: Vec<(String, String)>) -> Vec<(String, String)> {
     let first = [
-        ("tenant", TENANT.to_owned()),
+        ("tenant", ACCOUNT_NAME.to_owned()),
         ("scope", scope_words(scope)),
         ("written at", "2023-11-14 22:13:20 UTC".to_owned()),
         ("signatures needed", "at least 1 of 3 admin keys".to_owned()),

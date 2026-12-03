@@ -7,7 +7,7 @@ use crate::description::{Description, Detail};
 use crate::grants::Doc;
 use crate::headline::{Line, Name};
 use crate::refusal::Refusal;
-use crate::show::{key, number, sentence_list};
+use crate::show::{account_name, key, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc::signed_moment;
 
@@ -258,7 +258,7 @@ fn threshold_against_recovery(base: &Doc, doc: &Doc) -> Option<Text> {
 fn details(facts: &Facts<'_>) -> Vec<Detail> {
     let doc = facts.doc;
     let mut details = vec![
-        Detail::labelled("tenant", escape(&doc.tenant)),
+        Detail::labelled("tenant", account_name(&doc.tenant)),
         Detail::labelled("server", escape(&doc.server)),
         Detail::labelled("version", number(doc.version)),
     ];

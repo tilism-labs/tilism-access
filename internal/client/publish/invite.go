@@ -119,7 +119,7 @@ type flowRules struct {
 	// beforeReveal is a refusal of the reveal itself, from the head and owner state that the run holds, so that no caller
 	// sends a reveal that this flow's publish could not follow. It is nil for a flow with none.
 	beforeReveal func(head policydoc.Parsed, s keys.State) error
-	expect       func(joined *join.Joined, device string, nonce []byte, head policydoc.Parsed) (*join.Expected, error)
+	expect       func(joined *join.Joined, device string, nonce []byte, head policydoc.Parsed, pins *join.Pins) (*join.Expected, error)
 	words        flowWords
 }
 
@@ -433,7 +433,7 @@ func checkHelperSealKey(ctx context.Context, admin keys.Admin, s keys.State, hea
 }
 
 // expectAgent is the agent flow's code, which is bound to the agent's key and to no head ([join.Joined.Expect]).
-func expectAgent(joined *join.Joined, device string, nonce []byte, _ policydoc.Parsed) (*join.Expected, error) {
+func expectAgent(joined *join.Joined, device string, nonce []byte, _ policydoc.Parsed, _ *join.Pins) (*join.Expected, error) {
 	return joined.Expect(device, nonce)
 }
 
@@ -699,7 +699,7 @@ func (r *Approval) Reveal(ctx context.Context, opened *Opened) (*join.Expected, 
 	if err := r.firstRevealIs(ctx, opened.device, opened.joined, opened.pins); err != nil {
 		return nil, err
 	}
-	return r.rules.expect(opened.joined, opened.device, opened.nonce, r.head)
+	return r.rules.expect(opened.joined, opened.device, opened.nonce, r.head, opened.pins)
 }
 
 // openOwn opens this device's own entry of the seal under the head that the run holds. Seal cancels the invite with the reason MISMATCH and is kept in the invite's record in pins,
@@ -863,18 +863,28 @@ func (r *Approval) firstRevealIs(ctx context.Context, device string, joined *joi
 // ([agentdoc.ErrTypo]) counts for nothing, and a well-formed code that differs is a [MismatchError] and 1 more miss written to
 // the pin store before Check returns, the [join.MaxMisses]th cancelling the invite. Check never says which code it expects.
 func (r *Approval) Check(ctx context.Context, expected *join.Expected, typed []byte) (join.Matched, error) {
-	m, err := expected.Match(typed, r.p.Admin.Now())
-	if !errors.Is(err, join.ErrMismatch) {
+	return r.Count(ctx, func(now time.Time) (join.Matched, error) { return expected.Match(typed, now) })
+}
+
+// Count is the 1 count of a run's inputs, whatever way each crossed by: a well-formed code that differs is 1 more miss, a role
+// swap's proof that does not verify ([join.ErrSwapFailed]) cancels the invite at once with MISMATCH, and every other answer
+// counts for nothing.
+func (r *Approval) Count(ctx context.Context, match func(now time.Time) (join.Matched, error)) (join.Matched, error) {
+	m, err := match(r.p.Admin.Now())
+	switch {
+	case errors.Is(err, join.ErrSwapFailed):
+		return join.Matched{}, r.cancelAfter(ctx, err)
+	case !errors.Is(err, join.ErrMismatch):
 		return m, err
 	}
 	pins, err := join.OpenPins(r.paths.Owner, r.p.Admin.Now())
 	if err != nil {
-		return join.Matched{}, fmt.Errorf("the code that was typed could not be counted, so nothing was approved: %w", err)
+		return join.Matched{}, fmt.Errorf("the code that differed could not be counted, so nothing was approved: %w", err)
 	}
 	n, err := pins.Miss(r.id)
 	switch {
 	case err != nil:
-		return join.Matched{}, fmt.Errorf("the code that was typed could not be counted, so nothing was approved: %w", err)
+		return join.Matched{}, fmt.Errorf("the code that differed could not be counted, so nothing was approved: %w", err)
 	case n >= join.MaxMisses:
 		return join.Matched{}, r.cancelAfter(ctx, join.ErrMismatch)
 	}
@@ -966,6 +976,38 @@ func (r *Approval) WaitJoined(ctx context.Context, until time.Time) (*ownerv1.St
 	}
 }
 
+// WaitProof waits, with no lock and until this device's clock reaches until, for the role swap's proof and returns the first
+// proof that the invite holds. It returns no proof and no error at until or when the invite has left JOINED, and only
+// [join.Expected.MatchProof] judges the proof.
+func (r *Approval) WaitProof(ctx context.Context, until time.Time) ([]byte, error) {
+	joined := ownerv1.InviteState_INVITE_STATE_JOINED
+	for {
+		started := r.p.Admin.Now()
+		if !started.Before(until) {
+			return nil, nil
+		}
+		call, stop := context.WithTimeout(ctx, until.Sub(started))
+		stored, err := coordinator.WaitInvite(call, r.sess.service, r.sess.tenant, r.sess.read, r.id, &joined)
+		cut := err != nil && call.Err() != nil && ctx.Err() == nil
+		stop()
+		switch {
+		case cut:
+			continue
+		case coordinator.Unauthenticated(err):
+			return nil, coordinator.RefusedReadToken("the wait for the new device's proof", "The invite stays open until it ends", err)
+		case err != nil:
+			return nil, fmt.Errorf("the coordination service could not be asked whether the new device has sent its proof: %w", err)
+		case len(stored.GetProof()) > 0:
+			return stored.GetProof(), nil
+		case stored.GetState() != joined:
+			return nil, nil
+		}
+		if err := pause(ctx, waitGap-r.p.Admin.Now().Sub(started)); err != nil {
+			return nil, err
+		}
+	}
+}
+
 // boundReached ends a wait at bound, which is at most the invite's expires plus [waitGrace]: [ErrStillWaiting] before
 // that end, because the invite may still join, and [join.ErrExpired] at it.
 func boundReached(bound, end time.Time) error {
@@ -1040,6 +1082,22 @@ func (s inviteSession) openRows(ctx context.Context, name string) ([]*ownerv1.In
 }
 
 func (s inviteSession) namedRows(ctx context.Context, name string) ([]*ownerv1.InviteRow, error) {
+	rows, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var named []*ownerv1.InviteRow
+	for _, row := range rows {
+		if row.GetAgent() == name {
+			named = append(named, row)
+		}
+	}
+	return named, nil
+}
+
+// allRows is the 1 reader of `ListInvites`. The service holds at most [inviteRowsMax] rows, so a page with a next is an error
+// and nothing is read past it.
+func (s inviteSession) allRows(ctx context.Context) ([]*ownerv1.InviteRow, error) {
 	resp, err := coordinator.ListInvites(ctx, s.service, s.tenant, s.read, nil)
 	switch {
 	case coordinator.Unauthenticated(err):
@@ -1049,13 +1107,7 @@ func (s inviteSession) namedRows(ctx context.Context, name string) ([]*ownerv1.I
 	case resp.GetNext() != "" || len(resp.GetInvites()) > inviteRowsMax:
 		return nil, fmt.Errorf("the coordination service lists more than the %d invites that it keeps, so nothing was asked or signed", inviteRowsMax)
 	}
-	var named []*ownerv1.InviteRow
-	for _, row := range resp.GetInvites() {
-		if row.GetAgent() == name {
-			named = append(named, row)
-		}
-	}
-	return named, nil
+	return resp.GetInvites(), nil
 }
 
 func openRow(row *ownerv1.InviteRow) bool {

@@ -1,6 +1,7 @@
-//! `decode` of the 2 documents of pairing.md's device invite: the device invite that the inviting device's read key
-//! signs, and the device join that the new device's admin key signs, driven with the stdin of `sign --message-stdin`
-//! through the public entry point. sign.rs holds that the admin key is refused in the invite's namespace.
+//! `decode` of the 3 documents of pairing.md's device flows: the device invite that the inviting device's read key
+//! signs, the device join that the new device's admin key signs, and the join request that a new device that signed in
+//! signs with its admin key, driven with the stdin of `sign --message-stdin` through the public entry point. sign.rs
+//! holds that the admin key is refused in the invite's namespace and the read key in the join request's.
 //!
 //! The accepted documents are the worked examples of pairing.md, read from the spec itself, and each refused one changes
 //! 1 field of an example so that the row goes red for the guard it is about.
@@ -12,7 +13,7 @@ mod stdin;
 
 use std::fs;
 
-use common::{base64, commits, corpus_key, generated_key, quoted, seal_key_of};
+use common::{base64, commits, corpus_key, generated_key, hold_plain_words, quoted, seal_key_of};
 use sha2::{Digest, Sha256};
 use stdin::string;
 use tlmaccess_decode::follow::{Anchor, Origin};
@@ -23,8 +24,11 @@ use tlmaccess_decode::{
 
 const DEVICE_INVITE: &str = "tlmaccess-device-invite";
 const DEVICE_JOIN: &str = "tlmaccess-device-join";
+const JOIN_REQUEST: &str = "tlmaccess-join-request";
 /// The tenant of pairing.md's examples, which is agentdoc.md's.
 const TENANT: &str = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77";
+/// What a screen shows of `TENANT`: its first 8 hex digits.
+const ACCOUNT_NAME: &str = "0b9c7a0e";
 const OTHER_TENANT: &str = "1c2f5d0f-8b4e-4f63-8d97-4e3b2a1f6c85";
 /// 2^53 - 1, the largest number that a document may hold.
 const MAX_NUMBER: u64 = (1 << 53) - 1;
@@ -185,7 +189,7 @@ fn a_device_invite_is_described_by_its_label_the_policy_version_it_is_made_again
                 "invite key fingerprint",
                 "SHA256:fe85JkIjo8VPe+XqXJGH5Mau1EMFdK1OdKvJUFicyA8"
             ),
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("signed at", "2023-11-14 22:13:20 UTC"),
         ]
     );
@@ -452,13 +456,13 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     // This device holds no anchor, so the tenant is open (signer.md, "Approval headlines", item 5 of the open values).
     assert_eq!(
         description.change(),
-        Some(format!("Your account's tenant is {TENANT}.").as_str())
+        Some(format!("Your account's tenant is {ACCOUNT_NAME}.").as_str())
     );
     // The fingerprints are `ssh-keygen -lf` of the 2 key lines, and the SHA-256 of the seal key's 65 bytes.
     assert_eq!(
         details(&decoded),
         [
-            ("tenant", TENANT),
+            ("tenant", ACCOUNT_NAME),
             ("invite id", "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"),
             (
                 "admin key fingerprint",
@@ -618,8 +622,8 @@ fn a_device_join_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
             joining(&own).with_anchor(anchor_of(OTHER_TENANT)),
             example.clone(),
             join_refused(JoinFault::Tenant {
-                join: Quoted::new(TENANT),
-                anchor: Quoted::new(OTHER_TENANT),
+                join: Quoted::new(ACCOUNT_NAME),
+                anchor: Quoted::new("1c2f5d0f"),
             }),
         ),
         (
@@ -705,5 +709,187 @@ fn the_largest_legal_device_join_is_accepted_and_has_the_length_that_pairing_md_
     });
     assert_eq!(document.len(), 1445);
     let decoded = decode_with(&joining(&key), DEVICE_JOIN, document.as_bytes());
+    assert!(decoded.is_ok(), "{:?}", decoded.err());
+}
+
+fn join_request_example() -> String {
+    pairing_example(r#"{"commit":"17342b"#)
+}
+
+/// The refusal of a join request that breaks the rule whose sentence is `why`.
+fn request_malformed(why: &'static str) -> Refusal {
+    Refusal::Malformed {
+        namespace: JOIN_REQUEST,
+        why,
+    }
+}
+
+#[test]
+fn a_join_request_is_described_by_its_label_with_its_tenant_open_and_its_other_fields_in_the_details()
+ {
+    let document = join_request_example();
+    let decoded = decode_with(
+        &joining(&field_text(&document, "key")),
+        JOIN_REQUEST,
+        document.as_bytes(),
+    )
+    .expect("pairing.md's example decodes");
+    let description = decoded.description();
+    assert_eq!(
+        description.reason(),
+        "ask your other device to add this device as desktop"
+    );
+    assert_eq!(description.kind(), "Join request");
+    // The label is the 1 value of the request that a headline holds, and the commit and the request_id stay out of it.
+    assert_eq!(
+        description.headlines(),
+        ["Ask your other device to add this device as desktop"]
+    );
+    // This device holds no anchor, so the tenant is open (signer.md, "Approval headlines", item 5 of the open values).
+    assert_eq!(
+        description.change(),
+        Some(format!("Your account's tenant is {ACCOUNT_NAME}.").as_str())
+    );
+    // The fingerprints are `ssh-keygen -lf` of the 2 key lines, and the SHA-256 of the seal key's 65 bytes.
+    assert_eq!(
+        details(&decoded),
+        [
+            ("tenant", ACCOUNT_NAME),
+            ("request id", "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f"),
+            ("policy version", "7"),
+            (
+                "policy hash",
+                "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
+            ),
+            (
+                "commitment",
+                "17342b55596b0050f3e0d9b9bc4bf4dad59f61443721e0fe4a82a956283ddfbe"
+            ),
+            (
+                "admin key fingerprint",
+                "SHA256:0u/o6v5dG9kGuyEnxv7IH6j0Ao57dIDrUruSyZqTrXo"
+            ),
+            ("admin key kind, as this device reports it", "software"),
+            (
+                "read key fingerprint",
+                "SHA256:z/fSv0Z0RZS+Lccbc6ZoOWwt/fbj1VFJGSBKQbo4icE"
+            ),
+            (
+                "seal key fingerprint",
+                "SHA256:d+jiKjtbC9mMQj3EZg3RiEV8cANDThhqtwVuvcDMG5s"
+            ),
+            ("signed at", "2023-11-14 22:13:20 UTC"),
+        ]
+    );
+    assert_eq!(hold_plain_words(description), Ok(()));
+    assert_signs_only_the_preimage(&decoded, JOIN_REQUEST, document.as_bytes());
+}
+
+#[test]
+fn a_join_request_that_breaks_a_rule_of_pairing_md_is_refused_by_that_rule() {
+    let example = join_request_example();
+    let own = field_text(&example, "key");
+    let laptop = bare(&corpus_key("ed25519"));
+    let change = |field, value: &str| with(&example, field, value);
+    // The rules that the device join shares through 1 reader have their rows in the device join's table, so this table
+    // holds the request's own rules and 1 row of the shared reader's key check, which ties the request to it.
+    let rows: Vec<(&str, Context, String, Refusal)> = vec![
+        (
+            "over 2,048 bytes, in strings of 1,000 bytes",
+            joining(&own),
+            ["label", "kind"]
+                .iter()
+                .fold(example.clone(), |document, field| {
+                    with(&document, field, &quoted(&"a".repeat(1000)))
+                }),
+            request_malformed("the document is over a size cap"),
+        ),
+        (
+            "a key that is not this device's admin key",
+            joining(&corpus_key("ed25519")),
+            example.clone(),
+            request_malformed(
+                "the key is not this device's admin key, which is the key that signs the join",
+            ),
+        ),
+        (
+            "a label outside the account name grammar",
+            joining(&own),
+            change("label", &quoted("Desktop")),
+            request_malformed("the label is not an account name"),
+        ),
+        (
+            "a request_id in upper case",
+            joining(&own),
+            change("request_id", &quoted(&"2F".repeat(16))),
+            request_malformed("the request_id is not 32 lower-case hexadecimal digits"),
+        ),
+        (
+            "a commit of 63 digits",
+            joining(&own),
+            change("commit", &quoted(&"a".repeat(63))),
+            request_malformed("the commit is not 64 lower-case hexadecimal digits"),
+        ),
+        (
+            "a head that is not a hash",
+            joining(&own),
+            change("head", &quoted(&"ab".repeat(32))),
+            request_malformed("the head is not sha256: and 64 lower-case hexadecimal digits"),
+        ),
+        (
+            "a version of 0",
+            joining(&own),
+            change("version", "0"),
+            request_malformed("the version is 0, and a policy's version is from 1"),
+        ),
+        (
+            "a seal_key that is the empty string, since the request's is required",
+            joining(&own),
+            change("seal_key", &quoted("")),
+            request_malformed("the seal_key is not a P-256 point in its 1 spelling"),
+        ),
+        (
+            "a seal_key other than the helper's seal-pub answer",
+            joining(&own).with_seal_pub(seal_pub(&seal_key_of(&corpus_key("ecdsa-p256")))),
+            example.clone(),
+            join_refused(JoinFault::SealKeyNotAnswered),
+        ),
+        (
+            // The policy's admin key laptop, which a device that has already joined holds.
+            "a device that holds a baseline",
+            joining(&laptop).with_policy(stored_policy(&[])),
+            change("key", &quoted(&laptop)),
+            join_refused(JoinFault::BaselineHeld),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, context, document, want) in rows {
+        match decode_with(&context, JOIN_REQUEST, document.as_bytes()) {
+            Err(got) if got == want => {}
+            got => wrong.push(format!(
+                "{name}: {:?}",
+                got.map(|decoded| decoded.description().reason().to_owned())
+            )),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_largest_legal_join_request_is_accepted_and_has_the_length_that_pairing_md_gives() {
+    let key = rsa_line(1024);
+    let document = [
+        ("key", quoted(&key)),
+        ("read_key", quoted(&bare(&corpus_key("ecdsa-p256")))),
+        ("label", quoted(&"a".repeat(32))),
+        ("ts", MAX_NUMBER.to_string()),
+        ("version", MAX_NUMBER.to_string()),
+    ]
+    .iter()
+    .fold(join_request_example(), |document, (field, value)| {
+        with(&document, field, value)
+    });
+    assert_eq!(document.len(), 1673);
+    let decoded = decode_with(&joining(&key), JOIN_REQUEST, document.as_bytes());
     assert!(decoded.is_ok(), "{:?}", decoded.err());
 }

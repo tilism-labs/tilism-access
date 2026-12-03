@@ -125,12 +125,27 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(w, Ended)
 		return
 	}
+	if a, ok := answerOf(req, l.closed, r.Context().Done()); ok {
+		write(w, a)
+	}
+}
+
+// answerOf waits for the answer of req: the run's answer, [Ended] once the listener closed with req unanswered, and
+// false once the browser went away. An answer and the close can both be ready, and the answer wins, so a browser whose
+// sign-in finished is told so.
+func answerOf(req *Request, closed, gone <-chan struct{}) (Answer, bool) {
 	select {
 	case a := <-req.reply:
-		write(w, a)
-	case <-l.closed:
-		write(w, Ended)
-	case <-r.Context().Done():
+		return a, true
+	case <-gone:
+		return Answer{}, false
+	case <-closed:
+	}
+	select {
+	case a := <-req.reply:
+		return a, true
+	default:
+		return Ended, true
 	}
 }
 

@@ -61,7 +61,7 @@ var statefulOnly = map[string]string{
 	"Scope":       "DelegateAllows and CheckHandleFor",
 	"NotNewer":    "CheckKeyListReplaces and CheckHandleReplaces",
 	"RootGroup":   "CheckRootGroups",
-	"CannotClose": "ClosureShortfall and AnchorClosureShortfall",
+	"CannotClose": "ClosureShortfall",
 }
 
 var corpusSentinels = map[string]error{

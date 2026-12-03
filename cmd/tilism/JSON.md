@@ -3393,7 +3393,7 @@ The rules, each of which holds for version 1:
     It carries no `removable`, because the head of step 4 lacked the retired state's keys, and the app reads `status
     --json` before it offers the removal.
 
-## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N]`
+## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`
 
 This is what a join recorded when the Tilism Access app joins this device to the owner's account as a new owner device, from the
 device token that `tilism device add LABEL` made on another of the owner's devices (spec/pairing.md, "The device invite"),
@@ -3458,7 +3458,9 @@ before them, and a step that refuses before step 5's record write ends the run w
 
 1. It holds the flags to their rules before it opens anything. `--wait-s N` is an integer from 1 to 270, and 60 when it is
    not given. Outside a call `--signer-cmd`, `--read-signer-cmd` and `--pub` are required, and the file of `--pub` holds 1
-   `ecdsa-sha2-nistp256` key line. FILE and the 3 `--confirm-*` flags are held to the checks above.
+   `ecdsa-sha2-nistp256` key line. FILE and the 3 `--confirm-*` flags are held to the checks above. The scan of the role
+   swap comes as `--scan-file PATH` in a call and `--scan-stdin` outside one, by the rule that `device add` holds its scan
+   flags to, PATH is absolute and comes once, and both are refused without `--device-token-file`.
 2. Before every other step it checks whether the join is done. It is done when the owner mode is done and the state is this
    form's, with the account of the 3 `--confirm-*` flags, the invite of the token's `INVITE_ID`, and a verified head that
    holds this device's keys. The run then prints the document of exit 0 again, from the state, and ends. It runs no signer,
@@ -3506,9 +3508,21 @@ before them, and a step that refuses before step 5's record write ends the run w
    The code is computed with the flow `device-invite`, the device of the reveal, the join's `key`, the reveal's nonce and the
    token's `HASH`. The run that takes the reveal then ends at once, at exit 3 with `waiting_for` `["code"]`, the code in
    `code` and that device in `approver`, because pairing.md has the new device show the code here and a call returns only
-   once. The app shows the code with the approver's name, as "Type this on laptop", and runs the same command again to go
-   on. A rerun that already holds the reveal goes on at step 7, and prints the document of `code` again only when its bound
-   passes (below).
+   once. Beside the code, `payload` holds its scan payload of 7 fields, which the app draws as a QR code beside the text
+   (spec/pairing.md, "Which way the owner is offered"). The app shows the code with the approver's name, as "Scan or type
+   this on laptop", and runs the same command again to go on. A rerun that already holds the reveal goes on at step 7, and
+   prints the document of `code` again only when its bound passes (below).
+   The role swap is the 1 way in which this device reads anything: when the owner picks it on `approver`, that device shows
+   a QR code alone, and this device's app tells the owner to scan the code on the other device, as for every way, and hands
+   this run the bytes that its camera read with `--scan-stdin` or `--scan-file PATH`. A run that holds the reveal and is
+   given a scan reads it, by pairing.md's "Reading a scanned payload", as a payload of 8 fields of this invite, `kind`
+   `code` and the device in `approver`, in place of step 7's wait. When the code in it is this device's own, compared in
+   constant time, it sends the proof of pairing.md's "The proof of the role swap" with `ProveInvite` under the invite key,
+   keyed with the payload's secret, which it then forgets and puts nowhere else. It ends at once, at exit 3 with the
+   document of `code` and what it found in `scan_result` (rule 14), and the app runs the command again with no scan to wait
+   for the approval, which is step 7. A refused payload and a code that differs send nothing, and their `tilism:` line says
+   why. A run that holds no reveal reads no scan, because it has no code to compare, and goes on as if none was given. The
+   new device never takes a confirmation code, because a device invite has none (pairing.md, "The invite flows").
 7. Joined (step 7). A run that holds the code waits on `GetInvite` for `INVITE_STATE_APPROVED`, up to `--wait-s`, which only
    tells it when to look. The invite reads approved only once the service's head holds the device's keys (spec/proto.md, the invite
    procedures of `OwnerService`), so until the publish lands it reads joined, and the document stays `code`, with the code,
@@ -3631,7 +3645,10 @@ has revealed for yet:
   "end": null,
   "fork_at": null,
   "fork_by": null,
-  "stop": null
+  "stop": null,
+  "payload": null,
+  "scan_result": null,
+  "payload_reason": null
 }
 ```
 
@@ -3644,7 +3661,8 @@ The document once `laptop` has revealed, with the code that this device shows:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": "PDD2-6SCP",
-  "waiting_for": ["code"], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": ["code"], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": null,
+  "payload": "tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:PDD26SCP", "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3658,7 +3676,8 @@ has verified a head that holds them:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": ["publish"], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": ["publish"], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3671,7 +3690,8 @@ The document of a run that met a signature of the chain that it could not check 
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": ["follow"], "retry": "cannot-verify", "end": null, "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": ["follow"], "retry": "cannot-verify", "end": null, "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3684,7 +3704,8 @@ The document of a join that is done:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "joined", "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": [], "retry": null, "end": "joined", "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3697,7 +3718,8 @@ The document of an invite that `laptop` cancelled after the 3rd code that differ
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "cancelled", "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": [], "retry": null, "end": "cancelled", "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3710,7 +3732,8 @@ The document of a join whose first reveal did not meet the `commit` of the devic
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": null, "code": null,
-  "waiting_for": [], "retry": null, "end": "reveal-refused", "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": [], "retry": null, "end": "reveal-refused", "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3723,7 +3746,8 @@ The document of an invite whose wait ended before a head held the device's keys:
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "expired", "fork_at": null, "fork_by": null, "stop": null
+  "waiting_for": [], "retry": null, "end": "expired", "fork_at": null, "fork_by": null, "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3736,7 +3760,8 @@ The document of a join whose signer refused version 8 of the chain, which this d
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": "laptop", "code": null,
-  "waiting_for": [], "retry": null, "end": "off-chain", "fork_at": 8, "fork_by": "signer", "stop": null
+  "waiting_for": [], "retry": null, "end": "off-chain", "fork_at": 8, "fork_by": "signer", "stop": null,
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
@@ -3749,29 +3774,31 @@ The document of a stop (rule 13), here a `service` stop of a join that stood, wh
   "account": {"tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "url": "https://coordinator.example.test", "pin": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z"},
   "join_sent": true, "signer_follows": true, "approver": null, "code": null,
-  "waiting_for": [], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": "service"
+  "waiting_for": [], "retry": null, "end": null, "fork_at": null, "fork_by": null, "stop": "service",
+  "payload": null, "scan_result": null, "payload_reason": null
 }
 ```
 
 The rules, each of which holds for version 2:
 
 1. `v` is 2, which added `stop`, any change to a key, a type or a meaning of version 2 is version 3, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, `waiting_for` is `[]` when nothing is waited for, `invite.expires` is null when rule 3 gives it no value, and `approver`, `code`, `retry`, `end`, `fork_at`, `fork_by` and `stop` are null when rule 6, 7, 8, 9 or 13 gives them no value.
+2. Every key is always present, `waiting_for` is `[]` when nothing is waited for, `invite.expires` is null when rule 3 gives it no value, and `approver`, `code`, `retry`, `end`, `fork_at`, `fork_by`, `stop`, `payload`, `scan_result` and `payload_reason` are null when rule 6, 7, 8, 9, 13 or 14 gives them no value.
 3. `key` is the device's admin key as the key step's document spells it: `label` is the invite's `label`, an account name (spec/policydoc.md, "Grammars"), so a plain JSON string, `pub` is the key line in its 1 spelling, and `storage` is what the signer declared, `software`, `sk` or `se`, which is the join's `kind`. `account` is the account that the device recorded, as the account token's document spells it (that section's rule 3), which is the token's and the 3 `--confirm-*` flags'. `invite` holds the invite's `id`, the token's `INVITE_ID` in 32 lower-case hexadecimal digits, and its `expires`, in RFC 3339 and UTC to the second. `expires` is null when the run has no expiry to name, which is the end `expired` of an invite key that the service refused at step 4 before it served the invite.
 4. `join_sent` is true when a run recorded that this device's join stood, or when the record holds both of its signatures and no answer of the service showed that those bytes are not the stored join, as `REFUSAL_STALE` does (spec/proto.md, "The `JoinInviteRequest` message"), because a send may have stood with its answer lost.
 5. `signer_follows` is false when the signer answered `unknown command` to `follow` or to `read-token`, so that the key signs no publish with this helper, and true otherwise, which is a signer that holds this token's anchor or the baseline that it took from it.
 6. `approver` is the device whose reveal the run took, the reveal's `device`, which is an account name and so a plain JSON string, and on which the owner types the code. It is null before a reveal is taken, and then stays set in every later document.
-7. `code` is the pairing code as pairing.md's "The code" has the joiner show it: its first 4 characters, a hyphen and its last 4, from Crockford's base32 in upper case, as `PDD2-6SCP`. It is set only while `waiting_for` holds `code`, and null in every other document.
+7. `code` is the pairing code as pairing.md's "The code" has the joiner show it: its first 4 characters, a hyphen and its last 4, from Crockford's base32 in upper case, as `PDD2-6SCP`. It is set only while `waiting_for` holds `code`, and null in every other document. `payload` is the scan payload of that code (spec/pairing.md, "The scan payload"), its 7 fields with the 8 characters of the code and no hyphen, as `tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:PDD26SCP`, and it is set exactly when `code` is. It holds no secret.
 8. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting, and from the build of #764 on the app then calls again only when the owner asks, as for a `retry` word that waits for the owner. `reveal` is a join that stood and that no device of the invite's seal has revealed for. `code` is a code that this device shows, which the owner types on `approver`, and `waiting_for` stays `code` after the code matched until the publish lands, because the invite reads approved only once the service's head holds the device's keys (step 7). `publish` is an invite that reads approved while this device has verified no head that holds its keys, which is the run's walk of the chain from the anchor to that head, and a document shows it only when `--wait-s` runs out during that walk. `follow` is a refusal of the chain at step 7 that a rerun can retry, and `retry` then says which, with its reason in the `tilism:` line on stderr. `service` is the service's fault, which can clear without the owner, and the run prints it after its bound: a fetch of the walk after the anchor that fails, a later version that fails its checks against the one before it, its signatures included, a document that the service served again that is not on the chain that this device verified, another document at the anchor's version signed by any keys, because this device holds only the anchor's hash, or an anchor whose signatures don't verify or don't meet its quorum, which the hash does not cover. `cannot-verify` is a signature that this device or the signer could not check to a verdict, which can clear without the owner, and the run prints it after its bound. `helper-ahead` is a signer whose baseline is above the head that this device followed, which waits for the owner, and the run prints it at once. `helper-refused` is any other refusal of the signer's `follow`, one that names no fork at a version that this device verified included, which waits for the owner, and the run prints it at once. `retry` is null unless `waiting_for` holds `follow`, and a reader treats a word that it doesn't know as `helper-refused`.
 9. `end` is null while the join waits. `joined` is a join that is done, the only document of exit 0. `cancelled` is an invite that reads `INVITE_STATE_CANCELLED`, which the approver does on the 3rd code that differs and the owner can do on the inviting device, and `expired` an invite whose wait has ended, at `expires` plus 30 seconds on this device's clock or when `GetInvite` refuses the invite key (step 4), each with no verified head that holds the device's keys. With `join_sent` true, the app says that the join did not complete, that running the same command again with the same token finishes the join once this device verifies a head that holds the device's keys, and that `tilism key revoke LABEL` on another of the owner's devices removes them, with LABEL the `label` of `key`. That head can come from a later publish, or be the service's head already, because step 7 reports a refusal of the walk that could be retried as `expired` once the wait has ended. The run then prints that refusal's reason in 1 `tilism:` line on stderr beside the document, which the app shows, and when the reason is the signer's, as for `helper-ahead` and `helper-refused`, the app says that the owner deals with what it names before running the command again. With `join_sent` false, no join of this device stood, and the app says that the owner makes a new invite. `reveal-refused` is a reveal that step 6 refused with `Commit`, with `approver` and `code` null, and the app says that the invite can't complete, tells the owner to cancel it on the inviting device and invite again, and calls no more. `refused` is a join that the coordination service refuses in a way that every run of this token meets again, and once the join is recorded (step 5) it is its refusal of the join with no join of this device standing (`REFUSAL_WINDOW` at an open or joined invite, `REFUSAL_SCOPE` and the like), an invite that it served as other bytes than the token's, or its final refusal of the key list, and it is exit 3 with `stop` null, as `cancelled` is. An invite that it served as other bytes than the token's at step 4, before the record, is no `refused`: that run is exit 1 with 1 `tilism:` line, no document and no record. The reason is the `tilism:` line on stderr beside the document, and it says what the owner does. The app says that this join can't go on with this token and that every run of it meets the same refusal until the owner has done what the line says, shows the line, and calls again with this token only when the owner asks, as rule 10 says. Where the line has the owner cancel the invite and run the same command once more, that run ends the join `cancelled`, which the app reads as that end. For the key list's refusal the account's head holds this device's keys already, so the approver refuses a new invite until a `tilism key revoke LABEL` on another of the owner's devices has landed, and the line says so. A new invite after `cancelled`, `expired`, `reveal-refused`, or a `refused` that is not the key list's has the same `label`, and its token replaces this join and keeps the device's keys (step 2), and after the key list's refusal it comes only once that revoke has landed. `off-chain` is a device that is not on the owner's chain, by step 7, and `fork_at` is then the version at which the 2 chains part: the version that the signer named for a fork, and otherwise the anchor's version. `fork_by` is the side that showed it, `"anchor"` when the document that carries the anchor's hash failed a check of its own bytes, and `"signer"` when the signer refused the chain, and it is null for every other `end`. The app says so and offers no retry. For `"anchor"` it says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys, and once that revoke has landed it offers a new invite with the same `label`, whose token replaces this join and keeps the device's keys (step 2), because the signer takes no baseline before a verified head and the approver refuses a second join while the head still holds the keys. For `"signer"` it says that `tilism key revoke LABEL` on another of the owner's devices removes the device's keys and that the device joins again only with a new admin key, which holds no baseline, because the old key's signer keeps the baseline that it took from the anchor, which no `forget-first-publish` clears, so a new token for that key is refused at step 2 and writes nothing. Every `end` is final, and a reader takes an `end` that it doesn't know as final, shows it as an end with no retry and calls no more.
 10. Exit 0, which is a join that is done, and exit 3, which is a join that is not, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Beside a document of `follow`, of `expired` after a refusal of the walk and of `refused`, stderr holds 1 `tilism:` line with the refusal's reason (step 7 and rule 9). A call's answer carries stderr in its `stderr`, which may be cut and says so (cmd/tilism/call.go), and the Mac app reads the process's stderr. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Exit 77 is as for `pending --json`, at every step, even after the record. Any other exit is exit 1. Before step 5's record write (the `invite` write, which makes the join's record), and for a rerun before step 4, it prints nothing on stdout and 1 `tilism:` line on stderr, and from there on it is a stop and prints the document (rule 13). A rerun with the same flags and FILE goes on from where it stopped, except after a refusal of the flags, FILE, the account, the signer's answer to `follow` or the state, which repeat until what they name changes, and a refusal by the coordination service that every rerun meets again once the join is recorded, which is the end `refused` (rule 9). So the app shows the line, or for a stop its words, and runs the command again only when the owner asks. A signer's refusal of the join (`refusing to sign this join`) or of its approval is one of those other exits, and nothing is sent after it. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
 11. It never holds the token or a word of it other than its account, its `INVITE_ID` and its label, a passphrase or a private key. `pub` is the public line of the admin key, and the read key and the seal key are not in it. The only code in it is the pairing code that this device shows, and never one that the owner types into this device or the approver's own. The app shows that code on this device's screen alone, and never puts it in a push or a log (spec/pairing.md, "The rules of every flow"), so it logs no stdout of the call.
 12. The examples in this section are real output, because a test of the CLI compares each to what `init --device-token-file --json` prints, from the build of this form on (#764).
 13. From the build of the stop document (#1565), every exit 1 of a run that holds this join's record prints the document, and the `tilism:` line of the stop stays on stderr beside it. A run holds the record from step 5's `invite` write on, and a rerun of a join whose record an earlier run wrote holds it once steps 1 to 3 have held, so a refusal of steps 1 to 3 prints no document, as rule 10 says. So an exit 1 with no document is a run that wrote no join record, and a document is a record. A stop between the `keys` or `account` write and the `invite` write leaves a key and an account and no record, and the rerun starts over from them. A call that ends at its `timeout_s` and a Ctrl-C print nothing after the record either, because the process ends. The stops of a rerun include the last writes of a join whose first head the state records (step 7) and the print of a join that is done (step 2), whose state can fail to hold the device's key. Exit 75 and 77 print no document at any step, even after the record, as for `pending --json` (rule 9 of that section): each means that the run did no more, and the app runs the same command again, or tells the owner to run `tilism key unlock`. The app keeps the token on any stop document and on exit 75 or 77, and drops it only at any other exit with no document. The document is the record's as it stands, with `end` null and `waiting_for` `[]`, because a stop ends no join and waits for nothing, even when an earlier run recorded an end. `stop` is 1 id on exit 1 and null at every other end. The app shows the owner its own words for the id in place of the `tilism:` line, shows an id that it doesn't know as `other`, and runs the same command with the same FILE again, which goes on from the record (the paragraph on reruns above). `key` holds the state's admin key of the record's label, and when the state holds none (the stop is then `other`), the key that the record's join names, with `pub` and `storage` "" for a record whose join is not written yet. The CLI writes `stop` in 1 place, which reads the id that the step that failed gave its error, and an error that no step names is `other`. The terminal's form prints no document. The ids, with the stop that each names and what the app says, are these:
-    1. `service`: a coordination call that failed or timed out, which is a failed or timed out read of the invite, send of the join, wait for a reveal, or send of the key list. A run that its caller cut short is `other`. "Couldn't reach your account's service. Nothing is lost. Try again."
+    1. `service`: a coordination call that failed or timed out, which is a failed or timed out read of the invite, send of the join or of the role swap's proof, wait for a reveal, or send of the key list. A run that its caller cut short is `other`. "Couldn't reach your account's service. Nothing is lost. Try again."
     2. `signer`: a signer that failed to answer `seal-pub` or to sign the join or the key list, or to open this device's read key. "This device's key couldn't sign. Nothing is lost. Try again." The signer protocol has no answer for the owner's no at these 3, so a no is `signer` too.
     3. `state`: a read or a write of the owner state, the join record and the mode file included, that failed, and a save of the state after the key list's send. "This device couldn't read or save its own record of the join. Nothing is lost. Check that this device has room, and try again."
     4. `other`: any other stop. "Something went wrong, and the join is kept as far as it went. Try again."
+14. `scan_result` is a plain JSON string, and it is what a run given the role swap's scan found of it (step 6), set only in the document of `code` that such a run prints, and null in every other document, because a run answers its own scan alone. `payload-refused` is a scan that pairing.md's "Reading a scanned payload" refused, which sent nothing, and its reason is in `payload_reason`, in the words of `device add`'s rule 5: `other-device-scans` for the 7 fields that the approver scans, which is this device's own code, `not-a-code` for bytes that are no payload of 8 fields, `other-run` for a payload of another invite or kind, and `device:` and the device's name for a code of another approver than `approver`, whose `tilism:` line says to scan it on that device. `differs` is a payload whose code is not this device's own, which sent nothing either, and whose line says that the other device may hold another policy than the invite's. `proof-sent` is a code that is this device's own, whose proof the service stored, or had stored from an earlier run of the same bytes. `proof-refused` is a proof that the service did not store, because it holds another proof of this invite or the invite no longer waits for one, so the approver can't add the device by this run, and its line says to cancel the invite on the inviting device and invite again. After each the app runs the command again with no scan, which waits as step 7 says, and offers the scan again only when the owner asks. `payload_reason` is null beside every other `scan_result`. `payload`, `scan_result` and `payload_reason` were added within version 2, which holds because each is a new key and no key, type or meaning of version 2 changes. No document, line or log holds the role swap's secret or the proof (rule 11).
 
 ## `tilism agent add NAME --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`
 
@@ -3912,7 +3939,7 @@ added. Invite agent-m again." `cancelled`: "The invite was cancelled, and nothin
 expired, and nothing was added. Invite agent-m again." `approve-elsewhere`, with `approver` in place of
 phone: "agent-m shows the code for phone. Approve it on phone with tilism agent approve agent-m."
 
-## `tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`
+## `tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`
 
 This is the inviting device's side of a device invite (spec/pairing.md, "The device invite"), for a program that runs it, such
 as the Tilism Access app. It makes an invite for a new owner device called LABEL, writes the invite's device token to FILE for the
@@ -3935,9 +3962,18 @@ it stopped, and the app runs the same command again with what that document asks
 - `--code-stdin`, outside a call, and `--code-file PATH`, in a call, carry the code that the owner typed from the new device's
   screen (below). A call refuses `--code-stdin`, because it has no stdin, and a run outside a call refuses `--code-file`, so
   that each app has 1 way to pass a code.
-- `--cancel` cancels the invite with `CancelInvite`.
+- `--scan-stdin`, outside a call, and `--scan-file PATH`, in a call, carry the bytes that the app's camera read from the new
+  device's QR code (below), by the same rule of the setting as the code flags.
+- `--compare` is the owner's choice of compare and confirm: the run shows the code that it expects as text, in `code`, and
+  from then on takes only the owner's Approve in this invite (spec/pairing.md, "How a code crosses").
+- `--swap` is the owner's choice of the role swap: the run shows its QR code's payload, in `payload`, and from then on takes
+  only the new device's proof in this invite.
+- `--approve` is the owner's Approve, which the run takes after `--compare`, and after `--swap` once the new device's proof
+  has matched.
+- `--cancel` cancels the invite with `CancelInvite`. It is also the owner's Reject in every way, which the app asks the owner
+  to confirm first (spec/pairing.md, "How a code crosses").
 
-Every run takes LABEL, the same `--token-out FILE` and `--wait-s N`, and at most 1 of the last 4 flags. In a call the admin
+Every run takes LABEL, the same `--token-out FILE` and `--wait-s N`, and at most 1 of the last 9 flags. In a call the admin
 key signs through the call's callback with `--key admin`, and `seal-pub` and `open-seal` go through the same callback
 (spec/signer.md, "`seal-pub` and `open-seal`"). Every `tilism` that opens seal entries under 1 seal key keeps its pins and
 counts in 1 state directory (that section), so a call keeps them in the call's 1 state directory.
@@ -3963,10 +3999,16 @@ most 64 bytes before the line ending, and a longer line is a typo, which counts 
 1 `tilism:` line, and no `tilism:` line repeats a byte of what was typed. The line is read by pairing.md's "Reading a typed
 code", so a code that is not 8 characters of the alphabet, after its spaces and its 1 hyphen are dropped, is a typo too.
 
+A scan reaches a run the same 2 ways, by `--scan-stdin` from stdin and by `--scan-file PATH` from PATH, which is held to the
+same checks. The app hands over the bytes that its camera's QR decoder returned, unchanged, with no line ending added, and the
+run reads at most 144 bytes of them and drops nothing, because pairing.md's "Reading a scanned payload" normalizes nothing.
+Input with no byte is refused with 1 `tilism:` line, and no `tilism:` line repeats a byte of the scan except the device that a
+scanned code is for.
+
 The run goes in these steps, and a step that refuses ends the run with nothing on stdout and 1 `tilism:` line on stderr.
 
 1. It holds the flags to their rules before it opens anything: LABEL to the account name grammar, `--wait-s N` to 1 to 270,
-   FILE to an absolute path, PATH to the checks above, and the 4 last flags to at most 1, in the setting that takes it.
+   FILE to an absolute path, PATH to the checks above, and the 9 last flags to at most 1, in the setting that takes it.
 2. Before every other step it checks whether this invite is done. This device's owner state keeps 1 record of a device invite
    for each label, which names its FILE. When the record for LABEL names this FILE and holds an end, the run prints that end's
    document again and ends, with exit 0 for `joined` and exit 3 for every other end. It runs no signer, calls no service and
@@ -4040,14 +4082,38 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
     service answers as a duplicate. When the first of the invite's reveals, in the order that the service serves them, is
     another device's, the new device shows that device's code (spec/pairing.md, "The invite flows"), so the run ends with
     `approve-elsewhere`, `approver` set to that device, and nothing cancelled. Otherwise `approver` is this device's own
-    `device`, and a run with no code flag ends at exit 3 with `waiting_for` `["code"]` and `tries_left` set.
-11. The code (step 9). A run with a code flag checks its clock against `expires` again, which ends with `expired`, then reads
-    the code as above and compares it with the code that it computes with the flow `device-invite`, its own `device`, the join's
-    `key`, its E and the hash of its own verified head. A typo ends at exit 3 with `code_result` `typo` and the count unchanged.
-    A well-formed code that differs adds 1 to the invite's count in `invite-pins/`, by create-if-absent, and ends at exit 3
-    with `code_result` `differs`. The 3rd that differs cancels the invite with `CancelInvite` and the reason `MISMATCH`, and ends with
-    `mismatch`. A count at 3 that a stop left before its cancel is cancelled by the next run, which reads no code. A code flag on
-    a run that ends before this step is not read.
+    `device`, and a run with no flag of step 11 ends at exit 3 with `waiting_for` `["code"]`, `tries_left` set and `ways`
+    set, unless the run showed the role swap's QR code, which step 11 takes on.
+11. The code (step 9). A run with a flag of this step checks its clock against `expires` again, which ends with `expired`, and
+    then takes the owner's input by the way that the flag names (spec/pairing.md, "How a code crosses"). Every way's input
+    counts in the 1 count of the invite in `invite-pins/`, so that changing the way buys no tries.
+    - The typed code. The run reads the code as above and compares it with the code that it computes with the flow
+      `device-invite`, its own `device`, the join's `key`, its E and the hash of its own verified head. A typo ends at exit 3
+      with `code_result` `typo` and the count unchanged. A well-formed code that differs adds 1 to the count, by
+      create-if-absent, and ends at exit 3 with `code_result` `differs`.
+    - The scan. The run reads the scan by pairing.md's "Reading a scanned payload", with the flow `device-invite`, the
+      invite's `invite_id`, its own `device` and the kind `code`, and compares its code as a typed code's. A payload that
+      the reader refuses ends at exit 3 with `code_result` `payload-refused`, its reason in `payload_reason` and its words in
+      the `tilism:` line, and the count unchanged. A scanned code that differs adds 1 to the count, and ends at exit 3 with
+      `code_result` `stop-reading`, after which the app reads no further scan until the owner asks for one.
+    - Compare and confirm. A run with `--compare` records, beside the invite's pin and by create-if-absent, that it shows
+      its code as text, and ends at exit 3 with `waiting_for` `["code"]` and the text in `code`. A run with `--approve` after
+      it is the owner's Approve, which is 1 input that matches.
+    - The role swap. A run with `--swap` records beside the pin that it shows its QR code, draws the run's secret of 16 bytes
+      the first time and keeps it there, and ends at exit 3 with `waiting_for` `["proof"]`, `proof_result` `waiting` and the
+      payload of 8 fields in `payload`. A run with no flag after it waits with `WaitInvite` for the invite's `proof`, as step
+      5 waits for the join, and judges the first proof that it reads under its secret and its own view of the run. A proof
+      that verifies ends at exit 3 with `waiting_for` `["code"]` and `proof_result` `matched`, and a run with `--approve`
+      then reads the proof again and goes on to step 12. A run with `--approve` before a proof is stored ends with
+      `waiting_for` `["proof"]` and approves nothing, so no tap made before the proof landed counts. A proof that does not
+      verify cancels the invite at once with `CancelInvite` and the reason `MISMATCH`, and ends with `mismatch` and
+      `proof_result` `differs`.
+
+    A run that has shown its code as text takes no typed code and no scan and no role swap, a run that has shown its QR code
+    takes no other way, and a run with `--approve` that has shown neither crossed no code: each such input is refused with
+    1 `tilism:` line and exit 1, and counts nothing. The 3rd well-formed input that differs cancels the invite with
+    `CancelInvite` and the reason `MISMATCH`, and ends with `mismatch`. A count at 3 that a stop left before its cancel is
+    cancelled by the next run, which reads no input. A flag of this step on a run that ends before this step is not read.
 12. The approval (step 10). On a match it builds, from its verified head, the publish that adds the device as 1 unit: an admin
     key with the join's `key` and `kind` and LABEL, and a read key with the join's `read_key`, whose `device` is LABEL and whose
     `seal_key` is the join's, or none when the join has none. The admin key signs it, through `sign-publish` when a helper holds
@@ -4080,11 +4146,12 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
     exit 0 included, because a join that carried another device's key is a sign of an attack. This step calls no
     signer `follow`, because it signs nothing, so `helper-ahead` and `helper-refused` don't arise here.
 
-A run waits only at step 5, for the join, and at step 13, before it prints a `follow` document, for at most N seconds in all,
+A run waits only at step 5, for the join, at step 11, for the role swap's proof, and at step 13, before it prints a
+`follow` document, for at most N seconds in all,
 a call that the service holds included. A call is capped at 300 seconds, so the app passes a `timeout_s` of at least N plus
 30, which is 300 for the largest N, as for `init --device-token-file --json`, because the run's signatures and its follow
 need the rest. A call that ends at its `timeout_s` first prints nothing, and its rerun goes on as after any other stop. The
-app calls again, as soon as the last call returns, while `waiting_for` is `join` or `follow`, unless `retry` is a word that
+app calls again, as soon as the last call returns, while `waiting_for` is `join`, `proof` or `follow`, unless `retry` is a word that
 the app doesn't know, because each of those runs waited for its bound first, so the loop makes at most 1 call per bound. A `retry`
 word that the app doesn't know waits for the owner, as in the loop of `init --device-token-file --json`, so the 2 sides of an
 invite take the same words the same way. On `head-moved` and `code`, and on a `waiting_for` value that it doesn't know (rule
@@ -4141,7 +4208,12 @@ waits for the join:
   "tries_left": null,
   "waiting_for": ["join"],
   "retry": null,
-  "end": null
+  "end": null,
+  "ways": [],
+  "code": null,
+  "payload": null,
+  "proof_result": null,
+  "payload_reason": null
 }
 ```
 
@@ -4152,7 +4224,8 @@ The document of a run whose head had moved to version 8 when `desktop` joined:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": null, "code_result": null, "tries_left": null, "waiting_for": ["head-moved"], "retry": null, "end": null
+  "approver": null, "code_result": null, "tries_left": null, "waiting_for": ["head-moved"], "retry": null, "end": null,
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4163,7 +4236,8 @@ The document once `laptop` has revealed, and the app asks the owner for the code
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "laptop", "code_result": null, "tries_left": 3, "waiting_for": ["code"], "retry": null, "end": null
+  "approver": "laptop", "code_result": null, "tries_left": 3, "waiting_for": ["code"], "retry": null, "end": null,
+  "ways": ["scan", "swap", "compare", "typed"], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4174,7 +4248,32 @@ The document of a run whose code was well formed and differed:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "laptop", "code_result": "differs", "tries_left": 2, "waiting_for": ["code"], "retry": null, "end": null
+  "approver": "laptop", "code_result": "differs", "tries_left": 2, "waiting_for": ["code"], "retry": null, "end": null,
+  "ways": ["scan", "swap", "compare", "typed"], "code": null, "payload": null, "proof_result": null, "payload_reason": null
+}
+```
+
+The document of a run with `--compare`, which shows the code that `laptop` expects and waits for the owner's `--approve`:
+
+```json
+{
+  "v": 1,
+  "label": "desktop",
+  "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
+  "approver": "laptop", "code_result": null, "tries_left": 3, "waiting_for": ["code"], "retry": null, "end": null,
+  "ways": ["compare"], "code": "PDD2-6SCP", "payload": null, "proof_result": null, "payload_reason": null
+}
+```
+
+The document of a run with `--swap`, which gives the role swap's payload of 8 fields and waits for the new device's proof:
+
+```json
+{
+  "v": 1,
+  "label": "desktop",
+  "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
+  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": ["proof"], "retry": null, "end": null,
+  "ways": ["swap"], "code": null, "payload": "tlmaccess-pair:1:device-invite:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f:laptop:code:PDD26SCP:5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "proof_result": "waiting", "payload_reason": null
 }
 ```
 
@@ -4185,7 +4284,8 @@ The document of a run whose follow of the head at step 13 met a fetch that faile
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": ["follow"], "retry": "service", "end": null
+  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": ["follow"], "retry": "service", "end": null,
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4196,7 +4296,8 @@ The document of an invite that is done:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "joined"
+  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "joined",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4207,7 +4308,8 @@ The document of an invite that this device cancelled after the 3rd code that dif
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "laptop", "code_result": "differs", "tries_left": 0, "waiting_for": [], "retry": null, "end": "mismatch"
+  "approver": "laptop", "code_result": "differs", "tries_left": 0, "waiting_for": [], "retry": null, "end": "mismatch",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4218,7 +4320,8 @@ The document of an invite whose first reveal was `phone`'s, so the owner approve
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": "phone", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "approve-elsewhere"
+  "approver": "phone", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "approve-elsewhere",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4230,7 +4333,8 @@ and which it cancelled:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "refused"
+  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "refused",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4241,7 +4345,8 @@ The document of an invite that no device joined before it expired:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "expired"
+  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "expired",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4252,24 +4357,25 @@ The document of an invite that a run with `--cancel` cancelled while it waited f
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": "0668b55b7b6def802a9fc267eb1304d3"},
-  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "cancelled"
+  "approver": null, "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "cancelled",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, `waiting_for` is `[]` when nothing is waited for, and `approver`, `code_result`, `tries_left`, `retry` and `end` are null when rule 4, 5, 6 or 7 gives them no value. `invite` is never null, because every document comes from an invite that this device recorded, which stood in every document but the `refused` of step 4, whose `invite` holds what the run made and the service refused.
+2. Every key is always present, `waiting_for` and `ways` are `[]` when nothing is waited for, and `approver`, `code_result`, `tries_left`, `retry`, `end`, `code`, `payload`, `proof_result` and `payload_reason` are null when rule 4, 5, 6 or 7 gives them no value. `invite` is never null, because every document comes from an invite that this device recorded, which stood in every document but the `refused` of step 4, whose `invite` holds what the run made and the service refused.
 3. `label` is LABEL, an account name and so a plain JSON string. `invite` holds the invite's `id`, its `invite_id` in 32 lower-case hexadecimal digits, its `expires`, in RFC 3339 and UTC to the second, its `tenant`, a lower-case UUID, the seal's `version`, which is the token's `VERSION`, and `anchor_check`, pairing.md's anchor check of the invite and of the head that the token names, in 32 lower-case hexadecimal digits. The app shows `tenant`, `version` and `anchor_check` while the invite waits, which pairing.md asks of the inviting device. In `device approve LABEL --json`, `anchor_check` is null, because only the device that made the invite knows the head that it wrote in the token.
 4. `approver` is the `device` of the first of the invite's reveals, which is the device that the new device shows the code for and on which the owner types it. It is this device's own `device` when this device revealed first, and the end `approve-elsewhere` holds it otherwise. It is null before a reveal is taken, and then stays set in every later document.
-5. `code_result` is a plain JSON string, and it is what this run found of the code that it read: `typo` or `differs`. It is null when this run read no code or the code matched. These documents have no `code` key, because the approver never holds a pairing code (rule 9). The `code` of `init --device-token-file --json` is the pairing code that the new device shows, which is no key of these documents, so `code` means the pairing code in every document that has it, and an app decodes the 2 sections' documents apart. `tries_left` is an integer, 3 less the well-formed codes that differed, as `invite-pins/` counts them for the invite on this device, across runs and across `device add` and `device approve`. It is set while `waiting_for` holds `code`, and in the document of the end `mismatch`, where it is 0.
-6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting, and from the build of #764 on the app then calls again only when the owner asks, as for a `retry` word that it doesn't know. This holds for `device approve` too. `join` is an invite that no new device has joined, which the app waits for by calling again. `head-moved` is step 9's warning, which waits for the owner's `--continue` or `--cancel`. `code` is a reveal of this device, which waits for the code that the owner types, passed with `--code-stdin` or `--code-file`. `follow` is a refusal of step 13's follow of the head that a rerun can retry, which the app waits for by calling again, and `retry` then says which with the words and rules of `init --device-token-file --json`'s rule 8, `service` or `cannot-verify`, with its reason in the `tilism:` line on stderr. `retry` is null unless `waiting_for` holds `follow`, and a reader treats a word that it doesn't know as one that waits for the owner, as that rule's reader does.
+5. `code_result` is a plain JSON string, and it is what this run found of the input that it read at step 11: `typo` or `differs` for a typed code, and `payload-refused` or `stop-reading` for a scan, where `stop-reading` is a scanned code that differed, after which the app reads no further scan until the owner asks for one. It is null when this run read no input or the input matched. `payload_reason` is set beside `payload-refused` alone, with the reason of pairing.md's "Reading a scanned payload": `other-device-scans` for a payload that is the other device's to scan, `not-a-code` for bytes that are no payload, `other-run` for a payload of another invite or another step, and `device:` and the device's name for a code of another approver, whose `tilism:` line says to scan it on that device. `ways` is the ways that step 11 still takes, in the order that the app offers them (spec/pairing.md, "Which way the owner is offered"): `["scan", "swap", "compare", "typed"]` before the run has shown its code, `["compare"]` after `--compare` and `["swap"]` after `--swap`, set while `waiting_for` holds `code` or `proof`. `code` is the text of the code that this device expects, set after `--compare` alone, which compare and confirm shows, and `payload` is the role swap's payload of 8 fields, which holds the run's secret, set after `--swap` alone. Every later document of the run sets them again, so the app draws its screen from the last document. `proof_result` is what the run found of the role swap's proof: `waiting`, `matched` or `differs`. These 5 keys were added within version 1, which holds because each is a new key and no key, type or meaning of the ones before them changes. The `code` of `init --device-token-file --json` is the pairing code that the new device shows, so `code` means the pairing code in every document that has it, and an app decodes the 2 sections' documents apart. `tries_left` is an integer, 3 less the well-formed codes that differed, as `invite-pins/` counts them for the invite on this device, across runs and across `device add` and `device approve`. It is set while `waiting_for` holds `code`, and in the document of the end `mismatch`, where it is 0.
+6. `waiting_for` holds at most 1 value, and a reader treats a value that it doesn't know as still waiting, and from the build of #764 on the app then calls again only when the owner asks, as for a `retry` word that it doesn't know. This holds for `device approve` too. `join` is an invite that no new device has joined, which the app waits for by calling again. `head-moved` is step 9's warning, which waits for the owner's `--continue` or `--cancel`. `code` is a reveal of this device, which waits for the owner's input by a way that `ways` lists: the code that the owner types, passed with `--code-stdin` or `--code-file`, the scan, passed with `--scan-stdin` or `--scan-file`, the owner's choice of `--compare` or `--swap`, or the owner's `--approve`. `proof` is a role swap that waits for the new device's proof, which the app waits for by calling again with no flag of step 11, as for `join`. `follow` is a refusal of step 13's follow of the head that a rerun can retry, which the app waits for by calling again, and `retry` then says which with the words and rules of `init --device-token-file --json`'s rule 8, `service` or `cannot-verify`, with its reason in the `tilism:` line on stderr. `retry` is null unless `waiting_for` holds `follow`, and a reader treats a word that it doesn't know as one that waits for the owner, as that rule's reader does.
 7. `end` is null while the invite waits. `joined` is a verified head of this device that holds the new device's keys under LABEL, the only document of exit 0. `mismatch` is the 3rd code that differed, after which this device cancelled the invite. `refused` is a join or a seal entry that this device refused at step 7 or 8 and after which it cancelled the invite, or an invite that the service refused at step 4, which therefore does not exist, with the reason in that run's `tilism:` line. A `refused` from step 4, from the build of #764 on, has `approver` null, and a new FILE for LABEL makes a new invite at once, with no wait for `expires` plus 30 seconds (step 2). `cancelled` is an invite that reads `INVITE_STATE_CANCELLED` for any other reason: a `--cancel` on this device or another, or a token that was used twice (spec/agentdoc.md, "The rules of the invite"). `expired` is an invite whose `expires` has passed, at step 5, 7 or 11. Before either is recorded, the run follows its head again, and it records neither, with a `tilism:` line that says to run `tilism status` and exit 1, while that head gives LABEL to the join's key, to a key that the head of step 3 did not give LABEL to, or, with no join recorded, to any key, because the device may then be added. On `device add --cancel`, which follows no head at step 3, every key under LABEL counts as one that the head of step 3 did not give LABEL to. A follow that fails records no end and is exit 1. `approve-elsewhere` is a first reveal of another device, which `approver` names, and which this device does not cancel. Every end but `joined` drops the change that this device kept for the device, the publish of step 12 that it did not send, by the ID that step 12 recorded, with `tilism change cancel`'s drop. For `cancelled` and `expired` the drop comes before the head is followed, so a refused end or a follow that fails has dropped it already. For every end it comes before the end is recorded, so no later `tilism publish` can add the device. It drops no other change, because a kept change that holds the device can be another device's publish that the owner imported, or a later change over a head that holds the device, and with no recorded ID it drops nothing. A drop that fails records no end and is exit 1, and the rerun drops again. No run replaces an end that another run recorded, `joined` included, with 1 exception: `approve-elsewhere` is the 1 end that leaves the invite open at the service, so a run with `--cancel`, of either form, over a record that holds it cancels the invite, and when the service answers `CANCELLED` it records `cancelled` over `approve-elsewhere` by the guard of every other `cancelled` (the head check above) and prints that document at exit 3. An answer of `EXPIRED` leaves `approve-elsewhere`, and `APPROVED` is step 13's. For every end but `joined` and `approve-elsewhere`, the app says that nothing was added and that a new invite, which is a run with a new FILE, starts again. On `approve-elsewhere` it says to approve on `approver`, with `tilism device approve LABEL` there. A reader shows an `end` that it doesn't know as an end with no retry.
-8. Exit 0, which is an invite that is done, and exit 3, which is every other document, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Exit 77 is as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and a rerun with the same flags goes on from where it stopped, except after a refusal of the flags, FILE, PATH, the head of step 3, the gates of step 3, the invite of step 6, `Scope`, `Chain` or `Pinned`, which repeat until what they name changes. So the app shows the line and runs the command again only when the owner asks. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
-9. It never holds the device token or a word of it other than its label, its tenant, its `INVITE_ID` and its version, a passphrase, a private key or a nonce E, and no pairing code. The approver never shows the code that it computes (spec/pairing.md, "The rules of every flow"), and the code that the owner typed reaches the run by stdin or PATH and is not echoed. The app keeps that code and the token out of every push and every log, and so logs no stdin, no PATH and no FILE of a run.
+8. Exit 0, which is an invite that is done, and exit 3, which is every other document, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Exit 77 is as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and a rerun with the same flags goes on from where it stopped, except after a refusal of the flags, FILE, PATH, the head of step 3, the gates of step 3, the invite of step 6, `Scope`, `Chain`, `Pinned` or an input of a way that step 11 no longer takes, which repeat until what they name changes. So the app shows the line and runs the command again only when the owner asks. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
+9. It never holds the device token or a word of it other than its label, its tenant, its `INVITE_ID` and its version, a passphrase, a private key or a nonce E, and it holds the pairing code only in `code` after `--compare` and in `payload` after `--swap`, which are the 2 ways that pairing.md lets an approver show it ("The rules of every flow"). The code that the owner typed and the scan reach the run by stdin or PATH and are not echoed. The app keeps those, `code`, `payload` and the token out of every push and every log, and so logs no stdin, no PATH, no FILE and no document of a run.
 10. The examples in this section are real output, because a test of the CLI compares each to what `device add --json` prints, from the build of this form on (#764).
 
-## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --cancel]`
+## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`
 
 This approves, on this device, the open device invite for LABEL, for a program that runs it, such as the Tilism Access app. Every
 owner device with an entry in the invite's seal can approve, the device that made the invite included (spec/pairing.md, "The
@@ -4346,8 +4452,10 @@ holds any other end keeps it, because no run replaces an end, so the run prints 
 and exit 3 for every other. With no open invite for LABEL it is step 4's.
 
 From the build of this form (#764) on, `--invite-id ID` names the invite that a run acts on. ID is the `id` of the
-`invite` of a document that this form printed, in 32 lower-case hexadecimal digits, and it comes from nothing else, a
-`tilism:` line included. An ID in another spelling is exit 2. The app passes it on every run after the first document,
+`invite` of a document that this form printed, or the `id` of an invite that `device pending --json` listed, in 32
+lower-case hexadecimal digits, and it comes from nothing else, a `tilism:` line included. An ID in another spelling is
+exit 2. An app that starts the run from a `device pending` entry passes that entry's `id` on the first run too, so that 2
+open invites of 1 LABEL are told apart. The app passes it on every run after the first document,
 the plain rerun with no act flag included, because an invite can end between 2 runs and another open for LABEL, and a
 run without it would then reveal on the newer invite, at step 10 of `device add`, with no act of the owner's, or spend 1
 of that invite's tries on a code that was typed for the older one. With ID, step 4 takes the row whose `invite_id` is ID
@@ -4393,7 +4501,8 @@ has revealed first, and the app asks the owner for the code that `desktop` shows
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": null, "invited_by": "laptop", "invited_at": "2023-11-14T22:13:20Z"},
-  "approver": "phone", "code_result": null, "tries_left": 3, "waiting_for": ["code"], "retry": null, "end": null
+  "approver": "phone", "code_result": null, "tries_left": 3, "waiting_for": ["code"], "retry": null, "end": null,
+  "ways": ["scan", "swap", "compare", "typed"], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
@@ -4404,12 +4513,67 @@ The document of the same invite on `phone` when `laptop` revealed first:
   "v": 1,
   "label": "desktop",
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": null, "invited_by": "laptop", "invited_at": "2023-11-14T22:13:20Z"},
-  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "approve-elsewhere"
+  "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "approve-elsewhere",
+  "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
 }
 ```
 
 The examples in this section are real output, because a test of the CLI compares each to what `device approve --json` prints,
 from the build of this form on (#764).
+
+## `tilism device pending --json`
+
+This lists what waits for one of the owner's devices to approve a new device, for a program that shows it, such as the
+Tilism Access app: the open device invites that any of the owner's devices made, and the join requests of new devices that
+signed in. The app calls it on each push and each poll, and starts the run that an entry names: `device approve LABEL
+--invite-id ID --json` for an invite, and for a request the approver of a join request (`device approve LABEL --request-id
+ID --json`). It has no terminal form. It signs nothing, keeps no record or pin and reveals nothing, so any number of calls
+leaves this device as it was, except that it follows its head as every command that reads the owner's policy does.
+
+The document of a device with 1 open invite and 2 join requests, and a third entry of the service's list that this device
+refused:
+
+```json
+{
+  "v": 1,
+  "read_at": "2023-11-14T22:14:00Z",
+  "invites": [
+    {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "label": "desktop", "expires": "2023-11-14T22:28:20Z", "invited_by": "laptop", "invited_at": "2023-11-14T22:13:20Z"}
+  ],
+  "requests": [
+    {
+      "request_id": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f", "label": "phone", "kind": "se", "ts": "2023-11-14T22:13:40Z",
+      "version": 7, "head": "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "own_head": true,
+      "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null}
+    },
+    {
+      "request_id": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "label": "ipad", "kind": "software", "ts": "2023-11-14T22:12:00Z",
+      "version": 6, "head": "sha256:2f69e1c0473f581e3384a5fa3215f054c087816ec244cd93287be46a7c7e958e", "own_head": false,
+      "identity": {"method_id": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b", "method": "passkey", "email": null, "login": null, "passkey_label": "Ada's iPad"}
+    }
+  ],
+  "refused": [{"of": "request", "n": 3, "why": "invalid"}]
+}
+```
+
+The document when nothing waits:
+
+```json
+{"v": 1, "read_at": "2023-11-14T22:14:00Z", "invites": [], "requests": [], "refused": []}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present and every list is `[]` when empty. `read_at` is this device's clock, in RFC 3339 and UTC to the second, as is every other time here.
+3. `invites` holds each open or joined device invite of the tenant, in the coordination service's order, which is newest first. Each is read with `GetInvite` and verified under this device's own head by step 4 of `device approve`, which is what the entry's keys come from and not from the service's list. `id` is the invite's `invite_id` in 32 lower-case hexadecimal digits, `label` is the new device's label, an account name and so a plain JSON string, and `expires` is the invite's own time. `invited_by` is the device whose read key of this device's head signed the invite, and `invited_at` is the invite's `ts`, the same facts that `device approve` shows before it asks for the code. An agent's invite is never listed. An invite that is joined and not yet approved is listed as an open one, because the run that approves it is the same.
+4. `requests` holds each live join request of the tenant that verified, in the service's order, which is newest first by `ts`. Each is verified by spec/pairing.md, "Verifying a join request", for this device's tenant, and the keys that follow come from its signed bytes except `identity`. `request_id` is the request's `request_id` in 32 lower-case hexadecimal digits, which the run that answers it names. `label` is the label that the new device asks for, which is the device's own claim: the owner types it as LABEL, and a run whose LABEL differs from it is refused. `kind` is how the new device says that it holds its admin key, `se`, `sk`, `software` or `device`, which is also the device's own report, and nothing here relies on it. `ts` is the time at which the new device signed. `version` and `head` are the version and the hash that the request names as the policy head that its new device holds.
+5. `own_head` is true when `version` and `head` are both those of the head that this device follows, and false otherwise, which includes a request that names the same `version` with another `head`. A request with `own_head` false is not one that this device approves, because it sees another policy (spec/pairing.md, "The approver's steps", step 4), and the app says so and offers no Approve.
+6. `identity` is the sign-in identity that made the request, and it is the coordination service's word, which no signature backs. The app shows it as that. `method_id` is the method's ID in 32 lower-case hexadecimal digits, and `method` is `apple`, `github`, `google` or `passkey`. `email` is set for `apple` and `google` only, `login` for `github` only and `passkey_label` for `passkey` only and always for it, and each is null otherwise. All 3 are the service's text, shown as it is and never run.
+7. `refused` holds each entry of the service's lists that this device did not offer, and nothing of it but where it was and why. `of` is `invite` or `request`, `n` is the entry's position, from 1, in the service's list of that kind, an invite counted among every row of the invite list, and `why` is `tenant` for a request of another tenant and `invalid` for an invite that does not verify under this device's head and for a request whose bytes or signature fail their check. A refused entry has no `id` or `request_id` that an app could act on, and an app that shows `refused` says only that the service listed something that this device did not accept.
+8. No key, nonce, commitment or seal key of a request appears here, and no code. `head` is the hash of a public policy, and the keys of rule 4 and rule 6 are all that a request shows.
+9. Exit 0 prints the document. A list that can't be read, a signature check that could not run and a request that the service lists with no identity are each an error and never an empty list. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
+10. The `json` examples in this section are real output, because a test of the CLI compares each to what `device pending --json` prints.
 
 ## `tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
 `tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`
