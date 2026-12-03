@@ -157,9 +157,13 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 				t.Fatal(err)
 			}
 			var want []string
+			var kept string
 			for _, line := range strings.Split(string(fixture), "\n") {
 				if headline, ok := strings.CutPrefix(line, "headline: "); ok {
 					want = append(want, headline)
+				}
+				if row, ok := strings.CutPrefix(line, "detail: kept = "); ok {
+					kept = row
 				}
 			}
 			if len(want) == 0 {
@@ -175,11 +179,14 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 				t.Fatal(err)
 			}
 			got := text.lead
-			if own := want[len(want)-1]; !strings.HasPrefix(own, "This applies version 2 of the policy") {
-				t.Fatalf("the last headline of the fixture is %q, want the publish's own", own)
+			if len(got) >= len(want) || !strings.HasPrefix(want[len(got)], "This applies version 2 of the policy") {
+				t.Fatalf("the fixture's headlines are\n%s\nwant the publish's own after the %d lines of Go's lead\n%s", strings.Join(want, "\n"), len(got), strings.Join(got, "\n"))
 			}
-			if want = want[:len(want)-1]; !slices.Equal(got, want) {
+			if want = want[:len(got)]; !slices.Equal(got, want) {
 				t.Errorf("the lines are\n%s\nthe decoder's are\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			if text.kept != kept {
+				t.Errorf("the count of what is kept is %q, the decoder's row is %q", text.kept, kept)
 			}
 		})
 	}

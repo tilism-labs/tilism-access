@@ -62,7 +62,7 @@ pub(crate) fn push_recovery_keys<'a, K: ChangeKind>(
     old: impl IntoIterator<Item = &'a KeyLine>,
     new: impl IntoIterator<Item = &'a KeyLine>,
 ) {
-    let delta = Delta::between(&by_encoding(old), &by_encoding(new));
+    let delta = recovery_delta(old, new);
     for (action, lines) in [
         (Action::Added, delta.added),
         (Action::Removed, delta.removed),
@@ -71,6 +71,15 @@ pub(crate) fn push_recovery_keys<'a, K: ChangeKind>(
             report.push_recovery_key(kind, action, line);
         }
     }
+}
+
+/// The recovery keys that `new` has apart from `old` and `old` apart from `new`, by encoding, which is how the chain rule
+/// and [`push_recovery_keys`] compare them, so the rows and the headlines of a policy read 1 comparison.
+pub(crate) fn recovery_delta<'a>(
+    old: impl IntoIterator<Item = &'a KeyLine>,
+    new: impl IntoIterator<Item = &'a KeyLine>,
+) -> Delta<'a, &'a [u8], KeyLine> {
+    Delta::between(&by_encoding(old), &by_encoding(new))
 }
 
 fn by_encoding<'a>(keys: impl IntoIterator<Item = &'a KeyLine>) -> BTreeMap<&'a [u8], &'a KeyLine> {

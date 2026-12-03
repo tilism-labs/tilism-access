@@ -58,10 +58,8 @@ fn a_key_check_is_described_by_its_random_bytes_and_signs_only_the_preimage() {
     let decoded = framed(KeyRole::Admin, &stdin(KEY_CHECK, &first)).expect("a key check decodes");
 
     let description = decoded.description();
-    assert_eq!(
-        description.reason(),
-        "check that this key can sign (check abababab)"
-    );
+    assert_eq!(description.reason(), "check that this key signs");
+    assert_eq!(description.headlines(), ["Check that this key signs"]);
     assert_eq!(description.kind(), "Key check");
     assert_eq!(description.change(), None);
     let details: Vec<(&str, &str)> = description
@@ -88,8 +86,8 @@ fn a_key_check_is_described_by_its_random_bytes_and_signs_only_the_preimage() {
     )
     .expect("decodes");
     assert_ne!(
-        description.reason(),
-        second.description().reason(),
+        description.details(),
+        second.description().details(),
         "2 checks must not read as 1"
     );
 }

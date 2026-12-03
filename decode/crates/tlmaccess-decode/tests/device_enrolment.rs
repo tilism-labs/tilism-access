@@ -159,18 +159,21 @@ fn a_device_invite_is_described_by_its_label_the_policy_version_it_is_made_again
     let description = decoded.description();
     assert_eq!(
         description.reason(),
-        "invite a new device desktop (valid for 15 minutes)"
+        "let whoever holds the device token add a device as desktop until 2023-11-14 22:28:20 UTC"
     );
     assert_eq!(description.kind(), "Device invite");
     assert_eq!(
-        description.headlines()[0],
-        "Invite a new device desktop: whoever holds the device token can bring 1 new owner device to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, against policy version 1, which this device holds, and the device is added only once you type its code on a device that can approve it and apply a policy that adds its keys."
+        description.headlines(),
+        [
+            "Let whoever holds the device token add a device as desktop until 2023-11-14 22:28:20 UTC"
+        ]
     );
     assert_eq!(description.change(), None);
     assert_eq!(
         details(&decoded),
         [
             ("label", "desktop"),
+            ("valid for", "15 minutes"),
             ("policy version", "1"),
             (
                 "devices of the invite's seal, as the invite says",
@@ -439,16 +442,18 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     let description = decoded.description();
     assert_eq!(
         description.reason(),
-        format!("join tenant {TENANT} as a new device")
+        "join this device to the account that invited it"
     );
     assert_eq!(description.kind(), "Device join");
     assert_eq!(
-        description.headlines()[0],
-        format!(
-            "Join {TENANT} as a new device: this device's admin key, its read key and its seal key go to the coordinator for invite 3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f, and they enter the policy only once you type the code that this device shows on the device that approves it and that device adds them under the invite's label."
-        )
+        description.headlines(),
+        ["Join this device to the account that invited it"]
     );
-    assert_eq!(description.change(), None);
+    // This device holds no anchor, so the tenant is open (signer.md, "Approval headlines", item 5 of the open values).
+    assert_eq!(
+        description.change(),
+        Some(format!("Your account's tenant is {TENANT}.").as_str())
+    );
     // The fingerprints are `ssh-keygen -lf` of the 2 key lines, and the SHA-256 of the seal key's 65 bytes.
     assert_eq!(
         details(&decoded),
@@ -473,14 +478,18 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
     );
     assert_signs_only_the_preimage(&decoded, DEVICE_JOIN, document.as_bytes());
 
-    // A device that holds an anchor signs a join of the anchor's tenant, and describes it as one that holds none.
+    // A device that holds an anchor signs a join of the anchor's tenant, which the owner compared already, so it
+    // describes it as one that holds none but for the open tenant.
     let anchored = decode_with(
         &joining(&field_text(&document, "key")).with_anchor(anchor_of(TENANT)),
         DEVICE_JOIN,
         document.as_bytes(),
     )
     .expect("a join of the anchor's tenant decodes");
-    assert_eq!(anchored.description(), decoded.description());
+    let anchored = anchored.description();
+    assert_eq!(anchored.change(), None);
+    assert_eq!(anchored.headlines(), description.headlines());
+    assert_eq!(anchored.details(), description.details());
 
     // A helper that answers seal-pub signs a join whose seal_key is its answer, and describes it as one that answers none.
     let answering = decode_with(
@@ -503,10 +512,6 @@ fn a_device_join_is_described_by_its_tenant_its_invite_and_the_fingerprints_of_i
         unsealed.as_bytes(),
     )
     .expect("a join without a seal key decodes");
-    assert!(
-        decoded.description().headlines()[0]
-            .contains(": this device's admin key and its read key go to the coordinator")
-    );
     assert!(details(&decoded).contains(&(
         "seal key fingerprint",
         "none, so this device will make and approve no invite"

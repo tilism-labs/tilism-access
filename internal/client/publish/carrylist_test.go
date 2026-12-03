@@ -2,6 +2,7 @@ package publish
 
 import (
 	"cmp"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
 
@@ -22,9 +24,32 @@ func listedCarry(plan bundle.Plan, served map[string]*commonv1.Entry, dropped ..
 	return c
 }
 
+func servingPlan(c *carry) {
+	if c.entries == nil {
+		c.entries = map[string]*commonv1.Entry{}
+	}
+	for _, rec := range c.plan.Records {
+		if c.entries[rec.ID] == nil {
+			c.entries[rec.ID] = &commonv1.Entry{}
+		}
+	}
+}
+
+func namingOf(t *testing.T, c *carry) carryNames {
+	t.Helper()
+	served := *c
+	served.entries = maps.Clone(c.entries)
+	servingPlan(&served)
+	naming, err := served.names(policydoc.Doc{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return naming
+}
+
 func theListing(t *testing.T, c *carry, keep bool, pairs ...bundle.Revocation) []string {
 	t.Helper()
-	lines, err := c.listing(keepingAll(c.plan, keep))
+	lines, err := c.listing(namingOf(t, c), keepingAll(c.plan, keep))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +95,7 @@ func TestTheListingSaysWhyAnItemIsNotCarried(t *testing.T) {
 				rec.Entries, rec.Retires = nil, []bundle.RetireVerdict{{Target: "sha256:gone", Verdict: v}}
 			}
 			c := listedCarry(planOf(rec), nil)
-			lines, err := c.listing(keepingAll(c.plan, false))
+			lines, err := c.listing(namingOf(t, c), keepingAll(c.plan, false))
 			if tc.wantErr {
 				if err == nil {
 					t.Errorf("the listing is %q, want the refusal of what it can't word", lines)
@@ -141,7 +166,7 @@ func servedTarget(t *testing.T, key, ca string, kind bundle.Kind, role string) s
 	}
 	id := bundle.RecordID(raw)
 	return servedRecord{raw, id, "A retire ends the record " + id + " of the role " + role + ", which applies on every server of the tenant and holds the key " +
-		fingerprint(t, key) + " (every login it gives); the certificates of ID build under " + fingerprint(t, ca) + " (their logins). It"}
+		fingerprint(t, key) + " (every login it gives); ID entry 2 of record 2 under the key " + fingerprint(t, ca) + " (their logins), whose key ID is \"build\". It"}
 }
 
 func TestARetireThatStopsActingLosesItsEntriesAgain(t *testing.T) {
@@ -152,7 +177,7 @@ func TestARetireThatStopsActingLosesItsEntriesAgain(t *testing.T) {
 	target := func(kind bundle.Kind, role string) servedRecord { return servedTarget(t, key, ca, kind, role) }
 	owner, read, delegate := target(bundle.KindRevokeOwner, "owner"), target(bundle.KindRevokeAgent, "agent"), target(bundle.KindRevokeDelegated, bundle.DelegatedRole("ci"))
 	const dropped, kept = " is carried and dropped from every record pair, and it acted under the stored policy on db1, web1.", " is kept at tenant scope, and it acted under the stored policy on db1, web1."
-	certLoses := "the certificates of ID build under " + fingerprint(t, ca) + " loses their logins again on every server of the tenant."
+	certLoses := "ID entry 2 of record 2 under the key " + fingerprint(t, ca) + " loses their logins again on every server of the tenant."
 	keyLoses := "the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant."
 	bothLose := strings.TrimSuffix(keyLoses, ".") + "; " + certLoses
 	tests := []struct {
@@ -183,7 +208,7 @@ func TestARetireThatStopsActingLosesItsEntriesAgain(t *testing.T) {
 			if !slices.Equal(got[1:], tc.want) {
 				t.Errorf("the listing is\n%s\nwant after the record's line\n%s", strings.Join(got[1:], "\n"), strings.Join(tc.want, "\n"))
 			}
-			lead, err := c.retireHeadlines(keepingAll(c.plan, tc.keep))
+			lead, err := c.retireHeadlines(namingOf(t, c), keepingAll(c.plan, tc.keep))
 			if err != nil || !slices.Equal(lead, tc.lead) {
 				t.Errorf("the retire's headlines are %q (%v), want %q", lead, err, tc.lead)
 			}

@@ -104,7 +104,7 @@ impl Report {
 
 /// A document with nothing in it, which is what a policy with no stored one is compared with. It is no document that
 /// the reader accepts, and no part of it is shown.
-fn nothing() -> Doc {
+pub(super) fn nothing() -> Doc {
     Doc {
         tenant: String::new(),
         version: 0,

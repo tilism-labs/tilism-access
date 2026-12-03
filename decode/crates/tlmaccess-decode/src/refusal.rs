@@ -80,6 +80,10 @@ pub enum CertFault {
     TooManyPrincipals,
     /// No principal, which OpenSSH reads as every principal.
     NoPrincipals,
+    /// A user certificate's principal outside bundle.md's principal grammar, which no headline could name.
+    PrincipalGrammar,
+    /// A `source-address` that is not a From list of policydoc.md's grammar, which no headline could name.
+    SourceAddressGrammar,
     /// A text that is empty, which the owner could not be shown.
     Empty(CertField),
     /// A text that is not UTF-8, which the owner could not be shown as it is.
@@ -113,6 +117,8 @@ pub enum CertFault {
     HostOptions,
     /// A host name with `*` or `?`, which a host would read as a pattern.
     HostWildcard,
+    /// A host certificate's name that is neither a server name nor an address, which no server of a policy has.
+    HostNameGrammar,
     /// A host certificate whose key ID is none of its names.
     HostKeyIdNotAName,
     /// A host certificate that is valid for longer than the bound that spec/signer.md sets.
@@ -385,6 +391,8 @@ pub enum TextFault {
     TooLong {
         characters: usize,
     },
+    /// A value of a headline is outside the grammar that it is held to (signer.md, "Approval headlines").
+    Grammar(crate::names::NameFault),
 }
 
 /// What a decoder will not describe. It is never an instruction to sign: the helper signs only a request that decoded.
@@ -845,6 +853,12 @@ impl fmt::Display for CertFault {
             Self::TooLong(field) => write!(f, "the {field}s are longer than 1,024 bytes"),
             Self::TooManyPrincipals => f.write_str("there are more than 256 principals"),
             Self::NoPrincipals => f.write_str("there is no principal, which means every principal"),
+            Self::PrincipalGrammar => {
+                f.write_str("a principal is not an account and a server joined by @")
+            }
+            Self::SourceAddressGrammar => {
+                f.write_str("the source-address is not a list of addresses and prefixes")
+            }
             Self::Empty(field) => write!(f, "a {field} is empty"),
             Self::NotUtf8(field) => write!(f, "a {field} is not UTF-8"),
             Self::NotInOrder(field) => {
@@ -869,6 +883,9 @@ impl fmt::Display for CertFault {
                 f.write_str("a host certificate has a critical option or an extension")
             }
             Self::HostWildcard => f.write_str("a host name has a * or a ?"),
+            Self::HostNameGrammar => f.write_str(
+                "a name of a host certificate is neither a lower-case host name nor an address",
+            ),
             Self::HostKeyIdNotAName => {
                 f.write_str("the key ID of a host certificate is none of its names")
             }

@@ -23,7 +23,7 @@ mod ends;
 mod entry;
 mod owner;
 
-pub(crate) use ends::{Headlines, RETIRE_LEAD, Reach, Scope, retire_sentence, who_and_what};
+pub(crate) use ends::{Headlines, Namer, Place, RETIRE_LEAD, Reach, Scope, retire_sentence};
 pub(crate) use entry::named as named_entry;
 
 use super::authority::Authority;
@@ -33,6 +33,7 @@ use crate::carry::Held;
 use crate::decoded::Decoded;
 use crate::description::Detail;
 use crate::document::{Fault, Reason, decoded};
+use crate::headline::{Line, Name};
 use crate::names::RevocationScope;
 use crate::policy::Stored;
 use crate::refusal::Refusal;
@@ -113,12 +114,30 @@ fn refuse(role: Role) -> impl Fn(Fault) -> Refusal + Copy {
     }
 }
 
+/// How a scope of the tenant reads, and the words before the server of a scope of 1 server.
+const TENANT_SCOPE: &str = "every server of the tenant";
+const SERVER_SCOPE: &str = "the server ";
+
 /// Where the record applies, as the owner reads it.
 fn scope_text(scope: &RevocationScope) -> Text {
     match scope {
-        RevocationScope::Tenant => Text::fixed("every server of the tenant"),
-        RevocationScope::Server(name) => Text::join([Text::fixed("the server "), escape(name)]),
+        RevocationScope::Tenant => Text::fixed(TENANT_SCOPE),
+        RevocationScope::Server(name) => Text::join([Text::fixed(SERVER_SCOPE), escape(name)]),
     }
+}
+
+/// [`scope_text`] for a headline.
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a server that is not a server name, which the record's reader refused already.
+fn scope_line(scope: &RevocationScope) -> Result<Line, Refusal> {
+    Ok(match scope {
+        RevocationScope::Tenant => Line::fixed(TENANT_SCOPE),
+        RevocationScope::Server(name) => {
+            Line::join([Line::fixed(SERVER_SCOPE), Line::name(&Name::server(name)?)])
+        }
+    })
 }
 
 /// The rows that every record of the 2 roles starts its details with.

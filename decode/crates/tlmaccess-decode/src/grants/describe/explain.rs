@@ -5,6 +5,7 @@ use super::report::Report;
 use crate::change::{Action, ChangeKind, operator_name};
 use crate::description::{Description, Detail};
 use crate::grants::Doc;
+use crate::headline::{Line, Name};
 use crate::refusal::Refusal;
 use crate::show::{key, number, sentence_list};
 use crate::text::{Text, escape};
@@ -80,7 +81,7 @@ pub(super) fn description(facts: &Facts<'_>) -> Result<Description, Refusal> {
     Description::new(
         reason(facts),
         Text::fixed("Grants"),
-        vec![headline(facts)],
+        vec![headline(facts)?],
         Some(change(facts)),
         details(facts),
     )
@@ -101,54 +102,52 @@ fn reason(facts: &Facts<'_>) -> Text {
     ])
 }
 
-fn headline(facts: &Facts<'_>) -> Text {
+fn headline(facts: &Facts<'_>) -> Result<Line, Refusal> {
     let doc = facts.doc;
-    let start = [
-        Text::fixed("This applies version "),
-        number(doc.version),
-        Text::fixed(" of the grants for server "),
-        escape(&doc.server),
-        Text::fixed(" of tenant "),
-        escape(&doc.tenant),
-    ];
-    Text::join(start.into_iter().chain([position(facts.against)]))
+    Ok(Line::join([
+        Line::fixed("This applies version "),
+        Line::number(doc.version),
+        Line::fixed(" of the grants for server "),
+        Line::name(&Name::server(&doc.server)?),
+        position(facts.against),
+    ]))
 }
 
 /// Where the document stands against the stored one, as the end of the headline.
-fn position(against: Against<'_>) -> Text {
+fn position(against: Against<'_>) -> Line {
     match against {
-        Against::InFull(NoBase::Unstored) => Text::fixed(
+        Against::InFull(NoBase::Unstored) => Line::fixed(
             ", in full, because no grants document for this server is stored here to compare it with.",
         ),
-        Against::InFull(NoBase::Unrelated { stored }) => Text::join([
-            Text::fixed(", in full, because the stored version "),
-            number(stored),
-            Text::fixed(
+        Against::InFull(NoBase::Unrelated { stored }) => Line::join([
+            Line::fixed(", in full, because the stored version "),
+            Line::number(stored),
+            Line::fixed(
                 " is neither the document that it follows nor one that it replaces, so there is nothing to compare it with.",
             ),
         ]),
-        Against::InFull(NoBase::Owner { stored }) => Text::join([
-            Text::fixed(", in full, because the stored version "),
-            number(stored),
-            Text::fixed(
+        Against::InFull(NoBase::Owner { stored }) => Line::join([
+            Line::fixed(", in full, because the stored version "),
+            Line::number(stored),
+            Line::fixed(
                 " is an owner document, which has this version and follows the same document but is not replaced by it, so there is nothing to compare it with.",
             ),
         ]),
         Against::Compared {
             base,
             relation: Relation::Follows,
-        } => Text::join([
-            Text::fixed(", which follows the stored version "),
-            number(base.version),
-            Text::fixed("."),
+        } => Line::join([
+            Line::fixed(", which follows the stored version "),
+            Line::number(base.version),
+            Line::fixed("."),
         ]),
         Against::Compared {
             base,
             relation: Relation::Replaces,
-        } => Text::join([
-            Text::fixed(", which replaces the stored delegated version "),
-            number(base.version),
-            Text::fixed(", because it has that version and follows the same document."),
+        } => Line::join([
+            Line::fixed(", which replaces the stored delegated version "),
+            Line::number(base.version),
+            Line::fixed(", because it has that version and follows the same document."),
         ]),
     }
 }

@@ -2,9 +2,10 @@
 
 use super::need::Need;
 use super::report::{Action, Kind, Report};
-use crate::change::{ChangeKind, operator_name};
+use crate::change::operator_name;
 use crate::description::{Description, Detail};
 use crate::head::Step;
+use crate::headline::{Line, reason_from};
 use crate::policy::Doc;
 use crate::refusal::Refusal;
 use crate::show::{number, sentence_list};
@@ -27,96 +28,130 @@ pub(super) struct Facts<'a> {
     pub(super) doc: &'a Doc,
     /// The hash of the bytes that the key signs, as a document spells a hash.
     pub(super) hash: String,
+    /// The stored policy, or `None` when none is stored.
+    pub(super) stored: Option<&'a Doc>,
     /// `None` when no policy is stored.
     pub(super) against: Option<Against>,
     pub(super) report: &'a Report,
+    /// The headlines in signer.md's order.
+    pub(super) headlines: Vec<Line>,
+}
+
+/// The description of a policy, and the change sentence and the rows of its comparison apart from it, which a publish
+/// batch shows of the policy that it signs.
+pub(super) struct Told {
+    pub(super) description: Description,
+    pub(super) sentence: Option<Text>,
+    pub(super) rows: Vec<Detail>,
 }
 
 /// Builds the description of a policy.
 ///
-/// The reason holds the version and the strongest kind of change, which are a number and a fixed phrase, so that it
-/// stays inside [`crate::REASON_LIMIT`] whatever the document says. The headline says where the document stands against
-/// the stored policy. The change sentence leads with the strongest kind of change, then the others in order, names the
-/// recovery keys that come in and go out with the signature that they need, the keys that come in, the keys that a host
-/// stops holding, the delegations that widen and the roles that reach root, and says what the change needs. With no
-/// stored policy it says instead that everything is new, and names the keys that can sign or read and the roles that
-/// reach root. The details hold what the document is and then every row of the comparison.
+/// It opens with the headlines, and the reason is the first of them ([`reason_from`]). The open values are the console
+/// URLs of a move ([`open`]). The details start with the change sentence ([`change`]) and where the document stands
+/// against the stored policy ([`applies`]), and then hold what the document is and every row of the comparison.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
-pub(super) fn description(facts: &Facts<'_>) -> Result<Description, Refusal> {
-    Description::new(
-        reason(facts),
+pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
+    let sentence = change(facts);
+    let rows = details(facts);
+    let told = sentence
+        .iter()
+        .map(|sentence| Detail::labelled("what changed", sentence.clone()))
+        .chain([Detail::labelled("what this applies", applies(facts).text())])
+        .chain(rows.iter().cloned())
+        .collect();
+    let description = Description::new(
+        reason_from(&facts.headlines),
         Text::fixed("Policy"),
-        vec![headline(facts)],
-        change(facts),
-        details(facts),
-    )
+        facts.headlines.clone(),
+        open(facts),
+        told,
+    )?;
+    Ok(Told {
+        description,
+        sentence,
+        rows,
+    })
 }
 
-fn reason(facts: &Facts<'_>) -> Text {
-    let ending = match (&facts.against, facts.report.strongest()) {
-        (None, _) => Text::fixed(" in full"),
-        (Some(_), None) => Text::fixed(", which changes nothing"),
-        (Some(_), Some(kind)) => {
-            Text::join([Text::fixed(", which changes "), Text::fixed(kind.noun())])
-        }
+/// The values of a policy's change that the owner compares, which are the old and the new `console_url` (signer.md,
+/// "Approval headlines", item 6 of the open values), or `None` when the console stays.
+fn open(facts: &Facts<'_>) -> Option<Text> {
+    let (was, now) = (facts.stored?.console_url(), facts.doc.console_url());
+    let sentence = match (was, now) {
+        (Some(was), Some(now)) if was != now => Text::join([
+            Text::fixed("The console URL changes from "),
+            escape(was),
+            Text::fixed(" to "),
+            escape(now),
+            Text::fixed("."),
+        ]),
+        (None, Some(now)) => Text::join([
+            Text::fixed("The console URL is now "),
+            escape(now),
+            Text::fixed(", where none was named."),
+        ]),
+        (Some(was), None) => Text::join([
+            Text::fixed("The console URL "),
+            escape(was),
+            Text::fixed(" is no longer named."),
+        ]),
+        _ => return None,
     };
-    Text::join([
-        Text::fixed("apply policy version "),
-        number(facts.doc.version),
-        ending,
-    ])
+    Some(sentence)
 }
 
-fn headline(facts: &Facts<'_>) -> Text {
+/// What the document is against the stored policy: its version, where it stands and what it needs, or why it is
+/// described in full.
+fn applies(facts: &Facts<'_>) -> Line {
     let doc = facts.doc;
     let start = [
-        Text::fixed("This applies version "),
-        number(doc.version),
-        Text::fixed(" of the policy for "),
-        escape(&doc.tenant),
+        Line::fixed("This applies version "),
+        Line::number(doc.version),
+        Line::fixed(" of the policy"),
     ];
     let rest = match &facts.against {
         None if doc.version == FIRST_VERSION => vec![
-            Text::fixed(
+            Line::fixed(
                 " in full, because no policy is stored here to compare it with, and it needs at least ",
             ),
-            number(doc.admin_threshold),
-            Text::fixed(" of its own "),
-            number(doc.admin_keys.len()),
-            Text::fixed(
+            Line::number(doc.admin_threshold),
+            Line::fixed(" of its own "),
+            Line::number(doc.admin_keys.len()),
+            Line::fixed(
                 " admin keys and the threshold of the keys that the tenant was enrolled with.",
             ),
         ],
         // Only a first document is checked by its own keys. A later one is checked by the head before it, so what it
         // needs is not in the document, and no count is claimed.
-        None => vec![Text::fixed(
+        None => vec![Line::fixed(
             " in full, because no policy is stored here to compare it with, and the signatures it needs are set by a version that this device has not seen.",
         )],
         Some(against) => vec![
-            Text::fixed(", "),
+            Line::fixed(", "),
             position(against),
-            Text::fixed(", and it needs "),
-            against.need.text_of_stored(),
-            Text::fixed(" to sign it."),
+            Line::fixed(", and it needs "),
+            against.need.line_of_stored(),
+            Line::fixed(" to sign it."),
         ],
     };
-    Text::join(start.into_iter().chain(rest))
+    Line::join(start.into_iter().chain(rest))
 }
 
 /// Where the document stands against the stored policy, as a clause.
-fn position(against: &Against) -> Text {
-    let stored = number(against.version);
+fn position(against: &Against) -> Line {
+    let stored = Line::number(against.version);
     match against.standing {
-        Step::Next => Text::join([Text::fixed("which follows the stored version "), stored]),
-        Step::Level => Text::join([
-            Text::fixed("which has the version of the stored policy, "),
+        Step::Next => Line::join([Line::fixed("which follows the stored version "), stored]),
+        Step::Level => Line::join([
+            Line::fixed("which has the version of the stored policy, "),
             stored,
         ]),
-        Step::Behind => Text::join([
-            Text::fixed("which is older than the stored version "),
+        Step::Behind => Line::join([
+            Line::fixed("which is older than the stored version "),
             stored,
         ]),
     }

@@ -1,6 +1,6 @@
 reason: recover the account onto this device with policy version 2
 kind: Recovery
-headline: This recovers the account 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 onto this device under the label laptop of this device's key, with version 2 of the policy.
+headline: This recovers your account onto this device under the label laptop of this device's key, with version 2 of the policy.
 change: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 4 keys: admin key SHA256:qNT6Kp8zmgiHh7HITnAgWlCrP1i9y5c1/K9uS3c0TXc, admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, recovery key SHA256:Q4q2qwfPSXjfaZV5UGQxkgX7nwAjq5vC5levzkc3RGA and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs. The key list names the admin keys laptop (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs) and phone (SHA256:qNT6Kp8zmgiHh7HITnAgWlCrP1i9y5c1/K9uS3c0TXc) and the read keys of the devices laptop (SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs, no seal key). It also names the recovery keys recovery (SHA256:Q4q2qwfPSXjfaZV5UGQxkgX7nwAjq5vC5levzkc3RGA, signed this policy). Check that 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 is the account that you are recovering, because a recovery policy of another account can name your labels. This device can't tell whether this policy changes the account's recovery keys, so check them against your own record of them, such as each recovery key file's .pub.
 detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: version = 2

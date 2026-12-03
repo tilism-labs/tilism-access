@@ -51,8 +51,8 @@ func (a Approver) show(d policydoc.Doc, req agentdoc.Request, cert *ssh.Certific
 	say(w, "The agent's reason: %s\n\nThe certificate that your key would sign:\n", q(req.Reason))
 	say(w, "  key         %s, the key of the agent %s\n", ssh.FingerprintSHA256(cert.Key), q(cert.KeyId))
 	say(w, "  principal   %s\n", quoted(cert.ValidPrincipals))
-	say(w, "  command     %s\n", orNone(cert.CriticalOptions["force-command"]))
-	say(w, "  from        %s\n", orNone(cert.CriticalOptions["source-address"]))
+	say(w, "  command     %s\n", orAbsent(cert.CriticalOptions["force-command"], "any command"))
+	say(w, "  from        %s\n", orAbsent(cert.CriticalOptions["source-address"], "any address"))
 	say(w, "  valid       %s to %s\n", at(cert.ValidAfter), at(cert.ValidBefore))
 	extensions := make([]string, 0, len(cert.Extensions))
 	for name := range cert.Extensions {
@@ -84,9 +84,12 @@ func quoted(list []string) string {
 	return strings.Join(words, ", ")
 }
 
-func orNone(text string) string {
+// orAbsent is the quoted text, or absent for a field that holds none. An absent force-command lets the certificate run
+// any command and an absent source-address lets it log in from any address, so the screen says what the absence allows
+// and never "none".
+func orAbsent(text, absent string) string {
 	if text == "" {
-		return "(none)"
+		return absent
 	}
 	return policy.Verbatim(text)
 }

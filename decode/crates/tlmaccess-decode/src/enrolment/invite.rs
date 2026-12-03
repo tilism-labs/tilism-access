@@ -5,6 +5,7 @@
 use crate::canonical::{Field, Limits, Schema};
 use crate::description::Detail;
 use crate::document::Document;
+use crate::headline::{Class, Headline, Line, Name, order};
 use crate::key_line::{KeyLine, KeyType};
 use crate::names::{NameFault, check_account_name, check_hex16, check_tenant_uuid, is_digest};
 use crate::refusal::Refusal;
@@ -98,6 +99,25 @@ impl<'a> Invite<'a> {
     }
 
     /// The rows that both kinds show after their own: when it ends, its id, its key, its tenant and when it was signed.
+    /// The 1 headline of an invite, which widens power: `adds`, the words up to the name, then `name`, the agent or the
+    /// device that whoever holds the token may add, and the time that the invite ends. `field` is the document's key
+    /// of the name. The time that it starts is in the details.
+    pub(super) fn headlines(
+        &self,
+        field: &'static str,
+        adds: &'static str,
+        name: Name<'_>,
+    ) -> Vec<Line> {
+        let line = Line::join([
+            Line::fixed(adds),
+            Line::name(&name),
+            Line::fixed(" until "),
+            Line::time(self.expires),
+        ]);
+        let headline = Headline::new(field, Line::name(&name), 0, Some(Class::Widens), line);
+        order(Vec::new(), vec![vec![headline]], Vec::new())
+    }
+
     pub(super) fn details(&self) -> [Detail; 5] {
         [
             Detail::labelled("expires", moment(self.expires)),

@@ -36,8 +36,8 @@ pub use schema::FIELDS;
 pub use crate::document::{Fault, Reason};
 
 pub(crate) use describe::{
-    Headlines, RETIRE_LEAD, Reach, Scope, describe_agent, describe_owner, describe_owner_ending,
-    named_entry, read_owner, retire_sentence, who_and_what,
+    Headlines, Namer, Place, RETIRE_LEAD, Reach, Scope, describe_agent, describe_owner,
+    describe_owner_ending, named_entry, read_owner, retire_sentence,
 };
 pub(crate) use document::Unsigned;
 

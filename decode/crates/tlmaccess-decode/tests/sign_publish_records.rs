@@ -653,6 +653,16 @@ fn headlines(decoded: &tlmaccess_decode::Decoded) -> Vec<String> {
     headlines.into_iter().map(str::to_owned).collect()
 }
 
+/// The row labelled "kept", which counts what the pairs keep, or `None` when there is none.
+fn kept(decoded: &tlmaccess_decode::Decoded) -> Option<String> {
+    let rows = decoded.description().details();
+    let row = rows.iter().find(|row| row.label() == "kept")?;
+    Some(row.value().to_owned())
+}
+
+/// The dropped admin key that signs the case's listed records, as a headline names it.
+const TABLET: &str = "tablet's admin key";
+
 fn change(decoded: &tlmaccess_decode::Decoded) -> String {
     decoded
         .description()
@@ -775,6 +785,54 @@ fn an_entry_that_acted_and_that_no_pair_keeps_leads_the_headlines() {
         fingerprint(LISTED_KEY)
     );
     assert_eq!(headlines.first(), Some(&lead), "{headlines:?}");
+}
+
+/// A marker that an entry's `id` and `command` hold, which no headline may show.
+const MARKER: &str = "marker-text-of-the-record";
+
+/// A headline names an entry in signer.md's fixed words and never by the text that whoever wrote the record chose
+/// ("Approval headlines"): an ID entry that names no agent of the head by its place, and 2 line entries of 1 principal
+/// under 1 CA, which would read alike, each by its place, where 1 line entry alone is named by its principal. The
+/// record of each row is the only one of the request, so its place is 1.
+#[test]
+fn a_headline_names_an_entry_by_its_place_where_its_own_text_would_name_it() {
+    let case = Case::load();
+    let (_, routine) = case.tenant_and_routine_ca();
+    let line = |command: &str| {
+        format!(r#"{{"ca":"{routine}","command":"{command}","principal":"deploy@db1"}}"#)
+    };
+    let on = "regains its logins on every server of the tenant when this takes effect";
+    let rows = [
+        (
+            "an ID entry of no agent",
+            vec![format!(r#"{{"ca":"{routine}","id":"{MARKER}"}}"#)],
+            "ID entry 1 of record 1 under the routine CA regains their logins on every server of the tenant when this takes effect.".to_owned(),
+        ),
+        (
+            "2 line entries of 1 principal",
+            vec![line(MARKER), line("other-command")],
+            format!(
+                "line entry 1 of record 1 under the routine CA {on}; line entry 2 of record 1 under the routine CA {on}."
+            ),
+        ),
+        (
+            "1 line entry",
+            vec![line(MARKER)],
+            format!("deploy@db1's forced-command line under the routine CA {on}."),
+        ),
+    ];
+    for (name, add, want) in rows {
+        let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
+        chunks.extend(case.dropped_entry(1_690_000_005, &add));
+        let decoded = described(&case, &framed(&chunks));
+        let headlines = headlines(&decoded);
+        assert_eq!(headlines.first(), Some(&want), "{name}");
+        assert!(
+            !headlines.iter().any(|line| line.contains(MARKER)),
+            "{name}: {headlines:?}"
+        );
+        assert!(change(&decoded).contains(MARKER), "{name}");
+    }
 }
 
 /// What gives no access back is listed and never headlined: an entry that never acted, a retire that stops acting, a
@@ -1077,8 +1135,8 @@ fn the_pair_of_the_agents_alone_names_them_and_says_that_no_record_is_carried() 
     let stdin = framed(&case.take(&[POLICY_PAIR, DB1, WEB1, AGENTS_PAIR]));
     let decoded = described(&case, &stdin);
     assert_eq!(
-        headlines(&decoded)[0],
-        "It ends the certificates of the removed keys of 2 agents (ci, deploy)."
+        kept(&decoded).as_deref(),
+        Some("It ends the certificates of the removed keys of 2 agents (ci, deploy).")
     );
     let change = change(&decoded);
     assert!(change.ends_with(NO_RECORD), "{change}");
@@ -1108,11 +1166,11 @@ fn more_than_16_regaining_entries_lead_with_a_count_headline() {
     let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
     chunks.extend(case.dropped_entry(1_690_000_004, &add));
     let headlines = headlines(&described(&case, &framed(&chunks)));
-    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let tablet = TABLET;
     assert_eq!(
         headlines.first(),
         Some(&format!(
-            "17 revocations that only {tablet} signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant."
+            "17 revocations that only {tablet} signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant."
         ))
     );
     let joined = headlines.get(1).expect("the joined headlines");
@@ -1155,7 +1213,7 @@ fn flooded(case: &Case, chunks: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, usize) {
 /// The line of the short form that counts the `records` that only `tablet` signed, and `retires` of their retires that
 /// stop acting.
 fn unlisted(records: usize, retires: usize) -> String {
-    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let tablet = TABLET;
     format!(
         "{records} records that {tablet} signed are not listed, and {retires} of their retires stop acting when this takes effect"
     )
@@ -1180,11 +1238,11 @@ fn description_bytes(decoded: &tlmaccess_decode::Decoded) -> usize {
 
 /// A request past the floor after the pair, without the narrowing key's records, that carries nothing is described in
 /// the short form of revocation.md: the floor's headline, which says that a dropped key may have flooded its records,
-/// then the count headline, then the count of the records left out, then the count of what the pairs keep, which
-/// signer.md requires of the 1 approval at any size, then what each case does, and then the sentence that the dropped
-/// narrowing key's rotation requires once for the change, after the cases. The joined headlines would
-/// pass the floor alone, so they are left out, and so are the listing and its rows of details, and every word that the
-/// apps keep off every screen. No corpus case reaches these lines, so the guard of the signer family runs on them here.
+/// then the count headline, then the count of the records left out, then what each case does, and then the sentence
+/// that the dropped narrowing key's rotation requires once for the change, after the cases. The row of what the pairs
+/// keep stays, because signer.md requires it of the 1 approval at any size. The joined headlines would pass the floor
+/// alone, so they are left out, and so are the listing and its other rows of details, and every word that the apps keep
+/// off every screen. No corpus case reaches these lines, so the guard of the signer family runs on them here.
 /// The flood follows the case's listed record and its retire of an agent's record, which gives back 2 entries and so
 /// counts once among the retires that stop acting, and not among the headlines that the count headline counts
 /// ([`Case::room_retire`]).
@@ -1194,12 +1252,12 @@ fn a_flood_past_the_floor_that_carries_nothing_is_described_in_the_short_form() 
     let (chunks, records) = flooded(&case, case.room_retire(AGENT, "agent"));
     let decoded = described(&case, &framed(&chunks));
     let headlines = headlines(&decoded);
-    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let tablet = TABLET;
     let count = format!(
         "{} revocations that only {tablet} signed stop when this takes effect",
         records * FLOODED_KEYS + 1
     );
-    assert_eq!(headlines.len(), 5, "{headlines:?}");
+    assert_eq!(headlines.len(), 4, "{headlines:?}");
     assert!(
         headlines[0].starts_with("This change carries more than 16,777,216 bytes after the policy"),
         "{}",
@@ -1207,7 +1265,13 @@ fn a_flood_past_the_floor_that_carries_nothing_is_described_in_the_short_form() 
     );
     assert!(headlines[1].starts_with(&count), "{}", headlines[1]);
     assert_eq!(headlines[2], unlisted(records + 1, 1));
-    assert!(headlines[3].starts_with("It keeps "), "{headlines:?}");
+    let kept_row = kept(&decoded);
+    assert!(
+        kept_row
+            .as_deref()
+            .is_some_and(|row| row.starts_with(KEEPS)),
+        "{kept_row:?}"
+    );
     let change = change(&decoded);
     let case_line = change.find(" has no signer left: ");
     let role_line = change.find("A carried entry of the narrowing key or a read key can act");
@@ -1257,7 +1321,7 @@ fn a_description_that_passes_the_floor_by_its_reasons_alone_is_described_in_the_
         headlines.contains(&unlisted(records + 1, 0)),
         "{headlines:?}"
     );
-    let tablet = carry_signer("tablet").key_line().fingerprint();
+    let tablet = TABLET;
     let count = format!("1 revocations that only {tablet} signed stop when this takes effect");
     assert!(
         headlines.iter().any(|line| line.starts_with(&count)),
@@ -1379,10 +1443,9 @@ fn the_count_of_what_the_pairs_keep_stays_out_of_the_size_that_the_floor_judges(
     chunks.extend(never_acted_records(&case, size));
     let decoded = described(&case, &framed(&chunks));
     assert_eq!(listings_size(&change(&decoded)), size);
-    let headlines = headlines(&decoded);
-    let count = headlines.iter().find(|line| line.starts_with(KEEPS));
-    let counted = floor_bytes(count.map(String::as_str));
-    assert!(counted > 20, "{headlines:?}");
+    let count = kept(&decoded);
+    let counted = floor_bytes(count.as_deref());
+    assert!(counted > 20, "{count:?}");
 }
 
 /// The line that joins the lines of room records counts in the size, because the full description says it beside the
@@ -1405,7 +1468,7 @@ fn the_line_of_room_lines_counts_in_the_size_that_the_floor_judges() {
     assert!(!change(&decoded).contains("An entry revokes"));
 }
 
-/// The count after the headlines holds what the pairs keep and what they leave out of the listed records' entries and
+/// The row of what the pairs keep holds what they keep and what they leave out of the listed records' entries and
 /// retires, by the dropped key that signed them, and it counts an item with a headline as lapsing, so that it never says
 /// less than the headlines: the server pair of the second case keeps its entry on 1 server, and the entry still regains
 /// on every server enrolled later. A retire is counted the same way: a server pair that keeps it on 1 server leaves it
@@ -1421,39 +1484,36 @@ fn the_count_holds_what_the_pairs_keep_and_what_lapses() {
             "both pairs",
             &case,
             case.chunks.clone(),
-            "It keeps 2 revocations of tablet, 0 lapse.",
+            "It keeps 2 revocations of tablet's admin key, 0 lapse.",
         ),
         (
             "the entry's pair alone",
             &case,
             case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET, ENTRY_PAIR]),
-            "It keeps 1 revocation of tablet, 1 lapses.",
+            "It keeps 1 revocation of tablet's admin key, 1 lapses.",
         ),
         (
             "no pair",
             &case,
             case.take(&[POLICY_PAIR, DB1, WEB1, LISTED, TARGET]),
-            "It keeps 0 revocations of tablet, 2 lapse.",
+            "It keeps 0 revocations of tablet's admin key, 2 lapse.",
         ),
         (
             "a server pair of an entry that regains elsewhere",
             &server_pair,
             server_pair.chunks.clone(),
-            "It keeps 0 revocations of tablet, 1 lapses.",
+            "It keeps 0 revocations of tablet's admin key, 1 lapses.",
         ),
         (
             "a server pair of a retire that stops on another server",
             &case,
             retire_on_one,
-            "It keeps 1 revocation of tablet, 1 lapses.",
+            "It keeps 1 revocation of tablet's admin key, 1 lapses.",
         ),
     ];
     for (name, case, chunks, count) in rows {
-        let headlines = headlines(&described(case, &framed(&chunks)));
-        assert!(
-            headlines.iter().any(|line| line == count),
-            "{name}: {headlines:?}"
-        );
+        let kept = kept(&described(case, &framed(&chunks)));
+        assert_eq!(kept.as_deref(), Some(count), "{name}");
     }
 }
 

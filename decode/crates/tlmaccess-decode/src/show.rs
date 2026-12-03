@@ -11,6 +11,16 @@ use crate::text::{Quoted, Text, escape};
 /// cannot read as an absence.
 pub(crate) const HOST: &str = "host ";
 
+/// The open value that tells an account of an attacker that lists the owner's keys from the owner's own (signer.md,
+/// "Approval headlines", item 5 of the open values), as 1 sentence.
+pub(crate) fn tenant_sentence(tenant: &str) -> Text {
+    Text::join([
+        Text::fixed("Your account's tenant is "),
+        escape(tenant),
+        Text::fixed("."),
+    ])
+}
+
 /// `none`, which is how an empty list or an absent field reads.
 pub(crate) fn none() -> Text {
     Text::fixed("none")

@@ -218,9 +218,8 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     rows.is(
         "the headline",
         &description.headlines()[0].to_owned(),
-        &format!(
-            "This recovers the account {TENANT} onto this device under the label phone of this device's key, with version 2 of the policy."
-        ),
+        &"This recovers your account onto this device under the label phone of this device's key, with version 2 of the policy."
+            .to_owned(),
     );
     let read = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP";
     let keys = format!(

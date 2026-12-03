@@ -209,9 +209,9 @@ var ErrLinesTooLarge = errors.New("the description of the drops passes the size 
 // still has its lines.
 const MaxLinesBytes = signer.MaxAfterPair
 
-// LinesBeside is the room that the file of the lines keeps past [MaxLinesBytes] for the lines of the drop that a recovery records
-// beside the carry's description, which the size of that description leaves out. 1 MiB is more than 10 times their bound, so a
-// --drop-carry run past the floor always fits its file.
+// LinesBeside is the room that the file of the lines keeps past [MaxLinesBytes] for the lines of the drop that a recovery
+// records beside the carry's description, which the size of that description leaves out. 1 MiB is more than 10 times their
+// bound, so a --drop-carry run past the floor always fits its file.
 const LinesBeside = 1 << 20
 
 // DescriptionBytes is the size of lines as a description is measured: their UTF-8 bytes with each line ended by 1 LF.

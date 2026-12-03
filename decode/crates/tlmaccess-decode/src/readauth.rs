@@ -11,6 +11,7 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::headline::{Line, reason_from};
 use crate::names::{Audience, check_audience, check_hash, check_procedure};
 use crate::readauth_audience::hold;
 use crate::refusal::Refusal;
@@ -70,10 +71,9 @@ struct Kind {
     limits: Limits,
     /// Whether the document has the `body` field, which is the one field that a call token adds.
     has_body: bool,
-    reason: &'static str,
     label: &'static str,
-    /// The headline from the procedure to the time that the token ends.
-    scope: &'static str,
+    /// signer.md's fixed form ("Approval headlines").
+    headline: &'static str,
 }
 
 static READ: Kind = Kind {
@@ -81,9 +81,8 @@ static READ: Kind = Kind {
     fields: &READ_FIELDS,
     limits: limits(512, 5),
     has_body: false,
-    reason: "read from your coordination service",
     label: "Read token",
-    scope: " at the coordination service below, as a read, until ",
+    headline: "Read your account",
 };
 
 static CALL: Kind = Kind {
@@ -91,9 +90,8 @@ static CALL: Kind = Kind {
     fields: &CALL_FIELDS,
     limits: limits(640, 6),
     has_body: true,
-    reason: "make a call to your coordination service",
     label: "Call token",
-    scope: " at the coordination service below, with 1 request body only, until ",
+    headline: "Make 1 call to your coordinator",
 };
 
 /// The claims of a document that has been read under its schema.
@@ -191,9 +189,9 @@ impl Window {
         })
     }
 
-    /// When the token stops being valid, as the owner reads it.
-    pub(crate) fn expires(&self) -> Text {
-        self.expires.clone()
+    /// How long the token lasts, in seconds.
+    pub(crate) const fn lifetime(&self) -> u64 {
+        self.lifetime
     }
 
     /// The rows of the key that signs and of the times, which every token's details end with.
@@ -215,34 +213,21 @@ pub(crate) fn describe_call(context: &Context, request: &Request<'_>) -> Result<
     describe(&CALL, context, request)
 }
 
-/// Describes the document of a token, and signs the preimage of exactly that document. The reason holds fixed text only,
-/// because a procedure of 128 bytes would not fit it. The procedure, the hash and the times have closed grammars, so the
-/// headline may hold them, and the details list every claim.
+/// Describes the document of a token by signer.md's fixed form ("Approval headlines"), and signs the preimage of
+/// exactly that document. The procedure, the audience, the body hash and the times are text that the requester writes,
+/// so they are in the details and in no headline.
 fn describe(kind: &Kind, context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(kind.namespace, request.message, &kind.limits, kind.fields)?;
     let claims = Claims::of(&document, kind.has_body)?;
     let checked = claims.check(context).map_err(|why| document.refuse(why))?;
     hold(context, &document, checked.audience.tenant)?;
 
+    let headlines = vec![Line::fixed(kind.headline)];
     let description = Description::new(
-        Text::fixed(kind.reason),
+        reason_from(&headlines),
         Text::fixed(kind.label),
-        vec![Text::join([
-            Text::fixed("This signs a token that lets whoever holds it call "),
-            escape(claims.procedure),
-            Text::fixed(kind.scope),
-            checked.window.expires(),
-            Text::fixed("."),
-        ])],
-        claims.body.map(|body| {
-            Text::join([
-                Text::fixed("Calls "),
-                escape(claims.procedure),
-                Text::fixed(" with the body whose hash is "),
-                escape(body),
-                Text::fixed("."),
-            ])
-        }),
+        headlines,
+        None,
         details(&claims, checked),
     )?;
     Ok(decoded(kind.namespace, request, description))

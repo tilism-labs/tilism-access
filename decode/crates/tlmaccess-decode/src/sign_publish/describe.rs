@@ -10,8 +10,6 @@
 //! describes a bundle alone, and this module only puts them side by side. It words only what no document says: the
 //! order of the parts, and which documents the request holds.
 
-use std::collections::BTreeSet;
-
 use super::carried::{Carried, NO_RECORDS};
 use super::login::Login;
 use super::move_publish::Moved;
@@ -20,13 +18,14 @@ use crate::carry::dropped_signing_keys;
 use crate::description::{Description, Detail};
 use crate::enrolment::host_key::HostKey;
 use crate::grants::Described as Bundle;
+use crate::headline::{Line, Name};
 use crate::key_line::KeyLine;
 use crate::keylist::KeyList;
 use crate::policy::describe::{changed, confirmed_keys, listed_apart};
 use crate::policy::{AdminKey, Doc};
 use crate::refusal::Refusal;
 use crate::request::{Context, SealRule};
-use crate::show::{by_count, counted, joined, key, list, number, sentence_list};
+use crate::show::{by_count, counted, joined, key, list, number, sentence_list, tenant_sentence};
 use crate::text::{Text, escape};
 use crate::utc;
 
@@ -82,7 +81,7 @@ impl<'a> Parts<'a> {
 pub(super) fn describe(parts: &Parts<'_>) -> Result<Description, Refusal> {
     let carried = parts.carried.map(|carried| &carried.headlines[..]);
     let mut headlines = carried.unwrap_or_default().to_vec();
-    headlines.push(headline(parts));
+    headlines.push(headline(parts)?);
     let mut details = details(parts);
     details.extend(
         parts
@@ -133,67 +132,60 @@ fn host_keys_of_servers(servers: usize) -> Text {
     ])
 }
 
-/// `start`, the count of `names` and the names, such as `It signs the grants of 2 servers: s1, s2.`
-pub(crate) fn naming(start: &'static str, names: &[&str]) -> Text {
-    Text::join([
-        Text::fixed(start),
-        counted(names.len(), "server", "servers"),
-        Text::fixed(": "),
-        list(names.iter().copied()),
-        Text::fixed("."),
-    ])
+/// `start`, the count of `servers` and their names, such as `It signs the grants of 2 servers: s1, s2.`
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a name that is not a server name, which its document's reader refused already.
+fn naming(start: &'static str, servers: &[&str]) -> Result<Line, Refusal> {
+    Ok(Line::join([
+        Line::fixed(start),
+        Line::counted(servers.len(), "server", "servers"),
+        Line::fixed(": "),
+        Line::server_list(servers.iter().copied())?,
+        Line::fixed("."),
+    ]))
 }
 
 /// What the request does, 1 sentence for each kind of document that it holds. With no baseline it is a first publish,
-/// whose first sentence says that it starts a new account and names the tenant (signer.md, "`sign-first-publish`",
-/// step 3).
-fn headline(parts: &Parts<'_>) -> Text {
+/// whose first sentence says that it starts a new account, and whose tenant is open in the change (signer.md, "Approval
+/// headlines", item 5 of the open values).
+fn headline(parts: &Parts<'_>) -> Result<Line, Refusal> {
     let doc = parts.policy();
     let opening = match parts.baseline {
-        Some(baseline) => Text::join([
-            Text::fixed("This applies version "),
-            number(doc.version),
-            Text::fixed(" of the policy for "),
-            escape(&doc.tenant),
-            Text::fixed(", which follows the stored version "),
-            number(baseline.version),
-            Text::fixed("."),
+        Some(baseline) => Line::join([
+            Line::fixed("This applies version "),
+            Line::number(doc.version),
+            Line::fixed(" of the policy, which follows the stored version "),
+            Line::number(baseline.version),
+            Line::fixed("."),
         ]),
-        None => Text::join([
-            Text::fixed("This starts a new account, "),
-            escape(&doc.tenant),
-            Text::fixed(", with version "),
-            number(doc.version),
-            Text::fixed(" of its policy, and no policy is stored here before it."),
+        None => Line::join([
+            Line::fixed("This starts a new account with version "),
+            Line::number(doc.version),
+            Line::fixed(" of its policy, and no policy is stored here before it."),
         ]),
     };
     let mut sentences = vec![opening];
-    sentences.extend(grants(parts));
-    sentences.extend(registers(parts));
+    sentences.extend(grants(parts)?);
+    sentences.extend(registers(parts)?);
     if let Some(login) = parts.login {
-        let servers: BTreeSet<&str> = doc
-            .owner_logins()
-            .into_iter()
-            .map(|(_, server)| server)
-            .collect();
-        sentences.push(Text::join([
-            Text::fixed("It signs your login to "),
-            list(servers),
-            Text::fixed(" for "),
-            escape(&utc::duration(login.lifetime)),
-            Text::fixed("."),
-        ]));
+        sentences.push(Line::join([login.reach.clone(), Line::fixed(".")]));
     }
-    joined(" ", sentences)
+    Ok(Line::joined(" ", sentences))
 }
 
 /// What the request says of its bundles, if it carries any: the servers that it signs grants for, and the grants that it
 /// shows in full.
-pub(crate) fn grants(parts: &Parts<'_>) -> Vec<Text> {
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a server that is not a server name, which the grants reader refused already.
+pub(crate) fn grants(parts: &Parts<'_>) -> Result<Vec<Line>, Refusal> {
     if parts.bundles.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut sentences = vec![naming("It signs the grants of ", &parts.servers())];
+    let mut sentences = vec![naming("It signs the grants of ", &parts.servers())?];
     let in_full: Vec<&str> = parts
         .bundles
         .iter()
@@ -201,26 +193,30 @@ pub(crate) fn grants(parts: &Parts<'_>) -> Vec<Text> {
         .map(|bundle| bundle.grants.doc().server.as_str())
         .collect();
     if !in_full.is_empty() {
-        sentences.push(Text::join([
-            Text::fixed("It shows the grants of "),
-            list(in_full),
-            Text::fixed(" in full, because nothing stored here is what they follow or replace."),
+        sentences.push(Line::join([
+            Line::fixed("It shows the grants of "),
+            Line::server_list(in_full)?,
+            Line::fixed(" in full, because nothing stored here is what they follow or replace."),
         ]));
     }
-    sentences
+    Ok(sentences)
 }
 
 /// What the request registers, if it carries a host-key pair.
-pub(crate) fn registers(parts: &Parts<'_>) -> Option<Text> {
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a host that is not a server name, which the host key reader refused already.
+pub(crate) fn registers(parts: &Parts<'_>) -> Result<Option<Line>, Refusal> {
     if parts.host_keys.is_empty() {
-        return None;
+        return Ok(None);
     }
     let hosts: Vec<&str> = parts
         .host_keys
         .iter()
         .map(|registered| registered.host.as_str())
         .collect();
-    Some(naming("It registers the host key of ", &hosts))
+    naming("It registers the host key of ", &hosts).map(Some)
 }
 
 /// The change of the policy against the baseline, what the key list confirms, and what each bundle changes against its
@@ -229,7 +225,12 @@ pub(crate) fn registers(parts: &Parts<'_>) -> Option<Text> {
 pub(crate) fn change(parts: &Parts<'_>) -> Text {
     match parts.baseline {
         Some(baseline) => change_with(parts, [confirmed_keys(baseline, parts.policy())]),
-        None => change_with(parts, listed_apart(parts.policy(), |_| None)),
+        None => change_with(
+            parts,
+            [tenant_sentence(&parts.policy().tenant)]
+                .into_iter()
+                .chain(listed_apart(parts.policy(), |_| None)),
+        ),
     }
 }
 
@@ -251,7 +252,7 @@ fn records(parts: &Parts<'_>) -> Vec<Text> {
 
 /// The policy's change, then `keys`, the sentences that name its keys, then what each bundle changes against its base.
 fn change_with(parts: &Parts<'_>, keys: impl IntoIterator<Item = Text>) -> Text {
-    let policy = parts.pair.described.description.change_text().cloned();
+    let policy = parts.pair.described.sentence.clone();
     let bundles = parts.bundles.iter().filter_map(|bundle| {
         bundle.description.change_text().map(|change| {
             Text::join([
@@ -295,14 +296,12 @@ pub(super) fn describe_recovery(
         carried: None,
     };
     let doc = parts.policy();
-    let first = Text::join([
-        Text::fixed("This recovers the account "),
-        escape(&doc.tenant),
-        Text::fixed(" onto this device under the label "),
-        escape(&helper.label),
-        Text::fixed(" of this device's key, with version "),
-        number(doc.version),
-        Text::fixed(" of the policy."),
+    let first = Line::join([
+        Line::fixed("This recovers your account onto this device under the label "),
+        Line::name(&Name::account(&helper.label)?),
+        Line::fixed(" of this device's key, with version "),
+        Line::number(doc.version),
+        Line::fixed(" of the policy."),
     ]);
     let signed = |admin: &AdminKey| signers.iter().any(|key| key.wire() == admin.key.wire());
     let listed = listed_apart(doc, |admin| {
@@ -359,18 +358,16 @@ pub(super) fn describe_move(
 ) -> Result<Description, Refusal> {
     let doc = pair.policy.doc();
     let old = moved.old;
-    let first = Text::join([
-        Text::fixed("This moves this device's signing onto its own key, which the move adds as "),
-        escape(&added.label),
-        Text::fixed(" in version "),
-        number(doc.version),
-        Text::fixed(" of the policy for "),
-        escape(&doc.tenant),
-        Text::fixed(". The old key "),
-        escape(&old.label),
-        Text::fixed(" ("),
-        escape(&old.key.fingerprint()),
-        Text::fixed(") stays an admin key of the account until you remove it."),
+    let first = Line::join([
+        Line::fixed("This moves this device's signing onto its own key, which the move adds as "),
+        Line::name(&Name::account(&added.label)?),
+        Line::fixed(" in version "),
+        Line::number(doc.version),
+        Line::fixed(" of the policy. The old key "),
+        Line::name(&Name::account(&old.label)?),
+        Line::fixed(" ("),
+        Line::fingerprint(&old.key),
+        Line::fixed(") stays an admin key of the account until you remove it."),
     ]);
     let unsealed = !context.holds_own_seal_key(own_seal_key(doc, &context.key), SealRule::Answer);
     let what_moves = Text::join([
@@ -389,8 +386,9 @@ pub(super) fn describe_move(
         number(head.version),
         Text::fixed("."),
     ]);
-    let sentences = listed_apart(doc, |_| None)
+    let sentences = [tenant_sentence(&doc.tenant)]
         .into_iter()
+        .chain(listed_apart(doc, |_| None))
         .chain([what_moves, follows])
         .chain(unsealed.then(|| {
             Text::fixed(
@@ -430,7 +428,7 @@ fn key_list_rows(key_list: &KeyList) -> [Detail; 2] {
 /// The rows of the policy, then the key list, then each bundle's rows with its server before the label, the host keys,
 /// and the login certificate.
 pub(crate) fn details(parts: &Parts<'_>) -> Vec<Detail> {
-    let mut details = parts.pair.described.description.details().to_vec();
+    let mut details = parts.pair.described.rows.clone();
     details.extend(key_list_rows(&parts.pair.key_list));
     for bundle in parts.bundles {
         let owner = Text::join([escape(&bundle.grants.doc().server), Text::fixed(" grants")]);

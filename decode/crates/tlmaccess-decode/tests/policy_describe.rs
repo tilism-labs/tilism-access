@@ -21,8 +21,8 @@ use tlmaccess_decode::canonical::{Limits, read};
 use tlmaccess_decode::follow::Anchor;
 use tlmaccess_decode::policy::FIELDS;
 use tlmaccess_decode::{
-    ChainFault, Context, Decoded, KeyLine, KeyRole, PolicyHead, REASON_LIMIT, Refusal, SealKey,
-    StoredFault, Subcommand, decode,
+    ChainFault, Context, Decoded, KeyLine, KeyRole, PolicyHead, Refusal, SealKey, StoredFault,
+    Subcommand, decode,
 };
 
 const NAMESPACE: &str = "tlmaccess-policy";
@@ -34,6 +34,14 @@ const FRESH: i64 = EXPIRES - 1;
 // Key lines of `policy-accept-base`, which the rows replace.
 const ADMIN_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDl7W68PlJF7Af3PrV7U11eW1L7iTy1qtjfA3ObeeDrJ k3";
+/// The admin key `phone` of `policy-accept-base`, its entry in the admin keys and its read key's entry, which is the
+/// read keys' only one.
+const PHONE_KEY: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils= testvectors-ecdsa-p256";
+const PHONE_ENTRY: &str = r#",{"key":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils= testvectors-ecdsa-p256","kind":"software","label":"phone"}"#;
+const PHONE_READ_KEY: &str = r#""read_keys":[{"device":"phone","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP testvectors-ed25519-other"}],"#;
+/// The relay key of the base document's CA host.
+const RELAY_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIfMrQStKFq3PEbK5/k/CoDi8pMzaeBBZghrnPT/2BPJ k6";
 const READ_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP testvectors-ed25519-other";
 const BREAK_GLASS: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKuk/sOqEsl9ubtQq8nfN/OwmkklXEbhZeQHmJ4OdwqX k9";
@@ -163,11 +171,15 @@ fn detail_value<'a>(decoded: &'a Decoded, label: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no detail {label}"))
 }
 
+/// The change sentence of the comparison, which leads the details.
 fn change_of(decoded: &Decoded) -> &str {
-    decoded
-        .description()
-        .change()
-        .expect("a change against a stored policy")
+    detail_value(decoded, "what changed")
+}
+
+/// What the document is against the stored policy, or why it is described in full, which the details hold after the
+/// change sentence.
+fn applies(decoded: &Decoded) -> &str {
+    detail_value(decoded, "what this applies")
 }
 
 /// The fingerprint of a key line, which `ssh-keygen -l` prints.
@@ -176,6 +188,14 @@ fn fingerprint(line: &str) -> String {
     format!(
         "SHA256:{}",
         base64(&Sha256::digest(&wire)).trim_end_matches('=')
+    )
+}
+
+/// The fingerprint of a seal key, the base64 of its 65 bytes, as signer.md's open values write it.
+fn seal_fingerprint(seal: &str) -> String {
+    format!(
+        "SHA256:{}",
+        base64(&Sha256::digest(unbase64(seal))).trim_end_matches('=')
     )
 }
 
@@ -251,6 +271,8 @@ struct Row {
     shown: Vec<(&'static str, String)>,
     /// Parts of the change sentence.
     says: Vec<String>,
+    /// The headlines, in their order.
+    heads: Vec<String>,
 }
 
 fn row(
@@ -268,6 +290,7 @@ fn row(
         need,
         shown,
         says: Vec::new(),
+        heads: Vec::new(),
     }
 }
 
@@ -278,12 +301,22 @@ impl Row {
         Self { stored, ..self }
     }
 
+    fn heads(self, heads: &[String]) -> Self {
+        Self {
+            heads: heads.to_vec(),
+            ..self
+        }
+    }
+
     fn says(self, part: String) -> Self {
         let mut says = self.says;
         says.push(part);
         Self { says, ..self }
     }
 }
+
+/// The 1 headline of a policy that changes nothing.
+const NOTHING_CHANGES: &str = "This changes nothing that anyone can do";
 
 const QUORUM: &str = "2 of 3 admin keys";
 const ONE: &str = "1 of 3 admin keys";
@@ -311,7 +344,8 @@ fn kinds() -> Vec<Row> {
                     "label backup-2, kind sk, and differs in label".to_owned(),
                 ),
             ],
-        ),
+        )
+        .heads(&[format!("Rename backup-1's admin key to backup-2 ({})", fingerprint(ADMIN_KEY))]),
         row(
             "an admin key has another kind",
             vec![swap(
@@ -321,14 +355,16 @@ fn kinds() -> Vec<Row> {
             "the admin keys",
             ADMIN_CHANGE,
             vec![("admin key", "kind software".to_owned())],
-        ),
+        )
+        .heads(&[format!("Change how backup-1's admin key is held from sk to software ({})", fingerprint(ADMIN_KEY))]),
         row(
             "an admin key is rewritten as its FIDO twin",
             vec![swap(ADMIN_KEY, &fido_twin(ADMIN_KEY))],
             "the admin keys",
             ADMIN_CHANGE,
             vec![("admin key", "differs in key".to_owned())],
-        ),
+        )
+        .heads(&[format!("Replace backup-1's admin key ({})", fingerprint(&fido_twin(ADMIN_KEY)))]),
         // Only a designation moves, so the lead is not the admin keys, and the recovery key is named with its need.
         row(
             "a recovery key has another kind",
@@ -344,7 +380,8 @@ fn kinds() -> Vec<Row> {
         .says(format!(
             "this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
             fingerprint(ADMIN_KEY)
-        )),
+        ))
+        .heads(&["Stop backup-1's admin key being a recovery key, which needs a recovery key's signature".to_owned()]),
         // A key that comes in or goes out as an admin key of kind `recovery` is counted once, under the recovery keys, so
         // the lead is not the admin keys.
         row(
@@ -366,7 +403,8 @@ fn kinds() -> Vec<Row> {
         .says(format!(
             "this changes the recovery keys (1 added). This change of the recovery keys needs a recovery key's signature: it adds recovery key {}.",
             fingerprint(&generated_key(45))
-        )),
+        ))
+        .heads(&[format!("Add recovery key recovery-1 ({})", fingerprint(&generated_key(45)))]),
         row(
             "a recovery key goes out with its admin key",
             vec![swap(
@@ -384,28 +422,32 @@ fn kinds() -> Vec<Row> {
         .says(format!(
             "this changes the recovery keys (1 removed). This change of the recovery keys needs a recovery key's signature: it removes recovery key {}.",
             fingerprint(ADMIN_KEY)
-        )),
+        ))
+        .heads(&["Remove recovery key backup-1, which needs a recovery key's signature".to_owned()]),
         row(
             "the threshold is raised",
             vec![swap(r#""admin_threshold":2"#, r#""admin_threshold":3"#)],
             "the admin threshold",
             "2 of 3 admin keys, and 3 of its own 3 admin keys",
             vec![("admin threshold", "changed 2 to 3".to_owned())],
-        ),
+        )
+        .heads(&["Require 3 of 3 admin keys to approve changes, instead of 2 of 3 admin keys".to_owned()]),
         row(
             "the threshold is lowered",
             vec![swap(r#""admin_threshold":2"#, r#""admin_threshold":1"#)],
             "the admin threshold",
             "2 of 3 admin keys, and 1 of its own 3 admin keys",
             vec![("admin threshold", "changed 2 to 1".to_owned())],
-        ),
+        )
+        .heads(&["Let 1 of 3 admin keys approve changes, instead of 2 of 3 admin keys".to_owned()]),
         row(
             "a read key moves to another device",
             vec![swap(r#""device":"phone""#, r#""device":"laptop""#)],
             "the read keys and seal keys",
             QUORUM,
             vec![("read key", "device laptop".to_owned())],
-        ),
+        )
+        .heads(&[format!("Rename phone's read key to laptop ({})", fingerprint(READ_KEY))]),
         row(
             "a read key gets a seal key",
             vec![swap(
@@ -418,7 +460,8 @@ fn kinds() -> Vec<Row> {
             "the read keys and seal keys",
             QUORUM,
             vec![("read key", "seal key SHA256:".to_owned())],
-        ),
+        )
+        .heads(&[format!("Give phone's read key a new seal key ({})", seal_fingerprint(&fido_seal_key()))]),
         row(
             "a break-glass key is replaced",
             vec![swap(BREAK_GLASS, &replaced(40, "k9"))],
@@ -434,7 +477,8 @@ fn kinds() -> Vec<Row> {
                     format!("removed {}", fingerprint(BREAK_GLASS)),
                 ),
             ],
-        ),
+        )
+        .heads(&[format!("Add emergency key {} for every server", fingerprint(&generated_key(40))), format!("Remove emergency key {}", fingerprint(BREAK_GLASS))]),
         row(
             "a revoked host key is added",
             vec![revoke(&generated_key(46))],
@@ -444,7 +488,8 @@ fn kinds() -> Vec<Row> {
                 "revoked host key",
                 format!("added {}", fingerprint(&generated_key(46))),
             )],
-        ),
+        )
+        .heads(&[format!("Stop trusting host key {}", fingerprint(&generated_key(46)))]),
         row(
             "a revoked host key is dropped",
             vec![],
@@ -455,7 +500,8 @@ fn kinds() -> Vec<Row> {
                 format!("removed {}", fingerprint(&generated_key(46))),
             )],
         )
-        .against(vec![revoke(&generated_key(46))]),
+        .against(vec![revoke(&generated_key(46))])
+        .heads(&[format!("Trust host key {} again", fingerprint(&generated_key(46)))]),
         row(
             "an owner grant stops covering a server",
             vec![swap(OWNER_GRANT, OWNER_GRANT_ON_S1)],
@@ -465,7 +511,8 @@ fn kinds() -> Vec<Row> {
                 "owner grants",
                 "account deploy, no longer covers s2".to_owned(),
             )],
-        ),
+        )
+        .heads(&["Change the grants".to_owned(), "Change which servers the owner's grants cover".to_owned()]),
         row(
             "an owner grant covers a server that only the new policy has",
             vec![swap(
@@ -475,7 +522,8 @@ fn kinds() -> Vec<Row> {
             "which servers the owner's grants cover",
             QUORUM,
             vec![("owner grants", "covers the new servers s3".to_owned())],
-        ),
+        )
+        .heads(&["Change which servers the owner's grants cover".to_owned(), "Change the hosts".to_owned()]),
         row(
             "an owner grant gains a server that both policies have",
             vec![],
@@ -483,7 +531,8 @@ fn kinds() -> Vec<Row> {
             QUORUM,
             vec![("owner grants", "account deploy, now covers s2".to_owned())],
         )
-        .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_S1)]),
+        .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_S1)])
+        .heads(&["Change the grants".to_owned(), "Change which servers the owner's grants cover".to_owned()]),
         row(
             "an owner grant on a tag covers a new server that only the new policy tags",
             vec![
@@ -497,14 +546,16 @@ fn kinds() -> Vec<Row> {
             QUORUM,
             vec![("owner grants", "covers the new servers s3".to_owned())],
         )
-        .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_WEB)]),
+        .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_WEB)])
+        .heads(&["Change which servers the owner's grants cover".to_owned(), "Change the hosts".to_owned()]),
         row(
             "the routine CA's key is replaced",
             vec![swap(ROUTINE_CA, &replaced(41, "k5"))],
             "the routine CA",
             ONE,
             vec![("routine CA key", "changed now".to_owned())],
-        ),
+        )
+        .heads(&[format!("Replace the routine CA ({})", fingerprint(&generated_key(41)))]),
         row(
             "the routine CA's operator becomes the vendor",
             vendor_edits(),
@@ -514,7 +565,8 @@ fn kinds() -> Vec<Row> {
                 "routine CA operator",
                 "changed from the customer to the vendor".to_owned(),
             )],
-        ),
+        )
+        .heads(&["Change the grants".to_owned(), "Let the vendor run the routine CA".to_owned()]),
         row(
             "the CA host is renamed",
             vec![swap(
@@ -524,21 +576,24 @@ fn kinds() -> Vec<Row> {
             "the routine CA",
             ONE,
             vec![("CA host", "name ca2.example.test".to_owned())],
-        ),
+        )
+        .heads(&[format!("Move the routine CA to ca2.example.test (relay key {})", fingerprint(RELAY_KEY))]),
         row(
             "the narrowing key is removed",
             vec![swap(&narrowing, "")],
             "the narrowing key and the sync keys",
             ONE,
             vec![("narrowing key", "removed SHA256:".to_owned())],
-        ),
+        )
+        .heads(&["Remove the narrowing key, which ends the coordinator's way to narrow routine access".to_owned()]),
         row(
             "a sync key is replaced",
             vec![swap(SYNC_KEY, &replaced(42, "k8"))],
             "the narrowing key and the sync keys",
             ONE,
             vec![("sync key", "added SHA256:".to_owned())],
-        ),
+        )
+        .heads(&[format!("Add sync key {}", fingerprint(&generated_key(42))), format!("Remove sync key {}", fingerprint(SYNC_KEY))]),
         row(
             "the sync hours change",
             vec![swap(
@@ -548,7 +603,8 @@ fn kinds() -> Vec<Row> {
             "the narrowing key and the sync keys",
             ONE,
             vec![("sync hours", "changed 24 to 48".to_owned())],
-        ),
+        )
+        .heads(&["Let routine access last 48 hours without a sync, instead of 24 hours".to_owned()]),
         row(
             "an agent is added",
             vec![add_agent(&replaced(43, "agent o"))],
@@ -558,14 +614,16 @@ fn kinds() -> Vec<Row> {
                 "agent",
                 format!("added agent-o: key {}", fingerprint(&generated_key(43))),
             )],
-        ),
+        )
+        .heads(&["Change the agents".to_owned()]),
         row(
             "an agent's key is replaced",
             vec![swap(AGENT_N, &replaced(44, "k11"))],
             "the agents",
             ONE,
             vec![("agent", "agent-n is now key".to_owned())],
-        ),
+        )
+        .heads(&["Change the agents".to_owned()]),
         row(
             "a role gets a sudo command",
             vec![swap(
@@ -579,7 +637,8 @@ fn kinds() -> Vec<Row> {
                 r#"sudo "/usr/bin/systemctl restart caddy", "/bin/sh" with no arguments"#
                     .to_owned(),
             )],
-        ),
+        )
+        .heads(&["Change the roles".to_owned()]),
         row(
             "a grant has another lifetime and moves from a tag to a server",
             vec![swap(
@@ -599,7 +658,8 @@ fn kinds() -> Vec<Row> {
                 ),
                 ("grant", r#"command "/usr/bin/journalctl""#.to_owned()),
             ],
-        ),
+        )
+        .heads(&["Change the grants".to_owned()]),
         row(
             "a host has another port",
             vec![swap(r#""port":2222"#, r#""port":2223"#)],
@@ -609,7 +669,8 @@ fn kinds() -> Vec<Row> {
                 ("host", "s1 is now".to_owned()),
                 ("host", "differs in port".to_owned()),
             ],
-        ),
+        )
+        .heads(&["Change the hosts".to_owned()]),
         row(
             "a delegation has another quorum and reaches every server",
             vec![
@@ -627,7 +688,8 @@ fn kinds() -> Vec<Row> {
                     r#"commands "/usr/local/bin/deploy""#.to_owned(),
                 ),
             ],
-        ),
+        )
+        .heads(&["Change the delegations".to_owned()]),
         row(
             "a service has another URL",
             vec![swap(
@@ -640,7 +702,8 @@ fn kinds() -> Vec<Row> {
                 "service",
                 "coordinator is now url https://coordinator2.example.test".to_owned(),
             )],
-        ),
+        )
+        .heads(&["Move your coordinator to another address".to_owned()]),
         row(
             "a console URL is added",
             vec![console("https://console.example.test")],
@@ -650,8 +713,118 @@ fn kinds() -> Vec<Row> {
                 "console URL",
                 "added https://console.example.test".to_owned(),
             )],
-        ),
+        )
+        .heads(&["Move your console to another address".to_owned()]),
+        // A device's admin key and read key are 1 headline, which names the device by its label alone.
+        row(
+            "a device comes in with its admin key and its read key",
+            vec![
+                add_admin_key(51, "tablet"),
+                swap(
+                    r#"testvectors-ed25519-other"}],"roles""#,
+                    &format!(
+                        r#"testvectors-ed25519-other"}},{{"device":"tablet","key":{}}}],"roles""#,
+                        json(&generated_key(52))
+                    ),
+                ),
+            ],
+            "the admin keys",
+            "2 of 3 admin keys, and 2 of its own 4 admin keys",
+            vec![
+                ("admin key", "label tablet".to_owned()),
+                ("read key", "device tablet".to_owned()),
+            ],
+        )
+        .heads(&[format!(
+            "Add tablet to your account (admin key {}, read key {})",
+            fingerprint(&generated_key(51)),
+            fingerprint(&generated_key(52))
+        )]),
+        row(
+            "an admin key comes in alone",
+            vec![add_admin_key(54, "desk")],
+            "the admin keys",
+            "2 of 3 admin keys, and 2 of its own 4 admin keys",
+            vec![("admin key", "label desk".to_owned())],
+        )
+        .heads(&[format!(
+            "Let desk's admin key approve changes ({})",
+            fingerprint(&generated_key(54))
+        )]),
+        row(
+            "a read key comes in alone",
+            vec![swap(
+                r#"testvectors-ed25519-other"}],"roles""#,
+                &format!(
+                    r#"testvectors-ed25519-other"}},{{"device":"laptop","key":{}}}],"roles""#,
+                    json(&generated_key(53))
+                ),
+            )],
+            "the read keys and seal keys",
+            QUORUM,
+            vec![("read key", "device laptop".to_owned())],
+        )
+        .heads(&[format!(
+            "Let laptop's read key read your account ({})",
+            fingerprint(&generated_key(53))
+        )]),
+        row(
+            "a narrowing key is added",
+            vec![],
+            "the narrowing key and the sync keys",
+            ONE,
+            vec![("narrowing key", "added SHA256:".to_owned())],
+        )
+        .against(vec![swap(&narrowing, "")])
+        .heads(&[format!(
+            "Let the narrowing key narrow routine access ({})",
+            fingerprint(&corpus_key("ecdsa-p521"))
+        )]),
+        // The threshold names both thresholds with the number of admin keys of each document, and needs a recovery
+        // key's signature, because the head has a recovery key (policydoc.md, "Recovery keys").
+        row(
+            "the threshold goes from 1 of 2 to 2 of 3 under a recovery key",
+            vec![designate_backup()],
+            "the admin keys",
+            "1 of 2 admin keys, a recovery key among them, and 2 of its own 3 admin keys",
+            vec![("admin threshold", "changed 1 to 2".to_owned())],
+        )
+        .against(vec![
+            designate_backup(),
+            swap(r#""admin_threshold":2"#, r#""admin_threshold":1"#),
+            swap(PHONE_ENTRY, ""),
+            swap(PHONE_READ_KEY, ""),
+        ])
+        .heads(&[
+            format!(
+                "Add phone to your account (admin key {}, read key {})",
+                fingerprint(PHONE_KEY),
+                fingerprint(READ_KEY)
+            ),
+            "Require 2 of 3 admin keys to approve changes, instead of 1 of 2 admin keys, which needs a recovery key's signature"
+                .to_owned(),
+        ]),
     ]
+}
+
+/// The edit that adds an admin key of kind `sk`, with the generated key of `seed` and the label `label`, after the
+/// last one.
+fn add_admin_key(seed: u8, label: &str) -> (String, String) {
+    swap(
+        r#"}],"admin_threshold""#,
+        &format!(
+            r#"}},{{"key":{},"kind":"sk","label":"{label}"}}],"admin_threshold""#,
+            json(&generated_key(seed))
+        ),
+    )
+}
+
+/// The edit that makes the admin key `backup-1` a recovery key.
+fn designate_backup() -> (String, String) {
+    swap(
+        r#""kind":"sk","label":"backup-1""#,
+        r#""kind":"recovery","label":"backup-1""#,
+    )
 }
 
 /// Holds when no row went wrong, and fails with every row that did, so that a guard that breaks shows all of its rows and
@@ -691,14 +864,14 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
     let of_stored = row
         .need
         .replacen(" admin keys", " admin keys of the stored policy", 1);
-    let headline = decoded.description().headlines()[0];
+    let headline = applies(&decoded);
     ensure(
         headline.ends_with(&format!(", and it needs {of_stored} to sign it.")),
         || format!("{}: {headline}", row.name),
     )?;
-    let reason = format!("apply policy version 2, which changes {}", row.noun);
-    ensure(decoded.description().reason() == reason, || {
-        format!("{}: {}", row.name, decoded.description().reason())
+    let headlines = decoded.description().headlines();
+    ensure(headlines == row.heads, || {
+        format!("{}: headlines {headlines:?}", row.name)
     })?;
     for part in &row.says {
         ensure(change.contains(part.as_str()), || {
@@ -747,9 +920,9 @@ fn a_rewriting_that_keeps_every_identity_is_no_change_and_needs_1_signature() {
         .filter_map(|(name, edit_of)| {
             let next = next_of(&edits(&base, &[edit_of]), &base);
             let decoded = describe(Some(&stored), FRESH, &next).unwrap();
-            let reason = "apply policy version 2, which changes nothing";
             ensure(
-                change_of(&decoded) == nothing && decoded.description().reason() == reason,
+                change_of(&decoded) == nothing
+                    && decoded.description().headlines() == [NOTHING_CHANGES],
                 || format!("{name}: {}", change_of(&decoded)),
             )
             .err()
@@ -931,10 +1104,7 @@ fn a_dropped_revoked_host_key_is_named_once_in_the_change_sentence() {
 #[test]
 fn a_policy_with_nothing_stored_names_no_revoked_host_key_among_the_keys_it_brings_in() {
     let decoded = describe(None, FRESH, &corpus_text("policy-accept-revoked-host-keys")).unwrap();
-    let change = decoded
-        .description()
-        .change()
-        .expect("a sentence of what is new");
+    let change = change_of(&decoded);
     assert!(change.contains("It brings in 8 keys: "), "{change}");
     assert!(!change.contains("revoked host key"), "{change}");
     assert!(
@@ -948,7 +1118,7 @@ fn a_policy_with_nothing_stored_names_no_revoked_host_key_among_the_keys_it_brin
 fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
     // The rows that change a field that another row changes, or that would break a rule next to the others. A row against
     // another stored policy is left out too, because its edits are those of a next policy that follows that one.
-    const LEFT_OUT: [&str; 9] = [
+    const LEFT_OUT: [&str; 11] = [
         "an admin key has another kind",
         "the threshold is lowered",
         "a read key moves to another device",
@@ -958,6 +1128,8 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
         "the sync hours change",
         "the CA host is renamed",
         "an agent's key is replaced",
+        "a device comes in with its admin key and its read key",
+        "a read key comes in alone",
     ];
     let base = base();
     let all: Vec<(String, String)> = kinds()
@@ -998,15 +1170,6 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
         places.windows(2).all(|pair| pair[0] < pair[1]),
         "the kinds are not in order: {change}"
     );
-    assert!(
-        decoded
-            .description()
-            .reason()
-            .ends_with("which changes the admin keys"),
-        "{}",
-        decoded.description().reason()
-    );
-
     let mut labels: Vec<&str> = Vec::new();
     for (label, _) in rows(&decoded)
         .into_iter()
@@ -1044,13 +1207,11 @@ fn a_policy_with_nothing_stored_is_described_in_full_and_gives_its_head() {
     let base = base();
     let decoded = describe(None, FRESH, &base).unwrap();
     let description = decoded.description();
-    assert_eq!(description.reason(), "apply policy version 1 in full");
     assert_eq!(description.kind(), "Policy");
     assert!(
-        description.headlines()[0]
-            .contains("in full, because no policy is stored here to compare it with"),
+        applies(&decoded).contains("in full, because no policy is stored here to compare it with"),
         "{}",
-        description.headlines()[0]
+        applies(&decoded)
     );
     for label in [
         "admin key",
@@ -1090,10 +1251,7 @@ fn a_policy_with_nothing_stored_counts_and_names_the_keys_that_come_in_and_flags
         r#""kind":"recovery","label":"backup-1""#,
     );
     let decoded = describe(None, FRESH, &edits(&vendor, &[reaching, designated])).unwrap();
-    let change = decoded
-        .description()
-        .change()
-        .expect("a sentence of what is new");
+    let change = change_of(&decoded);
     // 2 admin keys, 1 recovery key, 1 read key, 1 break-glass key, the routine CA key and 2 delegate keys in the list,
     // which the count of 8 is of, so the recovery key is counted once. The 2 agent keys have a sentence each after it,
     // and the count leaves them out.
@@ -1155,7 +1313,7 @@ fn only_a_first_document_with_nothing_stored_is_said_to_need_its_own_keys() {
         .into_iter()
         .filter_map(|(name, text, said, claims_own_keys)| {
             let decoded = describe(None, FRESH, &text).unwrap();
-            let headline = decoded.description().headlines()[0];
+            let headline = applies(&decoded);
             ensure(
                 headline.contains(said) && headline.contains("at least") == claims_own_keys,
                 || format!("{name}: {headline}"),
@@ -1925,10 +2083,7 @@ fn a_role_that_reaches_root_is_flagged_and_is_no_change_when_the_stored_policy_h
         r#""logs":{"account":"logs","groups":["docker"]}"#,
     );
     let decoded = describe(Some(&head(1, &stored)), FRESH, &next_of(&stored, &stored)).unwrap();
-    assert_eq!(
-        decoded.description().reason(),
-        "apply policy version 2, which changes nothing"
-    );
+    assert_eq!(decoded.description().headlines(), [NOTHING_CHANGES]);
     assert_eq!(
         change_of(&decoded),
         format!(
@@ -2200,10 +2355,9 @@ fn a_document_that_is_not_ahead_of_the_stored_one_is_described_for_the_app_to_re
             "Nothing differs from the stored version {}. It needs {ONE}.",
             stored.version()
         );
-        ensure(
-            decoded.description().headlines()[0].contains(position),
-            || format!("{name}: {}", decoded.description().headlines()[0]),
-        )?;
+        ensure(applies(&decoded).contains(position), || {
+            format!("{name}: {}", applies(&decoded))
+        })?;
         ensure(change_of(&decoded) == nothing, || {
             format!("{name}: {}", change_of(&decoded))
         })
@@ -2413,16 +2567,4 @@ fn a_role_in_a_group_that_reaches_root_is_flagged_under_a_vendor_run_ca_when_a_r
     };
     let failures: Vec<String> = cases.iter().filter_map(|row| check(row).err()).collect();
     all_rows_hold(&failures);
-}
-
-#[test]
-fn the_reason_stays_within_its_cap_at_the_largest_version_and_the_longest_phrase() {
-    let base = base();
-    let first = follow(&base, &base, 9_007_199_254_740_990);
-    let owner = swap(OWNER_GRANT, OWNER_GRANT_ON_S1);
-    let next = follow(&edits(&base, &[owner]), &first, 9_007_199_254_740_991);
-    let decoded = describe(Some(&head(9_007_199_254_740_990, &first)), FRESH, &next).unwrap();
-    let reason = decoded.description().reason();
-    assert!(reason.ends_with("which changes which servers the owner's grants cover"));
-    assert!(reason.len() <= REASON_LIMIT, "{reason}");
 }

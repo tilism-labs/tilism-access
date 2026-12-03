@@ -5,6 +5,7 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::headline::{Class, Headline, Line, Name, order, reason_from};
 use crate::key_line::KeyLine;
 use crate::names::{check_server_name, check_tenant_uuid};
 use crate::refusal::Refusal;
@@ -77,29 +78,33 @@ pub(crate) fn read(message: &[u8]) -> Result<HostKey, Refusal> {
     })
 }
 
-/// Describes a host key document by the server and the fingerprint of the key that it enrols. The reason holds only the
-/// fingerprint, which the owner can compare with what `enroll` printed, because a server name of 64 bytes could take
-/// the reason past its cap. The headline names the server, whose grammar is closed, so that a key that is right for
-/// another server than the one the owner meant does not read as the right one.
+/// Describes a host key document by the 1 headline of what it widens: the coordinator trusts the server's reports
+/// signed by this key, whose fingerprint is open beside it so that the owner compares it with what `enroll` printed
+/// (signer.md, "Approval headlines", item 2 of the open values).
+///
+/// # Errors
+///
+/// [`Refusal::Malformed`] for a message that is not 1 document of the schema or has a field outside its grammar.
 pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = read(request.message)?;
-    let (fingerprint, server) = (escape(&document.key.fingerprint()), escape(&document.host));
+    let server = Name::server(&document.host)?;
+    let line = Line::join([
+        Line::fixed("Trust reports from "),
+        Line::name(&server),
+        Line::fixed(" signed by its host key ("),
+        Line::fingerprint(&document.key),
+        Line::fixed(")"),
+    ]);
+    let headline = Headline::new("key", Line::name(&server), 0, Some(Class::Widens), line);
+    let headlines = order(Vec::new(), vec![vec![headline]], Vec::new());
     let description = Description::new(
-        Text::join([
-            Text::fixed("enrol the report key "),
-            fingerprint.clone(),
-            Text::fixed(" for a server"),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Host key"),
-        vec![Text::join([
-            Text::fixed("The coordinator will accept reports from "),
-            server.clone(),
-            Text::fixed(" only when they are signed by this key."),
-        ])],
+        headlines,
         None,
         vec![
-            Detail::labelled("server", server),
-            Detail::labelled("key fingerprint", fingerprint),
+            Detail::labelled("server", escape(&document.host)),
+            Detail::labelled("key fingerprint", escape(&document.key.fingerprint())),
             Detail::labelled("key type", Text::fixed(document.key.key_type().name())),
             Detail::labelled("tenant", escape(&document.tenant)),
             Detail::labelled("signed at", document.signed_at_text()),

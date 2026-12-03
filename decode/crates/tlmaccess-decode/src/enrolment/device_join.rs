@@ -8,11 +8,13 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{ADMIN_KINDS, Document, READ_KEY_TYPES, RECOVERY_KIND, decoded};
+use crate::headline::{Line, reason_from};
 use crate::key_line::KeyLine;
 use crate::names::{check_hex16, check_tenant_uuid};
 use crate::refusal::{JoinFault, Refusal};
 use crate::request::{Context, SealRule};
 use crate::seal_key::SealKey;
+use crate::show::tenant_sentence;
 use crate::sshsig::Request;
 use crate::text::{Quoted, Text, escape};
 use crate::utc::moment;
@@ -123,9 +125,11 @@ impl<'a> Join<'a> {
     }
 }
 
-/// Describes a join by the tenant that the device joins, the invite that it answers and the fingerprints of the keys
-/// that it brings. The tenant is in the reason, because a join is the 1 document that a new device signs before it
-/// holds any policy, so the tenant is what tells it where its keys go.
+/// Describes a join by signer.md's fixed form ("Approval headlines"), because the approving device's publish adds the
+/// device and the join does not. The join holds no label, which is the invite's, so the headline names none. A device
+/// that holds no anchor shows the tenant open, because a join is the 1 document that a new device signs before it holds
+/// any policy, so the tenant is what tells it where its keys go. One that holds an anchor has held the join to the
+/// anchor's tenant, which the owner compared. The keys and the invite are in the details.
 ///
 /// # Errors
 ///
@@ -141,40 +145,25 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         answer: REFUSAL,
         cause: Box::new(Refusal::DeviceJoin(fault)),
     })?;
-    let tenant = escape(join.tenant);
     // A device with no seal key approves as any owner device does and makes and approves no invite of either kind
     // (pairing.md), which the owner learns here, before the keys are sent.
-    let (keys, seal) = match &join.seal_key {
-        Some(seal_key) => (
-            "this device's admin key, its read key and its seal key go",
-            escape(&seal_key.fingerprint()),
-        ),
-        None => (
-            "this device's admin key and its read key go",
-            Text::fixed("none, so this device will make and approve no invite"),
-        ),
+    let seal = match &join.seal_key {
+        Some(seal_key) => escape(&seal_key.fingerprint()),
+        None => Text::fixed("none, so this device will make and approve no invite"),
     };
+    let headlines = vec![Line::fixed(
+        "Join this device to the account that invited it",
+    )];
     let description = Description::new(
-        Text::join([
-            Text::fixed("join tenant "),
-            tenant.clone(),
-            Text::fixed(" as a new device"),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Device join"),
-        vec![Text::join([
-            Text::fixed("Join "),
-            tenant.clone(),
-            Text::fixed(" as a new device: "),
-            Text::fixed(keys),
-            Text::fixed(" to the coordinator for invite "),
-            escape(join.invite_id),
-            Text::fixed(
-                ", and they enter the policy only once you type the code that this device shows on the device that approves it and that device adds them under the invite's label.",
-            ),
-        ])],
-        None,
+        headlines,
+        context
+            .anchor()
+            .is_none()
+            .then(|| tenant_sentence(join.tenant)),
         vec![
-            Detail::labelled("tenant", tenant),
+            Detail::labelled("tenant", escape(join.tenant)),
             Detail::labelled("invite id", escape(join.invite_id)),
             Detail::labelled("admin key fingerprint", escape(&join.key.fingerprint())),
             Detail::labelled(

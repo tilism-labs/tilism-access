@@ -120,20 +120,30 @@ func (rv *review) document(retired []string) (ReviewDoc, error) {
 	slices.SortFunc(sorted, func(a, b *reviewed) int { return strings.Compare(a.id, b.id) })
 	var fresh []retiredRecord
 	for _, x := range sorted {
+		if !x.earlier && x.retire == retireOffered {
+			fresh = append(fresh, x.retiredRecord)
+		}
+	}
+	n, err := namerOf(&rv.doc, fresh)
+	if err != nil {
+		return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
+	}
+	offered := 0
+	for _, x := range sorted {
 		if x.earlier {
 			doc.Earlier.Records = append(doc.Earlier.Records, x.id)
 			continue
 		}
-		lines, err := x.lines(rv.now)
+		lines, err := x.lines(rv.now, n, offered)
 		if err != nil {
 			return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
 		}
 		doc.Records = append(doc.Records, ReviewRecord{ID: x.id, Role: x.rev.Role, Retire: x.retire, Lines: lines})
 		if x.retire == retireOffered {
-			fresh = append(fresh, x.retiredRecord)
+			offered++
 		}
 	}
-	text, err := describeRetires(fresh)
+	text, err := describeRetires(&rv.doc, fresh)
 	if err != nil {
 		return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
 	}
@@ -152,7 +162,7 @@ func (rv *review) document(retired []string) (ReviewDoc, error) {
 	return doc, nil
 }
 
-func (x *reviewed) lines(now time.Time) ([]string, error) {
+func (x *reviewed) lines(now time.Time, n entryNamer, at int) ([]string, error) {
 	switch x.retire {
 	case retireCosigned:
 		return []string{"The record " + x.id + " was also signed by " + roleKeyWords(x.rev.Role) + " of the policy, so no retire is offered for it."}, nil
@@ -161,7 +171,7 @@ func (x *reviewed) lines(now time.Time) ([]string, error) {
 	case retireSigned:
 		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and Tilism Access posts it again on each run."}, nil
 	}
-	heads, err := x.headlines()
+	heads, err := x.headlines(n, at)
 	if err != nil {
 		return nil, err
 	}
@@ -174,11 +184,11 @@ func (x *reviewed) lines(now time.Time) ([]string, error) {
 		if t.NotAfter > 0 && now.Unix() > t.NotAfter+int64(7*24*time.Hour/time.Second) {
 			continue
 		}
-		who, what, err := entryWords(t)
+		who, what, err := n.words(t, entryPlace{record: at, entry: i})
 		if err != nil {
 			return nil, err
 		}
-		line := "An entry revokes " + who + " (" + what + ")."
+		line := "An entry revokes " + who + " (" + what + ")" + entryFields(t) + "."
 		if x.quiet[i] {
 			line += " It is not headlined, because the new policy stops it or an owner record of the policy keeps it."
 		}

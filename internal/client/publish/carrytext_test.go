@@ -63,7 +63,8 @@ func (w headlineWorld) headlines(t *testing.T, plan bundle.Plan, keep itemKeep) 
 
 func entryHeadlines(t *testing.T, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) []string {
 	t.Helper()
-	h, err := headlinesOf(change, plan, signers, keep)
+	c := &carry{change: change, plan: plan}
+	h, err := headlinesOf(policydoc.Doc{}, namingOf(t, c), change, plan, signers, keep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,13 +131,13 @@ func TestTheGoHeadlinesAreTheDecodersForTheSameInput(t *testing.T) {
 			[]string{regains(t, narrowed, "every server enrolled later") + "; the key " + fingerprint(t, narrowed) + " may regain every login it gives on web1."}},
 		{"17 entries that regain", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, many...)), keeping(true),
 			[]string{
-				"17 revocations that only " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant.",
+				"17 revocations that only the key " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant.",
 				strings.Join(manyHeadlines, "; ") + ".",
 			}},
 		{"a carried entry that the owner drops names its LapsesOn", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, dropped)), keeping(false),
 			[]string{regains(t, key, "web1, every server enrolled later") + "."}},
 		{"an entry that lapses only on a judged server where it did not act", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, alice)), keeping(false),
-			[]string{"alice regains every line of " + fingerprint(t, ca) + " on every server enrolled later when this takes effect."}},
+			[]string{"alice regains every line of the key " + fingerprint(t, ca) + " on every server enrolled later when this takes effect."}},
 		{"a tenant record's entry that only a pair of a server keeps", serverPairOnly, func(p bundle.Plan) itemKeep {
 			return keptBy(p, []bundle.Revocation{{Scope: "server:db1", Add: bundle.NewList(shared.Target)}})
 		},
@@ -205,7 +206,7 @@ func TestMoreThan16LapsingEntriesLeadWithACountHeadline(t *testing.T) {
 	other := parsedKey(t, keyLineOf(t))
 	w.change.Dropped = append(w.change.Dropped, bundle.DroppedKey{Role: "agent", Key: other})
 	both := []string{"db1", "web1"}
-	fp, otherFP := ssh.FingerprintSHA256(w.dropped), ssh.FingerprintSHA256(other)
+	fp, otherFP := "the key "+ssh.FingerprintSHA256(w.dropped), "the key "+ssh.FingerprintSHA256(other)
 	tests := []struct {
 		name    string
 		plan    bundle.Plan
@@ -216,17 +217,17 @@ func TestMoreThan16LapsingEntriesLeadWithACountHeadline(t *testing.T) {
 			planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 16, both...)...),
 				listed("b", "server:web2", bundle.CaseNoSigner, nil, []string{"web2"}, acting(keyLineOf(t)))),
 			map[string][]ssh.PublicKey{"a": {w.dropped}, "b": {w.dropped}},
-			"17 revocations that only " + fp + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on db1, web1, web2, every server enrolled later"},
+			"17 revocations that only " + fp + " signed stop when this takes effect, giving back access that 17 revocation entries took away on db1, web1, web2, every server enrolled later"},
 		{"17 regains, 1 of a record of case 2 that a key of next also signed",
 			planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 16, both...)...),
 				listed("b", "tenant", bundle.CaseBelowNeed, both, nil, actingKeys(t, 1, both...)...)),
 			map[string][]ssh.PublicKey{"a": {w.dropped}, "b": {w.kept, w.dropped}},
-			"17 revocations that " + fp + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant"},
+			"17 revocations that " + fp + " signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant"},
 		{"17 regains that 2 dropped keys signed",
 			planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 16, both...)...),
 				listed("b", "tenant", bundle.CaseNoSigner, both, nil, actingKeys(t, 1, both...)...)),
 			map[string][]ssh.PublicKey{"a": {w.kept, other}, "b": {w.dropped}},
-			"17 revocations that only " + otherFP + " or " + fp + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant"},
+			"17 revocations that only " + otherFP + " or " + fp + " signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

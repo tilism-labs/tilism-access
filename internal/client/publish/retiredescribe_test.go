@@ -53,25 +53,27 @@ func TestARetireIsDescribedByTheEntriesThatItEndsAndTheServersThatTheyStopOn(t *
 		{"a key of tenant scope", []retiredRecord{agentOf("tenant", bundle.Target{Key: key})},
 			[]string{"the key " + fpKey + " (agent record) regains every login it gives on every server of the tenant"}},
 		{"a certificate by serial, of 1 server", []retiredRecord{agentOf("server:web1", bundle.Target{CA: ca, Serial: 7})},
-			[]string{"the certificate of serial 7 under " + fpCA + " (agent record) regains its logins on web1"}},
+			[]string{"certificate 7 under the key " + fpCA + " (agent record) regains its logins on web1"}},
 		{"a certificate by ID", []retiredRecord{agentOf("tenant", bundle.Target{CA: ca, ID: "run-1"})},
-			[]string{"the certificates of ID run-1 under " + fpCA + " (agent record) regains their logins on every server of the tenant"}},
+			[]string{"ID entry 1 of record 1 under the key " + fpCA + " (agent record) regains their logins on every server of the tenant"}},
 		{"a principal of a CA, and its line that forces a command", []retiredRecord{agentOf("tenant", bundle.Target{CA: ca, Principal: "deploy"}, bundle.Target{CA: ca, Principal: "deploy", Command: "ls -l"})},
-			[]string{"deploy (agent record) regains every line of " + fpCA + " on every server of the tenant", "deploy (agent record) regains the line of " + fpCA + " that runs \"ls -l\" on every server of the tenant"}},
+			[]string{"deploy (agent record) regains every line of the key " + fpCA + " on every server of the tenant", "deploy's forced-command line under the key " + fpCA + " (agent record) regains its logins on every server of the tenant"}},
+		{"2 lines of 1 principal under 1 CA, named by their places", []retiredRecord{agentOf("tenant", bundle.Target{CA: ca, Principal: "deploy", Command: "ls -l"}, bundle.Target{CA: ca, Principal: "deploy", Command: "id"})},
+			[]string{"line entry 1 of record 1 under the key " + fpCA + " (agent record) regains its logins on every server of the tenant; line entry 2 of record 1 under the key " + fpCA + " (agent record) regains its logins on every server of the tenant"}},
 		{"16 entries lead with no count headline", []retiredRecord{agentOf("tenant", keyEntries(t, 16)...)}, nil},
 		{"17 entries of tenant scope", []retiredRecord{agentOf("tenant", keyEntries(t, 17)...)},
-			[]string{"17 revocations stop when this record takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant"}},
+			[]string{"17 revocations stop when this record takes effect, giving back access that 17 revocation entries took away on every server of the tenant"}},
 		{"17 entries on 8 servers name them", serverRecords(8),
 			[]string{"on s01, s02, s03, s04, s05, s06, s07, s08"}},
 		{"entries on 9 servers are counted", serverRecords(9),
-			[]string{"giving back access to", "on 9 servers"}},
+			[]string{"giving back access that", "on 9 servers"}},
 		{"a tenant record among server records is every server", append(serverRecords(9), agentOf("tenant", bundle.Target{Key: key})),
 			[]string{"on every server of the tenant"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := describeRetires(tc.recs)
+			got, err := describeRetires(nil, tc.recs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +103,7 @@ func TestARetireOfARecordThatHoldsARetireOrNoEntryIsNotDescribed(t *testing.T) {
 	for name, rec := range map[string]retiredRecord{"a record that holds a retire": retiring, "a record with no entry": agentOf("tenant")} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := describeRetires([]retiredRecord{rec}); !errors.Is(err, errNotDescribed) {
+			if _, err := describeRetires(nil, []retiredRecord{rec}); !errors.Is(err, errNotDescribed) {
 				t.Errorf("describeRetires = %v, want %v", err, errNotDescribed)
 			}
 		})

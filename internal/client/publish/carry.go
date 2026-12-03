@@ -443,7 +443,7 @@ func (c *carry) carriedItems() []carriedItem {
 	return items
 }
 
-func (c *carry) words(it carriedItem) (string, error) {
+func (c *carry) words(naming carryNames, it carriedItem) (string, error) {
 	d := c.plan.Find(it.id)
 	if d == nil {
 		return "", fmt.Errorf("the record %s is not one of the plan's", it.id)
@@ -451,14 +451,15 @@ func (c *carry) words(it carriedItem) (string, error) {
 	if it.retire {
 		return "the retire of the record " + d.Retires[it.index].Target, nil
 	}
-	who, what, err := entryWords(d.Entries[it.index].Target)
-	return fmt.Sprintf("the revocation of %s (%s)", who, what), err
+	t := d.Entries[it.index].Target
+	who, what, err := naming.words(it.id, it.index, t)
+	return fmt.Sprintf("the revocation of %s (%s)%s", who, what, entryFields(t)), err
 }
 
 // carryChoice asks the owner, after the description, to keep every offered item, drop them all, or choose 1 by 1, and sets
 // c.keep. With no terminal nobody is asked and every item is kept, because such a run is an app's, whose helper shows the owner
 // every item. Any other answer is an error, because a guess would sign or drop what the owner did not choose.
-func (p Publisher) carryChoice(c *carry) error {
+func (p Publisher) carryChoice(c *carry, head policydoc.Doc) error {
 	if c.why != "" {
 		say(p.Admin.Err, "%s\n", c.why)
 	}
@@ -479,9 +480,13 @@ func (p Publisher) carryChoice(c *carry) error {
 	case answer != "c" && answer != "choose":
 		return notAnAnswer(answer, "y, n or c")
 	}
+	naming, err := c.names(head)
+	if err != nil {
+		return err
+	}
 	var kept []carriedItem
 	for _, it := range items {
-		words, err := c.words(it)
+		words, err := c.words(naming, it)
 		if err != nil {
 			return fmt.Errorf("nothing was signed, because an item of the carry can't be described: %w", err)
 		}
@@ -516,6 +521,9 @@ func (p Publisher) showAnswer(w io.Writer, head policydoc.Doc, c *carry) error {
 	}
 	for _, line := range answered.lead {
 		say(w, "%s\n", line)
+	}
+	if answered.kept != "" {
+		say(w, "%s\n", answered.kept)
 	}
 	return nil
 }

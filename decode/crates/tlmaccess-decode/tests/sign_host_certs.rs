@@ -224,8 +224,7 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
     );
     rows.is(
         "the headline names the version that the stored policy is at, and not the policy's",
-        &(headline.contains("of the policy for")
-            && headline.contains("follows the stored version 1,")),
+        &headline.contains("of the policy, which follows the stored version 1 and is then signed"),
         &true,
     );
     rows.is(
@@ -233,6 +232,25 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
         &detail(&decoded, "s2 grants server"),
         &vec!["s2"],
     );
+    // After the publish's line, 1 headline for each certificate in the order of the chunks, with every name of it.
+    let headlines = decoded.description().headlines();
+    rows.is(
+        "1 headline for the publish and 1 for each certificate",
+        &headlines.len(),
+        &3,
+    );
+    for (at, names) in [
+        (1, " as s1, s1-alias, 192.0.2.10 and 2001:db8::10, until "),
+        (2, " as s2 and 192.0.2.11, until "),
+    ] {
+        rows.is(
+            &format!("headline {at} vouches for its certificate's key under every name"),
+            &headlines
+                .get(at)
+                .is_some_and(|line| line.starts_with("Vouch for the key ") && line.contains(names)),
+            &true,
+        );
+    }
     for (server, names) in [
         ("s1", vec!["s1", "s1-alias", "192.0.2.10", "2001:db8::10"]),
         ("s2", vec!["s2", "192.0.2.11"]),

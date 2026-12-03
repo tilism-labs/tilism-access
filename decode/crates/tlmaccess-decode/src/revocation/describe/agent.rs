@@ -7,10 +7,11 @@ use super::entry::{self, Kind};
 use super::{record_details, refuse};
 use crate::description::{Description, Detail};
 use crate::document::Fault;
+use crate::headline::{Line, Name};
 use crate::refusal::Refusal;
-use crate::revocation::authority::{Authority, Judged};
+use crate::revocation::authority::Authority;
 use crate::revocation::document::{Record, Role};
-use crate::show::{counted, number, sentence_list};
+use crate::show::{counted, number};
 use crate::text::{Text, escape};
 
 /// How many agents the headline names. The details name the agent of every entry.
@@ -37,12 +38,8 @@ pub(super) fn describe(
             .zip(&agents)
             .enumerate()
             .map(|(position, (added, agent))| {
-                let judged = Judged {
-                    class: added.shape.ca().and_then(|ca| authority.class(ca)),
-                    admin: false,
-                };
                 let text = Text::join([
-                    entry::text(added, Some(&judged)),
+                    entry::named(added, Some(authority.doc())),
                     Text::fixed(", for the agent "),
                     escape(agent),
                 ]);
@@ -58,7 +55,7 @@ pub(super) fn describe(
     Description::new(
         reason(named.len()),
         Text::fixed("Agent revocation"),
-        vec![headline(&named, &kinds)],
+        vec![headline(&named, &kinds)?],
         None,
         details,
     )
@@ -93,26 +90,34 @@ fn reason(agents: usize) -> Text {
 
 /// The headline names the kinds that the record holds and no others, so that a record of 1 ID does not say that it takes
 /// the agent's keys.
-fn headline(agents: &[&str], kinds: &BTreeSet<Kind>) -> Text {
-    let mut names: Vec<Text> = agents.iter().take(NAMED).map(|name| escape(name)).collect();
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a name that is not an agent's, which the stored policy's reader refused already.
+fn headline(agents: &[&str], kinds: &BTreeSet<Kind>) -> Result<Line, Refusal> {
+    let mut names = agents
+        .iter()
+        .take(NAMED)
+        .map(|name| Name::agent(name).map(|name| Line::name(&name)))
+        .collect::<Result<Vec<_>, _>>()?;
     if agents.len() > NAMED {
-        names.push(Text::join([
-            number(agents.len() - NAMED),
-            Text::fixed(" more"),
+        names.push(Line::join([
+            Line::number(agents.len() - NAMED),
+            Line::fixed(" more"),
         ]));
     }
-    Text::join([
-        Text::fixed("This revokes the "),
-        sentence_list(kinds.iter().copied().map(Kind::plural).collect()),
-        Text::fixed(" of the "),
-        Text::fixed(if agents.len() == 1 {
+    Ok(Line::join([
+        Line::fixed("This revokes the "),
+        Line::sentence_list(kinds.iter().copied().map(Kind::plural).collect()),
+        Line::fixed(" of the "),
+        Line::fixed(if agents.len() == 1 {
             "agent "
         } else {
             "agents "
         }),
-        sentence_list(names),
-        Text::fixed(", which the read key signs without asking you."),
-    ])
+        Line::sentence_list(names),
+        Line::fixed(", which the read key signs without asking you."),
+    ]))
 }
 
 #[cfg(test)]
@@ -126,7 +131,7 @@ mod tests {
         let names = ["a1", "a2", "a3", "a4", "a5", "a6", "a7"];
         let kinds = BTreeSet::from([Kind::Key, Kind::Id]);
         assert_eq!(
-            headline(&names, &kinds).as_str(),
+            headline(&names, &kinds).expect("agent names").as_str(),
             "This revokes the keys and certificate IDs of the agents a1, a2, a3, a4, a5 and 2 more, which the read key signs without asking you."
         );
     }

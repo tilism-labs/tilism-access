@@ -1264,10 +1264,10 @@ full description passes 16,777,216 bytes:
     "policy": "sha256:101bfc496e2fc0dd92cb91b00b6f0a84ddc8574f28a7d379b9ae3f7bbed0ee34",
     "records": [],
     "lines": [
-      "120000 revocations that only SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed stop when this takes effect, giving back access to 40 principals, certificates or keys on 2 servers",
+      "120000 revocations that only mac's admin key signed stop when this takes effect, giving back access that 40 revocation entries took away on 2 servers",
       "This removes the key \"mac\" from your account.",
       "It also drops the admin key \"ipad\", a device that you did not keep, and the read keys of both devices.",
-      "120000 records that SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed are not listed, and 3 of their retires stop acting when this takes effect",
+      "120000 records that mac's admin key signed are not listed, and 3 of their retires stop acting when this takes effect",
       "The revocations that lapse stop on each server once it takes the policy without the key."
     ],
     "devices": [{"label": "ipad", "kind": "se"}],
@@ -2974,12 +2974,12 @@ revoke `deploy-bot` on `db1` and `web1`, revoke `ci-runner` on `db1` by a record
       "sha256:8709f484e59f0a9618c30074031626b30a2ab4f2100bfa399aa7dc385288078e"
     ],
     "lines": [
-      "ci-runner regains login on db1 when this takes effect",
+      "ci-runner's key regains every login it gives on db1 when this takes effect.",
       "This removes the key \"mac\" from your account.",
       "It also drops the admin key \"phone\", a device that you did not keep, and the read keys of both devices.",
       "It removes the agent \"backup\", which only \"mac\" added.",
       "Your records sign again the revocations of deploy-bot on db1 and web1, so they stay in force.",
-      "nightly loses login again on web1",
+      "nightly's key loses every login it gives again on web1.",
       "The admin threshold stays at 1."
     ],
     "devices": [{"label": "phone", "kind": "se"}],

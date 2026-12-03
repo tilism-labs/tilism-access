@@ -91,6 +91,24 @@ func (f owedRetires) save(owner string, limit int) error {
 	return localstate.WriteFile(filepath.Join(owner, localstate.OwedRetiresFile), append(raw, '\n'))
 }
 
+func droppedLabel(head policydoc.Doc, role, line string) string {
+	switch role {
+	case "owner":
+		for _, k := range head.AdminKeys.All() {
+			if names.SameKey(k.Key, line) {
+				return k.Label
+			}
+		}
+	case "agent":
+		for _, k := range head.ReadKeys.All() {
+			if names.SameKey(k.Key, line) {
+				return k.Device
+			}
+		}
+	}
+	return ""
+}
+
 // withDrops is f with each of drops owed, as dropped by the head next from head. A key that f holds from an earlier head is
 // owed again as next's drop, and one from this head or a later one is left as it is, since the drop is the same one reached
 // by another path.
@@ -98,7 +116,7 @@ func (f owedRetires) withDrops(drops []bundle.DroppedKey, head, next policydoc.D
 	out := owedRetires{Owed: slices.Clone(f.Owed), Shown: f.Shown}
 	for _, d := range drops {
 		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(d.Key)))
-		label, _ := keyName(head, d)
+		label := droppedLabel(head, d.Role, line)
 		entry := owedDrop{Role: d.Role, Key: line, Label: label, Version: next.Version}
 		at := slices.IndexFunc(out.Owed, func(e owedDrop) bool { return e.Role == entry.Role && e.Key == entry.Key })
 		switch {

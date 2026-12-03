@@ -8,8 +8,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::certificate::{CertType, Certificate};
+use crate::certificate::{CertType, Certificate, CriticalOption};
 use crate::key_line::{KeyIdentity, KeyLine, KeyType};
+use crate::names::{check_address, check_from_list, check_principal, check_server_name};
 use crate::policy::Doc;
 use crate::refusal::CertFault;
 
@@ -26,7 +27,8 @@ const LOGIN_MAX_SECONDS: u64 = 12 * 3600;
 const HOST_MAX_SECONDS: u64 = 94_608_000;
 
 /// Checks a host certificate against the rules of `sign-host-certs` that the bytes settle: no critical option and no
-/// extension, no name with `*` or `?`, a key ID that is one of its names, and a life of at most [`HOST_MAX_SECONDS`].
+/// extension, no name with `*` or `?`, every name a server name or an address, a key ID that is one of its names, and a
+/// life of at most [`HOST_MAX_SECONDS`].
 /// The caller has checked that it is a host certificate (`CertType::Host`), and that it begins about now.
 pub(crate) fn check_host(certificate: &Certificate) -> Result<(), CertFault> {
     if !certificate.critical_options.is_empty() || !certificate.extensions.is_empty() {
@@ -38,6 +40,15 @@ pub(crate) fn check_host(certificate: &Certificate) -> Result<(), CertFault> {
         .any(|name| name.contains(['*', '?']))
     {
         return Err(CertFault::HostWildcard);
+    }
+    // The principals row of "The host certificate" takes a server's name, its `names` and its `addrs`, so each is a
+    // server name or an address, which is also what lets the headline name every one (signer.md, "Approval headlines").
+    if certificate
+        .principals
+        .iter()
+        .any(|name| check_server_name(name).is_err() && check_address(name).is_err())
+    {
+        return Err(CertFault::HostNameGrammar);
     }
     if !certificate.principals.contains(&certificate.key_id) {
         return Err(CertFault::HostKeyIdNotAName);
@@ -123,10 +134,32 @@ pub(crate) fn check_publish_login(
     Ok(())
 }
 
+/// Checks the values of a user certificate that its headline names against their grammars (signer.md, "Approval
+/// headlines"): each principal is a principal of bundle.md's "Grammars", and a `source-address` is a From list of
+/// policydoc.md's. A value outside its grammar could not be named, so a headline would leave out reach that the
+/// certificate gives, and the certificate is refused before any prompt. Every path that signs a user certificate calls
+/// this: an agent's through `certificate_describe`, and the owner's login certificate through [`check_owner_login`].
+pub(crate) fn check_user_principals(certificate: &Certificate) -> Result<(), CertFault> {
+    if certificate
+        .principals
+        .iter()
+        .any(|principal| check_principal(principal).is_err())
+    {
+        return Err(CertFault::PrincipalGrammar);
+    }
+    let bad_source = |(option, value): &(CriticalOption, String)| {
+        *option == CriticalOption::SourceAddress && check_from_list(value).is_err()
+    };
+    if certificate.critical_options.iter().any(bad_source) {
+        return Err(CertFault::SourceAddressGrammar);
+    }
+    Ok(())
+}
+
 /// Checks a user certificate with the key ID [`LOGIN_KEY_ID`] against the rules for the owner's login certificate that
-/// the bytes and the key of this call settle: a plain `ssh-ed25519` key that is not `own`, no critical option, no
-/// extension but `permit-pty`, and a life of at most 12 hours. That it begins about now and that its principals are
-/// the policy's are the caller's.
+/// the bytes and the key of this call settle: a plain `ssh-ed25519` key that is not `own`, the grammars of
+/// [`check_user_principals`], no critical option, no extension but `permit-pty`, and a life of at most 12 hours. That
+/// it begins about now and that its principals are the policy's are the caller's.
 pub(crate) fn check_owner_login(
     certificate: &Certificate,
     own: &KeyIdentity,
@@ -137,6 +170,7 @@ pub(crate) fn check_owner_login(
     if certificate.key.identity() == own {
         return Err(CertFault::LoginOwnKey);
     }
+    check_user_principals(certificate)?;
     if !certificate.critical_options.is_empty() {
         return Err(CertFault::LoginCriticalOption);
     }

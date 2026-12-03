@@ -47,7 +47,7 @@ func TestApproveSignsTheCertificateThatItShowed(t *testing.T) {
 		{"a deploy login", nil, []string{
 			`the agent "agent-m" asks to log in as "deploy" on "s1" for 600 seconds`,
 			`The agent's reason: "rotate the logs of s1"`,
-			`principal   "deploy@s1"`, `command     (none)`, `from        (none)`, `extensions  "permit-pty"`,
+			`principal   "deploy@s1"`, `command     any command`, `from        any address`, `extensions  "permit-pty"`,
 		}, false},
 		{"a root login that forces a command with quotes", func(r *agentdoc.Request) {
 			r.Account, r.Command, r.Reason = "root", `systemctl restart "db"; id`, `the "db" is down \o/`

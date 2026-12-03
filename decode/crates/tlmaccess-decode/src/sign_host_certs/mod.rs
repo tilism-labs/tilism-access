@@ -113,7 +113,7 @@ pub(crate) fn decode(context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal
     ties::check(doc, &bundles, &checked).map_err(|fault| refuse(Refusal::HostCerts(fault)))?;
 
     let parts = Parts::without_login(baseline.doc(), &pair, &bundles, &host_keys);
-    let description = describe::describe(&parts, baseline.doc().version, &checked)?;
+    let description = describe::describe(&parts, baseline.doc(), &checked)?;
     let to_sign = request
         .certificates
         .iter()

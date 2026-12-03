@@ -44,8 +44,8 @@ type itemKeep = func(id string, retire bool, index int) keptItem
 
 // headlinesOf is the [headliner] of every entry of plan, whose headlines lead the description of a change that drops a key that
 // signs records. The words are the decoder's for the same input, so that every device shows the owner the same text.
-func headlinesOf(change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) (*headliner, error) {
-	h := &headliner{signed: newDroppedSigners(change, signers), keep: keep, who: map[string]bool{}, servers: map[string]bool{}}
+func headlinesOf(head policydoc.Doc, naming carryNames, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) (*headliner, error) {
+	h := &headliner{signed: newDroppedSigners(head, change, signers), keep: keep, naming: naming, entries: map[bundle.Target]bool{}, servers: map[string]bool{}}
 	h.judged, h.unjudged = planServers(plan)
 	for _, rec := range plan.Records {
 		before := len(h.headlines)
@@ -67,7 +67,15 @@ type carryText struct {
 	// after the policy's own lines, so that the policy's difference does not scroll away behind a listing that grows with the
 	// records.
 	listing []string
+	kept    string
 	short   bool
+}
+
+func (t carryText) tail() []string {
+	if t.kept == "" {
+		return t.listing
+	}
+	return append(slices.Clone(t.listing), t.kept)
 }
 
 // description is a description of the change in parts. Its size counts the headline and record lines in UTF-8 with 1 LF
@@ -90,10 +98,49 @@ func (d description) text() carryText {
 		lead = append(lead, d.floor)
 	}
 	lead = append(lead, d.headlines...)
-	if d.kept != "" {
-		lead = append(lead, d.kept)
+	return carryText{lead: lead, listing: slices.Concat(d.records, d.notes), kept: d.kept}
+}
+
+// carryNames names an entry by head and by its record's place among the records of the `sign-publish` request, the order in
+// which the helper's decoder numbers them, so that both write 1 text.
+type carryNames struct {
+	namer  entryNamer
+	places map[string]int
+}
+
+func (c *carry) names(head policydoc.Doc) (carryNames, error) {
+	ids := c.requestedIDs()
+	places := make(map[string]int, len(ids))
+	var targets []bundle.Target
+	for at, id := range ids {
+		places[id] = at
+		if d := c.plan.Find(id); d != nil {
+			for _, e := range d.Entries {
+				targets = append(targets, e.Target)
+			}
+			continue
+		}
+		rev, err := readNamed(c.entries[id].GetObject())
+		if err != nil {
+			return carryNames{}, fmt.Errorf("nothing was signed, because the record %s can't be read: %w", id, err)
+		}
+		for _, t := range rev.Add.All() {
+			targets = append(targets, t)
+		}
 	}
-	return carryText{lead: lead, listing: slices.Concat(d.records, d.notes)}
+	namer, err := newEntryNamer(&head, targets)
+	if err != nil {
+		return carryNames{}, fmt.Errorf("nothing was signed, because an entry can't be named: %w", err)
+	}
+	return carryNames{namer: namer, places: places}, nil
+}
+
+func (n carryNames) words(id string, i int, t bundle.Target) (who, what string, err error) {
+	at, ok := n.places[id]
+	if !ok {
+		return "", "", fmt.Errorf("the record %s is not one of the request's", id)
+	}
+	return n.namer.words(t, entryPlace{record: at, entry: i})
 }
 
 // text is the [carryText] of the carry, and none for a nil carry; an error ends the publish before any line is shown. A change
@@ -115,11 +162,15 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	for _, rec := range c.records {
 		signers[rec.ID] = rec.Signers
 	}
-	retires, err := c.retireHeadlines(keep)
+	naming, err := c.names(head)
 	if err != nil {
 		return carryText{}, err
 	}
-	h, err := headlinesOf(c.change, c.plan, signers, keep)
+	retires, err := c.retireHeadlines(naming, keep)
+	if err != nil {
+		return carryText{}, err
+	}
+	h, err := headlinesOf(head, naming, c.change, c.plan, signers, keep)
 	if err != nil {
 		return carryText{}, err
 	}
@@ -127,28 +178,28 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if c.size(pairs) > signer.MaxAfterPair {
 		full.floor = floodHeadline
 	}
-	if full.records, err = c.listing(keep); err != nil {
+	if full.records, err = c.listing(naming, keep); err != nil {
 		return carryText{}, err
 	}
 	if len(pairs) > 0 || full.size() <= c.mostLines() {
 		return full.text(), nil
 	}
-	text := c.short(h, retires, full, keep).text()
+	text := c.short(head, h, retires, full, keep).text()
 	text.short = true
 	return text, nil
 }
 
 func (c *carry) mostLines() int { return cmp.Or(c.maxLines, keys.MaxLinesBytes) }
 
-// short is the description of a change that carries nothing and whose full description passes [carry.mostLines]; the lead
-// and the listing keep their places, so the policy's lines stay between them. Without the headlines its size is under 8
-// KiB, far below the size that it is shortened at.
-func (c *carry) short(h *headliner, retires []string, full description, keep itemKeep) description {
+// short is the description of a change that carries nothing and whose full description passes [carry.mostLines]; the lead and
+// the listing keep their places, so the policy's lines stay between them. Without the headlines its size is under 8 KiB, far
+// below the size that it is shortened at.
+func (c *carry) short(head policydoc.Doc, h *headliner, retires []string, full description, keep itemKeep) description {
 	short := description{floor: full.floor, notes: full.notes}
 	if len(h.headlines) > 0 {
 		short.headlines = []string{h.count()}
 	}
-	signed := newDroppedSigners(c.change, h.signed.signers)
+	signed := newDroppedSigners(head, c.change, h.signed.signers)
 	for _, rec := range c.plan.Records {
 		signed.note(rec)
 	}
@@ -335,7 +386,7 @@ func keptCount(head policydoc.Doc, change bundle.CarryChange, plan bundle.Plan, 
 	var clauses []string
 	for i, d := range change.Dropped {
 		if kept[i]+lapsing[i] > 0 {
-			clauses = append(clauses, "keeps "+revocationCount(kept[i])+" of "+droppedName(head, d)+", "+strconv.Itoa(lapsing[i])+lapseVerb(lapsing[i]))
+			clauses = append(clauses, "keeps "+revocationCount(kept[i])+" of "+keyNameOf(&head, d.Key)+", "+strconv.Itoa(lapsing[i])+lapseVerb(lapsing[i]))
 		}
 	}
 	body := strings.Join(clauses, "; it ")
@@ -363,84 +414,61 @@ func lapseVerb(n int) string {
 	return " lapse"
 }
 
-func droppedName(head policydoc.Doc, d bundle.DroppedKey) string {
-	if name, ok := keyName(head, d); ok {
-		return name
-	}
-	return "the narrowing key"
-}
-
-// keyName is the name that head gives the key of d, found by the key's encoding so that a line that differs from head's only
-// in form names it too. ok is false for a key that head does not list in an admin or read role.
-func keyName(head policydoc.Doc, d bundle.DroppedKey) (name string, ok bool) {
-	same := func(line string) bool {
-		k, err := names.KeyLine(line)
-		return err == nil && bytes.Equal(k.Marshal(), d.Key.Marshal())
-	}
-	switch d.Role {
-	case "owner":
-		for _, k := range head.AdminKeys.All() {
-			if same(k.Key) {
-				return k.Label, true
-			}
-		}
-	case "agent":
-		for _, k := range head.ReadKeys.All() {
-			if same(k.Key) {
-				return k.Device, true
-			}
-		}
-	}
-	return "", false
-}
-
 type headliner struct {
 	signed           droppedSigners
 	keep             itemKeep
+	naming           carryNames
 	judged, unjudged []string
 
-	headlines    []string
-	who, servers map[string]bool
-	later        bool
-	belowNeed    bool
+	headlines []string
+	entries   map[bundle.Target]bool
+	servers   map[string]bool
+	later     bool
+	belowNeed bool
 }
 
 type droppedSigners struct {
+	head    policydoc.Doc
 	dropped bundle.DroppedKeys
 	signers map[string][]ssh.PublicKey
-	keys    []string
+	keys    []ssh.PublicKey
 }
 
-func newDroppedSigners(change bundle.CarryChange, signers map[string][]ssh.PublicKey) droppedSigners {
-	return droppedSigners{dropped: bundle.NewDroppedKeys(change.Dropped), signers: signers}
+func newDroppedSigners(head policydoc.Doc, change bundle.CarryChange, signers map[string][]ssh.PublicKey) droppedSigners {
+	return droppedSigners{head: head, dropped: bundle.NewDroppedKeys(change.Dropped), signers: signers}
 }
 
 func (d *droppedSigners) note(rec bundle.DroppedRecord) {
 	for _, s := range d.signers[rec.ID] {
-		if d.dropped.Signed(rec.Role, []ssh.PublicKey{s}) {
-			if fp := ssh.FingerprintSHA256(s); !slices.Contains(d.keys, fp) {
-				d.keys = append(d.keys, fp)
-			}
+		seen := slices.ContainsFunc(d.keys, func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), s.Marshal()) })
+		if !seen && d.dropped.Signed(rec.Role, []ssh.PublicKey{s}) {
+			d.keys = append(d.keys, s)
 		}
 	}
 }
 
-func (d droppedSigners) String() string { return strings.Join(d.keys, " or ") }
+func (d droppedSigners) String() string {
+	named := make([]string, len(d.keys))
+	for i, k := range d.keys {
+		named[i] = keyNameOf(&d.head, k)
+	}
+	return strings.Join(named, " or ")
+}
 
 func (h *headliner) entry(rec bundle.DroppedRecord, i int, e bundle.EntryVerdict) error {
 	if !e.Counts {
 		return nil
 	}
-	who, what, err := entryWords(e.Target)
+	who, what, err := h.naming.words(rec.ID, i, e.Target)
 	if err != nil {
 		return fmt.Errorf("the entry %d of the record %s can't be named, so nothing was signed: %w", i, rec.ID, err)
 	}
 	if stops, later := lapses(rec, e.Verdict, h.keep(rec.ID, false, i)); len(stops) > 0 || later {
 		reach := serverReach{named: stops, later: later, judged: rec.Judged, unjudged: rec.Unjudged, complement: true}
-		h.add(regainsHeadline(who, what, serversText(reach)), who, stops, later)
+		h.add(regainsHeadline(who, what, serversText(reach)), e.Target, stops, later)
 	}
 	if len(rec.Unjudged) > 0 {
-		h.add(who+" may regain "+what+" on "+serversText(serverReach{named: rec.Unjudged}), who, rec.Unjudged, false)
+		h.add(who+" may regain "+what+" on "+serversText(serverReach{named: rec.Unjudged}), e.Target, rec.Unjudged, false)
 	}
 	return nil
 }
@@ -451,9 +479,9 @@ func regainsHeadline(who, what, where string) string {
 	return who + " regains " + what + " on " + where + " when this takes effect"
 }
 
-func (h *headliner) add(headline, who string, servers []string, later bool) {
+func (h *headliner) add(headline string, entry bundle.Target, servers []string, later bool) {
 	h.headlines = append(h.headlines, headline)
-	h.who[who] = true
+	h.entries[entry] = true
 	for _, s := range servers {
 		h.servers[s] = true
 	}
@@ -482,7 +510,7 @@ func (h *headliner) count() string {
 		only = " revocations that "
 	}
 	reach := serverReach{named: slices.Sorted(maps.Keys(h.servers)), later: h.later, judged: h.judged, unjudged: h.unjudged}
-	return strconv.Itoa(len(h.headlines)) + only + h.signed.String() + " signed stop when this takes effect" + givingBack(len(h.who), reach) + "."
+	return strconv.Itoa(len(h.headlines)) + only + h.signed.String() + " signed stop when this takes effect" + givingBack(len(h.entries), reach) + "."
 }
 
 // lapses applies the plan's facts with no rule of its own: an entry stops on its LapsesOn servers less those that the owner's

@@ -29,6 +29,7 @@ mod delegations;
 mod explain;
 mod follow;
 mod grants;
+mod headlines;
 mod hosts;
 mod keys;
 pub(crate) mod need;
@@ -40,6 +41,7 @@ mod services;
 pub(crate) use self::explain::FIRST_VERSION;
 use self::explain::{Against, Facts, changes, description};
 use self::follow::follow;
+use self::headlines::headlines;
 pub(crate) use self::keys::{confirmed as confirmed_keys, listed_apart};
 use self::need::{Need, need};
 use self::report::Report;
@@ -47,6 +49,7 @@ use crate::decoded::{AgentKey, Decoded};
 use crate::description::{Description, Detail};
 use crate::document::decoded;
 use crate::head::{PolicyHead, Step};
+use crate::headline::order;
 use crate::names::hash_text;
 use crate::policy::{Doc, NAMESPACE, Policy, Stored};
 use crate::refusal::Refusal;
@@ -103,6 +106,12 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
 /// description needs of the comparison.
 pub(crate) struct Described {
     pub(crate) description: Description,
+    /// The change sentence of the comparison, which the description holds in its details, and which the publish
+    /// batches read as the policy's change.
+    pub(crate) sentence: Option<Text>,
+    /// The rows of the document and its comparison, without the rows that the description adds before them, which the
+    /// publish batches read as the policy's details.
+    pub(crate) rows: Vec<Detail>,
     /// The head that the app stores once the document is signed.
     pub(crate) head: PolicyHead,
     /// The agent keys that the document adds or replaces against the stored policy, or all of them when none is stored.
@@ -138,14 +147,20 @@ pub(crate) fn describe_against(
     });
     let need = against.as_ref().map(|against| against.need);
     let signed = PolicyHead::of_signed(doc.version, message);
-    let description = description(&Facts {
+    let stored = stored.map(Stored::doc);
+    let lines = headlines(stored, doc, &report)?;
+    let told = description(&Facts {
         doc,
         hash: hash_text(signed.hash()),
+        stored,
         against,
         report: &report,
+        headlines: order(Vec::new(), vec![lines], Vec::new()),
     })?;
     Ok(Described {
-        description,
+        description: told.description,
+        sentence: told.sentence,
+        rows: told.rows,
         head: signed,
         agent_keys,
         step,

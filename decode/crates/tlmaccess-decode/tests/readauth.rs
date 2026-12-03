@@ -156,15 +156,9 @@ fn a_read_token_is_described_by_its_procedure_service_and_window_for_either_key(
     assert_eq!(admin, decoded);
 
     let description = decoded.description();
-    assert_eq!(description.reason(), "read from your coordination service");
+    assert_eq!(description.reason(), "read your account");
     assert_eq!(description.kind(), "Read token");
-    assert_eq!(
-        description.headlines()[0],
-        format!(
-            "This signs a token that lets whoever holds it call {LIST_RECORDS} at the coordination service \
-             below, as a read, until 2023-11-14 22:18:20 UTC."
-        )
-    );
+    assert_eq!(description.headlines(), ["Read your account"]);
     assert_eq!(description.change(), None);
     assert_eq!(
         details(&decoded),
@@ -192,28 +186,10 @@ fn a_call_token_is_described_by_its_procedure_service_and_body_hash() {
     let decoded = sign(KeyRole::Read, CALL, &document).expect("a call token decodes");
 
     let description = decoded.description();
-    assert_eq!(
-        description.reason(),
-        "make a call to your coordination service"
-    );
+    assert_eq!(description.reason(), "make 1 call to your coordinator");
     assert_eq!(description.kind(), "Call token");
-    assert_eq!(
-        description.headlines()[0],
-        format!(
-            "This signs a token that lets whoever holds it call {LIST_RECORDS} at the coordination service \
-             below, with 1 request body only, until 2023-11-14 22:18:20 UTC."
-        )
-    );
-    assert_eq!(
-        description.change(),
-        Some(
-            format!(
-                "Calls {LIST_RECORDS} with the body whose hash is {}.",
-                body_hash()
-            )
-            .as_str()
-        )
-    );
+    assert_eq!(description.headlines(), ["Make 1 call to your coordinator"]);
+    assert_eq!(description.change(), None);
     assert_eq!(
         details(&decoded),
         [
@@ -236,7 +212,7 @@ fn a_call_token_is_described_by_its_procedure_service_and_body_hash() {
 }
 
 #[test]
-fn a_denial_is_described_as_a_call_of_deny_request_with_the_hash_of_its_body() {
+fn a_denial_names_deny_request_and_the_hash_of_its_body_only_in_its_details() {
     let denial = Token {
         proc: DENY_REQUEST.to_owned(),
         ..Token::call()
@@ -245,18 +221,13 @@ fn a_denial_is_described_as_a_call_of_deny_request_with_the_hash_of_its_body() {
 
     let description = decoded.description();
     assert_eq!(description.kind(), "Call token");
-    assert_eq!(
-        description.change(),
-        Some(
-            format!(
-                "Calls {DENY_REQUEST} with the body whose hash is {}.",
-                body_hash()
-            )
-            .as_str()
-        )
-    );
-    assert_eq!(details(&decoded)[0], ("procedure", DENY_REQUEST));
-    assert!(description.headlines()[0].contains(DENY_REQUEST));
+    assert_eq!(description.change(), None);
+    let rows = details(&decoded);
+    assert_eq!(rows[0], ("procedure", DENY_REQUEST));
+    assert!(rows.contains(&("body hash", body_hash().as_str())));
+    // The procedure is the requester's text, so the owner reads it only in the details.
+    assert!(!description.reason().contains(DENY_REQUEST));
+    assert!(!description.headlines()[0].contains(DENY_REQUEST));
 }
 
 #[test]
@@ -505,15 +476,6 @@ fn the_edges_of_the_lifetime_and_the_calendar_decode() {
         for row in wanted {
             assert!(rows.contains(&row), "{name}: {row:?} is not in {rows:?}");
         }
-        let (_, expires) = rows
-            .iter()
-            .find(|(label, _)| *label == "expires")
-            .expect("every token has an end");
-        let headline = decoded.description().headlines()[0];
-        assert!(
-            headline.ends_with(&format!("until {expires}.")),
-            "{name}: {headline}"
-        );
     }
 }
 

@@ -3,12 +3,13 @@
 
 use std::collections::BTreeSet;
 
+use super::headlines::field;
 use super::keys::read_view;
 use super::owner::moves;
 use crate::KeyLine;
 use crate::change::{identities, identity_view};
+use crate::headline::Line;
 use crate::policy::Doc;
-use crate::show::number;
 use crate::text::Text;
 
 /// The signers that a change needs: the 3 counts of check 5.
@@ -61,12 +62,12 @@ impl Need {
 
     /// What the change needs, such as `2 of 3 admin keys, a recovery key among them, and 2 of its own 3 admin keys`.
     pub(crate) fn text(self) -> Text {
-        self.worded(None)
+        self.worded(None).text()
     }
 
-    /// [`Self::text`] with the stored policy named as whose admin keys the first count reads, such as `2 of 3 admin keys
-    /// of the stored policy`.
-    pub(crate) fn text_of_stored(self) -> Text {
+    /// [`Self::text`] as a headline's [`Line`], with the stored policy named as whose admin keys the first count reads,
+    /// such as `2 of 3 admin keys of the stored policy`.
+    pub(crate) fn line_of_stored(self) -> Line {
         self.worded(Some(" of the stored policy"))
     }
 
@@ -123,27 +124,27 @@ impl Need {
         Ok(())
     }
 
-    fn worded(self, whose: Option<&'static str>) -> Text {
+    fn worded(self, whose: Option<&'static str>) -> Line {
         let mut parts = vec![
-            number(self.signatures),
-            Text::fixed(" of "),
-            number(self.of),
-            Text::fixed(" admin keys"),
+            Line::number(self.signatures),
+            Line::fixed(" of "),
+            Line::number(self.of),
+            Line::fixed(" admin keys"),
         ];
-        parts.extend(whose.map(Text::fixed));
+        parts.extend(whose.map(Line::fixed));
         if self.recovery {
-            parts.push(Text::fixed(", a recovery key among them"));
+            parts.push(Line::fixed(", a recovery key among them"));
         }
         if let Some(own) = self.own {
             parts.extend([
-                Text::fixed(", and "),
-                number(own.signatures),
-                Text::fixed(" of its own "),
-                number(own.of),
-                Text::fixed(" admin keys"),
+                Line::fixed(", and "),
+                Line::number(own.signatures),
+                Line::fixed(" of its own "),
+                Line::number(own.of),
+                Line::fixed(" admin keys"),
             ]);
         }
-        Text::join(parts)
+        Line::join(parts)
     }
 }
 
@@ -164,18 +165,12 @@ impl Need {
 /// the first is refused, while a console that moves under a head with none needs the threshold alone. The document's own
 /// threshold of its own keys must sign when the admin keys or the threshold differ.
 pub(crate) fn need(head: &Doc, next: &Doc) -> Need {
-    let threshold_moves = head.admin_threshold != next.admin_threshold;
-    let admin_keys_move = admin_encodings(head) != admin_encodings(next);
-    let console_moves = head.console_url() != next.console_url();
-    let quorum = admin_keys_move
-        || threshold_moves
-        || read_view(head).keys().ne(read_view(next).keys())
-        || identity_view(&head.break_glass)
-            .keys()
-            .ne(identity_view(&next.break_glass).keys())
-        || !identities(&head.revoked_host_keys).is_subset(&identities(&next.revoked_host_keys))
-        || !moves(head, next).is_empty()
-        || console_moves;
+    let threshold_moves = held_to_threshold(field::ADMIN_THRESHOLD, head, next);
+    let admin_keys_move = held_to_threshold(field::ADMIN_KEYS, head, next);
+    let console_moves = held_to_threshold(field::SERVICES, head, next);
+    let quorum = HELD
+        .into_iter()
+        .any(|field| held_to_threshold(field, head, next));
     let (head_recovery, next_recovery) = (recovery_encodings(head), recovery_encodings(next));
     let against_recovery = threshold_moves || console_moves || head_recovery != next_recovery;
     Need {
@@ -186,6 +181,42 @@ pub(crate) fn need(head: &Doc, next: &Doc) -> Need {
             signatures: next.admin_threshold,
             of: next.admin_keys.len(),
         }),
+    }
+}
+
+/// The fields of a policy that [`held_to_threshold`] can hold, in canonical order.
+const HELD: [&str; 7] = [
+    field::ADMIN_KEYS,
+    field::ADMIN_THRESHOLD,
+    field::BREAK_GLASS,
+    field::GRANTS,
+    field::READ_KEYS,
+    field::REVOKED_HOST_KEYS,
+    field::SERVICES,
+];
+
+/// Whether the change of `field`, a JSON key of the policy, from `head` to `next` is one that policydoc.md's "How many
+/// signatures a change needs" holds to the head's `admin_threshold`. It is the 1 rule of that section, which [`need`]
+/// counts signatures by and which keeps every headline of such a field out of the fold (signer.md, "Approval
+/// headlines"), so that the fold never hides what the quorum guards. Each field is compared as the section says: the
+/// admin keys as triples of encoding, label and kind, the read keys as triples of identity, device and seal key, the
+/// break-glass keys by identity, the revoked host keys by whether 1 of `head`'s is gone, the grants by whether the
+/// owner's grants move, and the services by `console_url`. A field that the section doesn't name is held to 1
+/// signature.
+pub(crate) fn held_to_threshold(field: &str, head: &Doc, next: &Doc) -> bool {
+    match field {
+        field::ADMIN_KEYS => admin_encodings(head) != admin_encodings(next),
+        field::ADMIN_THRESHOLD => head.admin_threshold != next.admin_threshold,
+        field::BREAK_GLASS => identity_view(&head.break_glass)
+            .keys()
+            .ne(identity_view(&next.break_glass).keys()),
+        field::GRANTS => !moves(head, next).is_empty(),
+        field::READ_KEYS => read_view(head).keys().ne(read_view(next).keys()),
+        field::REVOKED_HOST_KEYS => {
+            !identities(&head.revoked_host_keys).is_subset(&identities(&next.revoked_host_keys))
+        }
+        field::SERVICES => head.console_url() != next.console_url(),
+        _ => false,
     }
 }
 

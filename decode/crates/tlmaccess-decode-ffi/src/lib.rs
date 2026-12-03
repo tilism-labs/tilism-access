@@ -38,7 +38,10 @@ impl From<&core::Detail> for DetailField {
 
 /// What the owner reads before approving. Every text in it is non-empty printable ASCII, which the core checked.
 /// `headlines` are the lines at the top of the screen in the order to show them, at least 1, each 1 line with no line
-/// separator.
+/// separator, which say what changes in the owner's words and hold no free text of the documents (signer.md, "Approval
+/// headlines"). `change` holds the open values, the values that the owner compares with another device, a file or an
+/// earlier value, which an app shows open under the headlines, and `details` hold the rest, which an app may show
+/// closed.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Description {
     pub reason: String,
@@ -1625,7 +1628,7 @@ mod tests {
         let description = core::Description::new(
             core::escape("check the lines"),
             core::escape("Lines"),
-            lines.iter().map(|line| core::escape(line)).collect(),
+            lines.into_iter().map(core::Line::fixed).collect(),
             None,
             Vec::new(),
         )

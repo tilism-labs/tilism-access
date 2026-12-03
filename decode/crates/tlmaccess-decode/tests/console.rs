@@ -139,14 +139,24 @@ fn the_example_of_signin_md_is_described_as_1_browser_signed_in_to_the_console_o
 
     let decoded = sign(ISSUED, Some(stored(Some(SITE))), &document).expect("the example decodes");
     let description = decoded.description();
-    assert_eq!(description.reason(), "sign a browser in to your console");
+    assert_eq!(
+        description.reason(),
+        "sign 1 browser in to your console for 5 minutes"
+    );
     assert_eq!(description.kind(), "Console sign-in");
     assert_eq!(
-        description.headlines()[0],
-        "This signs 1 browser in to the console at https://console.example.com, opening /servers, with a token \
-         that works once, until 2027-01-15 08:05:00 UTC."
+        description.headlines(),
+        ["Sign 1 browser in to your console for 5 minutes"]
     );
-    assert_eq!(description.change(), None);
+    assert_eq!(
+        description.change(),
+        Some(
+            format!(
+                "Your account's tenant is {TENANT}. The console is at https://console.example.com."
+            )
+            .as_str()
+        )
+    );
     assert_eq!(
         details(&decoded),
         [

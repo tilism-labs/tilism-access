@@ -936,7 +936,7 @@ func (a *appRecovery) carriedOf(t *testing.T, d *keys.RecordedDrops) []bundle.Re
 	return revs
 }
 
-func TestALostKeysEntryThatActedIsSignedAgainAndLeadsTheLines(t *testing.T) {
+func TestALostKeysEntryThatActedIsSignedAgainAndEndsTheLines(t *testing.T) {
 	t.Parallel()
 	a := carryRecovery(t)
 	revoked := newKeyLine(t)
@@ -947,8 +947,8 @@ func TestALostKeysEntryThatActedIsSignedAgainAndLeadsTheLines(t *testing.T) {
 	if len(carried) != 1 || !slices.Equal(targets(carried[0]), []bundle.Target{{Key: revoked}}) || carried[0].Scope != names.ScopeTenant {
 		t.Fatalf("the drops carry %+v, want 1 record of tenant scope that revokes %s", carried, revoked)
 	}
-	if want := "It keeps 1 revocation of phone, 0 lapse."; len(doc.Drops.Lines) == 0 || doc.Drops.Lines[0] != want {
-		t.Errorf("the lines are %q, want %q first", doc.Drops.Lines, want)
+	if want := "It keeps 1 revocation of phone's admin key, 0 lapse."; len(doc.Drops.Lines) == 0 || doc.Drops.Lines[len(doc.Drops.Lines)-1] != want {
+		t.Errorf("the lines are %q, want %q last", doc.Drops.Lines, want)
 	}
 	a.phoneSigns(t, bundle.Revocation{TS: 2, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
 	if again := a.dropsWait(t); !slices.Equal(again.Drops.Lines, doc.Drops.Lines) || again.Drops.Policy != doc.Drops.Policy {
@@ -1124,8 +1124,8 @@ func TestDropsBuiltAgainCarryNothingThatAPostedCarriedRecordKeeps(t *testing.T) 
 	a.old.phonePublishes(t, expiresUp)
 	doc := a.dropsWait(t)
 	d, _ := a.recordedDrops(t)
-	if want := "It keeps 1 revocation of phone, 0 lapse."; d.Carried != 0 || !slices.Contains(a.state(t).KeptIDs(), signed.Records[0]) || len(doc.Drops.Lines) == 0 || doc.Drops.Lines[0] != want {
-		t.Errorf("the new drops carry %d records, the state keeps %v and the lines are %q, want no carried record, %s kept and %q first",
+	if want := "It keeps 1 revocation of phone's admin key, 0 lapse."; d.Carried != 0 || !slices.Contains(a.state(t).KeptIDs(), signed.Records[0]) || len(doc.Drops.Lines) == 0 || doc.Drops.Lines[len(doc.Drops.Lines)-1] != want {
+		t.Errorf("the new drops carry %d records, the state keeps %v and the lines are %q, want no carried record, %s kept and %q last",
 			d.Carried, a.state(t).KeptIDs(), doc.Drops.Lines, signed.Records[0], want)
 	}
 }
@@ -1209,7 +1209,7 @@ func TestADropCarryRunBuildsDropsThatCarryNothingAndEveryLaterBuildCarriesNothin
 	a.dropCarry = true
 	dropped := a.dropsWait(t)
 	d, _ := a.recordedDrops(t)
-	if lapse := "It keeps 0 revocations of phone, 1 lapses."; d.Carried != 0 || dropped.Drops.Policy == kept.Drops.Policy || !slices.Contains(dropped.Drops.Lines, lapse) {
+	if lapse := "It keeps 0 revocations of phone's admin key, 1 lapses."; d.Carried != 0 || dropped.Drops.Policy == kept.Drops.Policy || !slices.Contains(dropped.Drops.Lines, lapse) {
 		t.Errorf("the drops of --drop-carry carry %d records under %s, with the lines %q, want none under a policy other than %s and the line %q",
 			d.Carried, dropped.Drops.Policy, dropped.Drops.Lines, kept.Drops.Policy, lapse)
 	}

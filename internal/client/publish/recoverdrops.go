@@ -439,7 +439,7 @@ func (r revocation) dropsText(carried carryText, next policydoc.Doc, c appChoice
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(carried.lead, drop, carried.listing), nil
+	return slices.Concat(carried.lead, drop, carried.tail()), nil
 }
 
 // dropsLines come from the head, the policy and the walk that the head's run made, so that the lines of recorded drops are those

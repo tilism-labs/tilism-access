@@ -17,7 +17,7 @@ use crate::{KeyIdentity, KeyLine};
 
 pub(crate) use keys::{
     identities, identity_view, operator_name, push_identities, push_identities_apart,
-    push_operator, push_recovery_keys, push_sync_hours, push_threshold,
+    push_operator, push_recovery_keys, push_sync_hours, push_threshold, recovery_delta,
 };
 pub(crate) use named::{
     Delta, Shown, by_name, name_keys_by_name, now_differing, push_named, push_single, which_differ,
@@ -336,6 +336,11 @@ impl<K: ChangeKind> Report<K> {
     /// The strongest kind that changed.
     pub(crate) fn strongest(&self) -> Option<K> {
         self.changes().next().map(|row| row.kind)
+    }
+
+    /// Every kind that changed, strongest first.
+    pub(crate) fn changed_kinds(&self) -> BTreeSet<K> {
+        self.changes().map(|row| row.kind).collect()
     }
 
     /// The items under `action` that a description in full lists, in the order of their kinds: those of the list that

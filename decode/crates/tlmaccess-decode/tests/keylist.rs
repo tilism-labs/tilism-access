@@ -212,7 +212,12 @@ fn check_accepted(policy: &str, list: &str) -> Result<(), String> {
     same(
         "the reason",
         description.reason(),
-        format!("confirm the key list of policy version {version}").as_str(),
+        "confirm the keys of your account",
+    )?;
+    same(
+        "the headlines",
+        description.headlines(),
+        vec!["Confirm the keys of your account"],
     )?;
     same("the kind", description.kind(), "Key list")?;
     same("the change", description.change(), None)?;

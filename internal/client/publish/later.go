@@ -675,10 +675,10 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 		if c.carry == nil {
 			return nil
 		}
-		for _, line := range carried.listing {
+		for _, line := range carried.tail() {
 			say(w, "%s\n", line)
 		}
-		if err := p.carryChoice(c.carry); err != nil {
+		if err := p.carryChoice(c.carry, head); err != nil {
 			return err
 		}
 		return p.showAnswer(w, head, c.carry)

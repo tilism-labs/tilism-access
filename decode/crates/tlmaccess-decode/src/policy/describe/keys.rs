@@ -40,7 +40,7 @@ fn seal_point(read: &ReadKey) -> Option<&[u8]> {
 
 /// What `new` has apart from `old`, and in common with it, for keys that are 1 key by identity whatever else they say. A
 /// key whose label, kind, device or seal key differs is therefore kept and changed, and never removed and added.
-fn by_identity<'a, T>(
+pub(super) fn by_identity<'a, T>(
     old: &'a [T],
     new: &'a [T],
     key_of: fn(&T) -> &KeyLine,

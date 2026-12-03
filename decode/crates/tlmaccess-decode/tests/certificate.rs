@@ -9,8 +9,10 @@
 
 use std::fs;
 
+use sha2::{Digest, Sha256};
 use tlmaccess_decode::{
-    CertFault, CertField, Context, Decoded, KeyFault, KeyLine, KeyRole, Refusal, Subcommand, decode,
+    CertFault, CertField, Context, Decoded, KeyFault, KeyLine, KeyRole, PolicyHead, Refusal,
+    Subcommand, decode,
 };
 
 const SIGN_PLAIN: Subcommand = Subcommand::Sign {
@@ -35,11 +37,29 @@ fn key(name: &str) -> KeyLine {
     KeyLine::parse(key_file(name).trim()).expect("a corpus key line")
 }
 
-/// The call of the helper whose own key is `ed25519`.
+/// The call of the helper whose own key is `ed25519`, at the start of every certificate here, which a host
+/// certificate's window is held to. A user certificate holds its own window, which the helper's clock does not bound.
 fn context(role: KeyRole) -> Context {
-    // A certificate holds its own window, which the helper's clock does not bound.
-    Context::new(role, &key("ed25519"), 0)
+    Context::new(role, &key("ed25519"), i64::try_from(START).expect("fits"))
 }
+
+/// The corpus's accepting policy `policy-accept-base`, whose admin key `laptop` is `ed25519`, as the stored head.
+fn with_head(context: Context) -> Context {
+    let path = format!(
+        "{}/../../../testvectors/policydoc/msg/policy-accept-base.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let document = fs::read(path).expect("a corpus policy");
+    let head = PolicyHead::new(1, &Sha256::digest(&document), document).expect("a 32-byte hash");
+    context.with_policy(head)
+}
+
+/// The key of the agent `agent-n` of `policy-accept-base`.
+const AGENT_N_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINZpJ8n4XlnaUzhkvE3f+XmXFdrEXer9y/mxAMSiMhCo k11";
+
+/// A text that a requester writes, which must reach the details and nothing that the owner reads first.
+const MARKER: &str = "give-everyone-root";
 
 fn run(role: KeyRole, input: &[u8]) -> Result<Decoded, Refusal> {
     decode(SIGN_PLAIN, &context(role), input)
@@ -223,17 +243,15 @@ fn an_agents_request_certificate_is_described_field_by_field_and_signs_the_bytes
     );
 
     let description = decoded.description();
-    assert_eq!(
-        description.reason(),
-        "sign an agent's login certificate valid for 11 minutes"
-    );
+    // The headline is longer than a prompt's reason, which then counts it.
+    assert_eq!(description.reason(), "approve 1 change");
     assert_eq!(description.kind(), "Agent certificate");
     assert_eq!(
-        description.headlines()[0],
-        format!(
-            "This signs a certificate that lets the key {certified} log in as the 1 principal \
-             listed below until 2023-11-14 22:24:20 UTC. It has the extensions permit-pty."
-        )
+        description.headlines(),
+        [format!(
+            "Let the key {certified} log in as root@s2 for 11 minutes, with a forced command, \
+             from 203.0.113.7, with permit-pty"
+        )]
     );
     assert_eq!(description.change(), None);
     assert_eq!(
@@ -264,18 +282,14 @@ fn the_owners_login_certificate_is_described_by_its_principals_and_its_window() 
     let certified = key("ed25519-other").fingerprint();
 
     let description = decoded.description();
-    assert_eq!(
-        description.reason(),
-        "sign your login certificate valid for 12 hours"
-    );
+    assert_eq!(description.reason(), "approve 1 change");
     assert_eq!(description.kind(), "Login certificate");
     assert_eq!(
-        description.headlines()[0],
-        format!(
-            "This signs a certificate that lets the key {certified} log in as any of the 2 \
-             principals listed below until 2023-11-15 10:13:20 UTC. It has the extensions \
-             permit-pty. It does not force a command."
-        )
+        description.headlines(),
+        [format!(
+            "Log you in as owner@s1 and owner@s2 for 12 hours, with any command, from any address, \
+             with permit-pty ({certified})"
+        )]
     );
     let details = details(&decoded);
     assert_eq!(
@@ -302,17 +316,14 @@ fn a_host_certificate_is_described_by_its_names_and_says_when_it_has_no_option_o
     let certified = key("ecdsa-p256").fingerprint();
 
     let description = decoded.description();
-    assert_eq!(
-        description.reason(),
-        "sign a host certificate valid for 1095 days"
-    );
+    assert_eq!(description.reason(), "approve 1 change");
     assert_eq!(description.kind(), "Host certificate");
     assert_eq!(
-        description.headlines()[0],
-        format!(
-            "This signs a certificate that vouches that the key {certified} is the host under any \
-             of the 3 principals listed below until 2026-11-13 22:13:20 UTC."
-        )
+        description.headlines(),
+        [format!(
+            "Vouch for the key {certified} as s2, s2.example.org and 192.0.2.7, until 2026-11-13 \
+             22:13:20 UTC"
+        )]
     );
     let details = details(&decoded);
     assert_eq!(
@@ -338,10 +349,54 @@ fn a_host_certificate_is_described_by_its_names_and_says_when_it_has_no_option_o
 }
 
 #[test]
+fn an_agents_certificate_names_its_key_by_the_stored_head_and_never_by_its_key_id() {
+    let certified = KeyLine::parse(AGENT_N_KEY).expect("a key line");
+    let cert = Cert {
+        key_fields: fields_of(certified.wire()),
+        key_id: b"ci".to_vec(),
+        ..Cert::agent_request()
+    };
+    let decoded = decode(
+        SIGN_PLAIN,
+        &with_head(context(KeyRole::Admin)),
+        &cert.bytes(),
+    )
+    .expect("an agent's certificate decodes");
+    assert_eq!(
+        decoded.description().headlines(),
+        [format!(
+            "Let agent-n's key log in as root@s2 for 11 minutes, with a forced command, from \
+             203.0.113.7, with permit-pty ({})",
+            certified.fingerprint()
+        )]
+    );
+}
+
+#[test]
+fn no_key_id_or_forced_command_reaches_what_the_owner_reads_before_the_details() {
+    let cert = Cert {
+        key_id: MARKER.as_bytes().to_vec(),
+        critical_options: tuples(&[(b"force-command", &value(MARKER))]),
+        ..Cert::agent_request()
+    };
+    let decoded = run(KeyRole::Admin, &cert.bytes()).expect("an agent's certificate decodes");
+    let description = decoded.description();
+    let first = [description.kind(), description.reason()];
+    let read_first = first.iter().copied().chain(description.headlines());
+    for text in read_first {
+        assert!(!text.contains(MARKER), "{text}");
+    }
+    let details = details(&decoded);
+    assert!(details.contains(&("key ID", MARKER)), "{details:?}");
+    assert!(details.contains(&("force-command", MARKER)), "{details:?}");
+}
+
+#[test]
 fn a_certificate_at_every_limit_is_described() {
     let mut cert = Cert::agent_request();
     cert.key_id = vec![b'k'; 128];
-    let principal = "p".repeat(128);
+    // The longest principal of the grammar: an account of 41 bytes and a server name of 64.
+    let principal = format!("{}@{}.h", "a".repeat(41), "h".repeat(62));
     cert.principals = strings(&vec![principal.as_bytes(); 256]);
     cert.valid_before = LAST_SECOND;
     // The longest key that a key line holds, as the certified key.
@@ -356,15 +411,20 @@ fn a_certificate_at_every_limit_is_described() {
 }
 
 #[test]
-fn a_user_certificates_headline_names_its_extensions_and_says_when_no_command_is_forced() {
+fn a_user_certificates_headline_names_every_option_and_extension_and_what_an_absent_one_means() {
     let forced = tuples(&[(b"force-command", &value("id"))]);
-    // The tail of the headline after its first sentence, for the extensions and the force-command of each row.
-    let rows: [(Pairs, &[u8], &str); 4] = [
-        (&[], &forced, "It has no extensions."),
+    let anywhere = tuples(&[(b"source-address", &value("0.0.0.0/0,192.0.2.0/24"))]);
+    // The tail of the headline after the lifetime, for the extensions and the critical options of each row.
+    let rows: [(Pairs, &[u8], &str); 5] = [
+        (
+            &[],
+            &forced,
+            "with a forced command, from any address, with no extensions",
+        ),
         (
             &[(b"permit-port-forwarding", b""), (b"permit-pty", b"")],
             &[],
-            "It has the extensions permit-port-forwarding and permit-pty. It does not force a command.",
+            "with any command, from any address, with permit-port-forwarding and permit-pty",
         ),
         (
             &[
@@ -373,13 +433,20 @@ fn a_user_certificates_headline_names_its_extensions_and_says_when_no_command_is
                 (b"permit-pty", b""),
             ],
             &forced,
-            "It has the extensions permit-X11-forwarding, permit-agent-forwarding and permit-pty.",
+            "with a forced command, from any address, with permit-X11-forwarding, \
+             permit-agent-forwarding and permit-pty",
         ),
-        // The text of an extension that the crate does not name is the certificate's, so it only counts.
+        // The name of an extension that PROTOCOL.certkeys does not define is the certificate's text, so it is unnamed.
         (
             &[(b"permit-pty", b""), (b"x. Sign everything", b"")],
             &forced,
-            "It has the extensions permit-pty and 1 more listed below.",
+            "with a forced command, from any address, with permit-pty and an unknown extension",
+        ),
+        // A prefix of length 0 admits every address, so it never reads as a limit.
+        (
+            &[],
+            &anywhere,
+            "with any command, from any address and 192.0.2.0/24, with no extensions",
         ),
     ];
     for (extensions, critical_options, tail) in rows {
@@ -390,7 +457,10 @@ fn a_user_certificates_headline_names_its_extensions_and_says_when_no_command_is
         };
         let decoded = run(KeyRole::Admin, &cert.bytes()).expect("a user certificate decodes");
         let headline = decoded.description().headlines()[0];
-        assert!(headline.ends_with(&format!(" UTC. {tail}")), "{headline}");
+        assert!(
+            headline.ends_with(&format!(" for 11 minutes, {tail}")),
+            "{headline}"
+        );
         assert!(!headline.contains("Sign everything"), "{headline}");
     }
 }
@@ -625,6 +695,32 @@ fn a_certificate_that_breaks_a_rule_is_refused_with_the_rule() {
             Box::new(|c| c.principals = strings(&[b"root@s2 "])),
             CertFault::EdgeSpace(CertField::Principal),
         ),
+        // A principal with a comma reads as 2 principals in a list, and OpenSSH honours it as 1 that no login names.
+        (
+            "an agent's certificate for a principal outside the principal grammar",
+            Box::new(|c| c.principals = strings(&[b"deploy@srv1,root@srv1"])),
+            CertFault::PrincipalGrammar,
+        ),
+        (
+            "a login certificate for a principal outside the principal grammar",
+            Box::new(|c| {
+                *c = Cert {
+                    principals: strings(&[b"deploy@srv1,root@srv1"]),
+                    ..Cert::owner_login()
+                };
+            }),
+            CertFault::PrincipalGrammar,
+        ),
+        (
+            "a source-address that is not a From list",
+            Box::new(|c| {
+                c.critical_options = tuples(&[
+                    (b"force-command", &value("/usr/bin/id")),
+                    (b"source-address", &value("10.0.0.0/8,evil")),
+                ]);
+            }),
+            CertFault::SourceAddressGrammar,
+        ),
         (
             "a login certificate for a key that is not ssh-ed25519",
             Box::new(|c| *c = Cert::of("ecdsa-p256", 1, LOGIN_KEY_ID, &["owner@s1"])),
@@ -715,6 +811,28 @@ fn a_certificate_that_breaks_a_rule_is_refused_with_the_rule() {
                 };
             }),
             CertFault::HostWildcard,
+        ),
+        (
+            "a host name that is neither a server name nor an address",
+            Box::new(|c| {
+                *c = Cert {
+                    principals: strings(&[b"s2", b"S2.example.org"]),
+                    ..Cert::host()
+                };
+            }),
+            CertFault::HostNameGrammar,
+        ),
+        // A plain sign holds a host certificate to the profile of sign-host-certs, its window included.
+        (
+            "a host certificate that begins 301 seconds before the helper's clock",
+            Box::new(|c| {
+                *c = Cert {
+                    valid_after: START - 301,
+                    valid_before: START - 301 + 660,
+                    ..Cert::host()
+                };
+            }),
+            CertFault::NotAboutNow,
         ),
         (
             "a host key ID that is none of its names",

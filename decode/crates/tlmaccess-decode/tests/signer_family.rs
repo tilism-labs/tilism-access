@@ -330,8 +330,8 @@ fn unstored_policy_row(cases: &[Value]) -> Option<String> {
     held.err().map(|why| format!("{UNSTORED_POLICY}: {why}"))
 }
 
-/// Whether the case's policy, signed with nothing stored, is described in plain words. It also holds that the headline
-/// says what only the branch of a later version with nothing stored says, so that the row cannot stop reaching that
+/// Whether the case's policy, signed with nothing stored, is described in plain words. It also holds that the details
+/// say what only the branch of a later version with nothing stored says, so that the row cannot stop reaching that
 /// branch unnoticed.
 fn hold_unstored_policy(case: &Object) -> Result<(), String> {
     let stdin = file(case, "stdin")?.ok_or("the case names no stdin")?;
@@ -340,10 +340,15 @@ fn hold_unstored_policy(case: &Object) -> Result<(), String> {
         message_stdin: true,
     };
     let decoded = decode(message_stdin, &context, &stdin).map_err(|refusal| refusal.to_string())?;
-    let headline = decoded.description().headlines().join("\n");
-    if !headline.contains("set by a version that this device has not seen") {
+    let applies = decoded
+        .description()
+        .details()
+        .iter()
+        .find(|detail| detail.label() == "what this applies")
+        .map_or("", |detail| detail.value());
+    if !applies.contains("set by a version that this device has not seen") {
         return Err(format!(
-            "the headline is not the one of a later version with nothing stored: {headline}"
+            "the details are not those of a later version with nothing stored: {applies}"
         ));
     }
     hold_plain_words(decoded.description())

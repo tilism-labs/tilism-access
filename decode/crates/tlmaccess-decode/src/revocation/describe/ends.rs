@@ -4,20 +4,25 @@
 //! The owner approves a record by these words, so each is written once. A line names its servers by [`Reach`], which
 //! takes the first of the 4 forms of revocation.md ("What the owner's tool does", the describer paragraph) that fits,
 //! so that the text of 1 line stays within a constant of its entry's size at any number of servers. A headline names
-//! what it gives back as [`who_and_what`] writes it, and [`Headlines`] counts the headlines, and the principals and
-//! servers that they name, for the count headline that leads them past 16. A retire is named by [`retire_sentence`],
-//! which gives the role and scope of its target beside the entries (revocation.md, "Describing a record"). [`Ends`] is
-//! what a record to sign says of all its retires, with no judged server, so its lines take forms 1, 2 and 4.
+//! an entry as [`Namer`] writes it, and [`Headlines`] counts the headlines, and the entries and servers that they name,
+//! for the count headline that leads them past 16. A retire is named by [`retire_sentence`], which gives the role and
+//! scope of its target beside the entries (revocation.md, "Describing a record"). [`Ends`] is what a record to sign
+//! says of all its retires, with no judged server, so its lines take forms 1, 2 and 4.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry as Slot;
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 
 use super::{named_entry, scope_text};
 use crate::KeyLine;
-use crate::carry::Held;
+use crate::carry::{Held, Target};
 use crate::description::Detail;
+use crate::headline::{KeyName, Line, Name};
 use crate::names::RevocationScope;
+use crate::policy::Doc;
+use crate::refusal::Refusal;
 use crate::revocation::{HeldRole, Record, Shape};
-use crate::show::{counted, forced_command, joined, list, number};
+use crate::show::{counted, joined, number};
 use crate::text::{Text, escape};
 
 /// The headlines past which a count headline leads them (revocation.md, the describer paragraph).
@@ -105,45 +110,72 @@ impl<'s, 'a> Reach<'s, 'a> {
         }
     }
 
-    pub(crate) fn line(&self) -> Text {
-        joined(", ", self.items())
+    /// The servers as a headline names them.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] for a server that is not a server name, which its reader refused already.
+    pub(crate) fn line(&self) -> Result<Line, Refusal> {
+        self.written()
+    }
+
+    /// The servers as a listing names them, in the same words as [`Self::line`].
+    pub(crate) fn text(&self) -> Text {
+        let Ok(text) = self.written::<Text>();
+        text
+    }
+
+    fn written<W: Words>(&self) -> Result<W, W::Fault> {
+        let mut parts = Vec::new();
+        for item in self.items()? {
+            if !parts.is_empty() {
+                parts.push(W::fixed(", "));
+            }
+            parts.push(item);
+        }
+        Ok(W::join(parts))
     }
 
     /// The items of the list that names the servers, which are 1 phrase for the forms 1, 3 and 4.
-    fn items(&self) -> Vec<Text> {
+    fn items<W: Words>(&self) -> Result<Vec<W>, W::Fault> {
         let (named, later) = (self.named, self.later);
-        let enrolled_later = || Text::fixed("every server enrolled later");
+        let enrolled_later = || W::fixed("every server enrolled later");
         let every = self.scope.as_ref().is_some_and(|scope| {
             later && scope.unjudged.is_empty() && named.len() == scope.judged.len()
         });
         if every {
-            return vec![Text::fixed("every server of the tenant")];
+            return Ok(vec![W::fixed("every server of the tenant")]);
         }
         if named.len() <= NAMED {
-            let servers = named.iter().map(|server| escape(server));
-            return servers.chain(later.then(enrolled_later)).collect();
+            let mut servers = named
+                .iter()
+                .map(|server| W::server(server))
+                .collect::<Result<Vec<_>, _>>()?;
+            servers.extend(later.then(enrolled_later));
+            return Ok(servers);
         }
-        if let Some(all_but) = self.all_but() {
-            return vec![all_but];
+        if let Some(all_but) = self.all_but()? {
+            return Ok(vec![all_but]);
         }
-        let suffix = later.then_some(Text::fixed(" and every server enrolled later"));
-        vec![Text::join(
-            [number(named.len()), Text::fixed(" servers")]
-                .into_iter()
-                .chain(suffix),
-        )]
+        let mut count = vec![W::number(named.len()), W::fixed(" servers")];
+        count.extend(later.then(|| W::fixed(" and every server enrolled later")));
+        Ok(vec![W::join(count)])
     }
 
     /// Form 3: every server of the tenant, or every judged server of the scope, but the servers that the line does not
     /// name, when those are at most [`NAMED`].
-    fn all_but(&self) -> Option<Text> {
-        let scope = self.scope.as_ref().filter(|_| self.complement)?;
+    fn all_but<W: Words>(&self) -> Result<Option<W>, W::Fault> {
+        let Some(scope) = self.scope.as_ref().filter(|_| self.complement) else {
+            return Ok(None);
+        };
         let unjudged = if self.later { scope.unjudged } else { &[] };
-        let left = (scope.judged.len() + unjudged.len()).checked_sub(self.named.len())?;
+        let Some(left) = (scope.judged.len() + unjudged.len()).checked_sub(self.named.len()) else {
+            return Ok(None);
+        };
         if left > NAMED {
-            return None;
+            return Ok(None);
         }
-        let all = Text::fixed(if self.later {
+        let all = W::fixed(if self.later {
             "every server of the tenant"
         } else {
             "every judged server of its scope"
@@ -155,82 +187,222 @@ impl<'s, 'a> Reach<'s, 'a> {
         // A line whose servers are not all in its scope leaves out another number than the count above, and has no
         // form 3.
         if out.len() != left {
-            return None;
+            return Ok(None);
         }
         if left == 0 {
-            return Some(all);
+            return Ok(Some(all));
         }
         out.sort_unstable();
-        Some(Text::join([all, Text::fixed(" but "), list(out)]))
+        let mut parts = vec![all, W::fixed(" but ")];
+        for (at, server) in out.into_iter().enumerate() {
+            if at > 0 {
+                parts.push(W::fixed(", "));
+            }
+            parts.push(W::server(server)?);
+        }
+        Ok(Some(W::join(parts)))
     }
 }
 
-/// The `<who>` and `<what>` of an entry's headline.
-pub(crate) fn who_and_what(shape: &Shape) -> (Text, Text) {
-    let ca = |ca: &KeyLine| escape(&ca.fingerprint());
-    match shape {
-        Shape::Key(key) => (
-            Text::join([Text::fixed("the key "), escape(&key.fingerprint())]),
-            Text::fixed("every login it gives"),
-        ),
-        Shape::Serial { ca: of, serial, .. } => (
-            Text::join([
-                Text::fixed("the certificate of serial "),
-                number(serial),
-                Text::fixed(" under "),
-                ca(of),
-            ]),
-            Text::fixed("its logins"),
-        ),
-        Shape::Id { ca: of, id, .. } => (
-            Text::join([
-                Text::fixed("the certificates of ID "),
-                escape(id),
-                Text::fixed(" under "),
-                ca(of),
-            ]),
-            Text::fixed("their logins"),
-        ),
-        Shape::Principal { ca: of, principal } => (
-            escape(principal),
-            Text::join([Text::fixed("every line of "), ca(of)]),
-        ),
-        Shape::Line {
-            ca: of,
-            principal,
-            command,
-        } => (
-            escape(principal),
-            Text::join([
-                Text::fixed("the line of "),
-                ca(of),
-                Text::fixed(" that runs "),
-                forced_command(command),
-            ]),
-        ),
+/// The 2 forms in which a line of servers is written from 1 choice of form: a headline's [`Line`], which holds a server
+/// only as a name that passed its grammar, and a listing's [`Text`], which escapes it.
+trait Words: Sized {
+    type Fault;
+    fn fixed(phrase: &'static str) -> Self;
+    fn server(name: &str) -> Result<Self, Self::Fault>;
+    fn number(count: usize) -> Self;
+    fn join(parts: Vec<Self>) -> Self;
+}
+
+impl Words for Line {
+    type Fault = Refusal;
+
+    fn fixed(phrase: &'static str) -> Self {
+        Self::fixed(phrase)
     }
+
+    fn server(name: &str) -> Result<Self, Refusal> {
+        Name::server(name).map(|name| Self::name(&name))
+    }
+
+    fn number(count: usize) -> Self {
+        Self::number(count)
+    }
+
+    fn join(parts: Vec<Self>) -> Self {
+        Self::join(parts)
+    }
+}
+
+impl Words for Text {
+    type Fault = Infallible;
+
+    fn fixed(phrase: &'static str) -> Self {
+        Self::fixed(phrase)
+    }
+
+    fn server(name: &str) -> Result<Self, Infallible> {
+        Ok(escape(name))
+    }
+
+    fn number(count: usize) -> Self {
+        number(count)
+    }
+
+    fn join(parts: Vec<Self>) -> Self {
+        Self::join(parts)
+    }
+}
+
+/// The place of an entry in 1 approval: its record's place among the records in the order in which the caller supplies
+/// them, which for a helper is the order of the request's chunks, and its own place among the record's entries, each
+/// counted from 0 here and from 1 in the text (signer.md, "Approval headlines").
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    pub(crate) record: usize,
+    pub(crate) entry: usize,
+}
+
+/// How the headlines of 1 approval name its revocation entries, in signer.md's fixed words ("Approval headlines"). An
+/// ID entry's `id` and a line entry's `command` are text that whoever wrote the record chose, so a headline names the
+/// entry by an agent of the verified head, by its principal or by its place, and the listings and the details hold the
+/// `id` and the `command`. Every CA and key is named as [`KeyName`] names it by the head.
+///
+/// It is built once from every record that the approval names entries of, because whether a line entry is named by
+/// its place depends on the others: 2 line entries of 1 principal under 1 CA with 2 commands would read alike, so each
+/// is named by its place instead.
+pub(crate) struct Namer<'a> {
+    head: Option<&'a Doc>,
+    /// The CA, by wire form, and the principal of each line entry whose `<who>` another line entry of the approval
+    /// with another command shares. A CA's name is its wire form's, so 2 CAs read alike only when they are 1 key.
+    shared: HashSet<(&'a [u8], &'a str)>,
+}
+
+impl<'a> Namer<'a> {
+    /// The namer of an approval whose verified policy head is `head`, or that holds none, and whose records, in any
+    /// order, are `records`.
+    pub(crate) fn new(
+        head: Option<&'a Doc>,
+        records: impl IntoIterator<Item = &'a Record<HeldRole>>,
+    ) -> Self {
+        let mut commands: HashMap<(&[u8], &str), &str> = HashMap::new();
+        let mut shared = HashSet::new();
+        let lines = records.into_iter().flat_map(|record| &record.add);
+        for entry in lines {
+            let Shape::Line {
+                ca,
+                principal,
+                command,
+            } = &entry.shape
+            else {
+                continue;
+            };
+            let who = (ca.wire(), principal.as_str());
+            match commands.entry(who) {
+                Slot::Vacant(slot) => {
+                    slot.insert(command);
+                }
+                Slot::Occupied(slot) if *slot.get() != command.as_str() => {
+                    shared.insert(who);
+                }
+                Slot::Occupied(_) => {}
+            }
+        }
+        Self { head, shared }
+    }
+
+    /// The `<who>` and `<what>` of the headline of the entry of `shape` at `place`.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] for a principal outside its grammar, which the record's reader refused already, or a
+    /// name of the head outside its grammar, which the head's reader refused already.
+    pub(crate) fn who_and_what(
+        &self,
+        shape: &Shape,
+        place: Place,
+    ) -> Result<(Line, Line), Refusal> {
+        let key = |key: &KeyLine| KeyName::of(key, self.head).map(|name| Line::key(&name));
+        let under = |lead: Line, ca: &KeyLine| -> Result<Line, Refusal> {
+            Ok(Line::join([lead, Line::fixed(" under "), key(ca)?]))
+        };
+        let principal = |principal: &str| Name::principal(principal).map(|name| Line::name(&name));
+        Ok(match shape {
+            Shape::Key(line) => (key(line)?, Line::fixed("every login it gives")),
+            Shape::Serial { ca, serial, .. } => (
+                under(
+                    Line::join([Line::fixed("certificate "), Line::number(*serial)]),
+                    ca,
+                )?,
+                Line::fixed("its logins"),
+            ),
+            Shape::Id { ca, id, .. } => {
+                let lead = match self.agent(id) {
+                    Some(agent) => Line::join([
+                        Line::name(&Name::agent(agent)?),
+                        Line::fixed("'s certificates"),
+                    ]),
+                    None => placed("ID entry ", place),
+                };
+                (under(lead, ca)?, Line::fixed("their logins"))
+            }
+            Shape::Principal { ca, principal: who } => (
+                principal(who)?,
+                Line::join([Line::fixed("every line of "), key(ca)?]),
+            ),
+            Shape::Line {
+                ca, principal: who, ..
+            } => {
+                let lead = if self.shared.contains(&(ca.wire(), who.as_str())) {
+                    placed("line entry ", place)
+                } else {
+                    Line::join([principal(who)?, Line::fixed("'s forced-command line")])
+                };
+                (under(lead, ca)?, Line::fixed("its logins"))
+            }
+        })
+    }
+
+    /// The name of the head's agent that `id` is, which the head holds as a name that passed its grammar.
+    fn agent(&self, id: &str) -> Option<&'a str> {
+        let head = self.head?;
+        head.agents
+            .members()
+            .map(|(name, _)| name)
+            .find(|name| *name == id)
+    }
+}
+
+/// "<kind> <e> of record <r>", the name of an entry by its place.
+fn placed(kind: &'static str, place: Place) -> Line {
+    Line::join([
+        Line::fixed(kind),
+        Line::number(place.entry + 1),
+        Line::fixed(" of record "),
+        Line::number(place.record + 1),
+    ])
 }
 
 /// What the count headline reads of the headlines, taken as each is written, so that it grows with the servers that
-/// they name and the principals, and not with the number of headlines.
+/// they name and the entries, and not with the number of headlines.
 #[derive(Default)]
 pub(crate) struct Headlines<'a> {
     /// The headlines, those of the form "may regain" included.
     count: usize,
-    /// The principals, certificates and keys that they name, each once.
-    who: HashSet<String>,
+    /// The entries that they name, each once by its fields however many headlines name it (revocation.md, the
+    /// describer paragraph, <M>).
+    entries: HashSet<Target<'a>>,
     /// The servers that they name, and whether any stops on every server enrolled later.
     servers: HashSet<&'a str>,
     later: bool,
 }
 
 impl<'a> Headlines<'a> {
-    /// Takes in 1 headline, which names `who` on `named` and, when `later`, on every server enrolled later.
-    pub(crate) fn note(&mut self, who: &Text, named: &[&'a str], later: bool) {
+    /// Takes in 1 headline, which names the entry of `shape` on `named` and, when `later`, on every server enrolled
+    /// later.
+    pub(crate) fn note(&mut self, shape: &'a Shape, named: &[&'a str], later: bool) {
         self.count += 1;
-        if !self.who.contains(who.as_str()) {
-            self.who.insert(who.as_str().to_owned());
-        }
+        self.entries.insert(Target::of(shape));
         self.servers.extend(named);
         self.later |= later;
     }
@@ -247,14 +419,14 @@ impl<'a> Headlines<'a> {
 
     /// The tail of a count headline, which each describer leads with its own words: what the headlines give back and
     /// where, with `scope` as the servers that they are told against.
-    pub(crate) fn giving_back(&self, scope: Scope<'_, 'a>) -> Text {
+    pub(crate) fn giving_back(&self, scope: Scope<'_, 'a>) -> Result<Line, Refusal> {
         let named = self.sorted_servers();
         self.tail(&Reach::count(&named, self.later, scope))
     }
 
     /// The tail of the count headline of a describer that judges no server, which tells the servers that the headlines
     /// name against themselves ([`Reach::ended`]).
-    pub(crate) fn giving_back_ended(&self) -> Text {
+    pub(crate) fn giving_back_ended(&self) -> Result<Line, Refusal> {
         let named = self.sorted_servers();
         self.tail(&Reach::ended(&named, self.later))
     }
@@ -266,14 +438,15 @@ impl<'a> Headlines<'a> {
         named
     }
 
-    fn tail(&self, servers: &Reach<'_, '_>) -> Text {
-        Text::join([
-            Text::fixed(", giving back access to "),
-            number(self.who.len()),
-            Text::fixed(" principals, certificates or keys on "),
-            servers.line(),
-            Text::fixed("."),
-        ])
+    /// The tail in revocation.md's words, which say "revocation entries" at any count.
+    fn tail(&self, servers: &Reach<'_, '_>) -> Result<Line, Refusal> {
+        Ok(Line::join([
+            Line::fixed(", giving back access that "),
+            Line::number(self.entries.len()),
+            Line::fixed(" revocation entries took away on "),
+            servers.line()?,
+            Line::fixed("."),
+        ]))
     }
 }
 
@@ -281,9 +454,10 @@ impl<'a> Headlines<'a> {
 pub(crate) const RETIRE_LEAD: &str = "A retire ends the record ";
 
 /// The sentence that names a retire's target, 1 for each ID that the retire names: the record's role and scope and each
-/// of its entries. It takes the target as held, because a describer of a record to sign refuses a retire whose target
-/// it lacks (revocation.md, "Describing a record"); a caller with no target decides for itself how to word that case.
-pub(crate) fn retire_sentence(id: &str, target: &Held) -> Text {
+/// of its entries, with their keys named by `head`, the verified policy head when the describer holds one. It takes the
+/// target as held, because a describer of a record to sign refuses a retire whose target it lacks (revocation.md,
+/// "Describing a record"); a caller with no target decides for itself how to word that case.
+pub(crate) fn retire_sentence(id: &str, target: &Held, head: Option<&Doc>) -> Text {
     let record = &target.record;
     Text::join([
         Text::fixed(RETIRE_LEAD),
@@ -293,7 +467,7 @@ pub(crate) fn retire_sentence(id: &str, target: &Held) -> Text {
         Text::fixed(", which applies on "),
         scope_text(&record.scope),
         Text::fixed(" and holds "),
-        holdings(record),
+        holdings(record, head),
         Text::fixed("."),
     ])
 }
@@ -335,59 +509,79 @@ pub(crate) struct Ends<'a> {
     /// The scope of the record that retires.
     by: &'a RevocationScope,
     targets: &'a [Held],
+    /// The stored policy, which names the keys, or `None` when nothing is stored.
+    head: Option<&'a Doc>,
     /// The headline of each entry that a retire ends, in the order of the targets and of their entries.
-    lines: Vec<Text>,
+    lines: Vec<Line>,
     tally: Headlines<'a>,
 }
 
 impl<'a> Ends<'a> {
-    /// Reads each target once, for the headlines of the entries that the retire of a record of scope `by` ends in it.
-    pub(crate) fn of(by: &'a RevocationScope, targets: &'a [Held]) -> Self {
+    /// Reads each target once, for the headlines of the entries that the retire of a record of scope `by` ends in it,
+    /// with each entry named by `head`, the stored policy, and by its place. The targets are the records of the request
+    /// after the record to sign, in the order of its chunks, and are counted from the first of them, because the record
+    /// to sign holds no entry that a line could name (`Record::unsigned`).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] for a server or a principal outside its grammar, which the reader refused already.
+    pub(crate) fn of(
+        by: &'a RevocationScope,
+        targets: &'a [Held],
+        head: Option<&'a Doc>,
+    ) -> Result<Self, Refusal> {
+        let namer = Namer::new(head, targets.iter().map(|target| &target.record));
         let mut tally = Headlines::default();
         let mut lines = Vec::new();
-        for target in targets {
+        for (record, target) in targets.iter().enumerate() {
             let (servers, tenant_wide) = match Meet::of(by, &target.record.scope) {
                 Meet::Tenant => (Vec::new(), true),
                 Meet::Server(server) => (vec![server], false),
                 Meet::Nowhere => continue,
             };
-            let on = Reach::ended(&servers, tenant_wide).line();
-            for entry in &target.record.add {
-                let (who, what) = who_and_what(&entry.shape);
-                tally.note(&who, &servers, tenant_wide);
-                lines.push(Text::join([
+            let on = Reach::ended(&servers, tenant_wide).line()?;
+            for (entry, added) in target.record.add.iter().enumerate() {
+                let place = Place { record, entry };
+                let (who, what) = namer.who_and_what(&added.shape, place)?;
+                tally.note(&added.shape, &servers, tenant_wide);
+                lines.push(Line::join([
                     who,
-                    Text::fixed(" regains "),
+                    Line::fixed(" regains "),
                     what,
-                    Text::fixed(" on "),
+                    Line::fixed(" on "),
                     on.clone(),
                 ]));
             }
         }
-        Self {
+        Ok(Self {
             by,
             targets,
+            head,
             lines,
             tally,
-        }
+        })
     }
 
     /// The lines that lead the description's headlines, in their order: the count headline when more than 16 headlines
     /// follow, and then 1 line that joins the headline of each entry with `; `.
-    pub(crate) fn headlines(&self) -> Vec<Text> {
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] for a server outside its grammar, which the reader refused already.
+    pub(crate) fn headlines(&self) -> Result<Vec<Line>, Refusal> {
         let mut lines = Vec::new();
         if self.tally.is_grouped() {
-            lines.push(Text::join([
-                number(self.tally.count()),
-                Text::fixed(" revocations stop when this record takes effect"),
-                self.tally.giving_back_ended(),
+            lines.push(Line::join([
+                Line::number(self.tally.count()),
+                Line::fixed(" revocations stop when this record takes effect"),
+                self.tally.giving_back_ended()?,
             ]));
         }
         if !self.lines.is_empty() {
-            let all = joined("; ", self.lines.iter().cloned());
-            lines.push(Text::join([all, Text::fixed(".")]));
+            let all = Line::joined("; ", self.lines.iter().cloned());
+            lines.push(Line::join([all, Line::fixed(".")]));
         }
-        lines
+        Ok(lines)
     }
 
     /// The sentence of each target, in the order of the retire's first naming: [`retire_sentence`], and for a target
@@ -397,12 +591,12 @@ impl<'a> Ends<'a> {
         self.targets
             .iter()
             .map(|target| {
-                let sentence = retire_sentence(&target.id, target);
+                let sentence = retire_sentence(&target.id, target, self.head);
                 let reach = match (self.meets(target), &target.record.scope) {
                     (Meet::Nowhere, _) => Text::fixed("none of its entries"),
                     (Meet::Server(server), RevocationScope::Tenant) => Text::join([
                         Text::fixed("its entries only on "),
-                        Reach::ended(&[server], false).line(),
+                        Reach::ended(&[server], false).text(),
                     ]),
                     _ => return sentence,
                 };
@@ -456,16 +650,19 @@ impl<'a> Ends<'a> {
         let RevocationScope::Server(server) = self.by else {
             return None;
         };
-        Some(Reach::ended(&[server.as_str()], false).line())
+        Some(Reach::ended(&[server.as_str()], false).text())
     }
 }
 
 /// What a record holds: its entries, or for a record with none, its retires, because a record of only `retire` is
 /// legal (revocation.md, "The revocation record object") and a sentence that named nothing would read as a record that
 /// holds nothing. The reader refuses a record with neither, so one with no entry holds at least 1 retire.
-fn holdings(record: &Record<HeldRole>) -> Text {
+fn holdings(record: &Record<HeldRole>, head: Option<&Doc>) -> Text {
     if !record.add.is_empty() {
-        return joined("; ", record.add.iter().map(named_entry));
+        return joined(
+            "; ",
+            record.add.iter().map(|entry| named_entry(entry, head)),
+        );
     }
     Text::join([
         Text::fixed("no entry, only "),
@@ -672,7 +869,12 @@ mod tests {
                 Kind::Count => Reach::count(named, row.later, scope),
                 Kind::Ended => Reach::ended(named, row.later),
             };
-            assert_eq!(reach.line().as_str(), row.want, "{}", row.name);
+            assert_eq!(
+                reach.line().expect("server names").as_str(),
+                row.want,
+                "{}",
+                row.name
+            );
         }
     }
 
@@ -692,7 +894,29 @@ mod tests {
             unjudged: &["u1"],
         };
         let reach = Reach::servers(&named, scope);
-        assert_eq!(reach.line().as_str(), "9 servers");
+        assert_eq!(reach.line().expect("server names").as_str(), "9 servers");
+    }
+
+    /// The count headline's <M> counts the entries that the headlines name, each once by its fields: 2 ID entries of 1
+    /// agent under 1 CA read alike in a headline and are 2 entries, and the same entry headlined twice is 1.
+    #[test]
+    fn the_count_headline_counts_each_entry_once_by_its_fields() {
+        const CA: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICI+OYalsDd3TYHdxzNL/0fFGVr43RSulSl7xv1WDC+L";
+        let id = |not_after| Shape::Id {
+            ca: KeyLine::parse(CA).expect("a key line"),
+            id: "ci".to_owned(),
+            not_after: Some(not_after),
+        };
+        let shapes = [id(1), id(2), id(1)];
+        let mut tally = Headlines::default();
+        for shape in &shapes {
+            tally.note(shape, &[], true);
+        }
+        assert_eq!(
+            tally.giving_back_ended().expect("no server").as_str(),
+            ", giving back access that 2 revocation entries took away on every server of the tenant."
+        );
     }
 
     /// A retire names the role of a held target as the target's `role` field writes it, with the delegation's ID for a
@@ -718,13 +942,13 @@ mod tests {
                     r#"{{"add":[{{"key":"{KEY}"}}],"role":"{role}","scope":"{scope}","tenant":"{TENANT}","ts":1690000007}}"#
                 );
                 let held = Held::read(namespace, message.as_bytes(), Vec::new()).expect("a record");
-                let entry = named_entry(&held.record.add[0]);
+                let entry = named_entry(&held.record.add[0], None);
                 let id = &held.id;
                 let want = format!(
                     "A retire ends the record {id} of the role {role}, which applies on {words} and holds {}.",
                     entry.as_str()
                 );
-                let got = retire_sentence(id, &held);
+                let got = retire_sentence(id, &held, None);
                 assert_eq!(got.as_str(), want, "{role} at {scope}");
             }
         }
@@ -758,7 +982,11 @@ mod tests {
                 "A retire ends the record {} of the role owner, which applies on every server of the tenant and holds {holds}.",
                 held.id
             );
-            assert_eq!(retire_sentence(&held.id, &held).as_str(), want, "{name}");
+            assert_eq!(
+                retire_sentence(&held.id, &held, None).as_str(),
+                want,
+                "{name}"
+            );
         }
     }
 }

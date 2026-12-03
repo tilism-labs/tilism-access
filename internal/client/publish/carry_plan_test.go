@@ -317,7 +317,7 @@ func TestTheCarryPassKeepsTheTargetOfARetireWhereverItSorts(t *testing.T) {
 	}
 }
 
-func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
+func TestTheConfirmTextShowsWhatIsKeptAfterTheListing(t *testing.T) {
 	t.Parallel()
 	w := newCarryWorld(t, true)
 	w.recordOf(t, "agent", names.ScopeTenant, bundle.Target{Key: w.botLine}, "", w.k)
@@ -331,11 +331,13 @@ func TestTheConfirmTextOpensWithTheCarryHeadlines(t *testing.T) {
 		t.Fatalf("the plan is %+v, want 1 record with 1 entry that it carries", c.plan)
 	}
 	lines := slices.DeleteFunc(strings.Split(shown.String(), "\n"), func(line string) bool { return strings.HasPrefix(line, "Warning: the grant ") })
-	if !strings.HasPrefix(lines[0], "It keeps 1 revocation of ") || !strings.HasPrefix(lines[1], "This policy expires ") {
-		t.Errorf("the owner reads\n%s\nwant the count of what is kept and then the version line", shown.String())
+	if !strings.HasPrefix(lines[0], "This policy expires ") {
+		t.Errorf("the owner reads\n%s\nwant the version line first", shown.String())
 	}
-	if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "The dropped key's record ") }); at < 2 {
-		t.Errorf("the owner reads the record's listing at line %d of\n%s\nwant it after the version line", at, shown.String())
+	listing := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "The dropped key's record ") })
+	kept := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "It keeps 1 revocation of ") })
+	if listing < 1 || kept < listing {
+		t.Errorf("the owner reads the record's listing at line %d and the count at line %d of\n%s\nwant the listing after the version line and the count after it", listing, kept, shown.String())
 	}
 }
 

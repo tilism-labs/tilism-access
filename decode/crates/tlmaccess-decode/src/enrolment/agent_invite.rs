@@ -6,12 +6,13 @@ use crate::canonical::{Field, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::headline::{Name, reason_from};
 use crate::names::check_agent_name;
 use crate::refusal::Refusal;
 use crate::request::Context;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
-use crate::utc::{self, moment};
+use crate::utc;
 
 pub(crate) const NAMESPACE: &str = "tlmaccess-agent-invite";
 
@@ -33,37 +34,35 @@ const AGENT: NameRule = NameRule {
     why: "the agent is not an account name other than owner and owner-login",
 };
 
-/// Describes an invite by the fingerprint of the key it admits and how long it lives. The headline names the agent and
-/// says when the invite starts and ends, because an invite signed with a `ts` in the future must not read as one that is
-/// open now. The agent is not in the reason, whose cap a name of 32 bytes next to a fingerprint and a life could pass.
+/// Describes an invite by the agent that whoever holds the join token may add and the time that the invite ends. The
+/// agent exists only once the owner applies a policy that adds its key, and the details say when the invite starts, so
+/// that an invite signed with a `ts` in the future shows it.
+///
+/// # Errors
+///
+/// The refusals of agentdoc.md's rules of the invite and of `commits`, each with a sentence that says which.
 pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(NAMESPACE, request.message, &LIMITS, &FIELDS)?;
     let invite = Invite::read(&document, &AGENT)?;
     let commits = commits_detail(&document)?;
-    let agent = escape(invite.name);
+    let headlines = invite.headlines(
+        "agent",
+        "Let whoever holds the join token add agent ",
+        Name::agent(invite.name)?,
+    );
     let description = Description::new(
-        Text::join([
-            Text::fixed("invite a new agent to join (key "),
-            escape(&invite.key.fingerprint()),
-            Text::fixed(", valid for "),
-            escape(&utc::duration(invite.life)),
-            Text::fixed(")"),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Agent invite"),
-        vec![Text::join([
-            Text::fixed("Whoever holds the join token can bring 1 new agent key named "),
-            agent.clone(),
-            Text::fixed(" to the coordinator from "),
-            moment(invite.signed_at),
-            Text::fixed(" until "),
-            moment(invite.expires),
-            Text::fixed(", and the agent exists only once you apply a policy that adds its key."),
-        ])],
+        headlines,
         None,
-        [Detail::labelled("agent", agent), commits]
-            .into_iter()
-            .chain(invite.details())
-            .collect(),
+        [
+            Detail::labelled("agent", escape(invite.name)),
+            Detail::labelled("valid for", escape(&utc::duration(invite.life))),
+            commits,
+        ]
+        .into_iter()
+        .chain(invite.details())
+        .collect(),
     )?;
     Ok(decoded(NAMESPACE, request, description))
 }

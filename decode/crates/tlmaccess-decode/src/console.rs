@@ -16,12 +16,14 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::headline::{Line, reason_from};
 use crate::names::{Audience, check_audience};
 use crate::policy::Stored;
 use crate::readauth::{Window, audience_details, limits};
 use crate::readauth_audience::hold_to;
 use crate::refusal::Refusal;
 use crate::request::Context;
+use crate::show::tenant_sentence;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 
@@ -111,9 +113,9 @@ fn is_return_path(path: &str) -> bool {
 
 /// Describes the document of a console sign-in token, and signs the preimage of exactly that document.
 ///
-/// The reason holds fixed text only, so it stays inside the limit whatever the document says. The headline names the
-/// console, the page and the time that the token ends, as signin.md asks a device to show before the touch, and the
-/// details list every claim but the challenge, which the sign-in code binds and the owner never reads.
+/// The headline is signer.md's fixed form ("Approval headlines"), which names only how long the session lasts. The
+/// tenant and the console's origin are open under it, and the details list every claim but the challenge, which the
+/// sign-in code binds and the owner never reads.
 ///
 /// # Errors
 ///
@@ -138,22 +140,30 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         return Err(document.refuse(OTHER_CONSOLE_WHY));
     }
 
+    let headlines = vec![Line::join([
+        Line::fixed("Sign 1 browser in to your console for "),
+        Line::duration(window.lifetime()),
+    ])];
     let description = Description::new(
-        Text::fixed("sign a browser in to your console"),
+        reason_from(&headlines),
         Text::fixed("Console sign-in"),
-        vec![Text::join([
-            Text::fixed("This signs 1 browser in to the console at "),
-            escape(claims.site),
-            Text::fixed(", opening "),
-            escape(claims.path),
-            Text::fixed(", with a token that works once, until "),
-            window.expires(),
-            Text::fixed("."),
-        ])],
-        None,
+        headlines,
+        Some(open_values(audience.tenant, claims.site)),
         details(&claims, audience, window),
     )?;
     Ok(decoded(NAMESPACE, request, description))
+}
+
+/// The values that the owner compares (signer.md, "Approval headlines", items 5 and 6): the tenant, which tells the
+/// owner's account from an attacker's that lists the owner's keys, and the console's origin. The warning that the
+/// console moved is the app's, which holds the origin of the last sign-in.
+fn open_values(tenant: &str, site: &str) -> Text {
+    Text::join([
+        tenant_sentence(tenant),
+        Text::fixed(" The console is at "),
+        escape(site),
+        Text::fixed("."),
+    ])
 }
 
 /// The console and the page first, then the audience split into its parts, the key and the times.

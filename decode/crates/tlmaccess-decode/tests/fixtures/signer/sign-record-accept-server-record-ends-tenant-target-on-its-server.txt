@@ -1,7 +1,7 @@
 reason: send a revocation record that ends 1 record on web1
 kind: Revocation
 headline: the key SHA256:KXjcVhzsAoX8CJcHnXrBXlcrSNtHdEmz0ND5yDPCwP8 regains every login it gives on web1.
-headline: This signs a revocation record for the tenant 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which applies on the server web1.
+headline: This signs a revocation record, which applies on the server web1.
 change: A retire ends the record sha256:b813a4075ab5e0d0be0829da429300b5a23568ccd5e90a3ef04f2821511bed1e of the role agent, which applies on every server of the tenant and holds the key SHA256:KXjcVhzsAoX8CJcHnXrBXlcrSNtHdEmz0ND5yDPCwP8 (ssh-ed25519), wherever a host uses it. This record applies only on the server web1, so the retire ends its entries only on web1. It needs 1 of 2 admin keys of the stored policy to sign it.
 detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: scope = the server web1

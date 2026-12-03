@@ -12,6 +12,7 @@ use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::follow::Origin;
 use crate::head::PolicyHead;
+use crate::headline::{Line, Name};
 use crate::names::hash_text;
 use crate::refusal::Refusal;
 use crate::request::Context;
@@ -191,17 +192,17 @@ pub(crate) fn decode(context: &Context, hash: &str) -> Result<Decoded, Refusal> 
                 [words.reason, words.kind],
                 head,
                 &stored,
-                Text::join([
-                    Text::fixed("Forget "),
-                    Text::fixed(words.named),
-                    Text::fixed(" (version "),
-                    number(head.version()),
-                    Text::fixed(", "),
-                    escape(&stored),
-                    Text::fixed(")? "),
-                    Text::fixed(seen),
-                    Text::fixed(", and it will take the account's policy from "),
-                    Text::fixed(from),
+                Line::join([
+                    Line::fixed("Forget "),
+                    Line::fixed(words.named),
+                    Line::fixed(" (version "),
+                    Line::number(head.version()),
+                    Line::fixed(", "),
+                    Line::name(&Name::hash(&stored)?),
+                    Line::fixed(")? "),
+                    Line::fixed(seen),
+                    Line::fixed(", and it will take the account's policy from "),
+                    Line::fixed(from),
                 ]),
             )
         }
@@ -217,10 +218,10 @@ pub(crate) fn decode(context: &Context, hash: &str) -> Result<Decoded, Refusal> 
                 ["forget the first policy you signed", "Forget first policy"],
                 head,
                 &stored,
-                Text::join([
-                    Text::fixed("Forget the first policy you signed (version 1, "),
-                    escape(&stored),
-                    Text::fixed(")? The coordinator refused it, and you will sign a new one"),
+                Line::join([
+                    Line::fixed("Forget the first policy you signed (version 1, "),
+                    Line::name(&Name::hash(&stored)?),
+                    Line::fixed(")? The coordinator refused it, and you will sign a new one"),
                 ]),
             )
         }
@@ -228,13 +229,14 @@ pub(crate) fn decode(context: &Context, hash: &str) -> Result<Decoded, Refusal> 
     Ok(Decoded::batch(description, Vec::new()))
 }
 
-/// The approval of a forget, with its reason and kind, the headline that names the baseline, and the baseline's version
+/// The approval of a forget, with its reason and kind, the headline that names the baseline, which is the text of
+/// signer.md's step 2 and holds the 1 hash that a headline may hold ("Approval headlines"), and the baseline's version
 /// and hash as its details.
 fn approval(
     [reason, kind]: [&'static str; 2],
     head: &PolicyHead,
     stored: &str,
-    headline: Text,
+    headline: Line,
 ) -> Result<Description, Refusal> {
     Description::new(
         Text::fixed(reason),

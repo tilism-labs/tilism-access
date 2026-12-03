@@ -1,8 +1,12 @@
 //! What 1 entry of a record takes away and where, in words. Every value of the record reaches the text through
-//! `escape` or `quote`, and a key through `show::key`, which clips and quotes the comment.
+//! `escape` or `quote`, and a key through `show::key`, which clips and quotes the comment. These are the words of the
+//! listings and the details, which keep every field of the entry, and they name a key or a CA in square brackets as a
+//! headline names it ([`KeyName`]), so that the 2 agree on what the verified head holds it as.
 
 use crate::KeyLine;
-use crate::revocation::authority::{CaClass, Judged};
+use crate::headline::{KeyName, Line};
+use crate::policy::Doc;
+use crate::revocation::authority::Judged;
 use crate::revocation::document::{Entry, Shape};
 use crate::show::{counted, forced_command, key, number, quote};
 use crate::text::{Text, escape};
@@ -49,34 +53,33 @@ impl Kind {
     }
 
     /// The kind in the plural alone, such as `certificate IDs`.
-    pub(super) fn plural(self) -> Text {
-        Text::fixed(self.nouns().1)
+    pub(super) fn plural(self) -> Line {
+        Line::fixed(self.nouns().1)
     }
 }
 
-/// The entry as the owner reads it: what it revokes, and what the stored policy says of it when there is a stored
-/// policy.
-pub(super) fn text(entry: &Entry, judged: Option<&Judged<'_>>) -> Text {
-    let class = judged.and_then(|judged| judged.class);
-    let mut parts = vec![what(&entry.shape, class)];
+/// The entry as the owner reads it: what it revokes, with its keys named by `head`, the verified policy head when the
+/// describer holds one, and whether it touches admin access when the stored policy judged it.
+pub(super) fn text(entry: &Entry, judged: Option<&Judged<'_>>, head: Option<&Doc>) -> Text {
+    let mut parts = vec![what(&entry.shape, head)];
     if judged.is_some_and(|judged| judged.admin) {
         parts.push(Text::fixed(", which touches admin access"));
     }
     Text::join(parts)
 }
 
-/// The entry as [`text`] names it with no stored policy to class its keys, for a describer outside this module that
-/// names an entry, so that every description names an entry 1 way (revocation.md, "Describing a record").
-pub(crate) fn named(entry: &Entry) -> Text {
-    text(entry, None)
+/// The entry as [`text`] names it with nothing judged, for a describer outside this module that names an entry, so
+/// that every description names an entry 1 way (revocation.md, "Describing a record").
+pub(crate) fn named(entry: &Entry, head: Option<&Doc>) -> Text {
+    text(entry, None, head)
 }
 
-fn what(shape: &Shape, class: Option<CaClass<'_>>) -> Text {
+fn what(shape: &Shape, head: Option<&Doc>) -> Text {
     match shape {
         Shape::Key(line) => Text::join([
             Text::fixed("the key "),
             key(line),
-            classed(class),
+            held_as(line, head),
             Text::fixed(", wherever a host uses it"),
         ]),
         Shape::Serial {
@@ -87,21 +90,21 @@ fn what(shape: &Shape, class: Option<CaClass<'_>>) -> Text {
             Text::fixed("the certificate with serial "),
             number(serial),
             Text::fixed(" under "),
-            ca_text(ca, class),
+            ca_text(ca, head),
             ending(*not_after),
         ]),
         Shape::Id { ca, id, not_after } => Text::join([
             Text::fixed("every certificate with the key ID "),
             quote(id),
             Text::fixed(" under "),
-            ca_text(ca, class),
+            ca_text(ca, head),
             ending(*not_after),
         ]),
         Shape::Principal { ca, principal } => Text::join([
             Text::fixed("the principal "),
             escape(principal),
             Text::fixed(" from every line of "),
-            ca_text(ca, class),
+            ca_text(ca, head),
         ]),
         Shape::Line {
             ca,
@@ -109,7 +112,7 @@ fn what(shape: &Shape, class: Option<CaClass<'_>>) -> Text {
             command,
         } => Text::join([
             Text::fixed("the lines of "),
-            ca_text(ca, class),
+            ca_text(ca, head),
             Text::fixed(" that give the principal "),
             escape(principal),
             Text::fixed(" the forced command "),
@@ -118,24 +121,21 @@ fn what(shape: &Shape, class: Option<CaClass<'_>>) -> Text {
     }
 }
 
-/// `the CA` and its key, and what the stored policy says that CA is, in square brackets.
-fn ca_text(ca: &KeyLine, class: Option<CaClass<'_>>) -> Text {
-    Text::join([Text::fixed("the CA "), key(ca), classed(class)])
+/// `the CA` and its key, and what `head` holds it as, in square brackets.
+fn ca_text(ca: &KeyLine, head: Option<&Doc>) -> Text {
+    Text::join([Text::fixed("the CA "), key(ca), held_as(ca, head)])
 }
 
-/// What the stored policy makes of a key, in square brackets after it, or nothing when it says nothing.
-fn classed(class: Option<CaClass<'_>>) -> Text {
+/// What `head` holds `key` as, in square brackets after it as [`KeyName`] names it, or nothing when the describer holds
+/// no head or the head holds the key as nothing that has a name. The key itself is shown in full before it, so a name
+/// of the head outside its grammar, which the head's reader refused already, leaves the key shown and unnamed.
+fn held_as(key: &KeyLine, head: Option<&Doc>) -> Text {
+    let name = KeyName::of(key, head)
+        .ok()
+        .filter(|name| !matches!(name, KeyName::Other(_)));
     let bracketed =
-        class.map(|class| Text::join([Text::fixed(" ["), class_text(class), Text::fixed("]")]));
+        name.map(|name| Text::join([Text::fixed(" ["), Line::key(&name).text(), Text::fixed("]")]));
     Text::join(bracketed)
-}
-
-fn class_text(class: CaClass<'_>) -> Text {
-    match class {
-        CaClass::Routine => Text::fixed("the routine CA"),
-        CaClass::Admin => Text::fixed("an admin key"),
-        CaClass::Delegate(id) => Text::join([Text::fixed("a key of the delegation "), escape(id)]),
-    }
 }
 
 /// When the certificate ends, for the entries that carry it.

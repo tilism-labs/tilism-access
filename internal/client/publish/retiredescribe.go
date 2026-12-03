@@ -11,6 +11,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 const (
@@ -39,26 +40,41 @@ type retiredRecord struct {
 }
 
 type headline struct {
-	text, who string
-	reach     serverReach
+	text  string
+	entry bundle.Target
+	reach serverReach
 }
 
 // headlines are the "regains" lines of rec, entry by entry, leaving out each entry that rec.quiet holds and each whose
 // servers its marks all take.
-func (rec retiredRecord) headlines() ([]headline, error) {
+func (rec retiredRecord) headlines(n entryNamer, record int) ([]headline, error) {
 	var out []headline
 	for i, t := range rec.rev.Add.All() {
 		reach, ok := rec.reach(i)
 		if rec.quiet[i] || !ok {
 			continue
 		}
-		name, what, err := entryWords(t)
+		name, what, err := n.words(t, entryPlace{record: record, entry: i})
 		if err != nil {
 			return nil, fmt.Errorf("%w: the record %s: %w", errNotDescribed, rec.id, err)
 		}
-		out = append(out, headline{text: name + " (" + rec.rev.Role + " record) regains " + what + " on " + serversText(reach), who: name, reach: reach})
+		out = append(out, headline{text: name + " (" + rec.rev.Role + " record) regains " + what + " on " + serversText(reach), entry: t, reach: reach})
 	}
 	return out, nil
+}
+
+func namerOf(head *policydoc.Doc, recs []retiredRecord) (entryNamer, error) {
+	var targets []bundle.Target
+	for _, rec := range recs {
+		for _, t := range rec.rev.Add.All() {
+			targets = append(targets, t)
+		}
+	}
+	n, err := newEntryNamer(head, targets)
+	if err != nil {
+		return entryNamer{}, fmt.Errorf("%w: %w", errNotDescribed, err)
+	}
+	return n, nil
 }
 
 // reach is where the retire gives entry i of rec back: its scope's servers less those of rec.marked, and false when that
@@ -82,26 +98,30 @@ var errNotDescribed = errors.New("the retire can't be described, so nothing was 
 // describeRetires is what an owner reads before a retire of records ends them: "<who> regains <what> on <servers>" for each
 // entry, in 1 line joined by `; `, and past 16 entries 1 count headline before it. A target that holds a retire, or that holds
 // no entry, is [errNotDescribed].
-func describeRetires(recs []retiredRecord) (string, error) {
+func describeRetires(head *policydoc.Doc, recs []retiredRecord) (string, error) {
+	n, err := namerOf(head, recs)
+	if err != nil {
+		return "", err
+	}
 	var all []headline
-	for _, rec := range recs {
+	for at, rec := range recs {
 		if rec.rev.Retire.Len() > 0 || rec.rev.Add.Len() == 0 {
 			return "", fmt.Errorf("%w: the record %s holds a retire or no entry", errNotDescribed, rec.id)
 		}
-		lines, err := rec.headlines()
+		lines, err := rec.headlines(n, at)
 		if err != nil {
 			return "", err
 		}
 		all = append(all, lines...)
 	}
 	texts := make([]string, len(all))
-	who := map[string]bool{}
+	entries := map[bundle.Target]bool{}
 	var (
 		everywhere bool
 		servers    []string
 	)
 	for i, h := range all {
-		texts[i], who[h.who] = h.text, true
+		texts[i], entries[h.entry] = h.text, true
 		everywhere = everywhere || h.reach.later
 		servers = append(servers, h.reach.named...)
 	}
@@ -111,7 +131,7 @@ func describeRetires(recs []retiredRecord) (string, error) {
 	}
 	slices.Sort(servers)
 	servers = slices.Compact(servers)
-	count := strconv.Itoa(len(all)) + " revocations stop when this record takes effect" + givingBack(len(who), serverReach{named: servers, later: everywhere, judged: servers})
+	count := strconv.Itoa(len(all)) + " revocations stop when this record takes effect" + givingBack(len(entries), serverReach{named: servers, later: everywhere, judged: servers})
 	return count + "\n" + line, nil
 }
 
@@ -138,7 +158,7 @@ func describeRetireRecord(msg []byte, named [][]byte) (string, error) {
 		}
 		recs[i] = retiredRecord{id: bundle.RecordID(raw), rev: target}
 	}
-	return describeRetires(recs)
+	return describeRetires(nil, recs)
 }
 
 // readNamed reads raw as the revocation record of the kind that its role names. Only that kind accepts it, because [bundle.ParseDraft]
@@ -228,30 +248,154 @@ func (r serverReach) allBut() (string, bool) {
 	return all + " but " + strings.Join(out, ", "), true
 }
 
-func givingBack(principals int, r serverReach) string {
-	return ", giving back access to " + strconv.Itoa(principals) + " principals, certificates or keys on " + serversText(r)
+func givingBack(entries int, r serverReach) string {
+	return ", giving back access that " + strconv.Itoa(entries) + " revocation entries took away on " + serversText(r)
 }
 
-func entryWords(t bundle.Target) (who, what string, err error) {
-	ca := func() (string, error) { return entryFingerprint(t.CA) }
+// entryPlace is where an entry sits among the records of 1 description and among its record's entries, each counted from 0
+// here and from 1 in the text.
+type entryPlace struct{ record, entry int }
+
+// entryNamer names the revocation entries of 1 description in fixed words that every device writes byte for byte. An ID
+// entry's `id` and a line entry's `command` are text that whoever wrote the record chose, so a headline names the entry by
+// an agent of head, by its principal or by its place instead.
+type entryNamer struct {
+	head *policydoc.Doc
+	// shared are the CA and the principal of each line entry whose "<who>" another line entry with another command
+	// shares, which is then named by its place, because the 2 would read alike.
+	shared map[lineName]bool
+}
+
+type lineName struct{ ca, principal string }
+
+func newEntryNamer(head *policydoc.Doc, targets []bundle.Target) (entryNamer, error) {
+	commands := map[lineName]string{}
+	n := entryNamer{head: head, shared: map[lineName]bool{}}
+	for _, t := range targets {
+		if t.Principal == "" || t.Command == "" {
+			continue
+		}
+		name, err := lineNameOf(t)
+		if err != nil {
+			return entryNamer{}, err
+		}
+		if seen, ok := commands[name]; !ok {
+			commands[name] = t.Command
+		} else if seen != t.Command {
+			n.shared[name] = true
+		}
+	}
+	return n, nil
+}
+
+func lineNameOf(t bundle.Target) (lineName, error) {
+	ca, err := names.KeyLine(t.CA)
+	if err != nil {
+		return lineName{}, err
+	}
+	return lineName{ca: string(ca.Marshal()), principal: t.Principal}, nil
+}
+
+func (n entryNamer) words(t bundle.Target, at entryPlace) (who, what string, err error) {
+	under := func(lead string) (string, error) {
+		ca, err := keyName(n.head, t.CA)
+		return lead + " under " + ca, err
+	}
+	placed := func(kind string) string {
+		return kind + " " + strconv.Itoa(at.entry+1) + " of record " + strconv.Itoa(at.record+1)
+	}
 	switch {
 	case t.Key != "":
-		fp, err := entryFingerprint(t.Key)
-		return "the key " + fp, "every login it gives", err
+		who, err = keyName(n.head, t.Key)
+		return who, "every login it gives", err
 	case t.ID != "":
-		fp, err := ca()
-		return "the certificates of ID " + t.ID + " under " + fp, "their logins", err
+		lead := placed("ID entry")
+		if n.head != nil {
+			if _, ok := n.head.Agents.Get(t.ID); ok {
+				lead = t.ID + "'s certificates"
+			}
+		}
+		who, err = under(lead)
+		return who, "their logins", err
 	case t.Principal != "" && t.Command != "":
-		fp, err := ca()
-		return t.Principal, "the line of " + fp + " that runs " + strconv.Quote(t.Command), err
+		name, err := lineNameOf(t)
+		if err != nil {
+			return "", "", err
+		}
+		lead := t.Principal + "'s forced-command line"
+		if n.shared[name] {
+			lead = placed("line entry")
+		}
+		who, err = under(lead)
+		return who, "its logins", err
 	case t.Principal != "":
-		fp, err := ca()
-		return t.Principal, "every line of " + fp, err
+		ca, err := keyName(n.head, t.CA)
+		return t.Principal, "every line of " + ca, err
 	case t.CA != "":
-		fp, err := ca()
-		return "the certificate of serial " + strconv.FormatUint(t.Serial, 10) + " under " + fp, "its logins", err
+		who, err = under("certificate " + strconv.FormatUint(t.Serial, 10))
+		return who, "its logins", err
 	}
 	return "", "", errors.New("an entry names nothing")
+}
+
+// entryFields are the fields of t that a headline leaves out: an ID entry's `id` and a line entry's `command`, each quoted,
+// and "" for any other entry.
+func entryFields(t bundle.Target) string {
+	switch {
+	case t.ID != "":
+		return ", whose key ID is " + strconv.Quote(t.ID)
+	case t.Principal != "" && t.Command != "":
+		return ", whose forced command is " + strconv.Quote(t.Command)
+	}
+	return ""
+}
+
+func keyName(head *policydoc.Doc, line string) (string, error) {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return "", err
+	}
+	return keyNameOf(head, k), nil
+}
+
+// keyNameOf names k by what head holds it as, matched by wire form ([names.SameKey]), and as "the key <fingerprint>" for
+// any other key or with a nil head. A key's comment never names it.
+func keyNameOf(head *policydoc.Doc, k ssh.PublicKey) string {
+	fp := ssh.FingerprintSHA256(k)
+	if head == nil {
+		return "the key " + fp
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
+	same := func(other string) bool { return names.SameKey(other, line) }
+	for _, a := range head.AdminKeys.All() {
+		if same(a.Key) {
+			return a.Label + "'s admin key"
+		}
+	}
+	for a := range head.Agents.All() {
+		if same(a.Value.Key) {
+			return a.Name + "'s key"
+		}
+	}
+	for d := range head.Delegations.All() {
+		for _, key := range d.Value.Keys.All() {
+			if same(key) {
+				return d.Name + "'s key " + fp
+			}
+		}
+	}
+	if same(head.NarrowingKey) {
+		return "the narrowing key"
+	}
+	for _, r := range head.ReadKeys.All() {
+		if same(r.Key) {
+			return r.Device + "'s read key"
+		}
+	}
+	if same(head.RoutineCA) {
+		return "the routine CA"
+	}
+	return "the key " + fp
 }
 
 func entryFingerprint(line string) (string, error) {

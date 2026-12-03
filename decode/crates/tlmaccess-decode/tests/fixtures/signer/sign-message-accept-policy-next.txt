@@ -1,7 +1,9 @@
-reason: apply policy version 2, which changes nothing
+reason: this changes nothing that anyone can do
 kind: Policy
-headline: This applies version 2 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which follows the stored version 1, and it needs 1 of 2 admin keys of the stored policy to sign it.
-change: Nothing differs from the stored version 1. It needs 1 of 2 admin keys.
+headline: This changes nothing that anyone can do
+change: (none)
+detail: what changed = Nothing differs from the stored version 1. It needs 1 of 2 admin keys.
+detail: what this applies = This applies version 2 of the policy, which follows the stored version 1, and it needs 1 of 2 admin keys of the stored policy to sign it.
 detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: version = 2
 detail: stored version = 1

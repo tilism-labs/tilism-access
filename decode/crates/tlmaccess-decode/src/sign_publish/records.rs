@@ -246,14 +246,14 @@ pub(super) fn check(
     // The pair of the agents' removed keys keeps none of the dropped keys' records, so the description counts it
     // among the bytes after the pair, and not among the pairs that keep an entry, and names its agents.
     let kept = pairs.len() - usize::from(checked.agents.is_some());
-    Ok(carried::describe(&carried::Request {
+    carried::describe(&carried::Request {
         input: &input,
         plan: &checked.plan,
         pairs: &pairs[..kept],
         agents: checked.agents.as_deref().unwrap_or_default(),
         now: context.now,
         bytes: bytes(request, kept),
-    }))
+    })
 }
 
 /// The bytes of `request`'s chunks after the pair, each with its length prefix, as the floor of signer.md, "The

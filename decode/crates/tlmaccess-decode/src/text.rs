@@ -17,8 +17,8 @@ pub(crate) fn is_printable_ascii(text: &str) -> bool {
 
 /// Text that the owner may be shown: printable ASCII that cannot pass for an escape it did not write.
 ///
-/// This is the only text type [`crate::Description`] takes, so the rule "document text is escaped before it is shown"
-/// is checked by the compiler. Outside this crate the only way to make a `Text` is [`escape`]. Inside it, a describer
+/// This is the only text type [`crate::Description`] takes outside its headlines, which are [`crate::Line`], so the rule
+/// "document text is escaped before it is shown" is checked by the compiler. Outside this crate the only way to make a `Text` is [`escape`]. Inside it, a describer
 /// may also write a phrase of its own with [`Text::fixed`], which takes a `&'static str` that no document can fill, or
 /// show bytes as [`Text::hex`], and may join those pieces with [`Text::join`].
 ///
@@ -32,21 +32,42 @@ pub(crate) fn is_printable_ascii(text: &str) -> bool {
 /// ```
 ///
 /// ```compile_fail
-/// use tlmaccess_decode::Description;
+/// use tlmaccess_decode::{Description, Line};
 ///
 /// let raw = "s1.example.org".to_owned();
-/// let _ = Description::new(raw.clone(), raw.clone(), vec![raw], None, Vec::new());
+/// let _ = Description::new(raw.clone(), raw.clone(), vec![Line::fixed("A key is added.")], None, Vec::new());
 /// ```
 ///
-/// Escaped text is accepted:
+/// A `Text`, even an escaped one, is no headline, because a headline holds only a [`crate::Line`], which is built from
+/// names that passed their grammar and values of a fixed type (signer.md, "Approval headlines"):
 ///
+/// ```compile_fail
+/// use tlmaccess_decode::{Line, escape};
+///
+/// let _ = Line::from(escape("give-everyone-root"));
 /// ```
+///
+/// ```compile_fail
 /// use tlmaccess_decode::{Description, escape};
+///
+/// let _ = Description::new(
+///     escape("check a key"),
+///     escape("Key check"),
+///     vec![escape("give-everyone-root")],
+///     None,
+///     Vec::new(),
+/// );
+/// ```
+///
+/// Escaped text is accepted everywhere else, and a headline of the describer's own words:
+///
+/// ```
+/// use tlmaccess_decode::{Description, Line, escape};
 ///
 /// let description = Description::new(
 ///     escape("give a key to s1"),
 ///     escape("Key request"),
-///     vec![escape("A key is added.")],
+///     vec![Line::fixed("A key is added.")],
 ///     None,
 ///     Vec::new(),
 /// )

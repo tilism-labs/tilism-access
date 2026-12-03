@@ -475,9 +475,8 @@ func Shown(stateDir string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// pairFollows signs nothing while b is an unmatched recovery baseline, and otherwise holds the policy to be the version
-// after b naming it as `previous`. A refusal names the baseline's version, so that the owner sees which versions the
-// helper has not followed.
+// pairFollows signs nothing while b is an unmatched recovery baseline, and otherwise holds the policy to follow b
+// ([follows]). A refusal names the baseline's version, so that the owner sees which versions the helper has not followed.
 func (s state) pairFollows(b baseline, policy []byte) error {
 	unmatched, err := s.exists(unmatchedFile)
 	if err != nil {
@@ -490,8 +489,22 @@ func (s state) pairFollows(b baseline, policy []byte) error {
 	if err != nil {
 		return err
 	}
-	if next.doc.Version != b.doc.Version+1 || next.doc.Previous != b.hash {
-		return fmt.Errorf("the policy is version %d, and it does not follow this helper's baseline, version %d", next.doc.Version, b.doc.Version)
+	if err := follows(b, next.doc); err != nil {
+		return fmt.Errorf("the policy is version %d, and it does not follow this helper's baseline, version %d: %w", next.doc.Version, b.doc.Version, err)
+	}
+	return nil
+}
+
+// follows holds n to b as both the pair and a walk of the chain do: of b's tenant, the version after b's, and naming
+// b's hash as `previous`.
+func follows(b baseline, n policydoc.Doc) error {
+	switch {
+	case n.Tenant != b.doc.Tenant:
+		return fmt.Errorf("its tenant is %q, and the baseline's is %q", n.Tenant, b.doc.Tenant)
+	case n.Version != b.doc.Version+1:
+		return fmt.Errorf("it is not the version after %d", b.doc.Version)
+	case n.Previous != b.hash:
+		return fmt.Errorf("its previous is not the hash of version %d", b.doc.Version)
 	}
 	return nil
 }
@@ -512,13 +525,8 @@ func verifyNext(ctx context.Context, v sigdoc.Verifier, b baseline, e followEntr
 		return baseline{}, err
 	}
 	n := p.Doc()
-	switch {
-	case n.Tenant != b.doc.Tenant:
-		return baseline{}, fmt.Errorf("its tenant is %q, and the baseline's is %q", n.Tenant, b.doc.Tenant)
-	case n.Version != b.doc.Version+1:
-		return baseline{}, fmt.Errorf("it is not the version after %d", b.doc.Version)
-	case n.Previous != b.hash:
-		return baseline{}, fmt.Errorf("its previous is not the hash of version %d", b.doc.Version)
+	if err := follows(b, n); err != nil {
+		return baseline{}, err
 	}
 	if err := policydoc.Shortfall(b.doc, n, p.Keys()); err != nil {
 		return baseline{}, err

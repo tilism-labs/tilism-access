@@ -97,6 +97,11 @@ impl<'a> Authority<'a> {
         }
     }
 
+    /// The stored policy that it judges by, which names the keys in a description.
+    pub(super) const fn doc(&self) -> &'a Doc {
+        self.doc
+    }
+
     /// Holds the record to the stored policy's tenant, which both roles are held to so that a record cannot be replayed
     /// into another tenant.
     pub(super) fn check_tenant(&self, record: &Record) -> Result<(), Fault> {

@@ -1,8 +1,7 @@
 reason: apply policy version 2 with 2 bundles
 kind: Apply
 headline: the key SHA256:OVoivov4zAKecIvsvj42qoAWiwjLRY7qzErxuVmIwTg regains every login it gives on every server of the tenant when this takes effect.
-headline: It keeps 1 revocation of tablet, 1 lapses.
-headline: This applies version 2 of the policy for 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77, which follows the stored version 1. It signs the grants of 2 servers: db1, web1.
+headline: This applies version 2 of the policy, which follows the stored version 1. It signs the grants of 2 servers: db1, web1.
 change: Compared with the stored version 1, this changes the admin keys (1 removed) and the narrowing key and the sync keys (1 changed). It needs 1 of 3 admin keys, and 1 of its own 2 admin keys. The key list confirms the keys of the new policy: it removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server db1: Compared with the stored version 1, this changes the admin keys (1 removed) and the coordinator's keys (1 changed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. Grants for server web1: Compared with the stored version 1, this changes the admin keys (1 removed) and the coordinator's keys (1 changed). It removes admin key SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ. The dropped key's record sha256:2d8042260590a7ddea936a32283a94fc3d168d565a05792a6ff2203305c3dded has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it. An entry revokes the key SHA256:OVoivov4zAKecIvsvj42qoAWiwjLRY7qzErxuVmIwTg (ssh-ed25519), wherever a host uses it. It is carried and dropped from every record pair, and it acted under the stored policy on db1, web1. A retire ends the record sha256:5b07006d20e926ca69f2afa1bd8d7137c10ac18620016596b3bed16a9b41af8a of the role owner, which applies on every server of the tenant and holds the key SHA256:Eulq/h3yBKiXXo+bMIAkEsh/kD0641PLKLGnuXLyfOk (ssh-ed25519), wherever a host uses it. It is kept at tenant scope, and it acted under the stored policy on db1, web1. The narrowing key is dropped, and a carried entry of it can act on a server that refused it for its cap. A carried entry of the narrowing key or a read key can act on a server that refused its record for another entry, where it never took effect.
 detail: tenant = 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77
 detail: version = 2
@@ -37,6 +36,7 @@ detail: web1 grants host certificate = none
 detail: web1 grants document hash = sha256:b36063d2649863bdcbd0f63600b44cf51816849edf2a85c34efb38ebb16de4ed
 detail: web1 grants admin key = removed SHA256:7PdB0e9OY8of1DjZzf7EPDCZXIzZyU2HjJTo6FNaShQ (ssh-ed25519)
 detail: web1 grants narrowing key = changed now SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao (ssh-ed25519), and was SHA256:zJSyWurHCEEznmNgSxXbEKasB7aRCRflkoOWaZE4Dns (ssh-ed25519)
+detail: kept = It keeps 1 revocation of tablet's admin key, 1 lapses.
 detail: dropped key's record sha256:2d8042260590a7ddea936a32283a94fc3d168d565a05792a6ff2203305c3dded = case 1, 1 entry, 1 retire
 to_sign: tlmaccess-policy
 to_sign: tlmaccess-keylist

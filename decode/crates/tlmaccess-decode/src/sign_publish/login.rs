@@ -2,7 +2,9 @@
 //! policy that is being signed.
 
 use crate::certificate::Certificate;
+use crate::certificate_describe;
 use crate::certificate_rules::check_publish_login;
+use crate::headline::Line;
 use crate::policy::Doc as PolicyDoc;
 use crate::refusal::Refusal;
 use crate::request::Context;
@@ -12,6 +14,8 @@ use crate::sshsig;
 pub(super) struct Login {
     /// How many seconds it is valid for.
     pub(super) lifetime: u64,
+    /// Its whole reach, in the words of a plain `sign` of the same certificate.
+    pub(super) reach: Line,
 }
 
 /// Checks `to_sign`, the bytes to sign of the login certificate of a request, against its whole profile for `policy`,
@@ -20,7 +24,8 @@ pub(super) struct Login {
 /// # Errors
 ///
 /// [`Refusal::PlainSshsig`] for bytes that start as an SSHSIG preimage does, [`Refusal::Certificate`] for other bytes that
-/// are no certificate that the decoder reads, and for a certificate that breaks the profile.
+/// are no certificate that the decoder reads, and for a certificate that breaks the profile, and
+/// [`Refusal::Description`] for a reach that no headline can hold, which the profile refused already.
 pub(super) fn check(
     context: &Context,
     to_sign: &[u8],
@@ -32,5 +37,7 @@ pub(super) fn check(
         .map_err(Refusal::Certificate)?;
     Ok(Login {
         lifetime: certificate.lifetime(),
+        // The login certificate names no key of the policy, so no head is needed to word it.
+        reach: certificate_describe::reach(&certificate, None)?,
     })
 }

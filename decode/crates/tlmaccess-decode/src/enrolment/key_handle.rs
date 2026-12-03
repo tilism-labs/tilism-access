@@ -5,8 +5,10 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::headline::{KeyName, Line, reason_from};
 use crate::key_line::KeyType;
 use crate::names::{check_account_name, check_tenant_uuid};
+use crate::policy::Stored;
 use crate::refusal::Refusal;
 use crate::request::Context;
 use crate::sshsig::Request;
@@ -38,10 +40,16 @@ const LIMITS: Limits = Limits {
     max_held: 64 << 10,
 };
 
-/// Describes a key handle document by the label and the fingerprint of the backup key that the handle is for. The
-/// label is a row of the details and not part of the reason, and the handle itself is not shown, because it is bytes
-/// that no person can read and that opens only with the security key and the passphrase.
-pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
+/// Describes a key handle document by signer.md's fixed form ("Approval headlines"), which names the key as the stored
+/// head holds it, so a label that the document gives the key never names it there. The label, the fingerprint, the
+/// tenant and the time are in the details, and the handle itself is not shown, because it is bytes that no person can
+/// read and that opens only with the security key and the passphrase.
+///
+/// # Errors
+///
+/// [`Refusal::Malformed`] for a document or a field that breaks a rule of policydoc.md, and [`Refusal::StoredPolicy`]
+/// for a stored policy that is not what its head says.
+pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(NAMESPACE, request.message, &LIMITS, &FIELDS)?;
     let tenant = document.name(
         "tenant",
@@ -62,21 +70,22 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
     }
     let signed_at = document.uint("ts")?;
     handle_file::check(document.string("handle")?, &key).map_err(|why| document.refuse(why))?;
+    let stored = context.policy.as_ref().map(Stored::open).transpose()?;
+    let named = KeyName::of(&key, stored.as_ref().map(Stored::doc))?;
 
-    let fingerprint = escape(&key.fingerprint());
+    let headlines = vec![Line::join([
+        Line::fixed("Keep the key handle of "),
+        Line::key(&named),
+        Line::fixed(" at your coordinator"),
+    ])];
     let description = Description::new(
-        Text::join([
-            Text::fixed("upload the encrypted handle of backup key "),
-            fingerprint.clone(),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Key handle"),
-        vec![Text::fixed(
-            "The coordinator will keep this encrypted key file, so that a device you recover can fetch it. It opens only with your security key and passphrase.",
-        )],
+        headlines,
         None,
         vec![
             Detail::labelled("label", escape(label)),
-            Detail::labelled("key fingerprint", fingerprint),
+            Detail::labelled("key fingerprint", escape(&key.fingerprint())),
             Detail::labelled("tenant", escape(tenant)),
             Detail::labelled("signed at", moment(signed_at)),
         ],

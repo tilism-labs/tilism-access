@@ -277,7 +277,7 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     for (name, phrase) in [
         (
             "the policy and what it follows",
-            "This applies version 2 of the policy for 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, which follows the stored version 1.",
+            "This applies version 2 of the policy, which follows the stored version 1.",
         ),
         ("every server", "It signs the grants of 2 servers: s1, s2."),
         (
@@ -287,7 +287,7 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
         ("the host key", "It registers the host key of 1 server: s1."),
         (
             "the login line",
-            "It signs your login to s1, s2 for 12 hours.",
+            "Log you in as deploy@s1 and deploy@s2 for 12 hours, with any command, from any address, with permit-pty (",
         ),
     ] {
         rows.holds(
@@ -713,6 +713,7 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
             r#""admin_threshold":3,"agents""#,
         )],
     );
+    let v2_other_tenant = next(&world.v1, &world.v1, 2, &[(TENANT, OTHER_TENANT)]);
     let v2_wrong_previous = edited(
         &v2,
         &hash_text(world.v1.as_bytes()),
@@ -744,6 +745,12 @@ fn the_pair_is_refused_unless_its_1_signature_meets_the_next_policy_and_the_key_
             world.context(),
             pair(&v2_wrong_previous, 2),
             Want::Cause(Refusal::Chain(ChainFault::Previous)),
+        ),
+        (
+            "a policy of another tenant than the one held",
+            world.context(),
+            pair(&v2_other_tenant, 2),
+            Want::Cause(Refusal::Chain(ChainFault::Tenant)),
         ),
         (
             "a change that needs 2 signatures",
@@ -1247,7 +1254,7 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
     for (name, phrase) in [
         (
             "the new account",
-            "This starts a new account, 0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74, with version 1 of its policy, and no policy is stored here before it.",
+            "This starts a new account with version 1 of its policy, and no policy is stored here before it.",
         ),
         ("every server", "It signs the grants of 2 servers: s1, s2."),
         (
@@ -1257,7 +1264,7 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
         ("the host key", "It registers the host key of 1 server: s1."),
         (
             "the login line",
-            "It signs your login to s1, s2 for 12 hours.",
+            "Log you in as deploy@s1 and deploy@s2 for 12 hours, with any command, from any address, with permit-pty (",
         ),
     ] {
         rows.holds(

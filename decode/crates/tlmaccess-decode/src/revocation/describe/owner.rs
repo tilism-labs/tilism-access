@@ -18,12 +18,14 @@ use crate::KeyLine;
 use crate::carry::Held;
 use crate::description::{Description, Detail};
 use crate::document::Fault;
+use crate::headline::Line;
+use crate::policy::Doc;
 use crate::policy::describe::need::Need;
 use crate::refusal::Refusal;
 use crate::revocation::authority::{Authority, Judged};
 use crate::revocation::document::{Entry, Record, Role, Shape};
 use crate::show::{counted, joined, number, sentence_list};
-use crate::text::{Text, escape};
+use crate::text::Text;
 
 /// How many entries the change sentence names, strongest first, besides the keys of CAs, which it always names. The
 /// details list every one.
@@ -78,22 +80,24 @@ pub(super) fn describe(
         return Err(Refusal::RevocationEndsUnseen);
     }
     let rows = judge(record, authority).map_err(refuse(Role::Owner))?;
+    let head = authority.map(Authority::doc);
     let ends = targets
         .filter(|targets| !targets.is_empty())
-        .map(|targets| Ends::of(&record.scope, targets));
+        .map(|targets| Ends::of(&record.scope, targets, head))
+        .transpose()?;
     let need = authority.map(|authority| authority.need(rows.iter().any(Row::touches_admin)));
     let floor = is_floor(authority, ends.is_some());
     let mut details = record_details(record);
     details.extend(need.map(|need| Detail::labelled("signatures needed", signatures(need, floor))));
     details.extend(rows.iter().enumerate().map(|(position, row)| {
-        let text = entry::text(row.entry, row.judged.as_ref());
+        let text = entry::text(row.entry, row.judged.as_ref(), head);
         Detail::new(Text::join([Text::fixed("add "), number(position)]), text)
     }));
     details.extend(ends.iter().flat_map(Ends::details));
     Description::new(
         reason(record, ends.as_ref()),
         Text::fixed("Revocation"),
-        headlines(record, authority.is_some(), ends.as_ref()),
+        headlines(record, authority.is_some(), ends.as_ref())?,
         Some(change(&rows, need, authority, floor, ends.as_ref())),
         details,
     )
@@ -129,10 +133,10 @@ fn reason(record: &Record, ends: Option<&Ends<'_>>) -> Text {
 }
 
 /// The headlines, in order: those of what the retires end, and the record's own.
-fn headlines(record: &Record, stored: bool, ends: Option<&Ends<'_>>) -> Vec<Text> {
-    let mut lines = ends.map_or_default(Ends::headlines);
-    lines.push(headline(record, stored));
-    lines
+fn headlines(record: &Record, stored: bool, ends: Option<&Ends<'_>>) -> Result<Vec<Line>, Refusal> {
+    let mut lines = ends.map(Ends::headlines).transpose()?.unwrap_or_default();
+    lines.push(headline(record, stored)?);
+    Ok(lines)
 }
 
 /// Holds the record to the stored policy's tenant and judges each of its entries, or reads them as they are when there is
@@ -153,20 +157,20 @@ fn judge<'a>(record: &'a Record, authority: Option<&Authority<'a>>) -> Result<Ve
         .collect()
 }
 
-fn headline(record: &Record, stored: bool) -> Text {
+/// The record's own headline. Its tenant is text of the record, so the details hold it, and with no stored policy the
+/// headline says that nothing checked it.
+fn headline(record: &Record, stored: bool) -> Result<Line, Refusal> {
     let mut parts = vec![
-        Text::fixed("This signs a revocation record for the tenant "),
-        escape(&record.tenant),
-        Text::fixed(", which applies on "),
-        super::scope_text(&record.scope),
-        Text::fixed("."),
+        Line::fixed("This signs a revocation record, which applies on "),
+        super::scope_line(&record.scope)?,
+        Line::fixed("."),
     ];
     if !stored {
-        parts.push(Text::fixed(
-            " No policy is stored on this Mac, so the tenant is not checked against one.",
+        parts.push(Line::fixed(
+            " No policy is stored on this Mac, so the record's tenant is not checked against one.",
         ));
     }
-    Text::join(parts)
+    Ok(Line::join(parts))
 }
 
 /// The change sentence: what the record revokes when it adds an entry, what each retire ends, and what it needs.
@@ -177,7 +181,7 @@ fn change(
     floor: bool,
     ends: Option<&Ends<'_>>,
 ) -> Text {
-    let revoked = (!rows.is_empty()).then(|| revokes(rows));
+    let revoked = (!rows.is_empty()).then(|| revokes(rows, authority.map(Authority::doc)));
     let retires = ends.into_iter().flat_map(Ends::sentences);
     let needed = needs(rows, need, authority, floor);
     joined(" ", revoked.into_iter().chain(retires).chain([needed]))
@@ -211,7 +215,7 @@ fn named_rows<'r, 'a>(rows: &'r [Row<'a>]) -> Vec<&'r Row<'a>> {
 /// What the entries revoke, counted by kind, and the strongest of them by name: those that touch admin access and the
 /// keys of CAs first, and then keys, principals, lines, IDs and serials. `rows` must not be empty, so a caller says
 /// nothing of a record that adds no entry, which only a record of a retire is.
-fn revokes(rows: &[Row<'_>]) -> Text {
+fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Text {
     let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
     for row in rows {
         *kinds.entry(Kind::of(&row.entry.shape)).or_default() += 1;
@@ -219,7 +223,7 @@ fn revokes(rows: &[Row<'_>]) -> Text {
     let named = named_rows(rows);
     let mut listed: Vec<Text> = named
         .iter()
-        .map(|row| entry::text(row.entry, row.judged.as_ref()))
+        .map(|row| entry::text(row.entry, row.judged.as_ref(), head))
         .collect();
     let more = rows.len().saturating_sub(named.len());
     if more > 0 {

@@ -1,6 +1,6 @@
-reason: sign a host certificate valid for 578 days 16 hours 54 minutes 20 seconds
+reason: vouch for the key SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q as db1, until 2025-06-15 15:06:40 UTC
 kind: Host certificate
-headline: This signs a certificate that vouches that the key SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q is the host under the 1 principal listed below until 2025-06-15 15:06:40 UTC.
+headline: Vouch for the key SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q as db1, until 2025-06-15 15:06:40 UTC
 change: (none)
 detail: key ID = db1
 detail: principal = db1

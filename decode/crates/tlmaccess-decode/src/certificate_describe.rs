@@ -1,18 +1,23 @@
 //! What the owner reads before a plain `sign` of certificate bytes: the 3 kinds of certificate that the helper signs
 //! (the owner's login certificate, a host certificate and the certificate of an agent's request),
-//! field by field.
+//! with the whole reach of each in its headline (signer.md, "Approval headlines") and every field in the details.
 
 use crate::certificate::{CertType, Certificate, CriticalOption};
-use crate::certificate_rules::{LOGIN_KEY_ID, check_host, check_owner_login};
+use crate::certificate_rules::{
+    LOGIN_KEY_ID, check_host_profile, check_owner_login, check_user_principals,
+};
 use crate::decoded::{Decoded, ToSign};
 use crate::description::{Description, Detail};
+use crate::headline::{Class, Headline, KeyName, Line, Name, order, reason_from};
+use crate::names::check_address;
+use crate::policy::{Doc, Stored};
 use crate::refusal::{CertFault, Refusal};
 use crate::request::{Context, KeyRole};
 use crate::text::{Text, escape};
 use crate::utc;
 
-/// The extensions that PROTOCOL.certkeys defines for a user certificate. The headline names these by phrases of the
-/// crate's own, and counts any other, because the text of an extension is the certificate's to write.
+/// The extensions that PROTOCOL.certkeys defines for a user certificate, which a headline names as themselves. Any
+/// other is "an unknown extension", because its name is the certificate's text to write.
 const NAMED_EXTENSIONS: [&str; 6] = [
     "no-touch-required",
     "permit-X11-forwarding",
@@ -42,22 +47,15 @@ impl Kind {
         }
     }
 
-    /// Refuses a certificate that breaks the rules of its kind that the bytes and the signing key settle. Whether an
-    /// agent's request is wanted is the policy's to say, so it has no rule here.
+    /// Refuses a certificate that breaks the rules of its kind that the bytes, the signing key and the clock settle. A
+    /// host certificate is held to the whole host certificate profile that `sign-host-certs` holds it to, apart from
+    /// the ties to a server, which need the policy of a request. Whether an agent's request is wanted is the policy's
+    /// to say, so an agent's certificate is held only to the grammars that its headline names it by.
     fn check(self, certificate: &Certificate, context: &Context) -> Result<(), CertFault> {
         match self {
-            Self::Host => check_host(certificate),
+            Self::Host => check_host_profile(certificate, &context.key, context.now),
             Self::OwnerLogin => check_owner_login(certificate, context.key.identity()),
-            Self::AgentRequest => Ok(()),
-        }
-    }
-
-    /// The reason up to the length of time.
-    const fn reason(self) -> &'static str {
-        match self {
-            Self::OwnerLogin => "sign your login certificate valid for ",
-            Self::Host => "sign a host certificate valid for ",
-            Self::AgentRequest => "sign an agent's login certificate valid for ",
+            Self::AgentRequest => check_user_principals(certificate),
         }
     }
 
@@ -68,27 +66,11 @@ impl Kind {
             Self::AgentRequest => "Agent certificate",
         }
     }
-
-    /// The headline up to the fingerprint of the certified key.
-    const fn headline_start(self) -> &'static str {
-        match self {
-            Self::OwnerLogin | Self::AgentRequest => "This signs a certificate that lets the key ",
-            Self::Host => "This signs a certificate that vouches that the key ",
-        }
-    }
-
-    /// The headline from the fingerprint to the principals.
-    const fn headline_middle(self) -> &'static str {
-        match self {
-            Self::OwnerLogin | Self::AgentRequest => " log in as ",
-            Self::Host => " is the host under ",
-        }
-    }
 }
 
-/// Describes the certificate bytes of a plain `sign`, and signs exactly those bytes. The headline and the reason hold
-/// no text of the certificate, because a key ID or a principal could be written to read as part of the sentence. They
-/// name the certified key by its fingerprint and say how many principals the details list.
+/// Describes the certificate bytes of a plain `sign`, and signs exactly those bytes. Its 1 headline is the
+/// certificate's whole reach ([`headline`]), and the key ID, the serial and the forced command are in the details only,
+/// because a requester writes them.
 pub(crate) fn describe(context: &Context, tbs: &[u8]) -> Result<Decoded, Refusal> {
     let refuse = Refusal::Certificate;
     if context.role == KeyRole::Read {
@@ -102,13 +84,19 @@ pub(crate) fn describe(context: &Context, tbs: &[u8]) -> Result<Decoded, Refusal
     }
     let kind = Kind::of(&certificate);
     kind.check(&certificate, context).map_err(refuse)?;
+    let stored = context.policy.as_ref().map(Stored::open).transpose()?;
+    let headlines = order(
+        Vec::new(),
+        vec![vec![headline(
+            &certificate,
+            stored.as_ref().map(Stored::doc),
+        )?]],
+        Vec::new(),
+    );
     let description = Description::new(
-        Text::join([
-            Text::fixed(kind.reason()),
-            escape(&utc::duration(certificate.lifetime())),
-        ]),
+        reason_from(&headlines),
         Text::fixed(kind.label()),
-        vec![headline(kind, &certificate)],
+        headlines,
         None,
         details(&certificate),
     )?;
@@ -118,78 +106,123 @@ pub(crate) fn describe(context: &Context, tbs: &[u8]) -> Result<Decoded, Refusal
     ))
 }
 
-fn headline(kind: Kind, certificate: &Certificate) -> Text {
-    let count = certificate.principals.len();
-    let principals = if count == 1 {
-        "the 1 principal listed below".to_owned()
-    } else {
-        format!("any of the {count} principals listed below")
-    };
-    let sentence = Text::join([
-        Text::fixed(kind.headline_start()),
-        escape(&certificate.key.fingerprint()),
-        Text::fixed(kind.headline_middle()),
-        escape(&principals),
-        Text::fixed(" until "),
-        escape(&utc::format(certificate.valid_before)),
-        Text::fixed("."),
-    ]);
-    match certificate.cert_type {
-        CertType::User => Text::join([sentence, Text::fixed(" "), user_powers(certificate)]),
-        // A host certificate that has an option or an extension is refused, so it has nothing more to say.
-        CertType::Host => sentence,
-    }
+/// The headline of a certificate that passed the checks of its kind, which is [`reach`] as a widening, because a
+/// certificate has no earlier version to be judged against (signer.md, "Approval headlines").
+///
+/// # Errors
+///
+/// As [`reach`].
+pub(crate) fn headline(certificate: &Certificate, head: Option<&Doc>) -> Result<Headline, Refusal> {
+    Ok(Headline::new(
+        "certificate",
+        Line::fingerprint(&certificate.key),
+        0,
+        Some(Class::Widens),
+        reach(certificate, head)?,
+    ))
 }
 
-/// What a user certificate allows besides logging in, which the details list in full but far below the principals: the
-/// extensions that it has, and that nothing forces a command when there is no `force-command`.
-fn user_powers(certificate: &Certificate) -> Text {
-    let named: Vec<&'static str> = NAMED_EXTENSIONS
-        .into_iter()
-        .filter(|name| {
-            certificate
-                .extensions
-                .iter()
-                .any(|extension| extension == *name)
+/// The whole reach of a certificate that passed the checks of its kind (signer.md, "Approval headlines"): the key
+/// that it certifies, named by `head`, the verified policy head, every principal, its lifetime, and for a user
+/// certificate every critical option and extension. It ends with the certified key's fingerprint, which the owner
+/// compares (item 2 of the open values), unless the key's name already holds it.
+///
+/// # Errors
+///
+/// [`Refusal::Description`] for a principal or a `source-address` outside its grammar, which the checks of its kind
+/// refused already, so it is a bug of the caller.
+pub(crate) fn reach(certificate: &Certificate, head: Option<&Doc>) -> Result<Line, Refusal> {
+    let kind = Kind::of(certificate);
+    let key = KeyName::of(&certificate.key, head)?;
+    let line = match kind {
+        Kind::Host => Line::join([
+            Line::fixed("Vouch for "),
+            Line::key(&key),
+            Line::fixed(" as "),
+            host_names(certificate)?,
+            Line::fixed(", until "),
+            Line::time(certificate.valid_before),
+        ]),
+        Kind::OwnerLogin => Line::join([Line::fixed("Log you in as "), user_reach(certificate)?]),
+        Kind::AgentRequest => Line::join([
+            Line::fixed("Let "),
+            Line::key(&key),
+            Line::fixed(" log in as "),
+            user_reach(certificate)?,
+        ]),
+    };
+    let named_by_fingerprint =
+        kind != Kind::OwnerLogin && matches!(key, KeyName::Other(_) | KeyName::Delegation(..));
+    Ok(if named_by_fingerprint {
+        line
+    } else {
+        Line::join([
+            line,
+            Line::fixed(" ("),
+            Line::fingerprint(&certificate.key),
+            Line::fixed(")"),
+        ])
+    })
+}
+
+/// Every name and address under which a host certificate vouches for its server, in the certificate's order.
+fn host_names(certificate: &Certificate) -> Result<Line, Refusal> {
+    let names = certificate
+        .principals
+        .iter()
+        .map(|principal| {
+            let name = if check_address(principal).is_ok() {
+                Name::address(principal)?
+            } else {
+                Name::server(principal)?
+            };
+            Ok(Line::name(&name))
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    Ok(Line::sentence_list(names))
+}
+
+/// What a user certificate lets its key do, after "log in as": every principal, the lifetime, the command, the
+/// addresses and the extensions, with an absent option named as what its absence means.
+fn user_reach(certificate: &Certificate) -> Result<Line, Refusal> {
+    let principals = certificate
+        .principals
+        .iter()
+        .map(|principal| Name::principal(principal).map(|name| Line::name(&name)))
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    // The parser refuses an option that PROTOCOL.certkeys does not define for tilism, so every option has a name here,
+    // and the match makes a new option name itself.
+    let mut command = Line::fixed("with any command");
+    let mut from = None;
+    for (option, value) in &certificate.critical_options {
+        match option {
+            CriticalOption::ForceCommand => command = Line::fixed("with a forced command"),
+            CriticalOption::SourceAddress => from = Some(value.as_str()),
+        }
+    }
+    let from = Line::from_addresses(from)?;
+    let extensions: Vec<Line> = certificate
+        .extensions
+        .iter()
+        .map(|extension| {
+            NAMED_EXTENSIONS
+                .into_iter()
+                .find(|name| name == extension)
+                .map_or(Line::fixed("an unknown extension"), Line::fixed)
         })
         .collect();
-    let unnamed = certificate.extensions.len().saturating_sub(named.len());
-    let mut items: Vec<Text> = named.into_iter().map(Text::fixed).collect();
-    if unnamed > 0 {
-        items.push(escape(&format!("{unnamed} more listed below")));
-    }
-    let extensions = if items.is_empty() {
-        Text::fixed("It has no extensions.")
+    let extensions = if extensions.is_empty() {
+        Line::fixed("with no extensions")
     } else {
-        Text::join([
-            Text::fixed("It has the extensions "),
-            listed(items),
-            Text::fixed("."),
-        ])
+        Line::join([Line::fixed("with "), Line::sentence_list(extensions)])
     };
-    let command = if certificate
-        .critical_options
-        .iter()
-        .any(|(option, _)| *option == CriticalOption::ForceCommand)
-    {
-        None
-    } else {
-        Some(Text::fixed(" It does not force a command."))
-    };
-    Text::join(std::iter::once(extensions).chain(command))
-}
-
-/// The items as English: `a`, `a and b`, `a, b and c`.
-fn listed(items: Vec<Text>) -> Text {
-    let last = items.len().saturating_sub(1);
-    Text::join(items.into_iter().enumerate().flat_map(|(at, item)| {
-        let separator = match at {
-            0 => None,
-            at if at == last => Some(" and "),
-            _ => Some(", "),
-        };
-        separator.map(Text::fixed).into_iter().chain([item])
-    }))
+    Ok(Line::join([
+        Line::sentence_list(principals),
+        Line::fixed(" for "),
+        Line::duration(certificate.lifetime()),
+        Line::fixed(", "),
+        Line::joined(", ", [command, from, extensions]),
+    ]))
 }
 
 /// Every field of the certificate, with what it names first: the key ID, the principals and the certified key.

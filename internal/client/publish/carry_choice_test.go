@@ -16,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -204,6 +205,7 @@ func TestADroppedItemIsNotSigned(t *testing.T) {
 			t.Parallel()
 			plan := tc.plan
 			c := listedCarry(plan, nil, "owner")
+			servingPlan(c)
 			c.offered = c.carriedItems()
 			if len(c.offered) != len(plan.Records) {
 				t.Fatalf("the plan offers %d items, want 1 for each of its %d listed records", len(c.offered), len(plan.Records))
@@ -211,7 +213,7 @@ func TestADroppedItemIsNotSigned(t *testing.T) {
 			c.keep = keepEvery(c.offered)
 			var asked strings.Builder
 			p := Publisher{Admin: keys.Admin{Terminal: true, In: strings.NewReader(tc.answers), Err: &asked}}
-			if err := p.carryChoice(c); (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			if err := p.carryChoice(c, policydoc.Doc{}); (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("carryChoice = %v, want an error that says %q\n%s", err, tc.wantErr, &asked)
 			}
 			var kept []string

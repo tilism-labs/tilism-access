@@ -200,7 +200,7 @@ func TestAPlaceholderSignatureIsAsLongAsARealOne(t *testing.T) {
 	}
 }
 
-func TestTheLeadClosesWithWhatIsKeptAndWhatLapses(t *testing.T) {
+func TestTheCountSaysWhatIsKeptAndWhatLapses(t *testing.T) {
 	t.Parallel()
 	w := newHeadlineWorld(t)
 	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: lineOf(w.dropped), Device: "laptop"})}
@@ -216,10 +216,10 @@ func TestTheLeadClosesWithWhatIsKeptAndWhatLapses(t *testing.T) {
 	}{
 		{"3 kept and 1 lapsing", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil,
 			carriedUnder(keyLineOf(t), both...), carriedUnder(keyLineOf(t), both...), carriedUnder(keyLineOf(t), both...), acting(keyLineOf(t), both...))),
-			"It keeps 3 revocations of laptop, 1 lapses."},
-		{"an entry and a retire that are kept", planOf(withRetire), "It keeps 2 revocations of laptop, 0 lapse."},
+			"It keeps 3 revocations of laptop's read key, 1 lapses."},
+		{"an entry and a retire that are kept", planOf(withRetire), "It keeps 2 revocations of laptop's read key, 0 lapse."},
 		{"an entry that is kept and may regain on a server that was not judged", planOf(listed("a", "tenant", bundle.CaseNoSigner, []string{"db1"}, []string{"web1"}, carriedUnder(key, "db1"))),
-			"It keeps 0 revocations of laptop, 1 lapses."},
+			"It keeps 0 revocations of laptop's read key, 1 lapses."},
 		{"no listed record", planOf(), ""},
 	}
 	for _, tc := range tests {
@@ -247,7 +247,7 @@ func TestTheCountNamesTheAgentsWhoseKeysThePairEnds(t *testing.T) {
 		want   string
 	}{
 		{"beside what the records keep", withItem, []string{"ci", "deploy"},
-			"It keeps 1 revocation of laptop, 0 lapse and ends the certificates of the removed keys of 2 agents (ci, deploy)."},
+			"It keeps 1 revocation of laptop's read key, 0 lapse and ends the certificates of the removed keys of 2 agents (ci, deploy)."},
 		{"alone", planOf(), []string{"ci"}, "It ends the certificates of the removed keys of 1 agent (ci)."},
 	}
 	for _, tc := range tests {
@@ -260,7 +260,7 @@ func TestTheCountNamesTheAgentsWhoseKeysThePairEnds(t *testing.T) {
 	}
 }
 
-func TestTheRetireHeadlinesSitBetweenTheJoinedLineAndTheCount(t *testing.T) {
+func TestTheRetireHeadlinesFollowTheJoinedLine(t *testing.T) {
 	t.Parallel()
 	w := newHeadlineWorld(t)
 	head := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: lineOf(w.dropped), Device: "laptop"})}
@@ -283,20 +283,20 @@ func TestTheRetireHeadlinesSitBetweenTheJoinedLineAndTheCount(t *testing.T) {
 		joined = append(joined, regains(t, e.Target.Key, "every server of the tenant"))
 	}
 	want := []string{
-		"17 revocations that only " + ssh.FingerprintSHA256(w.dropped) + " signed stop when this takes effect, giving back access to 17 principals, certificates or keys on every server of the tenant.",
+		"17 revocations that only laptop's read key signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant.",
 		strings.Join(joined, "; ") + ".",
-		"the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant; the certificates of ID build under " +
+		"the key " + fingerprint(t, key) + " loses every login it gives again on every server of the tenant; ID entry 2 of record 2 under the key " +
 			fingerprint(t, ca) + " loses their logins again on every server of the tenant.",
 	}
-	if len(text.lead) != len(want)+1 || !slices.Equal(text.lead[:len(want)], want) || !strings.HasPrefix(text.lead[len(want)], "It keeps ") {
-		t.Errorf("the lead is\n%s\nwant\n%s\nand then the line \"It keeps\"", strings.Join(text.lead, "\n"), strings.Join(want, "\n"))
+	if !slices.Equal(text.lead, want) || !strings.HasPrefix(text.kept, "It keeps ") {
+		t.Errorf("the lead is\n%s\nand the count %q, want\n%s\nand a count that says \"It keeps\"", strings.Join(text.lead, "\n"), text.kept, strings.Join(want, "\n"))
 	}
 }
 
 func TestACarryFreeDescriptionPastItsSizeIsShortenedToItsCounts(t *testing.T) {
 	t.Parallel()
 	w := newHeadlineWorld(t)
-	fp := ssh.FingerprintSHA256(w.dropped)
+	fp := "the key " + ssh.FingerprintSHA256(w.dropped)
 	both := []string{"db1", "web1"}
 	target := servedTarget(t, keyLineOf(t), keyLineOf(t), bundle.KindRevokeAgent, "agent")
 	retire := bundle.RetireVerdict{Target: target.id, Served: true, Verdict: carriedUnder("", both...).Verdict}
@@ -308,7 +308,7 @@ func TestACarryFreeDescriptionPastItsSizeIsShortenedToItsCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := carryText{
-		lead: []string{"3 revocations that only " + fp + " signed stop when this takes effect, giving back access to 3 principals, certificates or keys on every server of the tenant."},
+		lead: []string{"3 revocations that only " + fp + " signed stop when this takes effect, giving back access that 3 revocation entries took away on every server of the tenant."},
 		listing: []string{
 			"2 records that " + fp + " signed are not listed, and 1 of their retires stop acting when this takes effect.",
 			"A dropped key's record has no signer left: no key of its role in the new policy signed it, so it reaches no server enrolled under the new policy, it stops counting at the routine CA, and every entry and retire of it lapses unless a record pair keeps it.",
@@ -319,6 +319,7 @@ func TestACarryFreeDescriptionPastItsSizeIsShortenedToItsCounts(t *testing.T) {
 	build := func(pairs [][]byte, most int) *carry {
 		c := listedCarry(planOf(a, b), map[string]*commonv1.Entry{target.id: {Object: target.raw}})
 		c.change, c.keep, c.pairs, c.maxLines = w.change, keepEvery(nil), pairs, most
+		servingPlan(c)
 		c.records = []bundle.Stored{{ID: "a", Signers: []ssh.PublicKey{w.dropped}}, {ID: "b", Signers: []ssh.PublicKey{w.dropped}}}
 		return c
 	}
@@ -326,10 +327,10 @@ func TestACarryFreeDescriptionPastItsSizeIsShortenedToItsCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(probe.lead[len(probe.lead)-1], "It keeps ") || len(probe.listing) < 2 {
-		t.Fatalf("the full description is\n%s\n%s\nwant the count of what is kept last and the note after the records", strings.Join(probe.lead, "\n"), strings.Join(probe.listing, "\n"))
+	if !strings.HasPrefix(probe.kept, "It keeps ") || len(probe.listing) < 2 {
+		t.Fatalf("the full description is\n%s\n%s\n%s\nwant a count of what is kept and the note after the records", strings.Join(probe.lead, "\n"), strings.Join(probe.listing, "\n"), probe.kept)
 	}
-	fullSize := keys.DescriptionBytes(probe.lead[:len(probe.lead)-1]) + keys.DescriptionBytes(probe.listing[:len(probe.listing)-1])
+	fullSize := keys.DescriptionBytes(probe.lead) + keys.DescriptionBytes(probe.listing[:len(probe.listing)-1])
 	tests := []struct {
 		name  string
 		pairs [][]byte

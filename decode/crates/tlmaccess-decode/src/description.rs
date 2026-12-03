@@ -1,6 +1,7 @@
 //! What the owner reads before a signature: the 1 shape every describer returns and the Mac app shows. It mirrors
 //! `Description` and `DetailField` of the app's `AppCore` 1 for 1, and the `UniFFI` crate maps it without logic of its own.
 
+use crate::headline::Line;
 use crate::refusal::{Field, Refusal, TextFault};
 use crate::text::{Text, is_printable_ascii};
 
@@ -48,13 +49,14 @@ impl Detail {
 
 /// What a decoder says about 1 request. Every text in it is non-empty printable ASCII, and none of it can change after
 /// it is made, because its fields are private and [`Description::new`] is the only way to make one. Its texts are
-/// [`Text`], so document text reaches it only through [`crate::escape`].
+/// [`Text`], so document text reaches it only through [`crate::escape`], and its headlines are [`Line`], so document text
+/// reaches them only as a name that passed its grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Description {
     reason: Text,
     kind: Text,
-    headlines: Vec<Text>,
+    headlines: Vec<Line>,
     change: Option<Text>,
     details: Vec<Detail>,
 }
@@ -65,12 +67,14 @@ impl Description {
     /// - `reason`, the phrase after "Tilism Access is trying to" in the OS prompt, such as "give agent-m root on s2
     ///   for 10 min": a lowercase verb phrase of at most [`REASON_LIMIT`] characters, with no final period.
     /// - `kind`, the short label above the headline that names the kind of request, such as "Root request".
-    /// - `headlines`, what this approval lets happen, as lines for the top of the screen in the order shown, each 1
-    ///   line with no line separator, which is printable ASCII, and at least 1 line. A describer gives 1, and a
-    ///   description of a change that drops a key that signs records gives its headlines first (revocation.md, "What
-    ///   the owner's tool does").
-    /// - `change`, what differs from the stored baseline, when there is one.
-    /// - `details`, the raw fields in the order the details view lists them.
+    /// - `headlines`, signer.md's headlines ("Approval headlines") in their order, each 1 line of printable ASCII with
+    ///   no line separator, and at least 1. Each is a [`Line`], so it holds only checked names and values of a fixed
+    ///   type, never free text.
+    /// - `change`, the open values: each value of signer.md's list under "Approval headlines" that the approval holds
+    ///   and that the owner compares, as sentences in the order of that list, or `None` when it holds none. A
+    ///   describer that signer.md's fixed forms cover holds only these, and the others keep their change sentence
+    ///   here until their headlines follow the section.
+    /// - `details`, the raw fields in the order the details view lists them, which hold everything else.
     ///
     /// Only the reason has a length cap here, because only the reason has one in the spec. `kind`, the headlines,
     /// `change` and the details are not clipped: each describer bounds the text it puts in them by the caps of its own
@@ -85,7 +89,7 @@ impl Description {
     pub fn new(
         reason: Text,
         kind: Text,
-        headlines: Vec<Text>,
+        headlines: Vec<Line>,
         change: Option<Text>,
         details: Vec<Detail>,
     ) -> Result<Self, Refusal> {
@@ -96,7 +100,7 @@ impl Description {
             return Err(refuse(Field::Headline, TextFault::Empty));
         }
         for headline in &headlines {
-            check(Field::Headline, headline)?;
+            check_str(Field::Headline, headline.as_str())?;
         }
         if let Some(change) = &change {
             check(Field::Change, change)?;
@@ -126,19 +130,19 @@ impl Description {
         self.kind.as_str()
     }
 
-    /// What this approval lets happen, as lines in the order shown.
+    /// The headlines, in the order shown.
     #[must_use]
     pub fn headlines(&self) -> Vec<&str> {
-        self.headlines.iter().map(Text::as_str).collect()
+        self.headlines.iter().map(Line::as_str).collect()
     }
 
-    /// What differs from the stored baseline, when there is one.
+    /// The open values, when the approval holds any.
     #[must_use]
     pub fn change(&self) -> Option<&str> {
         self.change.as_ref().map(Text::as_str)
     }
 
-    /// The change sentence as [`Text`], for a describer that puts it into a larger description.
+    /// The open values as [`Text`], for a describer that puts them into a larger description.
     pub(crate) fn change_text(&self) -> Option<&Text> {
         self.change.as_ref()
     }
@@ -157,7 +161,10 @@ fn refuse(field: Field, fault: TextFault) -> Refusal {
 /// The printable-ASCII rule is held by the type for escaped text, and this check is what holds a describer's own phrase
 /// to it.
 fn check(field: Field, text: &Text) -> Result<(), Refusal> {
-    let text = text.as_str();
+    check_str(field, text.as_str())
+}
+
+fn check_str(field: Field, text: &str) -> Result<(), Refusal> {
     if text.is_empty() {
         return Err(refuse(field, TextFault::Empty));
     }
@@ -206,7 +213,7 @@ mod tests {
         Description::new(
             Text::fixed(reason),
             Text::fixed(kind),
-            vec![Text::fixed(headline)],
+            vec![Line::fixed(headline)],
             change.map(Text::fixed),
             vec![Detail::new(Text::fixed(detail.0), Text::fixed(detail.1))],
         )
@@ -220,7 +227,7 @@ mod tests {
         let at_limit = Description::new(
             escape(&"a".repeat(REASON_LIMIT)),
             Text::fixed(ok.1),
-            vec![Text::fixed(ok.2)],
+            vec![Line::fixed(ok.2)],
             None,
             Vec::new(),
         );
@@ -229,7 +236,7 @@ mod tests {
         let too_long = Description::new(
             escape(&long),
             Text::fixed(ok.1),
-            vec![Text::fixed(ok.2)],
+            vec![Line::fixed(ok.2)],
             None,
             Vec::new(),
         );

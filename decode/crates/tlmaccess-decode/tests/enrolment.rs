@@ -318,16 +318,11 @@ fn a_host_key_document_is_described_by_its_server_and_the_fingerprint_of_its_key
     let decoded = decode_document(HOST_KEY, &document).expect("the spec's example decodes");
     let description = decoded.description();
     let fingerprint = "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q";
-    // The reason holds the fingerprint only, and the headline names the server.
-    assert_eq!(
-        description.reason(),
-        format!("enrol the report key {fingerprint} for a server")
-    );
+    // The headline names the server, and the fingerprint is open beside it.
+    let headline = format!("Trust reports from s2 signed by its host key ({fingerprint})");
+    assert_eq!(description.reason(), format!("t{}", &headline[1..]));
     assert_eq!(description.kind(), "Host key");
-    assert_eq!(
-        description.headlines()[0],
-        "The coordinator will accept reports from s2 only when they are signed by this key."
-    );
+    assert_eq!(description.headlines(), [headline.as_str()]);
     assert_eq!(description.change(), None);
     assert_eq!(
         details(&decoded),
@@ -349,18 +344,19 @@ fn an_agent_invite_is_described_by_the_fingerprint_of_its_key_and_how_long_it_li
     let fingerprint = "SHA256:fe85JkIjo8VPe+XqXJGH5Mau1EMFdK1OdKvJUFicyA8";
     assert_eq!(
         decoded.description().reason(),
-        format!("invite a new agent to join (key {fingerprint}, valid for 15 minutes)")
+        "let whoever holds the join token add agent agent-m until 2023-11-14 22:28:20 UTC"
     );
     assert_eq!(decoded.description().kind(), "Agent invite");
     assert_eq!(
-        decoded.description().headlines()[0],
-        "Whoever holds the join token can bring 1 new agent key named agent-m to the coordinator from 2023-11-14 22:13:20 UTC until 2023-11-14 22:28:20 UTC, and the agent exists only once you apply a policy that adds its key."
+        decoded.description().headlines(),
+        ["Let whoever holds the join token add agent agent-m until 2023-11-14 22:28:20 UTC"]
     );
     assert_eq!(decoded.description().change(), None);
     assert_eq!(
         details(&decoded),
         [
             ("agent", "agent-m"),
+            ("valid for", "15 minutes"),
             (
                 "devices of the invite's seal, as the invite says",
                 "laptop, phone"
@@ -380,10 +376,13 @@ fn a_key_handle_document_is_described_by_the_label_and_the_fingerprint_of_its_ba
     let document = spec_example("policydoc.md", "## The key handle document");
     let decoded = decode_document(KEY_HANDLE, &document).expect("the spec's example decodes");
     let fingerprint = "SHA256:8lqqR3x7q4l83OrYFppznZBRqzjArFE4z2MssDlOErc";
+    // No policy is stored, so no head names the key, and its label is the document's, which names no key.
+    let headline = format!("Keep the key handle of the key {fingerprint} at your coordinator");
     assert_eq!(
         decoded.description().reason(),
-        format!("upload the encrypted handle of backup key {fingerprint}")
+        format!("k{}", &headline[1..])
     );
+    assert_eq!(decoded.description().headlines(), [headline.as_str()]);
     assert_eq!(decoded.description().kind(), "Key handle");
     assert_eq!(decoded.description().change(), None);
     assert_eq!(
@@ -937,17 +936,19 @@ fn a_time_past_the_year_9999_is_shown_as_seconds_and_the_document_is_still_accep
     ));
     let decoded = decode_document(AGENT_INVITE, &invite).expect("an invite");
     assert!(
-        decoded.description().headlines()[0].contains(
-            "from 9007199254737391 s after 1970, past the year 9999 until 9007199254740991 s after"
-        ),
+        decoded.description().headlines()[0]
+            .ends_with(" until 9007199254740991 s after 1970, past the year 9999"),
         "{}",
         decoded.description().headlines()[0]
     );
+    let details = details(&decoded);
+    assert!(details.contains(&("valid for", "1 hour")), "{details:?}");
     assert!(
-        decoded
-            .description()
-            .reason()
-            .ends_with("valid for 1 hour)")
+        details.contains(&(
+            "signed at",
+            "9007199254737391 s after 1970, past the year 9999"
+        )),
+        "{details:?}"
     );
 }
 

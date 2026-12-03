@@ -23,6 +23,7 @@ pub mod follow;
 mod forget_first_publish;
 pub mod grants;
 mod head;
+mod headline;
 mod host_cert;
 mod key_check;
 mod key_line;
@@ -60,6 +61,7 @@ pub use description::{Description, Detail, REASON_LIMIT};
 pub use device_token::{DeviceTokenError, DeviceTokenRecord, read_device_token};
 pub use forget_first_publish::ForgetFault;
 pub use head::{BundleHead, PolicyHead};
+pub use headline::{Class, Headline, KeyName, Line, Name};
 pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
 pub use open_seal::{
     AgreementFailed, CannotRun, OPEN_SEAL_LIMIT, OpenSealRefusal, SealAgreement, SealReason,

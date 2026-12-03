@@ -1,34 +1,35 @@
 //! The 1 description of a `sign-host-certs` request (signer.md, "`sign-host-certs`", step 6): what `sign-publish`'s would
 //! say of the pair, the bundles and the host keys, and every certificate with every name it carries.
 //!
-//! The pair and the host keys are worded by `sign_publish::describe`, and each certificate's rows by
+//! The pair and the host keys are worded by `sign_publish::describe`, and each certificate's headline and rows by
 //! `certificate_describe`, so this module only puts them side by side and words what no document says.
 
 use super::certificates::Checked;
-use crate::certificate::Certificate;
 use crate::certificate_describe;
 use crate::description::{Description, Detail};
+use crate::headline::{Line, order};
+use crate::policy::Doc;
 use crate::refusal::Refusal;
-use crate::show::{counted, joined, number};
-use crate::sign_publish::describe::{self as publish, Parts, naming};
+use crate::show::{counted, number};
+use crate::sign_publish::describe::{self as publish, Parts};
 use crate::text::{Text, escape};
 
-/// Builds the description of the request, where `stored` is the version of the policy that this machine holds. The
-/// reason holds the counts and a version, which are numbers and fixed phrases, so that it stays inside
-/// [`crate::REASON_LIMIT`] whatever the documents say.
+/// Builds the description of the request, where `baseline` is the policy that this machine holds. The reason holds
+/// the counts and a version, which are numbers and fixed phrases, so that it stays inside [`crate::REASON_LIMIT`]
+/// whatever the documents say.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
 pub(super) fn describe(
     parts: &Parts<'_>,
-    stored: u64,
+    baseline: &Doc,
     certificates: &Checked,
 ) -> Result<Description, Refusal> {
     Description::new(
         reason(parts, certificates),
         Text::fixed("Host certificates"),
-        vec![headline(parts, stored, certificates)],
+        headlines(parts, baseline, certificates)?,
         Some(publish::change(parts)),
         details(parts, certificates),
     )
@@ -47,35 +48,34 @@ fn reason(parts: &Parts<'_>, certificates: &Checked) -> Text {
     ])
 }
 
-fn key_ids(certificates: &[Certificate]) -> Vec<&str> {
-    certificates
+/// What the approval lets happen, in the order of the request's chunks: the publish that follows it and signs with no
+/// second prompt, the grants that publish carries and the host keys that it registers, and then 1 headline for each
+/// certificate with every name and address that it vouches under (signer.md, "`sign-host-certs`", step 6), so that
+/// none is only counted.
+fn headlines(
+    parts: &Parts<'_>,
+    baseline: &Doc,
+    certificates: &Checked,
+) -> Result<Vec<Line>, Refusal> {
+    let mut sentences = vec![Line::join([
+        Line::fixed("It approves applying version "),
+        Line::number(parts.policy().version),
+        Line::fixed(" of the policy, which follows the stored version "),
+        Line::number(baseline.version),
+        Line::fixed(" and is then signed with no second prompt."),
+    ])];
+    sentences.extend(publish::grants(parts)?);
+    sentences.extend(publish::registers(parts)?);
+    let documents = certificates
+        .certificates
         .iter()
-        .map(|certificate| certificate.key_id.as_str())
-        .collect()
-}
-
-/// What the approval lets happen: the certificates, the publish that follows it and signs with no second prompt, the
-/// grants that publish carries, and the host keys that it registers.
-fn headline(parts: &Parts<'_>, stored: u64, certificates: &Checked) -> Text {
-    let doc = parts.policy();
-    let mut sentences = vec![
-        naming(
-            "It signs the host certificates of ",
-            &key_ids(&certificates.certificates),
-        ),
-        Text::join([
-            Text::fixed("It also approves applying version "),
-            number(doc.version),
-            Text::fixed(" of the policy for "),
-            escape(&doc.tenant),
-            Text::fixed(" that follows the stored version "),
-            number(stored),
-            Text::fixed(", which is then signed with no second prompt."),
-        ]),
-    ];
-    sentences.extend(publish::grants(parts));
-    sentences.extend(publish::registers(parts));
-    joined(" ", sentences)
+        .map(|certificate| {
+            certificate_describe::headline(certificate, Some(baseline)).map(|one| vec![one])
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    let mut lines = vec![Line::joined(" ", sentences)];
+    lines.extend(order(Vec::new(), documents, Vec::new()));
+    Ok(lines)
 }
 
 /// The rows of the pair, the bundles and the host keys, then every certificate's rows with its key ID before the label, so

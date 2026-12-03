@@ -26,10 +26,9 @@ var caseText = map[bundle.CarryCase]string{
 	bundle.CaseBelowNeed: " is below its need: keys of its role in the new policy signed it, but fewer than an entry or a retire's target needs, so its entries that touch admin access and the retires whose price it no longer meets lapse, and its other entries still act.",
 }
 
-// listing are the lines that list what the dropped keys' records hold, or only the line of [unjudgedLine] for a drop whose
-// records could not be judged. It writes nothing when it fails, and an error is an item that can't be worded, which ends the
-// publish before the owner is asked.
-func (c *carry) listing(keep itemKeep) ([]string, error) {
+// listing writes nothing when it fails, and an error is an item that can't be worded, which ends the publish before the owner is
+// asked.
+func (c *carry) listing(naming carryNames, keep itemKeep) ([]string, error) {
 	if c.unjudged != nil {
 		return []string{unjudgedLine}, nil //nolint:nilerr // records that could not be judged are a line to show, and never fail a removal
 	}
@@ -44,18 +43,18 @@ func (c *carry) listing(keep itemKeep) ([]string, error) {
 			if !e.Counts {
 				continue
 			}
-			who, what, err := entryWords(e.Target)
+			who, what, err := naming.words(rec.ID, i, e.Target)
 			if err != nil {
 				return nil, fmt.Errorf("the entry %d of the record %s can't be named, so nothing was signed: %w", i, rec.ID, err)
 			}
-			line, err := itemLine(rec, "An entry revokes "+who+" ("+what+").", e.Verdict, keep(rec.ID, false, i))
+			line, err := itemLine(rec, "An entry revokes "+who+" ("+what+")"+entryFields(e.Target)+".", e.Verdict, keep(rec.ID, false, i))
 			if err != nil {
 				return nil, err
 			}
 			lines = append(lines, line)
 		}
 		for i, r := range rec.Retires {
-			retired, err := c.retireLines(rec, r, keep(rec.ID, true, i))
+			retired, err := c.retireLines(naming, rec, r, keep(rec.ID, true, i))
 			if err != nil {
 				return nil, fmt.Errorf("the retire %d of the record %s can't be described, so nothing was signed: %w", i, rec.ID, err)
 			}
@@ -120,7 +119,7 @@ func reasonText(v bundle.Verdict) (string, error) {
 
 // retireLines gives nothing back for a retire whose target the coordinator does not serve, because whether it acted can't be
 // judged without its target.
-func (c *carry) retireLines(rec bundle.DroppedRecord, r bundle.RetireVerdict, k keptItem) ([]string, error) {
+func (c *carry) retireLines(naming carryNames, rec bundle.DroppedRecord, r bundle.RetireVerdict, k keptItem) ([]string, error) {
 	target, served, err := c.retireTarget(r)
 	if err != nil {
 		return nil, err
@@ -130,12 +129,12 @@ func (c *carry) retireLines(rec bundle.DroppedRecord, r bundle.RetireVerdict, k 
 		return []string{line}, err
 	}
 	var holds []string
-	for _, t := range target.Add.All() {
-		who, what, err := entryWords(t)
+	for i, t := range target.Add.All() {
+		who, what, err := naming.words(r.Target, i, t)
 		if err != nil {
 			return nil, err
 		}
-		holds = append(holds, who+" ("+what+")")
+		holds = append(holds, who+" ("+what+")"+entryFields(t))
 	}
 	holding := "no entry, only " + retireCount(target.Retire.Len())
 	if len(holds) > 0 {
@@ -145,7 +144,7 @@ func (c *carry) retireLines(rec bundle.DroppedRecord, r bundle.RetireVerdict, k 
 	if err != nil {
 		return nil, err
 	}
-	lost, err := c.lostAgain(rec, r, target, k)
+	lost, err := c.lostAgain(naming, rec, r, target, k)
 	lines := []string{line}
 	for _, l := range lost {
 		lines = append(lines, l+".")
@@ -166,19 +165,19 @@ func (c *carry) retireTarget(r bundle.RetireVerdict) (target bundle.Revocation, 
 
 // lostAgain are the lines "<who> loses <what> again on <servers>", with no full stop, of a retire r that acted and stops
 // acting, 1 for each entry of target that still counts by the plan's clock, 7 days of grace included.
-func (c *carry) lostAgain(rec bundle.DroppedRecord, r bundle.RetireVerdict, target bundle.Revocation, k keptItem) ([]string, error) {
+func (c *carry) lostAgain(naming carryNames, rec bundle.DroppedRecord, r bundle.RetireVerdict, target bundle.Revocation, k keptItem) ([]string, error) {
 	stops, later := lapses(rec, r.Verdict, k)
 	if len(stops) == 0 && !later {
 		return nil, nil
 	}
 	reach := serversText(serverReach{named: stops, later: later, judged: rec.Judged, unjudged: rec.Unjudged, complement: true})
 	var lines []string
-	for _, t := range target.Add.All() {
+	for i, t := range target.Add.All() {
 		// [bundle.Spent] judges only not_after against the clock, so a record of t alone is spent exactly when t stops counting.
 		if bundle.Spent(bundle.Revocation{Add: bundle.NewList(t)}, c.now) {
 			continue
 		}
-		who, what, err := entryWords(t)
+		who, what, err := naming.words(r.Target, i, t)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +188,7 @@ func (c *carry) lostAgain(rec bundle.DroppedRecord, r bundle.RetireVerdict, targ
 
 // retireHeadlines is the [carry.lostAgain] lines of the retires whose target is an agent or delegated record, joined by `; ` on
 // 1 line of their own that the count headline does not count. It is none when no such retire stops acting.
-func (c *carry) retireHeadlines(keep itemKeep) ([]string, error) {
+func (c *carry) retireHeadlines(naming carryNames, keep itemKeep) ([]string, error) {
 	var headlines []string
 	for _, rec := range c.plan.Records {
 		for i, r := range rec.Retires {
@@ -200,7 +199,7 @@ func (c *carry) retireHeadlines(keep itemKeep) ([]string, error) {
 			if !served || !bundle.SharedRoom(target.Role) {
 				continue
 			}
-			lost, err := c.lostAgain(rec, r, target, keep(rec.ID, true, i))
+			lost, err := c.lostAgain(naming, rec, r, target, keep(rec.ID, true, i))
 			if err != nil {
 				return nil, fmt.Errorf("the retire %d of the record %s can't be described, so nothing was signed: %w", i, rec.ID, err)
 			}

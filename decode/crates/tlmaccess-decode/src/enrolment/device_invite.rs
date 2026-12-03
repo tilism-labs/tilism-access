@@ -14,6 +14,7 @@ use crate::canonical::{Field, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, MAX_KEYS, decoded};
+use crate::headline::{Name, reason_from};
 use crate::names::check_account_name;
 use crate::policy::{Doc, Stored};
 use crate::refusal::Refusal;
@@ -21,7 +22,7 @@ use crate::request::Context;
 use crate::show;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
-use crate::utc::{self, moment};
+use crate::utc;
 
 pub(crate) const NAMESPACE: &str = "tlmaccess-device-invite";
 
@@ -42,11 +43,10 @@ const LABEL: NameRule = NameRule {
     why: "the label is not an account name",
 };
 
-/// Describes a device invite by the label of the device that it admits, the policy version that it is made against and
-/// the devices that it says its seal goes to. The headline says when the invite starts and ends, as the agent invite's does. The
-/// label is in the reason, which a label of 32 bytes and a life keep within its cap. No window shows it, because the
-/// read key signs with no prompt, and it is made all the same because every [`Decoded`] holds 1, as each of the read
-/// key's tokens does.
+/// Describes a device invite by the label of the device that whoever holds the device token may add and the time that
+/// the invite ends, as the agent invite's headline does, with the policy version that it is made against and the devices
+/// that it says its seal goes to in the details. No window shows it, because the read key signs with no prompt, and it
+/// is made all the same because every [`Decoded`] holds 1, as each of the read key's tokens does.
 ///
 /// # Errors
 ///
@@ -65,36 +65,20 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     let stored = Stored::open(head)?;
     hold_to_policy(&document, &invite, stored.doc())?;
 
-    let label = escape(invite.name);
-    let version = show::number(stored.doc().version);
+    let headlines = invite.headlines(
+        "label",
+        "Let whoever holds the device token add a device as ",
+        Name::account(invite.name)?,
+    );
     let description = Description::new(
-        Text::join([
-            Text::fixed("invite a new device "),
-            label.clone(),
-            Text::fixed(" (valid for "),
-            escape(&utc::duration(invite.life)),
-            Text::fixed(")"),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Device invite"),
-        vec![Text::join([
-            Text::fixed("Invite a new device "),
-            label.clone(),
-            Text::fixed(
-                ": whoever holds the device token can bring 1 new owner device to the coordinator from ",
-            ),
-            moment(invite.signed_at),
-            Text::fixed(" until "),
-            moment(invite.expires),
-            Text::fixed(", against policy version "),
-            version.clone(),
-            Text::fixed(
-                ", which this device holds, and the device is added only once you type its code on a device that can approve it and apply a policy that adds its keys.",
-            ),
-        ])],
+        headlines,
         None,
         [
-            Detail::labelled("label", label),
-            Detail::labelled("policy version", version),
+            Detail::labelled("label", escape(invite.name)),
+            Detail::labelled("valid for", escape(&utc::duration(invite.life))),
+            Detail::labelled("policy version", show::number(stored.doc().version)),
             commits,
         ]
         .into_iter()

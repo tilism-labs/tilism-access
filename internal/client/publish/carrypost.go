@@ -98,9 +98,13 @@ func refusedLines(rec changes.Record) ([]string, error) {
 	}
 	rev, _ := draft.DraftRevocation()
 	where := scopeWords(rev.Scope)
+	n, err := namerOf(nil, []retiredRecord{{rev: rev}})
+	if err != nil {
+		return nil, err
+	}
 	var lines []string
-	for _, t := range rev.Add.All() {
-		who, what, err := entryWords(t)
+	for i, t := range rev.Add.All() {
+		who, what, err := n.words(t, entryPlace{entry: i})
 		if err != nil {
 			return nil, err
 		}

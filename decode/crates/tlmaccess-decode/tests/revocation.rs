@@ -531,12 +531,10 @@ fn an_owner_record_is_described_by_what_each_entry_takes_away_and_what_it_needs(
     assert_eq!(description.kind(), "Revocation");
     assert_eq!(
         description.headlines()[0],
-        format!(
-            "This signs a revocation record for the tenant {TENANT}, which applies on every server of the tenant."
-        )
+        "This signs a revocation record, which applies on every server of the tenant."
     );
     let admin_entry = format!(
-        "every certificate with the key ID \"agent-m\" under the CA {} [an admin key], the certificate ending 2023-11-15 22:13:20 UTC, which touches admin access",
+        "every certificate with the key ID \"agent-m\" under the CA {} [laptop's admin key], the certificate ending 2023-11-15 22:13:20 UTC, which touches admin access",
         shown(&admin_ca)
     );
     let key_text = format!("the key {}, wherever a host uses it", shown(&key));
@@ -743,7 +741,7 @@ fn an_owner_record_with_no_stored_policy_is_described_with_its_tenant_and_nothin
     let description = decoded.description();
     assert!(
         description.headlines()[0].ends_with(
-            "No policy is stored on this Mac, so the tenant is not checked against one."
+            "No policy is stored on this Mac, so the record's tenant is not checked against one."
         ),
         "{}",
         description.headlines()[0]
@@ -820,17 +818,19 @@ fn the_change_sentence_names_each_key_of_a_ca_once_and_keeps_its_room_for_the_ot
     let text = policy_text().replace(" k13\"]", &format!(" k13\",{keys}]"));
     let policy = stored_head(&text, &Sha256::digest(text.as_bytes()));
     let old_laptop = ROUTINE_CA.replace(" k5", " old-laptop");
-    let ca_keys = [
-        (old_laptop.clone(), "the routine CA"),
-        (DELEGATE_K13.to_owned(), "a key of the delegation ops"),
-    ]
-    .into_iter()
-    .chain(
-        extra
-            .into_iter()
-            .map(|key| (key, "a key of the delegation ops")),
-    )
-    .collect::<Vec<_>>();
+    let ca_keys = [(old_laptop.clone(), "the routine CA".to_owned())]
+        .into_iter()
+        .chain(
+            // A delegation holds several keys, so each is named with its fingerprint (signer.md, "Approval headlines").
+            [DELEGATE_K13.to_owned()]
+                .into_iter()
+                .chain(extra)
+                .map(|key| {
+                    let class = format!("ops's key {}", fingerprint(&key));
+                    (key, class)
+                }),
+        )
+        .collect::<Vec<_>>();
     let twins = [
         fido_twin(ROUTINE_CA),
         fido_twin_for(ROUTINE_CA, "ssh:other"),
@@ -1033,7 +1033,7 @@ fn an_agent_record_is_described_by_the_agents_it_revokes_and_signs_only_the_prei
         .collect();
     let (n_key, routine, delegate, m_key) = (
         format!(
-            "the key {}, wherever a host uses it, for the agent agent-n",
+            "the key {} [agent-n's key], wherever a host uses it, for the agent agent-n",
             shown(AGENT_N)
         ),
         format!(
@@ -1041,11 +1041,12 @@ fn an_agent_record_is_described_by_the_agents_it_revokes_and_signs_only_the_prei
             shown(ROUTINE_CA)
         ),
         format!(
-            "every certificate with the key ID \"agent-m\" under the CA {} [a key of the delegation ops], for the agent agent-m",
-            shown(DELEGATE_K13)
+            "every certificate with the key ID \"agent-m\" under the CA {} [ops's key {}], for the agent agent-m",
+            shown(DELEGATE_K13),
+            fingerprint(DELEGATE_K13)
         ),
         format!(
-            "the key {}, wherever a host uses it, for the agent agent-m",
+            "the key {} [agent-m's key], wherever a host uses it, for the agent agent-m",
             shown(&rsa)
         ),
     );
@@ -1241,7 +1242,7 @@ fn regains_key(key: &str, on: &str) -> String {
 /// The line that headlines every record that signs, which comes after the lines of what a retire ends.
 fn signs_headline(scope: &str) -> String {
     format!(
-        "This signs a revocation record for the tenant {TENANT}, which applies on {}.",
+        "This signs a revocation record, which applies on {}.",
         scope_words(scope)
     )
 }
@@ -1303,14 +1304,15 @@ fn sign_record_headlines_every_entry_that_a_retire_ends_and_signs_the_preimage()
     );
     let all = "every server of the tenant";
     let headlines = format!(
-        "{}; the certificates of ID agent-n under {} regains their logins on {all}.",
+        "{}; agent-n's certificates under ops's key {} regains their logins on {all}.",
         regains_key(&key, all),
         fingerprint(DELEGATE_K13)
     );
     let entry = format!("the key {}, wherever a host uses it", shown(&key));
     let ops_entry = format!(
-        "every certificate with the key ID \"agent-n\" under the CA {}",
-        shown(DELEGATE_K13)
+        "every certificate with the key ID \"agent-n\" under the CA {} [ops's key {}]",
+        shown(DELEGATE_K13),
+        fingerprint(DELEGATE_K13)
     );
     let change = format!(
         "{} {} {NEEDS_AT_LEAST_1} {PRICE}",
@@ -1474,9 +1476,9 @@ fn the_count_headline_leads_past_16_headlines_and_names_the_servers_that_they_na
             })
             .collect();
         let mut headlines = Vec::new();
-        if let Some((entries, principals)) = count {
+        if let Some((entries, named)) = count {
             headlines.push(format!(
-                "{entries} revocations stop when this record takes effect, giving back access to {principals} principals, certificates or keys on {servers}."
+                "{entries} revocations stop when this record takes effect, giving back access that {named} revocation entries took away on {servers}."
             ));
         }
         headlines.push(format!("{}.", lines.join("; ")));
@@ -1498,10 +1500,7 @@ fn an_entry_of_a_target_past_its_not_after_is_still_headlined_because_the_descri
         .expect("a retire of a target with an expired entry");
     assert_eq!(
         decoded.description().headlines()[0],
-        format!(
-            "the certificate of serial 7 under {} regains its logins on every server of the tenant.",
-            fingerprint(ROUTINE_CA)
-        )
+        "certificate 7 under the routine CA regains its logins on every server of the tenant."
     );
 }
 
@@ -1810,7 +1809,7 @@ fn the_largest_request_of_256_named_records_near_64_kib_is_accepted() {
     assert_eq!(
         decoded.description().headlines()[0],
         format!(
-            "{entries} revocations stop when this record takes effect, giving back access to {entries} principals, certificates or keys on every server of the tenant."
+            "{entries} revocations stop when this record takes effect, giving back access that {entries} revocation entries took away on every server of the tenant."
         )
     );
     assert_eq!(decoded.description().details().len(), 4 + 256);

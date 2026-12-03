@@ -54,6 +54,7 @@ func TestTheDropsFactsSayEachRuleOfWhatTheDropsTake(t *testing.T) {
 		t.Helper()
 		c := listedCarry(planOf(a, b), map[string]*commonv1.Entry{target.id: {Object: target.raw}}, "owner")
 		c.keep, c.maxLines = keepEvery([]carriedItem{{"a", false, 0}}), most
+		servingPlan(c)
 		text, err := c.text(head)
 		if err != nil {
 			t.Fatal(err)
@@ -82,9 +83,10 @@ func TestTheDropsFactsSayEachRuleOfWhatTheDropsTake(t *testing.T) {
 		rec.Role = "owner"
 		c := listedCarry(planOf(rec), nil, "owner")
 		c.keep = keepEvery(kept)
+		servingPlan(c)
 		return c, carryText{}
 	}
-	targetWho, certWho := "the key "+fingerprint(t, targetKey), "the certificates of ID build under "+fingerprint(t, targetCA)
+	targetWho, certWho := "the key "+fingerprint(t, targetKey), "ID entry 2 of record 3 under the key "+fingerprint(t, targetCA)
 
 	limitHead, limitKeys := atDecoderLimits(t)
 	label := func(s string) *string { return &s }

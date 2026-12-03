@@ -18,6 +18,7 @@ use super::{KeyList, NAMESPACE};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::decoded;
+use crate::headline::{Line, reason_from};
 use crate::names::hash_text;
 use crate::policy::{Doc, Stored};
 use crate::refusal::{Refusal, TiedPolicy};
@@ -76,22 +77,19 @@ pub(crate) fn tie(
     }
 }
 
-/// The description of `list`, which confirms the keys of a policy that the owner already approved.
+/// The description of `list`, which confirms the keys of a policy that the owner already approved, by signer.md's fixed
+/// form ("Approval headlines"). A list signed beside its policy gets no headline of its own, so this form is for the
+/// list that the helper signs alone, and the counts and the version are in the details.
 fn description(list: &KeyList) -> Result<Description, Refusal> {
     let count = |keys: usize| escape(&keys.to_string());
-    let version = escape(&list.version.to_string());
+    let headlines = vec![Line::fixed("Confirm the keys of your account")];
     Description::new(
-        Text::join([
-            Text::fixed("confirm the key list of policy version "),
-            version.clone(),
-        ]),
+        reason_from(&headlines),
         Text::fixed("Key list"),
-        vec![Text::fixed(
-            "A device that you add or recover later learns from this list which keys you hold. It lists the keys of the policy that you already approved, and no others.",
-        )],
+        headlines,
         None,
         vec![
-            Detail::labelled("policy version", version),
+            Detail::labelled("policy version", escape(&list.version.to_string())),
             Detail::labelled("admin keys", count(list.admin_keys.len())),
             Detail::labelled("read keys", count(list.read_keys.len())),
         ],

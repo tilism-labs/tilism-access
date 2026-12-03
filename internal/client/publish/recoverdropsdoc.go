@@ -238,12 +238,16 @@ func accessOf(head policydoc.Doc, cr *carry, short bool) (access, error) {
 	if err != nil {
 		return access{}, err
 	}
+	naming, err := cr.names(head)
+	if err != nil {
+		return access{}, err
+	}
 	for _, rec := range cr.plan.Records {
 		for i, e := range rec.Entries {
 			if !e.Counts {
 				continue
 			}
-			who, err := whoOf(head, e.Target)
+			who, err := whoOf(head, naming, rec.ID, i, e.Target)
 			if err != nil {
 				return access{}, fmt.Errorf("the entry %d of the record %s can't be named, so nothing was recorded: %w", i, rec.ID, err)
 			}
@@ -255,7 +259,7 @@ func accessOf(head policydoc.Doc, cr *carry, short bool) (access, error) {
 			a.regains.add(who, stops)
 		}
 		for i, r := range rec.Retires {
-			if err := a.losesAgain.addRetire(cr, head, rec, r, keep(rec.ID, true, i)); err != nil {
+			if err := a.losesAgain.addRetire(cr, head, naming, rec, r, keep(rec.ID, true, i)); err != nil {
 				return access{}, fmt.Errorf("the retire %d of the record %s can't be described, so nothing was recorded: %w", i, rec.ID, err)
 			}
 		}
@@ -266,7 +270,7 @@ func accessOf(head policydoc.Doc, cr *carry, short bool) (access, error) {
 	return a, nil
 }
 
-func whoOf(head policydoc.Doc, t bundle.Target) (string, error) {
+func whoOf(head policydoc.Doc, naming carryNames, id string, i int, t bundle.Target) (string, error) {
 	if t.Key != "" {
 		for a := range head.Agents.All() {
 			if names.SameKey(a.Value.Key, t.Key) {
@@ -274,7 +278,7 @@ func whoOf(head policydoc.Doc, t bundle.Target) (string, error) {
 			}
 		}
 	}
-	who, _, err := entryWords(t)
+	who, _, err := naming.words(id, i, t)
 	return who, err
 }
 
@@ -300,17 +304,17 @@ func (b *byWho) add(who string, servers []string) {
 	}
 }
 
-func (b *byWho) addRetire(cr *carry, head policydoc.Doc, rec bundle.DroppedRecord, r bundle.RetireVerdict, k keptItem) error {
+func (b *byWho) addRetire(cr *carry, head policydoc.Doc, naming carryNames, rec bundle.DroppedRecord, r bundle.RetireVerdict, k keptItem) error {
 	target, served, err := cr.retireTarget(r)
 	if err != nil || !served {
 		return err
 	}
 	stops, _ := lapses(rec, r.Verdict, k)
-	for _, t := range target.Add.All() {
+	for i, t := range target.Add.All() {
 		if bundle.Spent(bundle.Revocation{Add: bundle.NewList(t)}, cr.now) {
 			continue
 		}
-		who, err := whoOf(head, t)
+		who, err := whoOf(head, naming, r.Target, i, t)
 		if err != nil {
 			return err
 		}
