@@ -184,7 +184,7 @@ func TestAnAgentRevocationBesideAChangeThatWaitsIsNotReportedAsPublished(t *test
 			if _, held := w.headDoc(t).Agents.Get(botName); readErr != nil || strings.Contains(string(file), botName) || !held {
 				t.Errorf("policy.yaml is %q (%v) and the head holds the agent = %v, want a file without the agent and a head that still holds it", file, readErr, held)
 			}
-			if told := w.out.String()[already:]; len(w.co.posted) != 1 || len(w.co.requests) != requests || strings.Contains(told, "Published version") {
+			if told := w.out.String()[already:]; len(w.co.posted) != 1 || len(w.co.requests) != requests || strings.Contains(told, "Published your policy.") {
 				t.Errorf("%d records were posted and %d policies sent after %d, and the owner was told %q, want 1 record, no policy and no word of a publish", len(w.co.posted), len(w.co.requests), requests, told)
 			}
 		})

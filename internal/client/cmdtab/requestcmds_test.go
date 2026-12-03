@@ -595,7 +595,7 @@ func TestWaitExitCodes(t *testing.T) {
 		files int
 	}{
 		{"approved", func(_ *testing.T, r *rqRig, id string) { r.decide(id, approved, r.approvedBy(r.chain.Admin, 0), "") },
-			ExitDone, "Approved: ssh deploy@web1 works until 2027-01-15 09:00 UTC.", "", 1},
+			ExitDone, "Approved: ssh deploy@web1 works until " + time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC).Local().Format("2006-01-02 "), "", 1},
 		{"a certificate of a key that the policy does not hold", func(t *testing.T, r *rqRig, id string) {
 			r.decide(id, approved, r.approvedBy(agenttest.NewKey(t), 0), "")
 		}, ExitFailed, "", "was approved, but its certificate was not kept", 0},

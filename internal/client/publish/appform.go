@@ -40,7 +40,7 @@ var ErrNoHeadToRenew = errors.New("no policy is published yet, so there is no he
 
 var errOtherChanges = errors.New("publish: other changes are staged beside the named one")
 
-var errMoveRun = errors.New("a staged move of this device's key is published by publish --json's own move run, which this build does not have yet (#1128), so nothing was signed")
+var errMoveRun = errors.New("a staged move of this device's key is published by publish --json's own move run, which this build does not have yet, so nothing was signed")
 
 // AppResult is what [Publisher.PublishApp] found, which `tilism publish --json` prints as its document. Policy is nil when the
 // run published none, and PostedTo and Refused are in the policy's order, each server once, and never nil.

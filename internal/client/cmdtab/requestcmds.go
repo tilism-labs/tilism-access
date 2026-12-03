@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
@@ -130,7 +131,7 @@ func signRequest(ctx context.Context, admin keys.Admin, paths localstate.Paths, 
 	}
 	service, err := rec.CoordinatorService()
 	if err != nil {
-		return signedRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this tilism can call: %w", err)
+		return signedRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this Tilism Access can call: %w", err)
 	}
 	id, err := newRequestID()
 	if err != nil {
@@ -349,7 +350,7 @@ func openKept(ctx context.Context, admin keys.Admin, paths localstate.Paths, id 
 	}
 	service, err := rec.CoordinatorService()
 	if err != nil {
-		return keptRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this tilism can call: %w", err)
+		return keptRequest{}, fmt.Errorf("the coordination service that agent.json names is not one this Tilism Access can call: %w", err)
 	}
 	key, err := agentdir.Open(ctx, admin, paths.Agent)
 	if err != nil {
@@ -421,7 +422,7 @@ func keepApproval(ctx context.Context, c *Call, admin keys.Admin, paths localsta
 	})
 	switch {
 	case err == nil:
-		say(c.Stdout, "Approved: ssh %s@%s works until %s.\n", got.Account, got.Host, got.Until.UTC().Format("2006-01-02 15:04 UTC"))
+		say(c.Stdout, "Approved: ssh %s@%s works until %s.\n", got.Account, got.Host, publish.When(got.Until))
 		return nil
 	case errors.Is(err, agentdir.ErrLoginLeftOut):
 		// The head decides this, so a rerun reaches the same error.

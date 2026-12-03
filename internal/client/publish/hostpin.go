@@ -32,22 +32,22 @@ import (
 var (
 	// ErrNotHeadHost is a name that the head policy holds no host for. The name is not yet held to the host grammar,
 	// and no grants or key document was read for it.
-	ErrNotHeadHost = errors.New("publish: the head policy holds no host of that name")
+	ErrNotHeadHost = errors.New("publish: your published policy holds no host of that name")
 	// ErrPinned is a host that this device holds a record for. A host certificate never replaces a pin, so a device
 	// that pinned the host some other way keeps that pin.
 	ErrPinned = errors.New("publish: this device already holds a record for the host, and a host certificate never replaces a pin")
 	// ErrUnfollowed is a server whose grants document this device can't follow ([servedReader.head]). Its text says why.
-	ErrUnfollowed = errors.New("publish: this device can't follow the grants document that the coordination service holds for the host")
-	ErrNoGrants   = errors.New("publish: the coordination service holds no grants document for the host")
+	ErrUnfollowed = errors.New("publish: this device can't follow the access rules that the coordination service holds for the host")
+	ErrNoGrants   = errors.New("publish: the coordination service holds no access rules for the host")
 	// ErrNotHeadGrants is a grants document that is followable and does not tie to the head policy ([signer.CheckBundleTie]),
 	// such as one that an older policy's admin keys approved.
-	ErrNotHeadGrants = errors.New("publish: the host's grants document does not tie to the head policy")
+	ErrNotHeadGrants = errors.New("publish: the host's access rules do not tie to your published policy")
 	// ErrNoHostCert is a grants document that carries no certificate, including one that says to keep the certificate that
 	// the host has.
-	ErrNoHostCert = errors.New("publish: the host's grants document carries no host certificate")
+	ErrNoHostCert = errors.New("publish: the host's access rules carry no host certificate")
 	// ErrCertNames is a certificate whose key ID or principals are not the ones that the head policy gives the host
 	// ([hosts.CertNames]), such as another host's certificate in this host's document.
-	ErrCertNames = errors.New("publish: the host certificate does not name the host as the head policy gives it")
+	ErrCertNames = errors.New("publish: the host certificate does not name the host as your published policy gives it")
 	// ErrCertNotProbed is a certificate for another key than the one that the probe read from the host, so it says
 	// nothing about the host that this device reached.
 	ErrCertNotProbed = errors.New("publish: the host certificate is for another key than the one that the host presents")
@@ -59,7 +59,7 @@ var (
 	ErrKeyDocTainted = errors.New("publish: the host's key document was signed by a key that this recovery does not trust")
 	// ErrNoHeadReport is a host that has not reported, freshly and under its key document, that it runs the grants document
 	// whose certificate would pin its key.
-	ErrNoHeadReport = errors.New("publish: the host has not reported that it runs the grants document whose certificate would pin its key")
+	ErrNoHeadReport = errors.New("publish: the host has not reported that it runs the access rules whose certificate would pin its key")
 )
 
 // ServedHeadGrants is the grants document that the coordination service serves for server, read through the head's chain and
@@ -218,7 +218,7 @@ func checkRunsServed(ctx context.Context, r enrol.KeyDocRead, doc hostreport.Key
 	case verdict == enrol.Refused:
 		return fmt.Errorf("%w: host %q refused the served document at version %d", ErrNoHeadReport, r.Host, served.Grants.Version)
 	case report.Hash == "":
-		return fmt.Errorf("%w: host %q runs no grants document, and the service serves version %d", ErrNoHeadReport, r.Host, served.Grants.Version)
+		return fmt.Errorf("%w: host %q runs no access rules, and the service serves version %d", ErrNoHeadReport, r.Host, served.Grants.Version)
 	}
 	return fmt.Errorf("%w: host %q runs version %d, and the service serves version %d", ErrNoHeadReport, r.Host, report.Version, served.Grants.Version)
 }

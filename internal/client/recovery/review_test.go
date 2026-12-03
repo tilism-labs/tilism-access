@@ -91,7 +91,7 @@ func TestReviewListsTheVersionsAndAsksAboutEachKeyThatOnlyTheLostKeyAdded(t *tes
 			}
 			text := out.String()
 			for _, want := range []string{
-				`version 3, signed by "laptop"`, `version 4, signed by "phone"`, `signed by "laptop": the admin key "tablet"`, `This revokes the admin key "laptop"`,
+				`version 3, signed by "laptop"`, `version 4, signed by "phone"`, `signed by "laptop": the admin key "tablet"`, `This removes the key "laptop" from your account`,
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("the document lacks %q:\n%s", want, text)

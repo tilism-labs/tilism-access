@@ -42,7 +42,7 @@ type CAHost interface {
 var (
 	// errNoCA is a server that can't run a routine CA: not Linux with systemd, or no tlmaccess-ca or CA unit installed.
 	errNoCA      = errors.New("this server can't run a routine CA")
-	errCAAccount = errors.New("the account tlmaccess-ca is not one that tilism made")
+	errCAAccount = errors.New("the account tlmaccess-ca is not one that Tilism Access made")
 	errCATPM     = errors.New("the TPM failed to make the routine CA key")
 	errCAKeyLost = errors.New("a key of the routine CA's pair is gone")
 )

@@ -16,7 +16,6 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 const (
@@ -1074,9 +1073,9 @@ func checkRequestRef(id string) error {
 	return nil
 }
 
-// Validate refuses a malformed code, verifier, key or signature, counts outside their limits, 2 recovery keys of 1
-// identity, and a recovery key that is no admin key but has an admin key's identity, because the first document holds no 2
-// keys of 1 identity. It does not check the anchor's own rules or a signature, which the coordinator does after this.
+// Validate refuses a malformed code, verifier, key or signature, counts outside their limits, 2 recovery keys of 1 identity, and a
+// recovery key that is no admin key but has an admin key's identity, because the first document holds no 2 keys of 1 identity. It does
+// not check the anchor's own rules or a signature, which the coordinator does after this.
 func (x *SignUpRequest) Validate() error {
 	if err := checkCode(x.GetCode()); err != nil {
 		return err
@@ -1153,28 +1152,10 @@ func parseKeys(what string, lines []string, max int) ([]ssh.PublicKey, error) {
 	return keys, nil
 }
 
-// CheckRecoveryIdentities is the rule of the recovery_keys of a [SignUpRequest], for SignUp and the operator's `tenant
-// create`. It refuses 2 recovery keys of 1 identity, so a key and its FIDO twin are 1 recovery key, and a recovery key
-// that is not an admin key but has the identity of 1, so a key keeps 1 role.
+// CheckRecoveryIdentities is the rule of the recovery_keys of a [SignUpRequest]. Its owner is
+// [policydoc.CheckRecoveryIdentities].
 func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
-	adminEncodings := map[string]bool{}
-	adminSecrets := map[string]bool{}
-	for _, k := range admin {
-		adminEncodings[string(k.Marshal())] = true
-		adminSecrets[sshsig.SecretID(k)] = true
-	}
-	seen := map[string]bool{}
-	for i, k := range recovery {
-		id := sshsig.SecretID(k)
-		if seen[id] {
-			return fmt.Errorf("recovery_keys %d has the identity of an earlier recovery key", i)
-		}
-		seen[id] = true
-		if !adminEncodings[string(k.Marshal())] && adminSecrets[id] {
-			return fmt.Errorf("recovery_keys %d is no admin key and has the identity of 1", i)
-		}
-	}
-	return nil
+	return policydoc.CheckRecoveryIdentities(admin, recovery)
 }
 
 func (x *SignUpResponse) Validate() error {

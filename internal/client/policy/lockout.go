@@ -18,5 +18,5 @@ func (c *grantsCompiler) warnLockout(server string, h policydoc.Host) {
 		return
 	}
 	c.warn(canon.PathField(canon.PathKey("hosts", server), "target"),
-		"no grant of the owner gives the account %s on host %s, so the owner's ssh login there is refused and tilism can't push to it", quote(user), quote(server))
+		"no grant of the owner gives the account %s on host %s, so the owner's ssh login there is refused and Tilism Access can't push to it", quote(user), quote(server))
 }

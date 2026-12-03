@@ -90,11 +90,11 @@ func TestLoginSignsTheCertificateForExactlyTheOwnersLoginsAndReplacesTheOldOne(t
 	if err := Check(w.head, loginKey, oldParsed.(*ssh.Certificate), epoch); !errors.Is(err, ErrInvalid) { //nolint:forcetypeassert // oldCert makes a certificate
 		t.Errorf("Check of the previous binary's certificate = %v, want ErrInvalid", err)
 	}
-	until := time.Unix(w.head.Expires, 0).Local().Format("15:04")
+	until := time.Unix(w.head.Expires, 0).Local().Format("2006-01-02 15:04 MST")
 	if got, want := w.out.String(), "Signed in to 2 servers until "+until+".\n"; !strings.HasPrefix(got, want) {
 		t.Errorf("stdout %q, want it to start with %q", got, want)
 	}
-	if got, want := w.errOut.String(), "tilism: Signing your login to 2 servers until "+until+". Touch your key.\n"; got != want {
+	if got, want := w.errOut.String(), "tilism: Signing your login to 2 servers until "+until+".\n"; got != want {
 		t.Errorf("stderr %q, want %q", got, want)
 	}
 	if n := w.signs(); n != 1 {

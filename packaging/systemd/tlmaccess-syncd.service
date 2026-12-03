@@ -1,5 +1,5 @@
 [Unit]
-Description=tilism access: fetches signed updates and sends status reports (no root)
+Description=Tilism Access: fetches signed updates and sends status reports (no root)
 After=network-online.target
 Wants=network-online.target
 

@@ -5,8 +5,8 @@
 # Required-Stop:     $remote_fs $network $syslog
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: tilism access sync
-# Description:       Fetches signed updates and sends status reports for tilism access, as its own user and never as
+# Short-Description: Tilism Access sync
+# Description:       Fetches signed updates and sends status reports for Tilism Access, as its own user and never as
 #                    root. Apply is cron's (/etc/cron.d/tilism-access).
 ### END INIT INFO
 #

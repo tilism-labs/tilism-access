@@ -60,7 +60,7 @@ func (d Document) Entry() (*commonv1.Entry, error) {
 	case err != nil:
 		return nil, err
 	case env.Kind != wire.KindGrants:
-		return nil, fmt.Errorf("the held line is a %s envelope, not a grants document", env.Kind)
+		return nil, fmt.Errorf("the held line is a %s envelope, not a set of access rules", env.Kind)
 	case bundle.RecordID(env.Object) != d.Hash:
 		return nil, errors.New("the held line holds another document than its hash names")
 	}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# pkg(8) pre-install for tilism access on FreeBSD and OPNsense: makes the account sync runs as. It is
+# pkg(8) pre-install for Tilism Access on FreeBSD and OPNsense: makes the account sync runs as. It is
 # its own group's only member, has no supplementary group, and cannot log in. The package makes it, and an OPNsense
 # account sync leaves it, since that purges only uids of 2000 and up that config.xml does not list.
 set -eu
@@ -11,7 +11,7 @@ SYNC_ID=683
 SYNC_NAME=_tilism-access
 
 refuse() {
-	echo "tilism-access: $*, so the package is not installed" >&2
+	echo "Tilism Access: $*, so the package is not installed" >&2
 	exit 1
 }
 
@@ -32,5 +32,5 @@ elif [ "$(pw groupshow -n "$SYNC_NAME" | cut -d: -f3,4)" != "$SYNC_ID:" ]; then
 fi
 
 if ! pw usershow -n "$SYNC_NAME" >/dev/null 2>&1; then
-	pw useradd -n "$SYNC_NAME" -u "$SYNC_ID" -g "$SYNC_NAME" -c "tilism access sync (no login)" -d /nonexistent -s /usr/sbin/nologin -h -
+	pw useradd -n "$SYNC_NAME" -u "$SYNC_ID" -g "$SYNC_NAME" -c "Tilism Access sync (no login)" -d /nonexistent -s /usr/sbin/nologin -h -
 fi

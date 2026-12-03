@@ -96,7 +96,7 @@ func TestNotesQuoteEachLineOfTheHostsStderr(t *testing.T) {
 		{"blank lines are dropped", Result{Stderr: []byte("\na\n\nb\n")}, []string{`"a"`, `"b"`}},
 		{"a note longer than 32 bytes is whole", Result{Stderr: []byte(strings.Repeat("a", 40))}, []string{`"` + strings.Repeat("a", 40) + `"`}},
 		{"an escape sequence", Result{Stderr: []byte("\x1b[2J\x07\r")}, []string{`"\x1b[2J\a"`}},
-		{"a text that was cut", Result{Stderr: []byte("a"), Cut: true}, []string{`"a"`, "(more, which tilism did not keep)"}},
+		{"a text that was cut", Result{Stderr: []byte("a"), Cut: true}, []string{`"a"`, "(more, which Tilism Access did not keep)"}},
 	} {
 		if got := c.res.Notes(); !slices.Equal(got, c.want) {
 			t.Errorf("%s: Notes gave %q, want %q", c.name, got, c.want)

@@ -68,7 +68,7 @@ func TestLoadRefuses(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{"a version this tilism does not read", `{"hosts":{},"version":2}`, "version 2"},
+		{"a version this Tilism Access does not read", `{"hosts":{},"version":2}`, "version 2"},
 		{"a field it does not know", fileOf(entry("web", a, "known-hosts", ra, `"extra":1,`)), "unknown field"},
 		{"a pin that is not 1 of the 5", fileOf(entry("web", a, "trusted", ra, "")), "not known-hosts"},
 		{"a host name with an upper-case letter", fileOf(entry("Web", a, "known-hosts", ra, "")), "host name"},

@@ -40,7 +40,7 @@ func (c Change) String() string {
 }
 
 // ErrUndescribed is [Diff]'s refusal of a next policy that differs from the head in a field that no line of the diff reports.
-var ErrUndescribed = errors.New("this policy changes a field that this version of tilism can't show you, so update tilism and run publish again")
+var ErrUndescribed = errors.New("this policy changes a field that this version of Tilism Access can't show you, so update Tilism Access and run publish again")
 
 // ErrTenantChanged is [Diff]'s refusal of a next policy of another tenant than the head's. No line shows a tenant, so a
 // difference is not a change that a newer tilism could show.
@@ -75,12 +75,25 @@ func newCollector() *collector { return &collector{facts: facts{}} }
 // put adds a fact whose identity is its kind and its quoted parts, so that no print can give 2 parts and 1 part with a space
 // the same identity.
 func (b *collector) put(words, kind string, parts ...string) {
+	b.facts[partsIdentity(kind, parts)] = fact{words: words, kind: kind}
+}
+
+func partsIdentity(kind string, parts []string) string {
 	id := kind
 	for _, p := range parts {
 		id += " " + strconv.Quote(p)
 	}
-	b.facts[id] = fact{words: words, kind: kind}
+	return id
 }
+
+// limiting adds the coordinator's key key, of kind, which can only hold off a drop or take access away and never grants, so
+// its addition is never a widening. Every publish that names servers takes these keys from the coordinator, so a rotation
+// that counted as a widening would teach the owner to ignore the count.
+func (b *collector) limiting(words, kind, key string) {
+	b.facts[partsIdentity(kind, []string{key})] = fact{words: words + ", which can delay or deny access and grants none", kind: kind, narrows: grantsNothing}
+}
+
+func grantsNothing(any) bool { return true }
 
 func (b *collector) identity(kind, name string, v any) string {
 	raw, err := canon.Encode(v)
@@ -213,8 +226,8 @@ func hoursWords(h uint64) string {
 	return fmt.Sprintf("for %d hours", h)
 }
 
-// delta is the changes from had to now. An addition widens, because a fact that the head lacks is access that the owner
-// did not sign before, unless it narrows a fact of the same subject that is gone.
+// delta is the changes from had to now. An addition widens, because a fact that the head lacks is access that the owner did
+// not sign before, unless its narrows rule holds of nil or of a fact of the same subject that is gone.
 func delta(prefix string, had, now facts) []Change {
 	var out []Change
 	gone := map[string][]fact{}
@@ -232,7 +245,7 @@ func delta(prefix string, had, now facts) []Change {
 			continue
 		}
 		f := now[id]
-		narrowed := f.narrows != nil && slices.ContainsFunc(gone[f.subject], func(old fact) bool { return f.narrows(old.value) })
+		narrowed := f.narrows != nil && (f.narrows(nil) || slices.ContainsFunc(gone[f.subject], func(old fact) bool { return f.narrows(old.value) }))
 		out = append(out, Change{Words: prefix + f.words, Widens: !narrowed})
 	}
 	return out
@@ -242,7 +255,7 @@ func grantsOf(d policydoc.Doc) (map[string]bundle.Grants, error) {
 	docs, found := CompileGrants(fileOf(d), d, nil)
 	for _, f := range found {
 		if !f.Warning {
-			return nil, fmt.Errorf("the grants documents of this policy do not compile: %s", f.Message)
+			return nil, fmt.Errorf("the access rules of this policy do not compile: %s", f.Message)
 		}
 	}
 	out := make(map[string]bundle.Grants, len(docs))
@@ -266,10 +279,10 @@ func settings(d policydoc.Doc) (facts, error) {
 		b.put("the emergency key "+fingerprint(k), "emergency", k)
 	}
 	for _, k := range d.SyncKeys.All() {
-		b.put("the coordination service's sync key "+fingerprint(k), "sync", k)
+		b.limiting("the coordination service's sync key "+fingerprint(k), "sync", k)
 	}
 	if d.NarrowingKey != "" {
-		b.put("the coordination service's narrowing key "+fingerprint(d.NarrowingKey), "narrowing", d.NarrowingKey)
+		b.limiting("the coordination service's narrowing key "+fingerprint(d.NarrowingKey), "narrowing", d.NarrowingKey)
 	}
 	if d.RoutineCA != "" {
 		b.put("the routine CA "+fingerprint(d.RoutineCA)+", run by "+cmp.Or(d.RoutineCAOperator, "the vendor"), "ca", d.RoutineCA, d.RoutineCAOperator)

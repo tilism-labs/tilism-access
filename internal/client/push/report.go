@@ -120,7 +120,7 @@ func sayQuoted(w io.Writer, lead string, texts []string) {
 }
 
 func (r hostReport) sentWords() string {
-	return count(r.grantsSent, "grants document") + " and " + count(r.recordsSent, "record")
+	return countRuleSets(r.grantsSent) + " and " + count(r.recordsSent, "record")
 }
 
 func (r hostReport) says() string {
@@ -155,6 +155,13 @@ func count(n int, noun string) string {
 		return "1 " + noun
 	}
 	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+func countRuleSets(n int) string {
+	if n == 1 {
+		return "1 set of access rules"
+	}
+	return strconv.Itoa(n) + " sets of access rules"
 }
 
 func say(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }

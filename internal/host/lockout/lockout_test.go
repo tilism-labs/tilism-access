@@ -386,7 +386,7 @@ func TestKeyLoginRefusalNamesTheLineThatTurnsTheAccountAway(t *testing.T) {
 			set: map[string]string{"allowusers": "aarajh"}, want: "AllowUsers does not list it (" + hostConf + " line 1)"},
 		{name: "an account that the host lacks, under an AllowGroups that apply judges once it has made the account", account: "tlmaccess-root",
 			set: map[string]string{"allowgroups": "wheel"}},
-		{name: "tilism's root account once apply has made it, whose groups an AllowGroups lists none of", account: "tlmaccess-root",
+		{name: "Tilism Access's root account once apply has made it, whose groups an AllowGroups lists none of", account: "tlmaccess-root",
 			entry: "tlmaccess-root:x:1001:1001::/home/tlmaccess-root:/bin/sh", conf: "AllowGroups wheel\n",
 			set: map[string]string{"allowgroups": "wheel"}, want: "AllowGroups lists none of its groups (" + hostConf + " line 1)"},
 		{name: "an account that the host has, whose login shell ends every login", account: "tlmaccess-root",

@@ -19,7 +19,7 @@ const (
 
 // The pages that the listener answers with. Neither holds the state, the challenge or the code.
 const (
-	endedPage = "The sign-in ended. tilism, where you started it, says why.\n"
+	endedPage = "The sign-in ended. Tilism Access, where you started it, says why.\n"
 	otherPage = "This address takes only the console's sign-in.\n"
 )
 

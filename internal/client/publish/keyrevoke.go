@@ -51,11 +51,16 @@ var ErrHeadHoldsKey = errors.New("the head still holds the key")
 // `init --recover` tells it from the other ends of a revoke, because it is the only one that the owner chose.
 var errRevokeNotConfirmed = errors.New("not confirmed, so nothing was revoked")
 
+// errAppHoldsKeys refuses the terminal's key revoke on a device whose keys the tilism app holds, before any question, touch
+// or signature, because the app's helper refuses to sign a record that revokes an admin key.
+var errAppHoldsKeys = errors.New("This Mac's keys are in the Tilism Access app. Use Remove… on the device's row.") //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
+
 const readsUntilHead = "The lost device's read key keeps reading every document and posting agent records until the head holds the policy without it.\n"
 
-// RevokeKey drops the admin key called label and its device's read key from the policy, with the keys the owner chooses in the
-// review. Every refusal comes before anything is signed, posted or saved, and every error after the post is an [AfterRecord]
-// one. It is done only when the stored head lacks the key, else the error wraps [ErrHeadHoldsKey].
+// RevokeKey is `tilism key revoke LABEL`: it drops the admin key called label, and its device's read key, from the policy.
+// Every refusal, a failed review included, comes before the record is signed, posted or saved and changes nothing, and every
+// error after the post is an [AfterRecord] one. It is done only when the stored head lacks the key, else the error wraps
+// [ErrHeadHoldsKey].
 func (p Publisher) RevokeKey(ctx context.Context, label string) error {
 	return p.revokeKeyBefore(ctx, label, nil)
 }
@@ -75,6 +80,9 @@ func (p Publisher) revokeKeyBefore(ctx context.Context, label string, next []str
 	var owner localstate.Paths
 	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		owner = paths
+		if s.AppHoldsKeys() {
+			return errAppHoldsKeys
+		}
 		if !s.Published || s.Head == nil {
 			return errors.New("this account has no published policy yet, so there is no admin key to revoke. Run tilism publish first")
 		}
@@ -314,9 +322,9 @@ type beside struct {
 }
 
 func dropLines(label string, reads int, b beside) []string {
-	lines := []string{fmt.Sprintf("This revokes the admin key %s and publishes a policy without it.", canon.Quote([]byte(label)))}
+	lines := []string{fmt.Sprintf("This removes the key %s from your account.", canon.Quote([]byte(label)))}
 	if reads > 0 {
-		lines = append(lines, "It also drops the read key of that device, which stops reading once the policy without it is the head.")
+		lines = append(lines, "That device is also signed out of your account once the removal is published.")
 	}
 	for _, k := range b.chosen {
 		if slices.Contains(b.otherKey, k) {
@@ -400,7 +408,7 @@ func (r revocation) keyToRevoke(label string) (policydoc.AdminKey, error) {
 	left := adminsStaying(doc, *r.s, found.Key)
 	switch {
 	case found.Key == "":
-		return policydoc.AdminKey{}, fmt.Errorf("the head policy has no admin key called %s, so nothing was revoked. An agent is revoked with tilism agent revoke, and a key that waits for your next publish is in no policy yet", quoted)
+		return policydoc.AdminKey{}, fmt.Errorf("your published policy has no admin key called %s, so nothing was revoked. An agent is revoked with tilism agent revoke, and a key that waits for your next publish is in no policy yet", quoted)
 	case left == 0:
 		return policydoc.AdminKey{}, fmt.Errorf("%s is the only admin key of the policy that is not being revoked, so nothing was revoked: a policy needs 1 admin key", quoted)
 	case doc.AdminThreshold > uint64(left): //nolint:gosec // G115: left is a count of at most 16 keys

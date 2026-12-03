@@ -51,7 +51,7 @@ func (p Pusher) pushTo(ctx context.Context, session *enrol.Session, t target) ho
 		}
 		if r.pushes == 0 {
 			say(p.Admin.Err, "%s: sending %s and %s. The host may take up to %d minutes to answer.\n", t.name,
-				count(len(rest.Grants), "grants document"), count(len(rest.Records), "record"), hostBound/time.Minute)
+				countRuleSets(len(rest.Grants)), count(len(rest.Records), "record"), hostBound/time.Minute)
 		}
 		rest = held.Chain{Grants: rest.Grants[push.grants:], Records: rest.Records[push.records:]}
 		answer, err := receive(ctx, session, push.stdin)
@@ -93,7 +93,7 @@ func receive(ctx context.Context, session *enrol.Session, stdin []byte) (pushans
 	}
 	switch {
 	case res.Status == statusUsage:
-		return pushanswer.Answer{}, errors.New("the host's receive took this push as a usage error, which this tilism never sends")
+		return pushanswer.Answer{}, errors.New("the host's receive took this push as a usage error, which this Tilism Access never sends")
 	case res.Status > statusRefused:
 		return pushanswer.Answer{}, fmt.Errorf("the host's receive ended with status %d, which it does not give", res.Status)
 	case res.Status == statusRefused && len(res.Stdout) == 0:

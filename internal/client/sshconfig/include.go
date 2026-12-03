@@ -23,7 +23,7 @@ func ConfigPath(state string) string { return filepath.Join(state, stateDir, con
 // IncludeLines are the 2 lines for the top of ~/.ssh/config for the config at path, which has passed [CheckPath]: the
 // Include, in double quotes when the path has a space, and a comment that tells the owner how to undo it.
 func IncludeLines(path string) [2]string {
-	return [2]string{"Include " + word(path), "# added by tilism; delete both lines to undo"}
+	return [2]string{"Include " + word(path), "# added by Tilism Access; delete both lines to undo"}
 }
 
 // Present reports whether the first line of the ssh config in raw that is not blank or a comment is an Include of path, the only

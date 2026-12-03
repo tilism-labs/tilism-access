@@ -1,5 +1,5 @@
 [Unit]
-Description=tilism access: applies owner-signed SSH access to this server (root, no network)
+Description=Tilism Access: applies owner-signed SSH access to this server (root, no network)
 # Runs come back to back (path unit, timer, one-shots' pull); each is bounded by the spool's per-run caps and the path
 # unit's own trigger limit, so the default start limit (5 in 10 s) would only fail the unit and, with it, the path unit.
 StartLimitIntervalSec=0

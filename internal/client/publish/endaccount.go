@@ -89,7 +89,7 @@ func confirmEnd(owner, tenant string) error {
 		return &UsageError{errors.New("this device's owner state is of another tenant than --confirm-tenant names, so nothing was changed. Run tilism status --json to see its account")}
 	}
 	if err := localstate.CheckPrivateDir(owner); err != nil {
-		return fmt.Errorf("tilism ends only an owner state directory of yours that no one else can reach, and %w, so nothing was changed", err)
+		return fmt.Errorf("only an owner state directory of yours that no one else can reach is ended by Tilism Access, and %w, so nothing was changed", err)
 	}
 	return nil
 }
@@ -240,7 +240,7 @@ func (r *endRun) lockBeside(dir string) (*localstate.RetiredLock, error) {
 		return nil, err
 	}
 	if err := localstate.CheckPrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("tilism removes only a directory of yours that no one else can reach, and %w, so it was kept", err)
+		return nil, fmt.Errorf("only a directory of yours that no one else can reach is removed by Tilism Access, and %w, so it was kept", err)
 	}
 	return r.hold.LockRetired(dir)
 }

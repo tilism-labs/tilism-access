@@ -51,14 +51,24 @@ type Claims struct {
 // by single spaces, so a second normaliser cannot disagree. It wraps [ErrAudience] for a tenant that is not a
 // lower-case hyphenated UUID, a zero or nil s, or an audience too long to carry.
 func Audience(tenant string, s *svc.Service) (string, error) {
-	if s == nil || s.URL() == "" || s.Pin().IsZero() {
-		return "", fmt.Errorf("%w: no coordination service", ErrAudience)
+	service, err := serviceAudience(s)
+	if err != nil {
+		return "", err
 	}
-	aud := tenant + " " + s.URL() + " " + s.Pin().String()
+	aud := tenant + " " + service
 	if err := validAudience(aud); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrAudience, err)
 	}
 	return aud, nil
+}
+
+// serviceAudience is "URL PIN" of s, spelled once for both [Audience] and [SignUpAudience]. It wraps [ErrAudience] for a
+// nil s or one with no URL or no pin.
+func serviceAudience(s *svc.Service) (string, error) {
+	if s == nil || s.URL() == "" || s.Pin().IsZero() {
+		return "", fmt.Errorf("%w: no coordination service", ErrAudience)
+	}
+	return s.URL() + " " + s.Pin().String(), nil
 }
 
 // Make signs a token for the procedure proc of the audience aud, issued at now and valid for [Life], and returns the

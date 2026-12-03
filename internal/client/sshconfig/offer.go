@@ -85,10 +85,10 @@ func Offer(ctx context.Context, in OfferInput) (Result, error) {
 	case err == nil:
 		return ResultDeclined, nil
 	case !errors.Is(err, fs.ErrNotExist):
-		return failed(in.Out, lines, "tilism's record of an earlier no can't be read", fmt.Errorf("sshconfig: %w", err))
+		return failed(in.Out, lines, "Tilism Access's record of an earlier no can't be read", fmt.Errorf("sshconfig: %w", err))
 	}
 	if !in.Terminal {
-		return manual(in.Out, lines, "tilism asks only in a terminal"), nil
+		return manual(in.Out, lines, "Tilism Access asks only in a terminal"), nil
 	}
 	found, reason, err := inspect(in, sshDir, cfg, file.tooLarge)
 	switch {
@@ -105,11 +105,11 @@ func Offer(ctx context.Context, in OfferInput) (Result, error) {
 		if err := localstate.WriteFile(declined, nil); err != nil {
 			return 0, err
 		}
-		say(in.Out, "Not added, and tilism won't ask again. To use your servers by name, add the 2 lines yourself.\n")
+		say(in.Out, "Not added, and Tilism Access won't ask again. To use your servers by name, add the 2 lines yourself.\n")
 		return ResultDeclined, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return failed(in.Out, lines, "tilism was stopped before it wrote", err)
+		return failed(in.Out, lines, "Tilism Access was stopped before it wrote", err)
 	}
 	if err := add(in.write, cfg, file.raw, lines, found); err != nil {
 		return failed(in.Out, lines, "the write failed", err)
@@ -179,7 +179,7 @@ func inspect(in OfferInput, sshDir, cfg string, tooLarge bool) (t existing, reas
 	case err != nil:
 		return t, "", fmt.Errorf("sshconfig: %w", err)
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return t, "~/.ssh/config is a symbolic link, and tilism leaves the file that it points to alone", nil
+		return t, "~/.ssh/config is a symbolic link, and Tilism Access leaves the file that it points to alone", nil
 	case !fi.Mode().IsRegular():
 		return t, "~/.ssh/config is not a regular file", nil
 	case !ownedBy(fi, in.Uid):
@@ -212,12 +212,12 @@ func question(out io.Writer, lines [2]string, backup bool) string {
 	if backup {
 		note = ", after it saves the old file as ~/.ssh/config" + backupSuffix
 	}
-	say(out, "To use your servers by name, tilism can add these 2 lines at the top of ~/.ssh/config%s:\n  %s\n  %s\n", note, lines[0], lines[1])
+	say(out, "To use your servers by name, Tilism Access can add these 2 lines at the top of ~/.ssh/config%s:\n  %s\n  %s\n", note, lines[0], lines[1])
 	return "Add them?"
 }
 
 func manual(out io.Writer, lines [2]string, reason string) Result {
-	say(out, "tilism did not change ~/.ssh/config: %s. To use your servers by name, add these 2 lines at the top of it yourself:\n  %s\n  %s\n", reason, lines[0], lines[1])
+	say(out, "Tilism Access did not change ~/.ssh/config: %s. To use your servers by name, add these 2 lines at the top of it yourself:\n  %s\n  %s\n", reason, lines[0], lines[1])
 	return ResultManual
 }
 

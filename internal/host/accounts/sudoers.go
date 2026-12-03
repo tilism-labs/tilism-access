@@ -3,6 +3,7 @@ package accounts
 import (
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 )
@@ -10,6 +11,8 @@ import (
 // sudoersPrefix names the drop-ins this package owns, so that it removes no other file of the directory. sudo skips a
 // name with a dot, and an account name has none.
 const sudoersPrefix = "tlmaccess-"
+
+func DropIns(dir string) string { return path.Join(dir, sudoersPrefix+"*") }
 
 const sudoersHeader = "# managed by tlmaccess-apply\n"
 

@@ -64,7 +64,7 @@ func loadOwed(owner string, limit int) (owedRetires, error) {
 	}
 	var f owedRetires
 	if err := localstate.DecodeJSON(raw, &f); err != nil {
-		return owedRetires{}, fmt.Errorf("%s is not a record this tilism reads, so no records are retired from it: %w", path, err)
+		return owedRetires{}, fmt.Errorf("%s is not a record this Tilism Access reads, so no records are retired from it: %w", path, err)
 	}
 	for i, d := range f.Owed {
 		if _, err := d.dropped(); err != nil {

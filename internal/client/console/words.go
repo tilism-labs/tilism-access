@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
 // Words is the [Prompter] of the terminal's `tilism console [--path PATH]`: it asks the questions in sentences on out, which
@@ -33,7 +35,7 @@ func (w *Words) NewConsole(ctx context.Context, pinned, site string) (bool, erro
 }
 
 func (w *Words) Opened(site string, until time.Time) {
-	w.say("Your browser opened the Console at %s. Sign in there, and then type here the code that it shows. This waits until %s.\n", site, clock(until))
+	w.say("Your browser opened the Console at %s. Sign in there, and then type here the code that it shows. This waits until %s.\n", site, publish.Clock(until))
 }
 
 func (w *Words) Code(ctx context.Context, ask CodeAsk) ([]byte, error) {
@@ -48,13 +50,13 @@ func (w *Words) Code(ctx context.Context, ask CodeAsk) ([]byte, error) {
 	return w.answers.next(ctx)
 }
 
-func (w *Words) Touch(p Purpose) {
-	w.say("Signing 1 browser in to the Console at %s, for the account %s on %s, opening %s, with a sign-in that lasts %s. Touch your key.\n",
-		p.Site, p.Tenant, p.Service, p.Path, lifetime(p.Life))
+func (w *Words) Touch(p Purpose, asking func(what string) string) {
+	w.say("%s\n", asking(fmt.Sprintf("1 browser in to the Console at %s, for the account %s on %s, opening %s, with a sign-in that lasts %s",
+		p.Site, p.Tenant, p.Service, p.Path, lifetime(p.Life))))
 }
 
 func (w *Words) Signed(p Purpose, until time.Time) {
-	w.say("Your browser is signed in to the Console at %s. tilism listens until %s in case another browser asks for the same sign-in, and Ctrl-C stops it.\n", p.Site, clock(until))
+	w.say("Your browser is signed in to the Console at %s. Tilism Access listens until %s in case another browser asks for the same sign-in, and Ctrl-C stops it.\n", p.Site, publish.Clock(until))
 }
 
 // Report is the terminal's end of a sign-in that worked, on stdout: that the browser was signed in, and that another browser
@@ -67,8 +69,6 @@ func Report(out io.Writer, r Result) {
 }
 
 func (w *Words) say(format string, args ...any) { _, _ = fmt.Fprintf(w.out, format, args...) }
-
-func clock(t time.Time) string { return t.Local().Format("15:04") }
 
 func lifetime(d time.Duration) string {
 	if d >= time.Minute && d%time.Minute == 0 {

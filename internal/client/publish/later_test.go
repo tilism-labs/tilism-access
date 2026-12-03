@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -142,7 +143,7 @@ func TestLaterPublishSignsTheVersionAfterTheHead(t *testing.T) {
 			if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) {
 				t.Errorf("the helper was asked %v, want %v: the pair under 1 approval and no touch for the call", w.asked(t), want)
 			}
-			if !strings.Contains(w.out.String(), "Signing this policy, which is version 2 after version 1") {
+			if !strings.Contains(w.out.String(), "This policy expires ") {
 				t.Error("the owner was not shown the change before the signing")
 			}
 		})
@@ -233,10 +234,11 @@ func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T
 	noBatch := func(t *testing.T, w *world) { w.helper.withoutBatches(t) }
 	noTerminal := func(_ *testing.T, w *world) { w.admin.Terminal = false }
 	const (
-		first, next = "The first policy:", "Signing this policy, which is version 2"
+		first, next = "The first policy:", "This policy expires "
 		question    = "Sign and publish this? [y/N]"
-		touch       = "Touch your key to sign"
+		touchLine   = `Signing (this|the first) policy\.`
 	)
+	touch := regexp.MustCompile(touchLine)
 	tests := []struct {
 		name    string
 		world   func(t *testing.T) *world
@@ -276,10 +278,10 @@ func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T
 			}
 			if at := strings.Index(stderr.String(), question); at >= 0 {
 				before, after := stderr.String()[:at], stderr.String()[at:]
-				if !strings.Contains(before, tc.shows) || strings.Contains(before, touch) {
+				if !strings.Contains(before, tc.shows) || touch.MatchString(before) {
 					t.Errorf("before the question the owner read %q, want the diff and no touch notice", before)
 				}
-				if tc.wantErr == "" && !strings.Contains(after, touch) {
+				if tc.wantErr == "" && !touch.MatchString(after) {
 					t.Errorf("after a yes the owner read %q, want the touch notice", after)
 				}
 			}
@@ -809,8 +811,8 @@ func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *te
 		sent    int
 	}{
 		{"a change of this build", func(*testing.T, *world) {}, "", 1},
-		{"a file of the previous binary", func(t *testing.T, w *world) { w.keepPair(t, w.savedPair(t)) }, "got no grants document", 0},
-		{"a document that names another server than its own", func(t *testing.T, w *world) { w.relabelFirstGrants(t) }, "labels a grants document for server web9", 0},
+		{"a file of the previous binary", func(t *testing.T, w *world) { w.keepPair(t, w.savedPair(t)) }, "got no access rules", 0},
+		{"a document that names another server than its own", func(t *testing.T, w *world) { w.relabelFirstGrants(t) }, "labels a set of access rules for server web9", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -830,11 +832,11 @@ func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *te
 			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("the retry = %v, want %q", err, tc.wantErr)
 			}
-			if len(w.co.grants) != tc.sent || (tc.sent == 1 && strings.Contains(w.out.String(), "got no grants document")) {
+			if len(w.co.grants) != tc.sent || (tc.sent == 1 && strings.Contains(w.out.String(), "got no access rules")) {
 				t.Errorf("the coordinator took %d grants documents, want %d, and the owner was told %q", len(w.co.grants), tc.sent, w.out.String())
 			}
 			doc := w.headDoc(t)
-			if tc.wantErr == "labels a grants document for server web9" {
+			if tc.wantErr == "labels a set of access rules for server web9" {
 				if doc.Version != 1 {
 					t.Errorf("the head is version %d, want 1: a change that could not be sent whole sends nothing", doc.Version)
 				}
@@ -873,7 +875,7 @@ func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFro
 	}{
 		{"a later policy whose answer was lost", false, lost, nil, "could not be sent", "already holds"},
 		{"a later policy whose state could not be saved", false, (*world).breakSaves, func(_ *testing.T, w *world) error { return w.mendSaves() }, "could not record it", "already holds"},
-		{"a first policy whose answer was lost", true, lost, nil, "could not be sent", "Published version 1"},
+		{"a first policy whose answer was lost", true, lost, nil, "could not be sent", "Published your policy."},
 		{"a later policy that lapsed after the follower recorded it", false, lost, func(t *testing.T, w *world) error {
 			w.followerAdvancesAlone(t)
 			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
@@ -942,7 +944,7 @@ func TestASavedPairThatIsAlreadyTheHeadIsRemovedAndThePublishGoesOn(t *testing.T
 	if _, err := os.Stat(filepath.Join(w.paths.Owner, localstate.PendingPublishFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the stale pair is still there: %v", err)
 	}
-	if !strings.Contains(w.out.String(), "is the head policy") {
+	if !strings.Contains(w.out.String(), "is your published policy") {
 		t.Error("the output does not say that the stale pair was removed")
 	}
 }

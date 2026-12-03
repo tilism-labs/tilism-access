@@ -1,6 +1,6 @@
-# SSHSIG as tilism uses it
+# SSHSIG as Tilism Access uses it
 
-Every signed object in tilism is a message plus a detached signature in the SSHSIG format that OpenSSH defines in its `PROTOCOL.sshsig` file and that `ssh-keygen -Y sign` and `ssh-keygen -Y verify` read and write. This file says exactly which SSHSIG inputs a tilism verifier accepts. It is written so that a verifier in another language reaches the same verdict as the reference implementation on every input, including the inputs that OpenSSH accepts and tilism refuses.
+Every signed object in Tilism Access is a message plus a detached signature in the SSHSIG format that OpenSSH defines in its `PROTOCOL.sshsig` file and that `ssh-keygen -Y sign` and `ssh-keygen -Y verify` read and write. This file says exactly which SSHSIG inputs a Tilism Access verifier accepts. It is written so that a verifier in another language reaches the same verdict as the reference implementation on every input, including the inputs that OpenSSH accepts and Tilism Access refuses.
 
 OpenSSH stays the verifier of record on servers. A component that acts on a signature checks it twice, once by the rules in this file and once by a second check, and it acts only when both accept. This file specifies the first check, and [The second check](#the-second-check) says which second check a component makes and how the verdicts combine.
 
@@ -46,13 +46,13 @@ The armored text, once decoded, is the signature blob. It has this layout.
 
 A verifier MUST refuse a blob whose first 6 bytes are not `SSHSIG`. [vector: sshsig/refusal-blob-magic-is-not-sshsig]
 
-A verifier MUST refuse a blob whose version is anything other than 1, whether the number is above 1 or below it. [vector: sshsig/refusal-blob-version-2] [vector: sshsig/refusal-blob-version-16777217] [vector: sshsig/refusal-blob-version-0] OpenSSH refuses a version above 1 and accepts version 0, and tilism refuses both.
+A verifier MUST refuse a blob whose version is anything other than 1, whether the number is above 1 or below it. [vector: sshsig/refusal-blob-version-2] [vector: sshsig/refusal-blob-version-16777217] [vector: sshsig/refusal-blob-version-0] OpenSSH refuses a version above 1 and accepts version 0, and Tilism Access refuses both.
 
 A verifier MUST refuse a blob that ends inside a field, including a field whose length runs past the end of the blob. [vector: sshsig/refusal-blob-cut-after-version] [vector: sshsig/refusal-blob-cut-inside-public-key] [vector: sshsig/refusal-blob-cut-inside-signature] [vector: sshsig/refusal-blob-length-runs-past-the-end]
 
 A verifier MUST refuse a blob that has any byte after the signature field, including a second signature written after the first. [vector: sshsig/refusal-blob-second-signature-after-the-first]
 
-A verifier MUST refuse a blob whose reserved field is not empty, whether or not the signature covers the text that the field holds. [vector: sshsig/refusal-blob-reserved-tag-unsigned] [vector: sshsig/refusal-blob-reserved-tag-signed] OpenSSH ignores the field when the signature does not cover it, and tilism refuses it, because an unknown tag is a statement that the verifier cannot interpret.
+A verifier MUST refuse a blob whose reserved field is not empty, whether or not the signature covers the text that the field holds. [vector: sshsig/refusal-blob-reserved-tag-unsigned] [vector: sshsig/refusal-blob-reserved-tag-signed] OpenSSH ignores the field when the signature does not cover it, and Tilism Access refuses it, because an unknown tag is a statement that the verifier cannot interpret.
 
 The refusals in this section all give the reason `Format`.
 
@@ -89,13 +89,13 @@ A verifier MUST refuse input whose first byte is not the first byte of the heade
 
 A verifier MUST refuse a header or a footer that is altered in any way, including a footer that is cut short, and MUST refuse input that has no footer. [vector: sshsig/refusal-armor-header-altered] [vector: sshsig/refusal-armor-footer-altered] [vector: sshsig/refusal-armor-footer-cut-short] [vector: sshsig/refusal-armor-no-footer]
 
-A verifier MUST refuse input that has any text after the footer line, other than 1 line feed that ends it. [vector: sshsig/refusal-armor-text-after-footer] [vector: sshsig/refusal-armor-blank-line-after-footer] A footer line that ends the input is accepted with that line feed and without it. A second line feed, a blank line or any other byte is refused. OpenSSH accepts text after the footer, and tilism refuses it.
+A verifier MUST refuse input that has any text after the footer line, other than 1 line feed that ends it. [vector: sshsig/refusal-armor-text-after-footer] [vector: sshsig/refusal-armor-blank-line-after-footer] A footer line that ends the input is accepted with that line feed and without it. A second line feed, a blank line or any other byte is refused. OpenSSH accepts text after the footer, and Tilism Access refuses it.
 
 A verifier MUST refuse input that has no base64 line between the header and the footer. [vector: sshsig/refusal-armor-header-and-footer-only]
 
-A verifier MUST refuse an empty line between the header and the footer. [vector: sshsig/refusal-armor-blank-line-inside-body] OpenSSH accepts it, and tilism refuses it.
+A verifier MUST refuse an empty line between the header and the footer. [vector: sshsig/refusal-armor-blank-line-inside-body] OpenSSH accepts it, and Tilism Access refuses it.
 
-A verifier MUST refuse input that holds a carriage return (byte 0x0D) anywhere inside a base64 line, which includes input whose lines all end in a carriage return and a line feed. [vector: sshsig/refusal-armor-carriage-return-inside-line] [vector: sshsig/refusal-armor-crlf-line-ends] OpenSSH accepts a carriage return inside a line on every pinned version, and accepts carriage return and line feed line ends from 9.6p1 on, and tilism refuses both.
+A verifier MUST refuse input that holds a carriage return (byte 0x0D) anywhere inside a base64 line, which includes input whose lines all end in a carriage return and a line feed. [vector: sshsig/refusal-armor-carriage-return-inside-line] [vector: sshsig/refusal-armor-crlf-line-ends] OpenSSH accepts a carriage return inside a line on every pinned version, and accepts carriage return and line feed line ends from 9.6p1 on, and Tilism Access refuses both.
 
 A verifier MUST refuse a base64 line that has a character outside the standard alphabet, a space included, and MUST refuse base64 whose padding is not canonical. [vector: sshsig/refusal-armor-character-outside-base64] The base64 lines are joined with nothing between them and decoded as 1 text, so padding belongs only at the end of the last line, and the unused bits of the last quantum are zero.
 
@@ -137,7 +137,7 @@ The SSHSIG layer sets no minimum key size of its own. The caller decides what a 
 
 ### ECDSA signatures
 
-The signature bytes of an ECDSA key are exactly 2 SSH mpints, r and then s, as RFC 5656 section 3.1.2 writes them, in the shortest form, and nothing after them. A verifier MUST refuse an ECDSA signature whose integers carry a redundant leading zero byte, and MUST refuse one with any byte after s, with the reason `Format`. [vector: sshsig/refusal-ecdsa-redundant-leading-zeros] [vector: sshsig/refusal-ecdsa-byte-after-s] OpenSSH accepts the redundant zero, and tilism refuses it.
+The signature bytes of an ECDSA key are exactly 2 SSH mpints, r and then s, as RFC 5656 section 3.1.2 writes them, in the shortest form, and nothing after them. A verifier MUST refuse an ECDSA signature whose integers carry a redundant leading zero byte, and MUST refuse one with any byte after s, with the reason `Format`. [vector: sshsig/refusal-ecdsa-redundant-leading-zeros] [vector: sshsig/refusal-ecdsa-byte-after-s] OpenSSH accepts the redundant zero, and Tilism Access refuses it.
 
 ### Ed25519 signatures
 
@@ -170,7 +170,7 @@ A verifier MUST refuse an empty namespace, and MUST refuse a namespace that has 
 
 A verifier MUST refuse a signature whose namespace is not the one the caller asked for, with the reason `Namespace`. [vector: sshsig/refusal-namespace-other]
 
-The table lists every namespace in which a tilism component signs or verifies, and the ones that v0.2 specifies before their code is built, whose rows say "from v0.2". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no tilism object uses.
+The table lists every namespace in which a Tilism Access component signs or verifies, and the ones that v0.2 specifies before their code is built, whose rows say "from v0.2". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no Tilism Access object uses.
 
 | Namespace | What is signed | Who signs | Described in |
 |---|---|---|---|
@@ -205,7 +205,7 @@ The table lists every namespace in which a tilism component signs or verifies, a
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |
 | `tlmaccess-agent-invite-approval` | reserved, never signed: the publish that adds an agent's key is its invite's approval | none, and a verifier refuses every signature in it | `agentdoc.md` |
 
-The text `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, is no namespace (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1`, `tlmaccess-sas-confirm-v1` and `tlmaccess-device-anchor-v1`, the labels of the pairing code, the commitment, the confirmation code and a device token's anchor check (`pairing.md`), and nor are `tlmaccess-host-join-v1` and `tlmaccess-account-check-v1`, the labels of a server's join and of its account check (`hostjoin.md`). A namespace or other label MUST NOT take any of them. (no vector: it limits the names that this specification gives)
+The text `tlmaccess-invite-seal-v1`, the HPKE `info` of the seal, is no namespace (`agentdoc.md`). Nor are `tlmaccess-sas-code-v1`, `tlmaccess-sas-commit-v1`, `tlmaccess-sas-confirm-v1`, `tlmaccess-sas-swap-v1` and `tlmaccess-device-anchor-v1`, the labels of the pairing code, the commitment, the confirmation code, the role swap's proof and a device token's anchor check (`pairing.md`), and nor are `tlmaccess-host-join-v1` and `tlmaccess-account-check-v1`, the labels of a server's join and of its account check (`hostjoin.md`). A namespace or other label MUST NOT take any of them. (no vector: it limits the names that this specification gives)
 
 A verifier of a signed document MUST pick the type of the document from the namespace the signature was verified in, and never from anything the document says. (no vector: the case in the bundle family named grants-refuse-unknown-namespace covers it, and this file's corpus is the sshsig family) A namespace that the document parser has no document type for is refused as `UnknownNamespace`, which is a refusal of the document layer and not of SSHSIG.
 
@@ -314,9 +314,9 @@ It then runs `ssh-keygen -Y verify -f <allowed_signers> -I tilism -n <namespace>
 
 The reference component checks at start that the program exists, with the reason `OpenSSHMissing` when it does not, and that the program accepts a known FIDO signature with the user-presence flag and refuses the same signature over a changed message, with the reason `OpenSSHUnsupported` when it does not. A missing or too old program then fails at start and not on the first signature. The floor is OpenSSH 8.2. A component MAY make this check or another that has the same effect. (no vector: it describes the environment and not an input; pkg/sshsig's tests cover it)
 
-## What tilism refuses that OpenSSH accepts
+## What Tilism Access refuses that OpenSSH accepts
 
-The corpus records, for each case, what `ssh-keygen -Y verify` answered on each pinned version. The table lists every case where tilism refuses and at least 1 version accepts, with the versions that accept it. Every other refusal case in the corpus is refused by all 10 versions as well.
+The corpus records, for each case, what `ssh-keygen -Y verify` answered on each pinned version. The table lists every case where Tilism Access refuses and at least 1 version accepts, with the versions that accept it. Every other refusal case in the corpus is refused by all 10 versions as well.
 
 | Case | What differs | Reason | OpenSSH versions that accept |
 |---|---|---|---|
@@ -393,7 +393,7 @@ A verifier refuses every blob version other than 1, so a new SSHSIG version is a
 
 This file assumes that anyone can hand a verifier signature bytes: a hostile signer, a hostile coordinator that relays what others signed, and an attacker on the network. It defends the verdict, which is whether a trusted key signed this message in this namespace.
 
-- The armor, the blob and the ECDSA and Ed25519 signature bytes each have 1 accepted spelling, and the corpus records every input on which tilism and OpenSSH differ that a case file can hold. So 2 verifiers that pass the corpus give the same verdict, and a signature that 1 component accepts is not refused by another for its encoding.
+- The armor, the blob and the ECDSA and Ed25519 signature bytes each have 1 accepted spelling, and the corpus records every input on which Tilism Access and OpenSSH differ that a case file can hold. So 2 verifiers that pass the corpus give the same verdict, and a signature that 1 component accepts is not refused by another for its encoding.
 - The namespace is part of the signed data, and the verifier picks the document type from the namespace it verified in. So a signature made for 1 role, such as a read token, never counts as another, such as a grants document.
 - The order of the checks makes a signature by a key nobody trusts cost a parse and a comparison and never a hash or an `ssh-keygen` run.
 - The second check means that a bug in 1 verifier alone does not accept a forgery, and a check that gives no verdict is never taken as `Good`.

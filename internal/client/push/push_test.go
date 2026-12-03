@@ -380,13 +380,13 @@ func TestHostPushCases(t *testing.T) {
 				w.keepRecord(10)
 			},
 			want: ErrNeedsLook, pushed: map[string]int{"web1": 1, "web2": 1},
-			lines: []string{"web1: sent; its report can't be read: ", "  sent 2 grants documents and 1 record. The host's answer says grants 1 accepted; records none.",
-				"web2: sent; not confirmed, because this device holds no grants document for it", "  sent 0 grants documents and 1 record."}},
+			lines: []string{"web1: sent; its report can't be read: ", "  sent 2 sets of access rules and 1 record. The host's answer says grants 1 accepted; records none.",
+				"web2: sent; not confirmed, because this device holds no access rules for it", "  sent 0 sets of access rules and 1 record."}},
 		{name: "2 servers named, the order given, and 1 named twice",
 			setup: func(w *world) { w.keepGrants("web1", 1); w.keepGrants("web2", 1) }, args: []string{"web2", "web1", "web2"},
-			want: ErrNeedsLook, pushed: map[string]int{"web1": 1, "web2": 1}, lines: []string{"web2: sent; ", "  sent 1 grants document", "web1: sent; ", "  sent 1 grants document"}},
+			want: ErrNeedsLook, pushed: map[string]int{"web1": 1, "web2": 1}, lines: []string{"web2: sent; ", "  sent 1 set of access rules", "web1: sent; ", "  sent 1 set of access rules"}},
 		{name: "a server with nothing held is left alone", setup: func(w *world) { w.keepGrants("web2", 1) },
-			want: ErrNeedsLook, pushed: map[string]int{"web1": 0, "web2": 1}, lines: []string{"web1: nothing is held for it", "web2: sent; ", "  sent 1 grants document"}},
+			want: ErrNeedsLook, pushed: map[string]int{"web1": 0, "web2": 1}, lines: []string{"web1: nothing is held for it", "web2: sent; ", "  sent 1 set of access rules"}},
 		{name: "nothing held for any server is no reason to look", want: nil, pushed: map[string]int{"web1": 0, "web2": 0},
 			lines: []string{"web1: nothing is held for it", "web2: nothing is held for it"}},
 		{name: "the host refuses a document and answers with exit 1", setup: func(w *world) {
@@ -400,18 +400,18 @@ func TestHostPushCases(t *testing.T) {
 			w.servers["web1"].script = []reply{{stderr: "Connection closed by host\n", status: 255}}
 		}, want: ErrNeedsLook, pushed: map[string]int{"web1": 1, "web2": 1},
 			lines: []string{`web1: failed, and the host may have taken the push that was sent: ssh failed (exit status 255): "Connection closed by host". Run tilism status web1`,
-				"web2: sent; ", "  sent 1 grants document"}},
+				"web2: sent; ", "  sent 1 set of access rules"}},
 		{name: "a held file that does not read is named and the rest is sent", setup: func(w *world) {
 			w.keepGrants("web1", 1)
 			w.plantHeld("web1", "2.json")
 		}, args: []string{"web1"}, want: ErrNeedsLook, pushed: map[string]int{"web1": 1},
-			lines: []string{"web1: sent; ", "  sent 1 grants document", `  not sent: "`}},
+			lines: []string{"web1: sent; ", "  sent 1 set of access rules", `  not sent: "`}},
 		{name: "a server whose held files were all skipped says so and names them", setup: func(w *world) {
 			w.plantHeld("web1", "1.json")
 			w.keepGrants("web2", 1)
 		}, want: ErrNeedsLook, pushed: map[string]int{"web1": 0, "web2": 1},
 			lines: []string{"web1: nothing was sent, because every file held for it was skipped (the reasons are below)", `  not sent: "`,
-				"web2: sent; ", "  sent 1 grants document"}},
+				"web2: sent; ", "  sent 1 set of access rules"}},
 		{name: "a server whose held store can't be listed is sent nothing, and the next is sent", setup: func(w *world) {
 			w.keepGrants("web2", 1)
 			if err := os.MkdirAll(filepath.Join(w.paths.Owner, "held", "grants"), 0o700); err != nil {
@@ -421,7 +421,7 @@ func TestHostPushCases(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, want: ErrNeedsLook, pushed: map[string]int{"web1": 0, "web2": 1},
-			lines: []string{"web1: nothing was sent, because what this device holds for it can't be read: held: ", "web2: sent; ", "  sent 1 grants document"}},
+			lines: []string{"web1: nothing was sent, because what this device holds for it can't be read: held: ", "web2: sent; ", "  sent 1 set of access rules"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

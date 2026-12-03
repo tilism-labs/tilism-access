@@ -19,7 +19,7 @@ import (
 
 const knownHostsFile = "known_hosts"
 
-const configHeader = "# written by tilism from the published policy; it is rewritten whole\n"
+const configHeader = "# written by Tilism Access from the published policy; it is rewritten whole\n"
 
 type Input struct {
 	// State is the owner state directory, and Exe is the tilism binary that ssh runs as `ensure` before it connects. Both go

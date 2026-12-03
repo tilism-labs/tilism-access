@@ -59,7 +59,7 @@ const (
 // Refusals of [Install]. A refusal of the release wraps [release.ErrRelease], [canon.ErrLimit], [release.ErrNoReleaseKey],
 // [ErrNoVerifier] or the signature verifier's own error.
 var (
-	ErrPlatform = errors.New("enrol: the host is not on a platform that tilism access installs on")
+	ErrPlatform = errors.New("enrol: the host is not on a platform that Tilism Access installs on")
 	// ErrProbe is an answer to the probe that is not the 3 lines that it prints, and is never read as a host with or
 	// without tlmaccess-apply.
 	ErrProbe       = errors.New("enrol: the host's answer to the install probe is not what the probe prints")

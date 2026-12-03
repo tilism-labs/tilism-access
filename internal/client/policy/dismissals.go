@@ -45,10 +45,10 @@ func LoadDismissals(dir string) (Dismissals, error) {
 	var file dismissedFile
 	err = localstate.DecodeJSON(raw, &file)
 	if err == nil && file.Version != dismissalsVersion {
-		err = fmt.Errorf("it is version %d, and this tilism reads version %d", file.Version, dismissalsVersion)
+		err = fmt.Errorf("it is version %d, and this Tilism Access reads version %d", file.Version, dismissalsVersion)
 	}
 	if err != nil {
-		return Dismissals{}, fmt.Errorf("policy: %s is not a file this tilism reads: %w", DismissalsFile, err)
+		return Dismissals{}, fmt.Errorf("policy: %s is not a file this Tilism Access reads: %w", DismissalsFile, err)
 	}
 	d := Dismissals{}
 	for _, e := range file.ShellEscapes {

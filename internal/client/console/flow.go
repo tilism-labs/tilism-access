@@ -58,6 +58,7 @@ type Held interface {
 	Account() keys.Account
 	// Pins is the origin that this device pinned, which Pin saves only under the hold that signed.
 	Pins
+	Asking(what string) string
 	Sign(ctx context.Context, in TokenInput) (string, error)
 	Release()
 }
@@ -116,7 +117,7 @@ type Prompter interface {
 	Opened(site string, until time.Time)
 	// Code returns the line that the owner typed, without its line ending. It never shows a code.
 	Code(ctx context.Context, ask CodeAsk) ([]byte, error)
-	Touch(p Purpose)
+	Touch(p Purpose, asking func(what string) string)
 	Signed(p Purpose, until time.Time)
 }
 
@@ -418,7 +419,7 @@ func (s signIn) sign(ctx context.Context, h Held, chal [challengeSize]byte) (str
 	if ctx.Err() != nil {
 		return "", context.Cause(ctx)
 	}
-	s.f.Prompt.Touch(s.p)
+	s.f.Prompt.Touch(s.p, h.Asking)
 	token, err := h.Sign(ctx, TokenInput{Head: head, Account: s.account, Chal: base64.RawURLEncoding.EncodeToString(chal[:]), Site: s.p.Site, Path: s.p.Path})
 	if err != nil {
 		return "", err

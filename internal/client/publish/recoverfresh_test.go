@@ -266,11 +266,11 @@ func TestAFreshStateRecoveryRefusesWhatItCanNotKeepApartAndChangesNothing(t *tes
 				t.Fatal(err)
 			}
 		}, is: errFreshStateHeld, apart: 1},
-		{name: "a state that this tilism can't read", prepare: func(t *testing.T, a *appRecovery, _ []byte) {
+		{name: "a state that this Tilism Access can't read", prepare: func(t *testing.T, a *appRecovery, _ []byte) {
 			if err := os.WriteFile(filepath.Join(a.paths.Owner, localstate.StateFile), []byte("{"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, says: "is not a state this tilism reads"},
+		}, says: "is not a state this Tilism Access reads"},
 		{name: "a login certificate that ensure is signing", prepare: func(t *testing.T, a *appRecovery, _ []byte) {
 			l, err := localstate.TryEnsure(a.paths.Owner)
 			if err != nil {

@@ -316,7 +316,7 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 		}, "the version is 1", nil, true},
 		{"2 grants documents for 1 server", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveSignedDrops(w.dir, dropsSigned, []*ownerv1.PublishGrantsRequest{grantsFor(t, "web1"), grantsFor(t, "web1")})
-		}, "2 grants documents are for server web1", nil, true},
+		}, "2 sets of access rules are for server web1", nil, true},
 		{"signatures that are not 1 for each record", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
 			return w.s.SaveSignedDrops(w.dir, DropsSignatures{Policy: []byte("p"), KeyList: []byte("k"), Records: [][]byte{[]byte("r1")}}, nil)
 		}, "1 signatures for the 2 records", nil, true},

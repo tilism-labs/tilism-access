@@ -159,7 +159,7 @@ func (x *reviewed) lines(now time.Time) ([]string, error) {
 	case retireStays:
 		return []string{"The record " + x.id + " can't be retired here, because it holds a retire or its retire needs more than 1 admin key's signature or a recovery key. Its entries stay in force on a server that holds it, and you give the access back by issuing it again, for example with a new certificate or key."}, nil
 	case retireSigned:
-		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and tilism posts it again on each run."}, nil
+		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and Tilism Access posts it again on each run."}, nil
 	}
 	heads, err := x.headlines()
 	if err != nil {

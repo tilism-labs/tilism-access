@@ -244,6 +244,17 @@ func policyFamily() docFamily {
 				d.RevokedHostKeys = policydoc.NewList(seedKey(40), seedKey(41))
 				return nil
 			})},
+			{id: "policy-accept-grants-that-give-the-same-access", signer: "ed25519", ns: ns, build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.Grants = policydoc.NewList(
+					policydoc.Grant{Who: "agent-m", As: "logs", On: "tag:web"},
+					policydoc.Grant{Who: "agent-m", As: "logs", On: "tag:web", TTL: policydoc.DefaultTTL},
+					policydoc.Grant{Who: "agent-m", As: "logs", On: "s2", TTL: 1800},
+					policydoc.Grant{Who: "agent-m", As: "logs", On: "s2", TTL: 1800},
+					policydoc.Grant{Who: "agent-m", As: "root", On: "s2", Envelope: true, TTL: 600, Commands: policydoc.NewList("/usr/bin/id", "/usr/bin/uptime")},
+					policydoc.Grant{Who: "agent-m", As: "root", On: "s2", Envelope: true, TTL: 600, Commands: policydoc.NewList("/usr/bin/uptime", "/usr/bin/id")},
+				)
+				return nil
+			})},
 			{id: "policy-accept-console-url", signer: "ed25519", ns: ns, build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
 				d.Services.ConsoleURL = "https://console.example.test"
 				return nil

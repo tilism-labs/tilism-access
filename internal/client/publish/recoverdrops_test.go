@@ -156,7 +156,7 @@ func TestTwoLostDevicesGiveOnePolicyAndOneRecordEach(t *testing.T) {
 		t.Errorf("the drops are the policy %s with the records %v, and the document lists %+v, want 1 policy and 2 records", d.Hash, d.Records, doc.Drops)
 	}
 	for _, label := range []string{"mac", "phone"} {
-		want := "This revokes the admin key " + canon.Quote([]byte(label)) + " and publishes a policy without it."
+		want := "This removes the key " + canon.Quote([]byte(label)) + " from your account."
 		if !slices.Contains(doc.Drops.Lines, want) {
 			t.Errorf("the lines are %q, want %q among them", doc.Drops.Lines, want)
 		}

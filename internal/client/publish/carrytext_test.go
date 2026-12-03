@@ -263,7 +263,7 @@ func TestTheHeadlinesOfADroppedKeyPrintBeforeTheVersionLine(t *testing.T) {
 				want = append(want, tc.device)
 			}
 			lines := strings.Split(out.String(), "\n")
-			if !slices.Equal(lines[:len(want)], want) || !strings.HasPrefix(lines[len(want)], "Signing this policy, which is version 2 after version 1") {
+			if !slices.Equal(lines[:len(want)], want) || !strings.HasPrefix(lines[len(want)], "This policy expires ") {
 				t.Errorf("the change prints\n%s\nwant the lines %q, and then the version line", out.String(), want)
 			}
 		})

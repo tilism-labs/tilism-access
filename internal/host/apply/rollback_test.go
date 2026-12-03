@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/host/accounts"
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
@@ -40,6 +41,43 @@ func TestARollbackIsDoneOnlyOnceSshdHasReloaded(t *testing.T) {
 						i, err, perr, rep.RollBackPending, pending, rep.RolledBack, r.linked(), want)
 				}
 				r.sshdT = nil
+			}
+		})
+	}
+}
+
+func TestARollbackTakesTheAccountsBackOnceItsWithdrawLandedAndOnlyOnce(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		sshdT   error
+		fails   bool
+		takes   bool
+		retakes bool
+	}{
+		{"a rollback whose takeaway works takes them back once, and a drop-in put back later stays", nil, false, true, false},
+		{"a rollback whose reload sshd -t refuses keeps the root account's sudo until the reload lands", errSshd, false, false, true},
+		{"a rollback whose takeaway fails after the withdraw landed is done, and the next run takes them back", nil, true, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.enrol()
+			_, _, err := r.apply(Options{}, r.docs().first)
+			must(t, err)
+			r.accts.wants, r.sshdT = nil, c.sshdT
+			if c.fails {
+				r.accts.script = func(accounts.Want) ([]error, error) { return nil, errors.New("rm: device busy") }
+			}
+			pending := c.sshdT != nil
+			for i, takes := range []bool{c.takes, c.retakes} {
+				rep, err := r.pipeline().Run(t.Context(), Trigger{RollBack: i == 0}, nil)
+				listed := slices.ContainsFunc(r.accts.wants, func(w accounts.Want) bool { return len(w.Accounts) > 0 || w.RootAccount != "" })
+				named := slices.ContainsFunc(rep.Dangers, func(d string) bool { return strings.Contains(d, "tlmaccess-*") })
+				if err != nil || listed || (len(r.accts.wants) > 0) != takes || rep.RollBackPending != pending || rep.RolledBack == pending || named != (c.fails && i == 0) {
+					t.Errorf("run %d: %v, pending %v, done %v, %d Wants of which one lists an account: %v, drop-ins named %v (%q); "+
+						"want no error, only empty Wants, a takeaway %v, pending %v, and the drop-ins named %v",
+						i, err, rep.RollBackPending, rep.RolledBack, len(r.accts.wants), listed, named, rep.Dangers, takes, pending, c.fails && i == 0)
+				}
+				r.accts.wants, r.accts.script, r.sshdT, pending = nil, nil, nil, false
 			}
 		})
 	}

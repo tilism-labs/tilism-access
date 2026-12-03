@@ -280,7 +280,7 @@ This is the open vector, which another implementation opens to check its suite, 
 
 ## The join token
 
-The join token is the text that the owner carries by hand from the owner's device to the machine that is to join as an agent. It holds the invite secret, so it is a bearer secret until the invite's `expires`, and the account, the anchor and the invite's hash, which the agent trusts because they came by that hand and not through the coordinator. Only tilism writes and reads it, so it has no namespace and is signed by nobody.
+The join token is the text that the owner carries by hand from the owner's device to the machine that is to join as an agent. It holds the invite secret, so it is a bearer secret until the invite's `expires`, and the account, the anchor and the invite's hash, which the agent trusts because they came by that hand and not through the coordinator. Only Tilism Access writes and reads it, so it has no namespace and is signed by nobody.
 
 The token is 10 words separated by 1 space, in this order:
 

@@ -36,7 +36,7 @@ func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, wantErr: ErrCAPlatform, refused: true,
 			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform}, not: []string{"upgrade"}},
 		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: ErrCAUserTaken, refused: true,
-			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because tilism never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"repairs"}},
+			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because Tilism Access never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"repairs"}},
 		{name: "a status that the removal does not tell apart", reply: enroltest.Reply{Status: 3, Stderr: "the server says so\n"}, want: []string{"did not finish", `"the server says so"`}},
 		{name: "a failed removal", reply: enroltest.Reply{Status: 1, Stderr: "the server says so\n"}, want: []string{`"the server says so"`}},
 		{name: "more than the cap", reply: enroltest.Reply{Text: strings.Repeat("a", maxCAAnswer+1)}, wantErr: ownerssh.ErrTooLong},
@@ -98,6 +98,11 @@ func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.host.Script(caInstalledCommand, tt.reply)
+			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
 			ctx := t.Context()
 			if tt.hang {
 				release := make(chan struct{})
@@ -107,11 +112,6 @@ func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
 				defer cancel()
 			}
-			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = s.Close() }()
 			installed, err := CAInstalled(ctx, s, "web1")
 			switch {
 			case tt.want == "" && (err != nil || installed != tt.installed):

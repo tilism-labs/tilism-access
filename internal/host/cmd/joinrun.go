@@ -192,6 +192,6 @@ func (h *host) commitJoin(ctx context.Context) error {
 	if err := h.endJoin(ctx); err != nil {
 		return fmt.Errorf("the server is enrolled, and its pending join was not dropped, which the next run does: %w", err)
 	}
-	note(h.e, "%s joined the account of tenant %s, and tilism access now manages its ssh logins", p.Anchor.Server, p.Anchor.Tenant)
+	note(h.e, "%s joined the account of tenant %s, and Tilism Access now manages its ssh logins", p.Anchor.Server, p.Anchor.Tenant)
 	return nil
 }

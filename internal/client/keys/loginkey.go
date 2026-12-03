@@ -37,7 +37,7 @@ const (
 	maxLoginAuthData = 256 << 10
 )
 
-const plainLoginKeyAdvice = "This version refuses a login key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and tilism makes its own login key."
+const plainLoginKeyAdvice = "This version refuses a login key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and Tilism Access makes its own login key."
 
 var (
 	// ErrLoginKeyNotHeld is a login key that no holder keeps, when the caller did not allow a start. Nothing was opened or

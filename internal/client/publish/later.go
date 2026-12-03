@@ -343,10 +343,10 @@ func (p Publisher) adopt(ctx context.Context, paths localstate.Paths, head polic
 		return false, fmt.Errorf("the policy in %s is the head, and the file could not be removed: %w", file, err)
 	}
 	if head.Hash() == was {
-		say(p.Admin.Out, "The saved pair in %s is the head policy, which this device recorded already, so it is removed.\n", file)
+		say(p.Admin.Out, "The saved pair in %s is your published policy, which this device recorded already, so it is removed.\n", file)
 		return false, nil
 	}
-	say(p.Admin.Out, "The coordination service already holds the version %d policy of the change that this device kept, so it is recorded as the head and the change is removed, and nothing was signed or sent.\n", head.Doc().Version)
+	say(p.Admin.Out, "The coordination service already holds the policy of the change that this device kept, so this device follows it now and the change is removed, and nothing was signed or sent.\n")
 	if expired {
 		say(p.Admin.Out, "It expired at %s. %s\n", expiryOf(head.Doc()), republishAdvice)
 	}
@@ -450,7 +450,7 @@ func (p Publisher) verifier(ctx context.Context, paths localstate.Paths) (sigdoc
 	}
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
-		return nil, fmt.Errorf("following the head policy needs ssh-keygen to check its signatures: %w", err)
+		return nil, fmt.Errorf("following your published policy needs ssh-keygen to check its signatures: %w", err)
 	}
 	if keygen, err = filepath.Abs(keygen); err != nil {
 		return nil, err
@@ -557,7 +557,7 @@ func (p Publisher) overHeadFile(ctx context.Context, paths localstate.Paths, ser
 	}
 	out, err := policy.CompileHead(file, src, heads)
 	if err != nil {
-		return overCompiled{}, fmt.Errorf("nothing was signed, because the head policy could not be made again with %s: %w", change, err)
+		return overCompiled{}, fmt.Errorf("nothing was signed, because your published policy could not be made again with %s: %w", change, err)
 	}
 	return p.holdOver(paths, head, overCompiled{out: out, heads: heads, bases: bases, stuck: stuck, lines: lines, reports: reports})
 }
@@ -618,10 +618,10 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 	}
 	switch {
 	case same && !p.Republish && expired:
-		say(p.Admin.Out, "Your policy file matches the published policy (v%d), which expired at %s. %s\n", head.Version, expiryOf(head), republishAdvice)
+		say(p.Admin.Out, "Your policy file matches the published policy, which expired at %s. %s\n", expiryOf(head), republishAdvice)
 		return compiled{}, errNothing
 	case same && !p.Republish:
-		say(p.Admin.Out, "Nothing to publish: your policy file matches the published policy (v%d).\n", head.Version)
+		say(p.Admin.Out, "Nothing to publish: your policy file matches the published policy.\n")
 		return compiled{}, errNothing
 	}
 	// An unchanged file has ended above, where refuseLagging names each reverted server itself, so the owner reads
@@ -790,7 +790,7 @@ func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, sam
 	if device != "" {
 		say(w, "%s\n", device)
 	}
-	say(w, "Signing %s, which is version %d after version %d and expires %s.\n", nameLater, next.Version, head.Version, time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
+	say(w, "This policy expires %s.\n", time.Unix(next.Expires, 0).UTC().Format(time.RFC3339))
 	if need > 1 {
 		say(w, "This change needs %d of your admin keys, and this device signs 1 now, so it is kept on this device and nothing is sent until the others have signed it.\n", need)
 	}

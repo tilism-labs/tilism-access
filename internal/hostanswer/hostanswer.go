@@ -23,11 +23,15 @@ const (
 	// owner's tool reads as the server it is, and not as a failure.
 	NoReport = "this server has written no applied report yet; tilism local pull asks for one"
 
+	// NoKRLListing is why a host whose ssh-keygen can't list a key revocation list is refused. Apply refuses the host's access
+	// rules with it, and `tilism host add` refuses to enrol the host with it, so the owner reads 1 sentence on both sides.
+	NoKRLListing = "this host's OpenSSH can't list a key revocation list; Tilism Access needs OpenSSH 8.4 or later"
+
 	maxVersion = 64
 )
 
 // The lines that tlmaccess-apply writes on standard error for the person at the terminal. The owner's tool finds a
-// danger line by [DangerNote], so a danger line has 1 shape for both.
+// danger line by [IsDanger], so a danger line has 1 shape for both.
 const (
 	Program = "tlmaccess-apply"
 	// NotePrefix starts every line that Program writes on standard error, and no line of sudo's or ssh's.
@@ -36,6 +40,10 @@ const (
 	// a guard that keeps the host service off the network is not in force.
 	DangerLead = "danger: "
 	DangerNote = NotePrefix + DangerLead
+	// RolledBackDanger is the danger that every run of a rolled-back server notes after [DangerNote]. The rollback's own
+	// answer says it already, so [RollbackNews] leaves it out.
+	RolledBackDanger = "this server is rolled back: sshd reads no drop-in of tilism's, and nothing applies until it enrols " +
+		"again, which after a grants document needs the recovery path (#339)"
 )
 
 // ErrNotAnswer wraps every reason that bytes are not a v1 answer of the type that was asked for. When canon refused them, its

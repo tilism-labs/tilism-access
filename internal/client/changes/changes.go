@@ -55,7 +55,7 @@ func grantsOf(server string, object []byte) (bundle.Grants, error) {
 	}
 	doc, _ := draft.DraftGrants()
 	if doc.Server != server {
-		return bundle.Grants{}, fmt.Errorf("the change labels a grants document for server %s that is the document of server %s", server, canon.Quote([]byte(doc.Server)))
+		return bundle.Grants{}, fmt.Errorf("the change labels a set of access rules for server %s that are the access rules of server %s", server, canon.Quote([]byte(doc.Server)))
 	}
 	return doc, nil
 }
@@ -260,7 +260,7 @@ func Classify(c Change, doc policydoc.Doc, trusted []ssh.PublicKey) error {
 		{policydoc.KeyListNamespace, policydoc.KeyListNamespace, c.Pair.GetKeylist(), max(1, len(trusted))},
 	}
 	for _, g := range c.Grants {
-		documents = append(documents, document{"grants document of " + g.Server, bundle.NamespaceGrants, g.Request.GetGrants(), 1})
+		documents = append(documents, document{"set of access rules for " + g.Server, bundle.NamespaceGrants, g.Request.GetGrants(), 1})
 	}
 	for _, d := range documents {
 		if err := d.classify(trusted); err != nil {

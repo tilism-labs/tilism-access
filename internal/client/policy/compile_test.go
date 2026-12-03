@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -184,6 +185,7 @@ func TestCheckReportsTheRefusalsOfTheCompileAtTheLineOfTheirField(t *testing.T) 
 		{"a host name outside its grammar", "hosts:\n  WEB_1:\n    target: ops@web1.example.test\n", nil, 2, "Name"},
 		{"a key that is in the file and in the sources", "hosts: {}\nagents:\n  a: {key: " + keyN(t, 1) + "}\n", nil, 3, "Key"},
 		{"a routine grant that names no role", "hosts:\n  web1: {}\nagents:\n  a: {key: " + agentKey + "}\ngrants:\n  - {who: a, as: nobody, on: web1}\n", nil, 6, "Invalid"},
+		{"a new grant that gives the same access as another, at the first of the 2", sameAccessYAML(agentKey), nil, 8, "Invalid"},
 		// operator reaches root on FreeBSD only, so a host of an unknown family is judged by every family's groups.
 		{"a role in a group that reaches root on some OS family", "hosts:\n  web1: {}\nroles:\n  r: {account: deploy, groups: [operator]}\n", nil, 4, "RootGroup"},
 		{"a list over its cap", "hosts:\n  web1: {names: [" + strings.Join(manyNames, ", ") + "]}\n", nil, 2, "Limit"},
@@ -205,6 +207,39 @@ func TestCheckReportsTheRefusalsOfTheCompileAtTheLineOfTheirField(t *testing.T) 
 			found := Check([]byte(tt.file), s, nil, Dismissals{})
 			if len(found) != 1 || found[0].Line != tt.line || !strings.HasSuffix(found[0].Message, " ("+tt.reason+")") {
 				t.Errorf("findings = %v, want 1 at line %d ending (%s)", strs(found), tt.line, tt.reason)
+			}
+		})
+	}
+}
+
+func sameAccessYAML(agentKey string) string {
+	return "hosts:\n  web1: {}\nagents:\n  a: {key: " + agentKey + "}\nroles:\n  r: {account: deploy}\ngrants:\n  - {who: a, as: r, on: web1}\n  - {who: a, as: r, on: web1, ttl: 1h}\n"
+}
+
+func TestCheckKeepsAPairOfGrantsThatTheHeadHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mod  func(*Sources)
+	}{
+		{"a head that holds the pair", func(s *Sources) {
+			s.HeadGrants = policydoc.NewList(
+				policydoc.Grant{Who: "a", As: "r", On: "web1"},
+				policydoc.Grant{Who: "a", As: "r", On: "web1", TTL: policydoc.DefaultTTL},
+			)
+		}},
+		{"the offline check's sources, which know no head", func(s *Sources) {
+			offline, err := OwnerSources(keys.State{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.HeadUnknown = offline.HeadUnknown
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := headSources(t)
+			tc.mod(&s)
+			if found := Check([]byte(sameAccessYAML(keyN(t, 20))), s, nil, Dismissals{}); len(found) != 0 {
+				t.Errorf("findings = %v, want none", strs(found))
 			}
 		})
 	}

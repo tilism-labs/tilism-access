@@ -280,7 +280,7 @@ func (m *Removal) agentsPairLeftOut(cr *carry, rev bundle.Revocation, raw []byte
 		return "an admin_threshold above 1 carries no record of a dropped key", nil
 	}
 	if i := slices.IndexFunc(cr.servers, func(s bundle.CarryServer) bool { return s.InNext && !s.Bundled }); i >= 0 {
-		return "the drops send no grants document for the server " + cr.servers[i].Name, nil
+		return "the drops send no access rules for the server " + cr.servers[i].Name, nil
 	}
 	pairs, err := readPairs(cr.pairs)
 	if err != nil {
@@ -545,7 +545,7 @@ func (m *Removal) withoutHostKeys() error {
 	for i, hk := range drops.HostKeys {
 		servers[i] = hk.Server
 	}
-	what := "the servers' grants documents, which go with the next publish"
+	what := "the servers' access rules, which go with the next publish"
 	if len(servers) > 0 {
 		raw, err := keys.RecoveryFacts(dir, drops.Facts)
 		if err != nil {

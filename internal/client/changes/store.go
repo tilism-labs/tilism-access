@@ -28,8 +28,8 @@ const version = 1
 var (
 	// ErrFormat is a file whose layout this package does not read: another version, an unknown key, a server that is
 	// named twice or is no host name, or an entry that fails its own validation.
-	ErrFormat        = errors.New("changes: the file is not a change that this version of tilism reads")
-	ErrTooManyGrants = errors.New("changes: the file has more grants documents than a policy has servers")
+	ErrFormat        = errors.New("changes: the file is not a change that this version of Tilism Access reads")
+	ErrTooManyGrants = errors.New("changes: the file has more sets of access rules than a policy has servers")
 	ErrNoChange      = errors.New("no change waits on this device")
 	ErrOtherChange   = errors.New("another change waits on this device")
 )
@@ -164,7 +164,7 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 		return Change{}, fmt.Errorf("%w: %w", ErrFormat, err)
 	}
 	if env.V != version {
-		return Change{}, fmt.Errorf("%w: it is layout %d, and this version of tilism reads layout %d", ErrFormat, env.V, version)
+		return Change{}, fmt.Errorf("%w: it is layout %d, and this version of Tilism Access reads layout %d", ErrFormat, env.V, version)
 	}
 	if !env.Refused.valid() {
 		return Change{}, fmt.Errorf("%w: %q is not how a refusal ends", ErrFormat, string(env.Refused))
@@ -199,7 +199,7 @@ func decodeEnvelope(ctx context.Context, raw []byte) (Change, error) {
 			return Change{}, err
 		}
 		if seen[g.Server] {
-			return Change{}, fmt.Errorf("%w: 2 grants documents for server %q", ErrFormat, g.Server)
+			return Change{}, fmt.Errorf("%w: 2 sets of access rules for server %q", ErrFormat, g.Server)
 		}
 		seen[g.Server] = true
 		grants = append(grants, g)
@@ -281,10 +281,10 @@ func decodeGrants(ctx context.Context, e entry) (Grants, error) {
 	}
 	req := &ownerv1.PublishGrantsRequest{}
 	if err := wire.Codec().UnmarshalRead(ctx, bytes.NewReader(e.Request), req); err != nil {
-		return Grants{}, fmt.Errorf("%w: the grants document of %s: %w", ErrFormat, e.Server, err)
+		return Grants{}, fmt.Errorf("%w: the access rules of %s: %w", ErrFormat, e.Server, err)
 	}
 	if err := req.Validate(); err != nil {
-		return Grants{}, fmt.Errorf("%w: the grants document of %s: %w", ErrFormat, e.Server, err)
+		return Grants{}, fmt.Errorf("%w: the access rules of %s: %w", ErrFormat, e.Server, err)
 	}
 	return Grants{Server: e.Server, Request: req}, nil
 }

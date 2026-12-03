@@ -140,24 +140,24 @@ func checkRemovable(root *os.Root, dir string, accts []Account, head *policydoc.
 	scan, err := scanRetired(root, dir, head)
 	switch {
 	case err != nil:
-		return State{}, fmt.Errorf("keys: %s can't be read to the end, so tilism can't tell that it holds no key that your account uses: %w", dir, err)
+		return State{}, fmt.Errorf("keys: %s can't be read to the end, so Tilism Access can't tell that it holds no key that your account uses: %w", dir, err)
 	case !scan.holdsFiles, !scan.holdsState && head == nil:
 		return State{}, nil
 	case !scan.holdsState:
-		return State{}, kept("keys: %s holds files and no %s, so nothing says whose keys they are, and tilism keeps it", dir, localstate.StateFile)
+		return State{}, kept("keys: %s holds files and no %s, so nothing says whose keys they are, and Tilism Access keeps it", dir, localstate.StateFile)
 	}
 	s, err := loadIn(root)
 	switch {
 	case err != nil:
-		return State{}, kept("keys: the state in %s can't be read, so nothing says whose keys it holds, and tilism keeps it: %w", dir, err)
+		return State{}, kept("keys: the state in %s can't be read, so nothing says whose keys it holds, and Tilism Access keeps it: %w", dir, err)
 	case !slices.ContainsFunc(accts, s.OfAccount):
-		return State{}, kept("keys: %s holds the state of another account, and tilism keeps it", dir)
+		return State{}, kept("keys: %s holds the state of another account, and Tilism Access keeps it", dir)
 	case head == nil:
 		return s, nil
 	case s.HoldsDeviceKey(*head):
-		return State{}, kept("keys: tilism keeps %s, because your account still uses a key of the device whose state it holds", dir)
+		return State{}, kept("keys: Tilism Access keeps %s, because your account still uses a key of the device whose state it holds", dir)
 	case len(scan.keeping) > 0:
-		return State{}, kept("keys: tilism keeps %s, because it holds a key that your account still uses, or a private key whose public key can't be read, in %s. Move those files out of it to remove it", dir, strings.Join(scan.keeping, ", "))
+		return State{}, kept("keys: Tilism Access keeps %s, because it holds a key that your account still uses, or a private key whose public key can't be read, in %s. Move those files out of it to remove it", dir, strings.Join(scan.keeping, ", "))
 	}
 	return s, nil
 }

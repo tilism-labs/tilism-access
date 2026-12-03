@@ -337,6 +337,36 @@ func TestAgentNamedAnswersFromTheAgentsMapping(t *testing.T) {
 	}
 }
 
+func TestAddRoutineGrantsWritesNoGrantThatTheFileGivesAlready(t *testing.T) {
+	file := "hosts: {web1: {}}\nroles: {r: {account: deploy}}\ngrants:\n  - {who: a, as: r, on: web1, ttl: 1h}\n"
+	for _, tc := range []struct {
+		name, file string
+		ttl        uint64
+		unchanged  bool
+		wantErr    string
+	}{
+		{"an untimed give over a 1h line", file, 0, true, ""},
+		{"a give of 30 minutes over a 1h line", file, 1800, false, ""},
+		{"a file whose grant does not decode", strings.Replace(file, "ttl:", "tll:", 1), 0, false, "does not read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AddRoutineGrants([]byte(tc.file), "a", "r", []string{"web1"}, tc.ttl)
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("AddRoutineGrants = %v, want an error saying %q", err, tc.wantErr)
+				}
+				return
+			}
+			if unchanged := string(got) == tc.file; unchanged != tc.unchanged {
+				t.Errorf("the file is unchanged: %t, want %t\n%s", unchanged, tc.unchanged, got)
+			}
+		})
+	}
+}
+
 func TestAddOwnerGrantWritesOneGrantForOneServerAndLeavesTheRestOfTheFile(t *testing.T) {
 	tests := []struct {
 		name          string

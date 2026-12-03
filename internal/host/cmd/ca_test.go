@@ -167,7 +167,7 @@ func TestAKeygenThatFailsGivesNoPairItsNoticeAndABackoff(t *testing.T) {
 		notice string
 	}{
 		{"a TPM that fails", errCATPM, hostreport.KindCAKeyTPM},
-		{"an account that tilism did not make", errCAAccount, hostreport.KindCAKeyAccount},
+		{"an account that Tilism Access did not make", errCAAccount, hostreport.KindCAKeyAccount},
 		{"a server that can't run a CA", errNoCA, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

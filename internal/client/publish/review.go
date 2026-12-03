@@ -99,7 +99,7 @@ func (p Publisher) retireDropped(ctx context.Context, paths localstate.Paths, s 
 		return
 	}
 	if _, err := p.reviewDrops(ctx, paths, s, reviewInput{publish: true, approved: approved}); err != nil {
-		say(p.Admin.Err, "tilism did not finish the review of the keys that were dropped, which tilism key review runs again: %v\n", err)
+		say(p.Admin.Err, "Tilism Access did not finish the review of the keys that were dropped, which tilism key review runs again: %v\n", err)
 	}
 }
 

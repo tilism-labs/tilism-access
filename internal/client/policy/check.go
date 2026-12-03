@@ -118,7 +118,8 @@ func CompileData(data []byte, s Sources, heads map[string]Head, hidden Dismissal
 const standInTenant = "00000000-0000-0000-0000-000000000000"
 
 // OwnerSources are the sources that `tilism check --offline` has: the admin keys at a threshold of 1, this device's read key, and
-// new stand-ins that no rule can refuse for the fields that the head holds. `publish` checks the file against the real head.
+// new stand-ins for the head's fields, so it can't judge a pair of grants that give the same access ([Sources.HeadUnknown]).
+// `publish` checks the file against the real head.
 func OwnerSources(s keys.State) (Sources, error) {
 	sync, err := newKeyLine()
 	if err != nil {
@@ -132,6 +133,7 @@ func OwnerSources(s keys.State) (Sources, error) {
 	out.Tenant, out.Expires = standInTenant, 1
 	out.RoutineCA, out.RoutineCAOperator = ca, names.OperatorCustomer
 	out.SyncKeys = policydoc.NewList(sync)
+	out.HeadUnknown = true
 	return out, nil
 }
 

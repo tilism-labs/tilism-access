@@ -305,7 +305,7 @@ func TestAnOwedPairHasItsRevocationPaidBeforeAnyRunSendsDropsOrCancelsIt(t *test
 			})
 		}, run: publishJSON},
 		{name: "a pair that landed after its revocation went out and the clear of its debt failed", keep: (*revokeWorld).landOwedPair, run: approve,
-			err: errAny, says: "1 of its servers got no grants document"},
+			err: errAny, says: "1 of its servers got no access rules"},
 		{name: "a send of the pair that no payment came before", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
 			return rw.admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 				service, err := s.Service()

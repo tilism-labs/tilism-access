@@ -35,10 +35,10 @@ func TestWhyNamesEachWayIntoRootAndNothingElse(t *testing.T) {
 		{"a rule that runs as an alias of root's uid", func(f *facts) { f.SudoL = header + "    (toor) /bin/ls" }, "sudo rule"},
 		{"a rule that runs as an account the role does not name", func(f *facts) { f.SudoL = header + "    (deploy) /bin/ls" }, "sudo rule"},
 		{"a rule that is exactly the role's grant", func(f *facts) { f.SudoL, f.Allowed = header+"    (deploy) NOPASSWD: /bin/ls", grant }, ""},
-		{"a rule that is the role's grant as tilism's drop-in gives it, to run in /", func(f *facts) {
+		{"a rule that is the role's grant as Tilism Access's drop-in gives it, to run in /", func(f *facts) {
 			f.SudoL, f.Allowed = header+"    (deploy) CWD=/ NOPASSWD: /bin/ls", grant
 		}, ""},
-		{"a rule of 2 commands as sudo 1.9.17 prints tilism's drop-in, with CWD=/ again before the second", func(f *facts) {
+		{"a rule of 2 commands as sudo 1.9.17 prints Tilism Access's drop-in, with CWD=/ again before the second", func(f *facts) {
 			f.SudoL, f.Allowed = header+"    (deploy) CWD=/ NOPASSWD: /bin/ls, CWD=/ /bin/cat", map[string][]string{"deploy": {"/bin/ls", "/bin/cat"}}
 		}, ""},
 		{"a rule that runs the role's command in a directory other than /", func(f *facts) {

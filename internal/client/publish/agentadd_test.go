@@ -340,7 +340,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 					return nil
 				}
 			}},
-		{name: "the service serves a seal that does not decode", typed: right, answer: "y\n", wantText: "a seal that no tilism makes", cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, recorded: true,
+		{name: "the service serves a seal that does not decode", typed: right, answer: "y\n", wantText: "a seal that no Tilism Access makes", cancelled: ownerv1.CancelReason_CANCEL_REASON_OWNER, recorded: true,
 			onJoined: func(*testing.T, *inviteWorld) func(held, served *ownerv1.StoredInvite) error {
 				return func(held, served *ownerv1.StoredInvite) error {
 					held.Seal, served.Seal = []byte("not a seal"), []byte("not a seal")

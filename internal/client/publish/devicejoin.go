@@ -70,7 +70,7 @@ func (p Publisher) passDeviceJoin(ctx context.Context, in machine.SetupInput, st
 	case start.done:
 		return p.printDoneJoin(start, key)
 	case start.state.Published:
-		return start.stop(owner, key, start.rec, p.markJoined(in.Paths, start.state, start.rec, start.show))
+		return start.stop(owner, key, start.rec, p.markJoined(ctx, in, start.state, start.rec, start.show))
 	}
 	calls, err := join.NewDeviceCalls(start.token, p.Admin.Now, test.pause)
 	if err != nil {

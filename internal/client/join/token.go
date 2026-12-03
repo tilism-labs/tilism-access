@@ -31,7 +31,7 @@ const tokenWords = 10
 // invite secret.
 var ErrMalformedToken = errors.New("that is not a join token. Ask the owner who made it for a new one")
 
-var ErrTokenVersion = errors.New("that join token was made by another version of tilism. Ask the owner for a token that this version reads")
+var ErrTokenVersion = errors.New("that join token was made by another version of Tilism Access. Ask the owner for a token that this version reads")
 
 // ErrForgotten is an invite secret that has been cleared, by [Token.Forget], [Pending.Forget] or a wrong pairing code, so
 // that nothing can be signed or compared with it.

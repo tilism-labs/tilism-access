@@ -12,7 +12,7 @@ import (
 // CoSigningRefusal is the refusal of a change that needs need of the admin keys to sign it, for a command that makes the
 // change itself and can't carry it to the other keys. what names the change and starts the sentence.
 func CoSigningRefusal(need int, what string) error {
-	return fmt.Errorf("%s needs %d of your admin keys to sign it, and publish can't gather them until co-signing is built (#34)", what, need)
+	return fmt.Errorf("%s needs %d of your admin keys to sign it, and Tilism Access can't gather them yet", what, need)
 }
 
 var ErrAllKeys = errors.New("a policy that needs all of its admin keys can never remove a lost key")
@@ -52,7 +52,7 @@ func (a Admin) Require(n int) error {
 		// The warning comes before the save, because the saved threshold rides in every later publish until one carrying it is
 		// accepted.
 		if recovery := s.headRecoveryLabels(); len(recovery) > 0 && asked != s.headThreshold() {
-			a.say(a.Out, "A change of the threshold needs your recovery key %s to sign it as well, so that publish keeps the change on this device, and no command adds that signature to a kept change yet (#801). Every later publish waits for it until you run tilism key require %d, which takes the change back.\n",
+			a.say(a.Out, "A change of the threshold needs your recovery key %s to sign it as well, so that publish keeps the change on this device, and no command adds that signature to a kept change yet. Every later publish waits for it until you run tilism key require %d, which takes the change back.\n",
 				strings.Join(recovery, " or "), s.headThreshold())
 		}
 		s.Require = asked

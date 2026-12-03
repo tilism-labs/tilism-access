@@ -61,9 +61,9 @@ func (r *sshReach) enrol(ctx context.Context, pinned ssh.PublicKey, anchor hosta
 		return hostanchor.Enrolled{}, err
 	}
 	if installed.Fresh {
-		say(r.out, "Installed tilism access on %s, which is %s.\n", r.name, installed.Target)
+		say(r.out, "Installed Tilism Access on %s, which is %s.\n", r.name, installed.Target)
 	} else {
-		say(r.out, "%s has tilism access, and is %s.\n", r.name, installed.Target)
+		say(r.out, "%s has Tilism Access, and is %s.\n", r.name, installed.Target)
 	}
 	return enrol.Enroll(ctx, session, anchor)
 }

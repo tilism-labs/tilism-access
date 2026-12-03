@@ -211,7 +211,7 @@ func TestAKeptPairIsSentBeforeVersionOneIsRead(t *testing.T) {
 		if err := w.publish(t); err != nil {
 			t.Fatalf("the rerun: %v", err)
 		}
-		if got := reads(); slices.Contains(got, 1) || len(w.co.requests) != 2 || w.pending(t) || !strings.Contains(w.out.String(), "Published version 1 of your policy") {
+		if got := reads(); slices.Contains(got, 1) || len(w.co.requests) != 2 || w.pending(t) || !strings.Contains(w.out.String(), "Published your policy.") {
 			t.Errorf("the service was read after %v policies and took %d, the pair is kept = %v, want a send before any read, and the pair recorded as published", got, len(w.co.requests), w.pending(t))
 		}
 	})

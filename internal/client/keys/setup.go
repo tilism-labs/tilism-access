@@ -137,7 +137,7 @@ func (a Admin) offerInclude(ctx context.Context, in machine.SetupInput, input *b
 		})
 	}
 	if err != nil {
-		return fmt.Errorf("your owner setup is done, but tilism could not offer its Include line for ~/.ssh/config: %w", err)
+		return fmt.Errorf("your owner setup is done, but Tilism Access could not offer its Include line for ~/.ssh/config: %w", err)
 	}
 	return nil
 }

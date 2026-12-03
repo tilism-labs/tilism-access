@@ -58,7 +58,7 @@ const (
 	promptAgentNew   = "Passphrase for this agent's key: "
 	promptAgentAgain = "Type the passphrase for this agent's key again: "
 	promptAgentOpen  = "Enter the passphrase of this agent's key: "
-	promptCode       = "Type the pairing code that tilism shows on the agent's machine: "
+	promptCode       = "Type the pairing code that Tilism Access shows on the agent's machine: "
 	// inviteNotice ends what `agent add` says after it prints the token, so a run that has reached it has printed the whole token.
 	inviteNotice  = "offers to cancel it.\n"
 	pairingNotice = " to approve this agent.\n"
@@ -188,7 +188,7 @@ func writeAskpass(dir string) (string, error) {
 func distinctState(owner, agent []string) error {
 	for _, name := range []string{"HOME", "TILISM_STATE", "TILISM_AGENT_DIR"} {
 		if vo, va := envValue(owner, name), envValue(agent, name); vo == va {
-			return fmt.Errorf("the owner's and the agent's tilism both have %s=%s, and they must be 2 machines", name, vo)
+			return fmt.Errorf("the owner's and the agent's Tilism Access both have %s=%s, and they must be 2 machines", name, vo)
 		}
 	}
 	return nil

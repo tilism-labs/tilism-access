@@ -106,7 +106,7 @@ func (j enrolJudge) rootLogin(ctx context.Context) (hostanchor.RootLogin, string
 	}
 	if len(why) == 0 {
 		if refused := j.rootAccount(ctx, names.TilismRootAccount); refused != nil {
-			why = []string{"tilism can't make it its root account: " + refused.Error()}
+			why = []string{"Tilism Access can't make it its root account: " + refused.Error()}
 		}
 	}
 	if len(why) == 0 {

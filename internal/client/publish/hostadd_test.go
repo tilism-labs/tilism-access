@@ -173,13 +173,13 @@ func TestHostAddCases(t *testing.T) {
 	}{
 		{name: "a server that policy.yaml lacks, with --target, which known_hosts vouches for", pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + "}",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t) }},
-		{name: "a server whose sshd lets only tilism's root account in, which its entry names beside the target, under no break-glass keys",
+		{name: "a server whose sshd lets only Tilism Access's root account in, which its entry names beside the target, under no break-glass keys",
 			pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + ", root_account: tlmaccess-root}", rootAccount: "tlmaccess-root",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, KRLListing: true})
 			}},
-		{name: "a server whose sshd lets only tilism's root account in, under break-glass keys, enrolled by the user of its target",
+		{name: "a server whose sshd lets only Tilism Access's root account in, under break-glass keys, enrolled by the user of its target",
 			pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + ", root_account: tlmaccess-root}", rootAccount: "tlmaccess-root",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
@@ -208,9 +208,11 @@ func TestHostAddCases(t *testing.T) {
 			}},
 		{name: "a key that a --fingerprint vouches for", pin: hosts.PinFingerprint, want: addTarget,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) { h.Fingerprint = a.fingerprint() }},
-		{name: "a key that nothing vouches for, and a person who says yes, which is applied and not confirmed", pin: hosts.PinFirstUse, want: addTarget,
+		{name: "a key that nothing vouches for, and the fingerprint that the owner read on the server, which confirms it in 1 run", pin: hosts.PinFingerprint, want: addTarget,
+			prepare: func(_ *testing.T, a *addWorld, _ *HostAdd) { a.admin.In = strings.NewReader(a.fingerprint() + "\ny\n") }},
+		{name: "a key that nothing vouches for, and a person who skips the check, which is applied and not confirmed", pin: hosts.PinFirstUse, want: addTarget,
 			wantLook: "is not confirmed",
-			prepare:  func(_ *testing.T, a *addWorld, _ *HostAdd) { a.admin.In = strings.NewReader("y\ny\n") }},
+			prepare:  func(_ *testing.T, a *addWorld, _ *HostAdd) { a.admin.In = strings.NewReader("\ny\n") }},
 		{name: "an installed host and a release, which a host with no tlmaccess-apply is installed from", pin: hosts.PinKnownHosts, want: addTarget,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				a.vouch(t)
@@ -313,7 +315,7 @@ func TestHostAddCases(t *testing.T) {
 			if entry, ok := a.headDoc(t).Hosts.Get("web1"); !ok || entry.Target != wantTarget || entry.RootAccount != tc.rootAccount || !strings.Contains(string(a.policyBytes(t)), tc.want) {
 				t.Errorf("the published policy holds %+v for web1 (%v), and policy.yaml is\n%s", entry, ok, a.policyBytes(t))
 			}
-			if want := "web1 is enrolled: pin " + string(tc.pin) + " " + a.fingerprint() + ", applied version 1"; tc.wantLook == "" && !strings.Contains(a.out.String(), want) {
+			if want := "web1 is enrolled: pin " + string(tc.pin) + " " + a.fingerprint() + ", and it has taken your policy"; tc.wantLook == "" && !strings.Contains(a.out.String(), want) {
 				t.Errorf("the output lacks %q:\n%s", want, a.out)
 			}
 		})
@@ -337,19 +339,19 @@ func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
 				a.vouch(t)
 				a.answerWith(enroltest.NewSigner(t).PublicKey())
 			}},
-		{name: "an answer whose sshd lets neither root nor tilism's root account in", wantErr: ErrRootBlocked, enrolled: true,
+		{name: "an answer whose sshd lets neither root nor Tilism Access's root account in", wantErr: ErrRootBlocked, enrolled: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootBlocked, RootLoginWhy: "AllowUsers does not list it", KRLListing: true})
 			}},
-		{name: "break-glass keys on a server that only tilism's root account reaches, whose target's user the host says no person logs in to",
+		{name: "break-glass keys on a server that only Tilism Access's root account reaches, whose target's user the host says no person logs in to",
 			wantErr: ErrBreakGlassAccount, enrolled: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.writePolicy(t, addPolicy+"break_glass: ["+emergencyKey(t)+"]\n")
 				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, KRLListing: true})
 			}},
-		{name: "break-glass keys on a server that only tilism's root account reaches, whose entry has no target", wantErr: ErrBreakGlassAccount, enrolled: true,
+		{name: "break-glass keys on a server that only Tilism Access's root account reaches, whose entry has no target", wantErr: ErrBreakGlassAccount, enrolled: true,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				a.vouch(t)
 				enroltest.Write(t, a.owner.Config, strings.Replace(enroltest.Snapshot(a.owner.Config), "Host "+addHost+"\n", "Host "+addHost+" web1\n", 1))
@@ -530,7 +532,7 @@ func TestHostAddFinishesWhatAnEarlierAddLeft(t *testing.T) {
 				a.nextPolicy(t, func(d *policydoc.Doc) { d.RoutineSyncHours = 12 }, false)
 				return nil
 			}},
-		{name: "a host that the head names with a key document and no grants document", wantIs: ErrNoGrants, want: "no grants document",
+		{name: "a host that the head names with a key document and no access rules", wantIs: ErrNoGrants, want: "no access rules",
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) func() {
 				a.leaveUnfinished(t, h)
 				doc := keyDocBy(t, a.report.PublicKey(), a.phone, time.Now())

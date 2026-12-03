@@ -23,7 +23,7 @@ import (
 const MaxBitmapSpan = 16_384
 
 // ErrFormat is bytes that [Parse] does not read as a list that [Marshal] writes, or a [List] that Marshal cannot write.
-var ErrFormat = errors.New("krl: not a key revocation list of the kinds that tilism writes")
+var ErrFormat = errors.New("krl: not a key revocation list of the kinds that Tilism Access writes")
 
 const (
 	magic         = "SSHKRL\n\x00"

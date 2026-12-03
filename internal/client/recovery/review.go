@@ -134,7 +134,7 @@ func document(h History, lost string, found int) string {
 		fmt.Fprintf(&b, "There are more versions than the %d that this review reads, so it can't tell which keys %s added alone, and it offers every key that the head holds and version %d did not, other than a recovery key of the head.\n", MaxSteps, label, h.Anchor)
 	}
 	writeWidenings(&b, label, h.fold(Key{Kind: Admin, Line: lost}.id()).signed)
-	fmt.Fprintf(&b, "This revokes the admin key %s.\n", label)
+	fmt.Fprintf(&b, "This removes the key %s from your account.\n", label)
 	if found == 0 {
 		fmt.Fprintf(&b, "No admin key, read key, break-glass key or agent was added only by the versions that %s signed, so nothing else is dropped.\n", label)
 	}

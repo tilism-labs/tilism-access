@@ -60,7 +60,7 @@ func checkHandler(_ context.Context, c *Call) error {
 	if failed {
 		return &ExitError{Code: ExitFailed}
 	}
-	say(c.Stdout, "%s has no errors. The routine CA and the coordinator's keys come from the published head, which publish checks the file against.\n", policy.FileName)
+	say(c.Stdout, "%s has no errors. tilism publish also checks it against your published policy.\n", policy.FileName)
 	if warned {
 		return &ExitError{Code: ExitLook}
 	}

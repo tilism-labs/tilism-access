@@ -141,7 +141,7 @@ func TestProbeRefusesWhatTheOwnerSshDidNotAuthenticate(t *testing.T) {
 			name:     "a host whose OpenSSH cannot list a key revocation list",
 			setup:    func(_ *testing.T, r *rig) { r.host.ListKRLWith(krlRefusedStatus) },
 			wantErr:  ErrNoKRLListing,
-			wantText: "this host's OpenSSH can't list a key revocation list; tilism access needs OpenSSH 8.4 or later",
+			wantText: "this host's OpenSSH can't list a key revocation list; Tilism Access needs OpenSSH 8.4 or later",
 		},
 		{
 			name:    "a host where the check of the key revocation list could not run",
@@ -252,7 +252,7 @@ func TestProbeSeesWhatVouchedForTheKey(t *testing.T) {
 			if got := len(r.host.Seen()); got != tt.wantConns {
 				t.Errorf("the host saw %d connections, want %d", got, tt.wantConns)
 			}
-			pin, err := (hosts.Hosts{}).Decide("web1", seen, func(string) (bool, error) { return true, nil })
+			pin, err := (hosts.Hosts{}).Decide("web1", seen, func() (string, error) { return "", nil })
 			if err != nil || pin != tt.wantPin {
 				t.Errorf("Decide = %q, %v, want %q", pin, err, tt.wantPin)
 			}

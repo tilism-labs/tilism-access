@@ -142,8 +142,8 @@ func (ad *addition) enrolUnfinished(ctx context.Context, f followed, vouched hos
 	case !errors.Is(err, enrol.ErrNoKeyDoc):
 		return err
 	case !vouched.VouchesAlone():
-		return fmt.Errorf("%w, so its add did not finish. Only known_hosts or --fingerprint may vouch for the key of a host that the policy names, and nothing was installed. Read the fingerprint on the server's own terminal with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, and run %s --fingerprint FP with it as FP",
-			noGrants, ad.a.Command())
+		return fmt.Errorf("%w, so its add did not finish. Only known_hosts or --fingerprint may vouch for the key of a host that the policy names, and nothing was installed. Read the fingerprint on the server's own terminal with %s, and run %s --fingerprint FP with it as FP",
+			noGrants, hosts.KeyCommand, ad.a.Command())
 	}
 	// The publish republishes policy.yaml, so a file that lags a head that another device published would undo its changes.
 	if err := ad.holdFileToHead(ctx, f, true); err != nil {
@@ -270,7 +270,7 @@ func (ad *addition) signKeyDoc(ctx context.Context, f followed, record hosts.Hos
 	if err != nil {
 		return nil, err
 	}
-	say(ad.p.Admin.Err, "Touch your key to sign the key document of %s.\n", ad.a.Name)
+	say(ad.p.Admin.Err, "%s\n", g.Asking("your confirmation of "+ad.a.Name+"'s key"))
 	sig, err := signKeyDocAlone(g, doc)
 	if err != nil {
 		return nil, fmt.Errorf("signing the key document of host %s: %w", canon.Quote([]byte(ad.a.Name)), err)
@@ -372,6 +372,6 @@ func (ad *addition) noReportKey() string {
 
 func (ad *addition) unconfirmed() string {
 	fingerprint := ssh.FingerprintSHA256(ad.seen.Key)
-	return fmt.Sprintf("Nothing but your answer vouched for %s. Check it on the server with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, and then run %s --fingerprint %s to confirm it",
-		fingerprint, ad.a.Command(), fingerprint)
+	return fmt.Sprintf("Nothing verified that %s is the server's key. Check it on the server with %s, and if it prints the same, run %s --fingerprint %s to confirm it",
+		fingerprint, hosts.KeyCommand, ad.a.Command(), fingerprint)
 }

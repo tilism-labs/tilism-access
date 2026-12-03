@@ -51,8 +51,8 @@ const (
 	rolledBack     = `{"rolled_back":true,"v":1}` + "\n"
 	pendingAns     = `{"pending":true,"rolled_back":false,"v":1}` + "\n"
 	noteRolledBack = "tlmaccess-apply: danger: this server is rolled back, so it writes no applied report, and the one below is the last from before the rollback\n"
-	notePending    = "tlmaccess-apply: danger: this server's rollback is pending: sshd may still serve tilism's drop-in, since its reload has not landed, and each run tries it again\n"
-	noteForeign    = "tlmaccess-apply: danger: this server's rollback is pending, since its drop-in path \"/etc/ssh/sshd_config.d/tilism.conf\" holds a file that tilism did not write, " +
+	notePending    = "tlmaccess-apply: danger: this server's rollback is pending: sshd may still serve Tilism Access's drop-in, since its reload has not landed, and each run tries it again\n"
+	noteForeign    = "tlmaccess-apply: danger: this server's rollback is pending, since its drop-in path \"/etc/ssh/sshd_config.d/tilism.conf\" holds a file that Tilism Access did not write, " +
 		"which sshd may serve; once it is removed, run tlmaccess-apply rollback again\n"
 	noteNoReport = "tlmaccess-apply: status: this server has written no applied report yet; tilism local pull asks for one\n"
 	noteSessions = "tlmaccess-apply: danger: the rollback landed, and a later step of its run failed, so sessions that a revocation ends may still be running\n"
@@ -82,7 +82,7 @@ func TestLocalRollback(t *testing.T) {
 	landed := hostReply{stdout: rolledBack}
 	for _, c := range []localRun{
 		{name: "--yes with no terminal runs the verb", yes: true, replies: []hostReply{landed}, code: ExitDone,
-			stdout: []string{"tilism is out of sshd on this server, which serves its own sshd configuration now."}, runs: [][]string{rollbackAsRoot}},
+			stdout: []string{"Tilism Access is out of sshd on this server, which serves its own sshd configuration now."}, runs: [][]string{rollbackAsRoot}},
 		{name: "a y at a terminal runs the verb, which may ask sudo for a password", terminal: true, stdin: "y\n", replies: []hostReply{landed}, code: ExitDone,
 			stdout: []string{"serves its own sshd configuration now"}, stderr: []string{"Roll this server back? [y/N]"}, runs: [][]string{atTerminal}},
 		{name: "a no at a terminal runs nothing", terminal: true, stdin: "n\n", code: ExitFailed, stderr: []string{"nothing was changed"}},
@@ -97,11 +97,11 @@ func TestLocalRollback(t *testing.T) {
 		{name: "a note after a landed rollback is exit 3 and is printed quoted", yes: true, replies: []hostReply{{stdout: rolledBack, stderr: noteSessions}}, code: ExitLook,
 			stdout: []string{"serves its own sshd configuration now"}, stderr: []string{`"tlmaccess-apply: danger: the rollback landed`}, runs: [][]string{rollbackAsRoot}},
 		{name: "an answer with v 2 is no rollback", yes: true, replies: []hostReply{{stdout: `{"rolled_back":true,"v":2}` + "\n"}}, code: ExitFailed,
-			stderr: []string{"answer is not one that tilism reads", "v is not 1"}, runs: [][]string{rollbackAsRoot}},
+			stderr: []string{"answer is not one that Tilism Access reads", "v is not 1"}, runs: [][]string{rollbackAsRoot}},
 		{name: "an answer that says 2 things is no rollback", yes: true, replies: []hostReply{{stdout: `{"pending":true,"rolled_back":true,"v":1}` + "\n"}}, code: ExitFailed,
 			stderr: []string{"not exactly 1 true"}, runs: [][]string{rollbackAsRoot}},
 		{name: "an answer that is not JSON is no rollback", yes: true, replies: []hostReply{{stdout: "done\n"}}, code: ExitFailed,
-			stderr: []string{"not one that tilism reads"}, runs: [][]string{rollbackAsRoot}},
+			stderr: []string{"not one that Tilism Access reads"}, runs: [][]string{rollbackAsRoot}},
 		{name: "a pending rollback fails and says so, with the host's note", yes: true, replies: []hostReply{{stdout: pendingAns, stderr: notePending, exit: 1}}, code: ExitFailed,
 			stderr: []string{`"tlmaccess-apply: danger: this server's rollback is pending`, "The rollback is pending, and every run of the host service tries sshd's reload again. Run tilism local status to see when it lands."},
 			runs:   [][]string{rollbackAsRoot}},
@@ -158,7 +158,7 @@ func TestLocalStatus(t *testing.T) {
 		{name: "a pending rollback", replies: []hostReply{{stdout: running}, {stdout: sealed, stderr: notePending}}, code: ExitLook,
 			stdout: []string{`"tlmaccess-apply: danger: this server's rollback is pending: sshd may still serve`}, runs: [][]string{plain, asRoot}},
 		{name: "a pending rollback with a foreign file at the drop-in path", replies: []hostReply{{stdout: running}, {stdout: sealed, stderr: noteForeign}}, code: ExitLook,
-			stdout: []string{`holds a file that tilism did not write`, `/etc/ssh/sshd_config.d/tilism.conf`}, runs: [][]string{plain, asRoot}},
+			stdout: []string{`holds a file that Tilism Access did not write`, `/etc/ssh/sshd_config.d/tilism.conf`}, runs: [][]string{plain, asRoot}},
 		{name: "a host with no report", replies: []hostReply{{stdout: running}, {stderr: noteNoReport, exit: 1}}, code: ExitLook,
 			stdout: []string{`"tlmaccess-apply: status: this server has written no applied report yet; tilism local pull asks for one"`}, runs: [][]string{plain, asRoot}},
 		{name: "a sudo that refuses leaves the liveness line and says what the rest needs", replies: []hostReply{{stdout: running}, {stderr: "sudo: a password is required\n", exit: 1}},
@@ -174,7 +174,7 @@ func TestLocalStatus(t *testing.T) {
 		{name: "a server without tlmaccess-apply", missing: true, code: ExitFailed,
 			stderr: []string{"tlmaccess-apply is not installed on this server"}},
 		{name: "a liveness answer of v 2 is no answer", replies: []hostReply{{stdout: `{"v":2,"version":"v-test"}` + "\n"}}, code: ExitFailed,
-			stderr: []string{"no answer that tilism reads", "v is not 1"}, runs: [][]string{plain}},
+			stderr: []string{"no answer that Tilism Access reads", "v is not 1"}, runs: [][]string{plain}},
 		{name: "a failed liveness run prints its notes escaped", replies: []hostReply{{stderr: "tlmaccess-apply: \x1b[2J\n", exit: 1}}, code: ExitFailed,
 			stderr: []string{`\x1b[2J`, "it exited 1"}, runs: [][]string{plain}},
 		{name: "the host's notes are printed escaped", replies: []hostReply{{stdout: running}, {stdout: sealed, stderr: "tlmaccess-apply: danger: \x1b]0;x\x07\n"}}, code: ExitLook,

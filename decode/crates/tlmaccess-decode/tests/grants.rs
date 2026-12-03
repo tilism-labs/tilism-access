@@ -819,7 +819,7 @@ fn acceptances() -> Vec<Acceptance> {
         ),
         (
             "host_cert",
-            "a certificate whose window ends before it starts, with an option that tilism does not set",
+            "a certificate whose window ends before it starts, with an option that Tilism Access does not set",
             certified(|c| {
                 c.window = (10, 5);
                 c.options = pairs(&[(b"verify-required", &string(b"x"))]);

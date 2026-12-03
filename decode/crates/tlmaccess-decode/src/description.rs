@@ -62,7 +62,7 @@ pub struct Description {
 impl Description {
     /// Checks every text of a description and builds it. The texts are:
     ///
-    /// - `reason`, the phrase after "tilism access is trying to" in the OS prompt, such as "give agent-m root on s2
+    /// - `reason`, the phrase after "Tilism Access is trying to" in the OS prompt, such as "give agent-m root on s2
     ///   for 10 min": a lowercase verb phrase of at most [`REASON_LIMIT`] characters, with no final period.
     /// - `kind`, the short label above the headline that names the kind of request, such as "Root request".
     /// - `headlines`, what this approval lets happen, as lines for the top of the screen in the order shown, each 1
@@ -114,7 +114,7 @@ impl Description {
         })
     }
 
-    /// The phrase after "tilism access is trying to".
+    /// The phrase after "Tilism Access is trying to".
     #[must_use]
     pub fn reason(&self) -> &str {
         self.reason.as_str()
@@ -167,7 +167,7 @@ fn check(field: Field, text: &Text) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The reason continues "tilism access is trying to", so it needs the rules of a phrase on top of those of any text.
+/// The reason continues "Tilism Access is trying to", so it needs the rules of a phrase on top of those of any text.
 /// The text is printable ASCII by now, so its bytes are its characters.
 fn check_reason(reason: &str) -> Result<(), Refusal> {
     if !reason

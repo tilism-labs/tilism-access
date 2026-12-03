@@ -33,7 +33,7 @@ var (
 	// take effect over its applied state, and the next run would record a staged first document under an enrolment that
 	// never verified it.
 	errRolledBack = errors.New("this server was rolled back after a grants document applied or was staged, and enrolling it again needs the recovery path (#339), which is not built yet")
-	errNoHostKey  = errors.New("sshd has no ed25519 host key here, and tilism pins this server by it; make one with ssh-keygen -A")
+	errNoHostKey  = errors.New("sshd has no ed25519 host key here, and Tilism Access pins this server by it; make one with ssh-keygen -A")
 )
 
 const maxHostPub = 16 << 10

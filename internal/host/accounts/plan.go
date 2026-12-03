@@ -269,7 +269,7 @@ func (c Current) reachesRoot(family rootgroups.Family, group string) (reaches bo
 		return true, ", which has the gid of " + c.Aliases[group]
 	case c.AliasGap != nil:
 		return true, ", and the gid of a group that reaches root could not be read here (" + c.AliasGap.Error() +
-			"), so tilism cannot tell whether the group has the gid of one that reaches root, and refuses every newly granted group here. " +
+			"), so Tilism Access cannot tell whether the group has the gid of one that reaches root, and refuses every newly granted group here. " +
 			"Give the role sudo commands instead, or serve the groups that reach root from local files"
 	}
 	return false, ""

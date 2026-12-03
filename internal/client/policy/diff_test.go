@@ -87,7 +87,10 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 	}
 	phoneUnsealed := `the read key of "phone" (` + fp(3) + `, no seal key)`
 	withRecovery := policydoc.NewList(policydoc.AdminKey{Key: keyOf(1), Label: "laptop", Kind: "se"}, policydoc.AdminKey{Key: keyOf(2), Label: "phone", Kind: "recovery"})
-	const needsRecoveryKey = ", and this change needs a recovery key's signature"
+	const (
+		needsRecoveryKey = ", and this change needs a recovery key's signature"
+		coordinatorKey   = ", which can delay or deny access and grants none"
+	)
 	consoleMove := func(from, to, cost string) string {
 		return "the console moves from " + from + " to " + to + ", which devices open to sign a browser in" + cost
 	}
@@ -172,10 +175,10 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 		{name: "another relay key of the routine CA's machine", fields: []string{"CAHost"},
 			says: `the machine "ca.example.test" runs the routine CA, and its relay key is ` + fp(36),
 			next: func(s *Sources) { s.CAHost.RelayKey = keyOf(36) }, widens: true},
-		{name: "another narrowing key", fields: []string{"NarrowingKey"}, says: "the coordination service's narrowing key " + fp(34),
-			next: func(s *Sources) { s.NarrowingKey = keyOf(34) }, widens: true},
-		{name: "a new sync key", fields: []string{"SyncKeys"}, says: "the coordination service's sync key " + fp(35),
-			next: func(s *Sources) { s.SyncKeys = policydoc.NewList(keyOf(7), keyOf(35)) }, widens: true},
+		{name: "a rotated narrowing key", fields: []string{"NarrowingKey"}, says: "the coordination service's narrowing key " + fp(34) + coordinatorKey,
+			next: func(s *Sources) { s.NarrowingKey = keyOf(34) }},
+		{name: "a new sync key", fields: []string{"SyncKeys"}, says: "the coordination service's sync key " + fp(35) + coordinatorKey,
+			next: func(s *Sources) { s.SyncKeys = policydoc.NewList(keyOf(7), keyOf(35)) }},
 		{name: "another certificate authority service", fields: []string{"Services"},
 			says: coordHead + ` with the root none, CA "https://ca.example.test" ` + Verbatim("sha256:"+strings.Repeat("0b", 32)) + ` with the root none`,
 			next: func(s *Sources) {

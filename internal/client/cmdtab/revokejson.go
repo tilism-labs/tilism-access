@@ -85,7 +85,7 @@ func (c *Call) removalFlags() (removalRun, error) {
 // that took it would show the owner a tick that does nothing.
 func (c *Call) refuseKeep() error {
 	if c.Has("keep") {
-		return errors.New("--keep is not built in this tilism yet, so every device but the lost one stays")
+		return errors.New("--keep is not built in this Tilism Access yet, so every device but the lost one stays")
 	}
 	return nil
 }

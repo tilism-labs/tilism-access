@@ -419,7 +419,7 @@ func indexGrants(reqs []*ownerv1.PublishGrantsRequest) ([]RecordedGrants, error)
 	for _, req := range reqs {
 		draft, err := bundle.ParseDraft(bundle.KindGrants, req.GetGrants().GetObject())
 		if err != nil {
-			return nil, fmt.Errorf("keys: a grants document of the recovery record: %w", err)
+			return nil, fmt.Errorf("keys: a set of access rules of the recovery record: %w", err)
 		}
 		doc, _ := draft.DraftGrants()
 		out = append(out, RecordedGrants{Server: doc.Server, Hash: hashOf(req.GetGrants().GetObject())})
@@ -743,7 +743,7 @@ func (s State) validateRecovery() error {
 	if err := checkCuts(r.CutRefused); err != nil {
 		return err
 	}
-	if err := checkNamed("a refused grants document's server", r.Refused, names.ValidHost); err != nil {
+	if err := checkNamed("the server of a refused set of access rules", r.Refused, names.ValidHost); err != nil {
 		return err
 	}
 	if d := r.Drops; d != nil {
@@ -751,7 +751,7 @@ func (s State) validateRecovery() error {
 			return err
 		}
 		if !d.Signed && len(d.Grants) > 0 {
-			return errors.New("the drops hold grants documents before the recovery key signed them")
+			return errors.New("the drops hold sets of access rules before the recovery key signed them")
 		}
 		if !names.ValidPreviousHash(d.Lines) {
 			return errors.New("the drops name no file of their lines")
@@ -838,11 +838,11 @@ func checkPublish(what string, version uint64, hash, keyList string, grants []Re
 	for _, g := range grants {
 		switch {
 		case !names.ValidHost(g.Server):
-			return fmt.Errorf("in %s, a grants document is for %q, which is not a host name", what, g.Server)
+			return fmt.Errorf("in %s, a set of access rules is for %q, which is not a host name", what, g.Server)
 		case seen[g.Server]:
-			return fmt.Errorf("in %s, 2 grants documents are for server %s", what, g.Server)
+			return fmt.Errorf("in %s, 2 sets of access rules are for server %s", what, g.Server)
 		case !names.ValidPreviousHash(g.Hash):
-			return fmt.Errorf("in %s, the grants document for server %s is not named by a hash", what, g.Server)
+			return fmt.Errorf("in %s, the access rules for server %s are not named by a hash", what, g.Server)
 		}
 		seen[g.Server] = true
 	}

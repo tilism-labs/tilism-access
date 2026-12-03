@@ -180,7 +180,7 @@ var (
 	ErrNoNologin = errors.New("accounts: the host has no no-login shell for the probe account")
 	// ErrProbeAccount is an existing account of the probe's name that is not the one tilism makes, so that a login as it
 	// says nothing about the KRL.
-	ErrProbeAccount = errors.New("accounts: the probe account is not the account tilism makes")
+	ErrProbeAccount = errors.New("accounts: the probe account is not the account Tilism Access makes")
 )
 
 // EnsureProbeAccount makes the account that the login probe logs in as, with no home, the password field "*", a no-login
@@ -206,7 +206,7 @@ func (e Env) EnsureProbeAccount(ctx context.Context, rec Record, before func(Ste
 	}
 	if err := e.createProbeAccount(ctx, shell); err != nil {
 		if groupExists(err) {
-			return fmt.Errorf("the group %q exists, and tilism joins the probe account to no group but one that it makes: an "+
+			return fmt.Errorf("the group %q exists, and Tilism Access joins the probe account to no group but one that it makes: an "+
 				"interrupted creation can leave the group, so remove it, and the next run makes the group and the account: %w",
 				names.ProbeAccount, err)
 		}
@@ -255,7 +255,7 @@ func (e Env) setProbePassword(ctx context.Context) (bool, error) {
 func (e Env) adoptProbeAccount(ctx context.Context, rec Record, entry, shell string) error {
 	f := strings.Split(entry, ":")
 	if !slices.Contains(rec.Created, names.ProbeAccount) {
-		return fmt.Errorf("%w: tilism did not make it", ErrProbeAccount)
+		return fmt.Errorf("%w: Tilism Access did not make it", ErrProbeAccount)
 	}
 	if len(f) != 7 {
 		return fmt.Errorf("%w: %q is not a passwd entry", ErrProbeAccount, entry)
@@ -295,7 +295,7 @@ func (e Env) probeGroupProblem(ctx context.Context, primary string) (string, err
 	}
 	switch {
 	case !found || primary != own:
-		return fmt.Sprintf("its primary group has gid %s, which is not that of the local group %q that tilism makes for it "+
+		return fmt.Sprintf("its primary group has gid %s, which is not that of the local group %q that Tilism Access makes for it "+
 			"(an account that an earlier build made with -N is one such): %s",
 			primary, names.ProbeAccount, wrongPrimaryAdvice(found)), nil
 	case len(gids) == 0 || slices.ContainsFunc(gids, func(g string) bool { return g != own }):

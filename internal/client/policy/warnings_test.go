@@ -15,7 +15,7 @@ func TestCheckReportsEachStaticWarningAtItsLine(t *testing.T) {
 	)
 	web1 := "hosts:\n  web1: {target: ops@web1.example.test}\n"
 	role := func(r string) string { return "hosts:\n  web1: {}\n" + agent + "roles:\n  r: " + r + "\n" + use }
-	const noAccount = `policy.yaml:2: warning: no grant of the owner gives the account "ops" on host "web1", so the owner's ssh login there is refused and tilism can't push to it`
+	const noAccount = `policy.yaml:2: warning: no grant of the owner gives the account "ops" on host "web1", so the owner's ssh login there is refused and Tilism Access can't push to it`
 	tests := []struct {
 		name string
 		file string

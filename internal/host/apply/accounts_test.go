@@ -248,7 +248,7 @@ func TestPublishMakesTheDocumentsAccountsBeforeItsRenderAndKeepsTheAppliedOnesOn
 		{name: "a widening that the plan refuses an account of", v1: &narrow, v2: wide, within: 5 * time.Minute, script: answerFor(sudoID, false, []error{refusal}, nil),
 			applied: 2, wantDanger: "an account of the document is refused"},
 		{name: "a narrowing that takes back the memberships of an account that the host lacks", v1: &wide, v2: narrow, lost: []string{"gone"}, applied: 2,
-			wantDanger: "the account gone that tilism added to groups is not on this host any more"},
+			wantDanger: "the account gone that Tilism Access added to groups is not on this host any more"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			r := newRig(t)
@@ -337,7 +337,7 @@ func TestAnAccountThatTheHostLacksIsForgottenAndNoThirdPartyInheritsItsRoutineLi
 	rec, rerr := r.store().Accounts(t.Context())
 	must(t, rerr)
 	if r.hasRoutineLine() || slices.Contains(rec.Created, "deploy") {
-		t.Errorf("routine line %v, record %v; want no routine line for an account that tilism did not make, and a record without it", r.hasRoutineLine(), rec.Created)
+		t.Errorf("routine line %v, record %v; want no routine line for an account that Tilism Access did not make, and a record without it", r.hasRoutineLine(), rec.Created)
 	}
 }
 

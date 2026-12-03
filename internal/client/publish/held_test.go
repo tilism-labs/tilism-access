@@ -100,7 +100,7 @@ func TestAFailedKeepStillUploadsTheDocumentAndPostsTheRecord(t *testing.T) {
 		if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
-		if w.co.heldObject("web1") == nil || strings.Count(w.out.String(), "can't deliver these grants documents") != 1 {
+		if w.co.heldObject("web1") == nil || strings.Count(w.out.String(), "can't deliver these access rules") != 1 {
 			t.Errorf("the service holds %q for web1, and the owner was told:\n%s\nwant the document uploaded and 1 line about the keep", w.co.heldObject("web1"), w.out)
 		}
 	})

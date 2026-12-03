@@ -522,7 +522,7 @@ func TestCompileGrantsCarriesAHeadsPrincipalsOnlyWhenThePolicyBeingSignedKeysVou
 	const file = "hosts:\n  web1: {}\ndelegations:\n" +
 		"  d:\n    keys: [<k21>]\n    quorum: 1\n    expires: 2027-03-01T00:00:00Z\n    scope: {hosts: [web1], kinds: [policy], accounts: [deploy, ops, svc]}\n" +
 		"  e:\n    keys: [<k22>]\n    quorum: 1\n    expires: 2027-03-01T00:00:00Z\n    scope: {hosts: [web1], kinds: [policy], accounts: [deploy, ops, svc]}\n"
-	const dropped = `host "web1": 6 delegated principals of its current grants document are dropped from the next one, because ` + unvouchedWhy
+	const dropped = `host "web1": 6 delegated principals of its current access rules are dropped from the next ones, because ` + unvouchedWhy
 	keyTwo := func(threshold uint64) func(*Sources) {
 		return func(s *Sources) {
 			s.AdminKeys, s.AdminThreshold = policydoc.NewList(policydoc.AdminKey{Key: keyN(t, 2), Label: "phone", Kind: "software"}), threshold

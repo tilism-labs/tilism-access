@@ -16,6 +16,7 @@ func sourcesOf(doc policydoc.Doc) Sources {
 		AdminKeys: doc.AdminKeys, AdminThreshold: doc.AdminThreshold, ReadKeys: doc.ReadKeys,
 		RoutineCA: doc.RoutineCA, RoutineCAOperator: doc.RoutineCAOperator, CAHost: doc.CAHost,
 		NarrowingKey: doc.NarrowingKey, SyncKeys: doc.SyncKeys, Services: doc.Services, Carried: carriedFrom(doc),
+		HeadGrants: doc.Grants,
 	}
 }
 
@@ -108,7 +109,7 @@ func TestRenderRefusesATimeThatTheFileCantSpell(t *testing.T) {
 			switch {
 			case tc.says == "" && err != nil:
 				t.Errorf("Render = %v, want the file", err)
-			case tc.says != "" && (!errors.Is(err, ErrNotRenderable) || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), "a tool other than tilism")):
+			case tc.says != "" && (!errors.Is(err, ErrNotRenderable) || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), "a tool other than Tilism Access")):
 				t.Errorf("Render = %v, want %v naming %q and the tool", err, ErrNotRenderable, tc.says)
 			case tc.says != "" && out != nil:
 				t.Errorf("Render wrote a file with the refusal: %s", out)

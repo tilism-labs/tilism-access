@@ -525,7 +525,7 @@ func TestAPublishRefusesWhatAServersChainCannotCarry(t *testing.T) {
 			}
 			w.co.chains["web1"] = w.co.chains["web1"][:1]
 			w.writePolicy(t, serversFile+"roles:\n  deploy: {account: deploy}\n  ops: {account: ops}\n")
-		}, []string{"older grants document", "server web1", "recorded version 2"}},
+		}, []string{"older access rules", "server web1", "recorded version 2"}},
 		{"a current document of a high version that ties to a policy below the newest one that this device recorded", func(t *testing.T, w *world) {
 			if _, err := w.publisher().PublishWithHashes(t.Context()); err != nil {
 				t.Fatal(err)
@@ -688,7 +688,7 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 			_, first := w.co.chainAt(t, "web1", 0)
 			w.co.insteadOf = map[string]*commonv1.Entry{first: nil}
 			w.co.rolledBack(t, "web1", 0, 1)
-		}, []string{`"web1"`, "holds no grants document"}, []string{"web2"}},
+		}, []string{`"web1"`, "holds no access rules"}, []string{"web2"}},
 		{"a report of a newer document than the service serves", func(t *testing.T, w *world) {
 			w.publishUpTo(t, 2)
 			w.co.hostRuns(t, "web1", 0, func(r *hostreport.AppliedReport) { r.Hash, r.Version = "sha256:"+strings.Repeat("b", 64), 3 })
@@ -707,7 +707,7 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 				t.Fatal("the publish succeeded")
 			}
 			said := err.Error() + "\n" + w.out.String()
-			for _, s := range append(tc.want, fmt.Sprintf("%d of its servers got no grants document", 2-len(tc.others))) {
+			for _, s := range append(tc.want, fmt.Sprintf("%d of its servers got no access rules", 2-len(tc.others))) {
 				if !strings.Contains(said, s) {
 					t.Errorf("the error and the output are %q, want them to say %q", said, s)
 				}
@@ -834,7 +834,7 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 				t.Fatalf("the publish whose answer was lost = %v, want an error that says it could not be sent", err)
 			}
 			w.co.afterStore.Store(nil)
-		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follows an older policy than the head"}, ""},
+		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follow an older policy than your published one"}, ""},
 		{"a policy that names a server with no document", func(t *testing.T, w *world) {
 			hook := func() error { return errors.New("the answer is lost") }
 			w.co.afterStore.Store(&hook)
@@ -842,14 +842,14 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 				t.Fatalf("the publish whose answer was lost = %v, want an error that says it could not be sent", err)
 			}
 			w.co.afterStore.Store(nil)
-		}, []string{"web1", "web2", "3 of its servers", "the coordination service holds no grants document for web3"}, threeServers},
+		}, []string{"web1", "web2", "3 of its servers", "the coordination service holds no access rules for web3"}, threeServers},
 		{"a file that matches a head whose documents the helper declined", func(t *testing.T, w *world) {
 			w.helper.set(t, signertest.FaultEnv, signertest.FaultDeclineExtras)
 			if _, err := w.publishFile(t, serversChanged); err == nil {
 				t.Fatal("the publish whose documents were declined succeeded")
 			}
 			w.helper.set(t, signertest.FaultEnv, "")
-		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follows an older policy than the head"}, ""},
+		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follow an older policy than your published one"}, ""},
 		{"a file that matches the head while a server reverted", func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
@@ -973,20 +973,20 @@ func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
 		want    []string
 	}{
 		{"a refusal for the quorum", nil, refused(ownerv1.Refusal_REFUSAL_QUORUM),
-			[]string{"refused version 1 of the grants document of web1 with REFUSAL_QUORUM", "lacks the signatures of enough admin keys", "removed and enrolled again", "hold no new grants document: web1, web2"}},
+			[]string{"refused version 1 of the access rules of web1 with REFUSAL_QUORUM", "lack the signatures of enough admin keys", "removed and enrolled again", "hold no new access rules: web1, web2"}},
 		{"a refusal of the chain", nil, refused(ownerv1.Refusal_REFUSAL_CHAIN),
-			[]string{"of the grants document of web1 with REFUSAL_CHAIN", "the head moved since this device read it", "Publishing again fetches the head"}},
+			[]string{"of the access rules of web1 with REFUSAL_CHAIN", "the head moved since this device read it", "Publishing again fetches the head"}},
 		{"a refusal of the chain of a reverted server", func(t *testing.T, w *world) {
 			w.publishUpTo(t, 2)
 			w.co.rolledBack(t, "web1", 0, 1)
 		}, refused(ownerv1.Refusal_REFUSAL_CHAIN),
-			[]string{"of the grants document of web1 with REFUSAL_CHAIN", "already moved the head of this server for the host's revert", "Publish again after the host's next report"}},
+			[]string{"of the access rules of web1 with REFUSAL_CHAIN", "already moved the head of this server for the host's revert", "Publish again after the host's next report"}},
 		{"a refusal that names none of them", nil, refused(ownerv1.Refusal_REFUSAL_INVALID),
-			[]string{"refused version 1 of the grants document of web1 with REFUSAL_INVALID. The policy is published"}},
+			[]string{"refused version 1 of the access rules of web1 with REFUSAL_INVALID. The policy is published"}},
 		{"a refusal for a server that holds no host key document", nil, refused(ownerv1.Refusal_REFUSAL_SCOPE),
-			[]string{"refused version 1 of the grants document of web1 with REFUSAL_SCOPE, which means that it holds no host key document for this server", "Run tilism host add web1"}},
+			[]string{"refused version 1 of the access rules of web1 with REFUSAL_SCOPE, which means that it holds no host key document for this server", "Run tilism host add web1"}},
 		{"a hash that is not the document's", nil, &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Hash: &wrong},
-			[]string{"another hash than the document's", "web1"}},
+			[]string{"another hash than the one that this device sent", "web1"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1024,7 +1024,7 @@ func TestAHelperThatDeclinesTheGrantsDocumentsPublishesThePolicyAndNamesEachServ
 	}
 	w.helper.set(t, signertest.FaultEnv, signertest.FaultDeclineExtras)
 	hashes, err := w.publishFile(t, serversChanged)
-	if err == nil || !strings.Contains(err.Error(), "2 of its servers got no grants document") {
+	if err == nil || !strings.Contains(err.Error(), "2 of its servers got no access rules") {
 		t.Fatalf("the declined publish = %v, want an error that counts the servers behind", err)
 	}
 	for _, server := range []string{"web1", "web2"} {

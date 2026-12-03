@@ -48,7 +48,7 @@ func (c confirmation) words() string {
 func (p Pusher) confirm(ctx context.Context, session *enrol.Session, in prepared, t target) confirmation {
 	sent := t.sent()
 	if sent == "" {
-		return confirmation{says: "sent; not confirmed, because this device holds no grants document for it to compare a report with"}
+		return confirmation{says: "sent; not confirmed, because this device holds no access rules for it to compare a report with"}
 	}
 	report, notes, err := p.readReport(ctx, session, in, t)
 	if err != nil {
@@ -78,14 +78,16 @@ func causeWords(err error) string {
 }
 
 func judged(report hostreport.AppliedReport, sent string, t target, notes []string) confirmation {
-	runs := "no grants document"
+	runs := "no access rules"
 	if report.Hash != "" {
 		runs = fmt.Sprintf("v%d", report.Version)
 	}
 	looks, info := enrol.Findings(report)
 	c := confirmation{notes: notes, looks: looks, info: info}
 	switch verdict, doubt := enrol.Judge(report, sent, t.pin); {
-	case verdict == enrol.Applied && slices.ContainsFunc(notes, isDanger):
+	// A danger note comes beside the last report from before the rollback, which may name the document that was just sent, so a
+	// host that printed one is never "applied".
+	case verdict == enrol.Applied && slices.ContainsFunc(notes, hostanswer.IsDanger):
 		c.says = "sent; not confirmed, because its status printed a danger note, shown below"
 	case verdict == enrol.Applied:
 		c.says, c.applied = "applied "+runs, true
@@ -100,10 +102,6 @@ func judged(report hostreport.AppliedReport, sent string, t target, notes []stri
 	}
 	return c
 }
-
-// isDanger is whether a line of the host's standard error is a danger note, after which a host is never "applied" because its
-// report may be from before a rollback. The unsigned line only withholds a confirmation and confirms nothing.
-func isDanger(line string) bool { return strings.HasPrefix(line, hostanswer.DangerNote) }
 
 func isReverted(report hostreport.AppliedReport) bool {
 	_, reverted := enrol.Reverted(report)
@@ -126,9 +124,9 @@ func (p Pusher) readReport(ctx context.Context, session *enrol.Session, in prepa
 	if err != nil {
 		return hostreport.AppliedReport{}, nil, err
 	}
-	notes := noteLines(res.Stderr)
+	notes := hostanswer.Lines(res.Stderr)
 	if res.Status != 0 {
-		return hostreport.AppliedReport{}, nil, fmt.Errorf("the host's status ended with status %d: %s", res.Status, canon.Quote([]byte(failureNote(notes))))
+		return hostreport.AppliedReport{}, nil, fmt.Errorf("the host's status ended with status %d: %s", res.Status, canon.Quote([]byte(hostanswer.Said(notes))))
 	}
 	line, ok := bytes.CutSuffix(res.Stdout, []byte{'\n'})
 	if !ok || bytes.IndexByte(line, '\n') >= 0 {
@@ -143,28 +141,4 @@ func (p Pusher) readReport(ctx context.Context, session *enrol.Session, in prepa
 		err = enrol.Fresh(report, p.Admin.Now())
 	}
 	return report, notes, err
-}
-
-// failureNote is the line of a failed status that says why: the first note of the host's own program, since sshd's banner
-// comes before it and the kept tail of standard error may begin inside the banner, and otherwise the last line.
-func failureNote(notes []string) string {
-	for _, n := range notes {
-		if strings.HasPrefix(n, hostanswer.NotePrefix) {
-			return n
-		}
-	}
-	if len(notes) == 0 {
-		return ""
-	}
-	return notes[len(notes)-1]
-}
-
-func noteLines(text []byte) []string {
-	var lines []string
-	for line := range strings.SplitSeq(string(text), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines
 }

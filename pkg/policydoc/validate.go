@@ -387,7 +387,7 @@ func breakGlass(at string, h Host, keys bool) error {
 	case user == names.RootAccount || user == h.RootAccount:
 		return refuseAt(target, ErrInvalid, "the user %s is root or its root account, and it is the break-glass account", quote(user))
 	case names.RootAccountOnly(user):
-		return refuseAt(target, ErrName, "the user %s is tilism's root account, which only a host's root account may be, and it is the break-glass account", quote(user))
+		return refuseAt(target, ErrName, "the user %s is Tilism Access's root account, which only a host's root account may be, and it is the break-glass account", quote(user))
 	}
 	return nil
 }
@@ -589,8 +589,8 @@ func (c *checker) grants() error {
 	return nil
 }
 
-// grant refuses a field that the grant's kind does not use, instead of ignoring it, so that a document has 1 spelling for
-// each meaning.
+// grant refuses a field that the grant's kind does not use, instead of ignoring it, so that no reader grants by a field
+// that another reader ignores.
 func (c *checker) grant(at string, g Grant) error {
 	if g.Who == OwnerWho {
 		if g.TTL != 0 || g.Command != "" || g.Approval != "" || g.Max != 0 || g.Envelope || g.Commands.Len() != 0 {

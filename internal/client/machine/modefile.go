@@ -43,7 +43,7 @@ type Stored map[Mode]State
 // Refusals of the mode file reader. Each means the file counts as no stored mode.
 var (
 	ErrUnreadable = errors.New("the mode file can't be read")
-	ErrNewer      = errors.New("the mode file was written by a newer tilism")
+	ErrNewer      = errors.New("the mode file was written by a newer Tilism Access")
 	ErrInvalid    = errors.New("the mode file is not canonical JSON of the modes")
 )
 

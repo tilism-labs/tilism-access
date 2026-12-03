@@ -1,4 +1,4 @@
-# tilism access: one apply pass a minute, as root, for hosts with no systemd timer. It is installed
+# Tilism Access: one apply pass a minute, as root, for hosts with no systemd timer. It is installed
 # as /etc/cron.d/tilism-access, without the dot that Debian's cron would skip, and owned by the package. Apply's stderr
 # goes to syslog through logger, and its stdout is dropped.
 * * * * * root /usr/sbin/tlmaccess-apply run 2>&1 >/dev/null | /usr/bin/logger -t tlmaccess-apply -p daemon.notice

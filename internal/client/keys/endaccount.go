@@ -86,7 +86,7 @@ func EndedState(root *os.Root, dir string) (s State, holds bool, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return State{}, false, nil
 	case err != nil:
-		return State{}, false, fmt.Errorf("keys: the state in %s can't be read, so nothing says which keys to end, and tilism keeps it: %w", dir, err)
+		return State{}, false, fmt.Errorf("keys: the state in %s can't be read, so nothing says which keys to end, and Tilism Access keeps it: %w", dir, err)
 	}
 	return s, true, nil
 }

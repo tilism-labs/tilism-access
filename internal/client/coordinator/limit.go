@@ -25,7 +25,7 @@ const (
 	LimitRetries = 2
 
 	policyLimitLine = "The coordination service takes 10 new policies at once and then 1 a minute until a recovery key signs one, so this sends again in %d s.\n"
-	grantsLimitLine = "The coordination service takes 10 new grants documents for each server at once and then 1 a minute until a recovery key signs one, so this sends again in %d s.\n"
+	grantsLimitLine = "The coordination service takes 10 new sets of access rules for each server at once and then 1 a minute until a recovery key signs one, so this sends again in %d s.\n"
 )
 
 // Waiter is how [PublishPolicy] and [PublishGrants] wait out the service's limit on new heads. The zero value waits on a real

@@ -82,13 +82,13 @@ func serverAccountFindings(head, doc policydoc.Doc, reports appliedReports) (ref
 		named := fmt.Sprintf("the grant {who: %s, as: %s, on: %s} gives the account %q", g.Who, g.As, g.On, role.Account)
 		switch {
 		case len(ownOn) > 0 && len(ownOn) == covered && !holdsRoutineGrant(head, g):
-			refusals = append(refusals, fmt.Sprintf("%s, which is the server's own account on %s, and tilism does not manage it, so the agent would get nothing from it. "+
-				"Wait for a newer report if the account is gone, give the role an account that tilism creates, or take the grant out.", named, withReportTimes(reports, ownOn)))
+			refusals = append(refusals, fmt.Sprintf("%s, which is the server's own account on %s, and Tilism Access does not manage it, so the agent would get nothing from it. "+
+				"Wait for a newer report if the account is gone, give the role an account that Tilism Access creates, or take the grant out.", named, withReportTimes(reports, ownOn)))
 		case len(ownOn) > 0:
 			warnings = append(warnings, fmt.Sprintf("%s, which is the server's own account on %s, so it renders nothing there and the agent gets nothing from it.", named, strings.Join(ownOn, ", ")))
 		}
 		for _, why := range slices.Sorted(maps.Keys(unsure)) {
-			warnings = append(warnings, fmt.Sprintf("%s, and this device can't tell whether it is the server's own account on %s, which tilism does not manage, because %s.",
+			warnings = append(warnings, fmt.Sprintf("%s, and this device can't tell whether it is the server's own account on %s, which Tilism Access does not manage, because %s.",
 				named, strings.Join(unsure[why], ", "), why))
 		}
 	}

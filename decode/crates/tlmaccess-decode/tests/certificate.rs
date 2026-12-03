@@ -541,7 +541,7 @@ fn a_certificate_that_breaks_a_rule_is_refused_with_the_rule() {
             TooLong(CertField::Extensions),
         ),
         (
-            "a critical option that tilism does not set",
+            "a critical option that Tilism Access does not set",
             Box::new(|c| c.critical_options = tuples(&[(b"verify-required", b"")])),
             UnknownCriticalOption,
         ),

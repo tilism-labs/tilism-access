@@ -32,7 +32,7 @@ func (p Publisher) RemoveRetired(ctx context.Context, dir string) error {
 		return err
 	}
 	if err := localstate.CheckPrivateDir(dir); err != nil {
-		return fmt.Errorf("tilism removes only a directory of yours that no one else can reach, and %w, so nothing was removed", err)
+		return fmt.Errorf("only a directory of yours that no one else can reach is removed by Tilism Access, and %w, so nothing was removed", err)
 	}
 	if p.afterRetiredCheckOverride != nil {
 		p.afterRetiredCheckOverride(dir)

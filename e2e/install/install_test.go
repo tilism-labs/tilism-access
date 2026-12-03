@@ -44,7 +44,7 @@ const (
 	syncUnit = "tlmaccess-syncd.service"
 	timer    = "tlmaccess-apply.timer"
 
-	etcReadme    = "written by tlmaccess-apply: this server's tilism access configuration and owner-signed trust anchor; read by tlmaccess-apply. Change access with tilism on an owner device, not here.\n"
+	etcReadme    = "written by tlmaccess-apply: this server's Tilism Access configuration and owner-signed trust anchor; read by tlmaccess-apply. Change access with Tilism Access on an owner device, not here.\n"
 	inboxReadme  = "written by tlmaccess-syncd: fetched bytes, unverified until tlmaccess-apply checks them\n"
 	outboxReadme = "written by tlmaccess-apply: reports it signed; read by tlmaccess-syncd\n"
 
@@ -98,7 +98,7 @@ func TestT3InstallOnDebian(t *testing.T) {
 		{"the caller's environment does not reach what install.sh runs", s.keepsTheCallersEnvironmentFromWhatItRuns},
 		{"a README that sync planted is replaced", s.replacesAPlantedReadme},
 		{"an upgrade checked by its starter installs the new build", s.upgradesAfterTheStartersCheck},
-		{"uninstall refuses while tilism's drop-in is linked", s.uninstallRefusesWhileTilismIsLinked},
+		{"uninstall refuses while Tilism Access's drop-in is linked", s.uninstallRefusesWhileTilismIsLinked},
 		{"uninstall keeps state", s.uninstallKeepsState},
 	}
 	for _, r := range rows {

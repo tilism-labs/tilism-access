@@ -36,6 +36,8 @@ type deviceChain struct {
 	loseAnswer  bool
 	refuseNext  ownerv1.Refusal
 	lists       []*commonv1.Entry
+	held        []*commonv1.Entry
+	hosts       *coordinatorFake
 	afterUpload func()
 }
 
@@ -83,6 +85,7 @@ func (c *deviceChain) PublishPolicy(_ context.Context, req *ownerv1.PublishPolic
 	if refusal != ownerv1.Refusal_REFUSAL_UNSPECIFIED {
 		return &ownerv1.PublishPolicyResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: &refusal, KeylistRefused: true}, nil
 	}
+	c.held = append(c.held, req.GetKeylist())
 	if c.loseAnswer {
 		c.loseAnswer = false
 		return nil, connect.NewError(connect.CodeUnavailable, "the answer was lost")
@@ -113,6 +116,12 @@ func (c *deviceChain) sentLists() []*commonv1.Entry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.lists)
+}
+
+func (c *deviceChain) heldLists() []*commonv1.Entry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.held)
 }
 
 func (c *deviceChain) loseNextAnswer() {

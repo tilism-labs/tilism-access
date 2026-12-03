@@ -267,7 +267,7 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a root account and a target user that is a reserved name", with(func(d *Doc) { s2OwnedBy(d, "operator") }), ErrName, "reserved"},
 		{"a root account and a target user that is the root account", with(func(d *Doc) { s2OwnedBy(d, "admin") }), ErrInvalid, "root or its root account"},
 		{"a root account and a target user that is tlmaccess-root, which this host does not have as its root account", with(func(d *Doc) { s2OwnedBy(d, names.TilismRootAccount) }),
-			ErrName, "tilism's root account"},
+			ErrName, "Tilism Access's root account"},
 		{"a root account that is not a name", with(hostWith(func(h *Host) { h.RootAccount = "Admin" })), ErrName, "root_account"},
 		{"a host role that replaces no global role", with(hostWith(func(h *Host) {
 			h.Roles = ents(Entry[Role]{Name: "ops", Value: Role{Account: "ops"}})

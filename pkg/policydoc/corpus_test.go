@@ -14,6 +14,7 @@ var corpusIDs = []string{
 	"policy-accept-base",
 	"policy-accept-console-url",
 	"policy-accept-console-url-at-cap",
+	"policy-accept-grants-that-give-the-same-access",
 	"policy-accept-host-delegation",
 	"policy-accept-p256-read-key",
 	"policy-accept-revoked-host-keys",

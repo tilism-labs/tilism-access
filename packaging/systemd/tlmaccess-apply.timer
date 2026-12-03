@@ -1,5 +1,5 @@
 [Unit]
-Description=tilism access: runs tlmaccess-apply every minute, in case an update was missed
+Description=Tilism Access: runs tlmaccess-apply every minute, in case an update was missed
 
 [Timer]
 # F89: the first tick is relative to the timer's own start, never to a service run that may not have happened

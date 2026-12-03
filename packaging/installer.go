@@ -29,7 +29,7 @@ var installerSum string
 const InstallerBase = "https://get.tilism.example/server"
 
 // ErrNoInstaller is a build that pins no installer, which prints no install command.
-var ErrNoInstaller = errors.New("this tilism is a development build, which pins no installer, so it has no install command to print")
+var ErrNoInstaller = errors.New("this Tilism Access is a development build, which pins no installer, so it has no install command to print")
 
 // installerVersion is a version that the installer's own check (version_key in installer.sh) reads: vMAJOR.MINOR.PATCH, with
 // no leading zero and at most 9 digits each.

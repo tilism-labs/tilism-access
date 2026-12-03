@@ -15,7 +15,7 @@ import (
 var tree embed.FS
 
 const (
-	rollbackNote = `echo "tilism-access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, ` +
+	rollbackNote = `echo "Tilism Access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, ` +
 		`then remove the package again." >&2`
 
 	rcd     = "freebsd/tilism_access"

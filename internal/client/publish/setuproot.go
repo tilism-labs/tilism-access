@@ -68,14 +68,14 @@ func (p Publisher) SetupRoot(ctx context.Context, name string) error {
 		if err != nil {
 			return nil, err
 		}
-		say(p.Admin.Out, "This lets you log in as %s on %s, which reaches root there. It takes effect when %s applies the new policy.\n", written, name, name)
+		say(p.Admin.Out, "%s once it takes this change.\n", rootLoginWords(written, name))
 		return next, nil
 	}
 	words := editWords{lead: fmt.Sprintf("%s is not set up for your root login yet", name), kept: "keeps the grant for it", change: "The grant"}
 	if err := p.withPolicyEdit(ctx, paths, add, p.Publish, words); err != nil {
 		return err
 	}
-	say(p.Admin.Out, "%s takes your root login once it applies the policy. Run tilism login next, which signs you in with it.\n", name)
+	say(p.Admin.Out, "Run tilism login next to sign in.\n")
 	return nil
 }
 
@@ -93,6 +93,13 @@ func rootLogin(data []byte, name string) (string, error) {
 // rootLoginAccount falls back to root only when there is no root_account, because a server that has a root_account lets root
 // in only through it.
 func rootLoginAccount(rootAccount string) string { return cmp.Or(rootAccount, names.RootAccount) }
+
+func rootLoginWords(account, server string) string {
+	if account == names.RootAccount {
+		return fmt.Sprintf("You can log in to %s as root", server)
+	}
+	return fmt.Sprintf("You can log in to %s as %s, which has root's access there", server, account)
+}
 
 // addRootLogin adds to data the owner grant `{who: owner, as: ACCOUNT, on: name}` and returns ACCOUNT. A file whose grants
 // already give the owner that login, such as one on `*`, is returned as it is, so that no second grant is written.

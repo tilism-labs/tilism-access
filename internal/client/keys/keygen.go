@@ -141,7 +141,7 @@ func agentKeyKind() sealedKind {
 	return sealedKind{"agent key", plainAgentKeyAdvice, parseEd25519Key, newEd25519Key}
 }
 
-const plainAgentKeyAdvice = "This version refuses an agent key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and tilism makes its own agent key."
+const plainAgentKeyAdvice = "This version refuses an agent key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and Tilism Access makes its own agent key."
 
 // readKeySigner is the signer of the sealed read key file, which is made only when create is set. It never leaves this
 // package, so that the one thing that signs with it is [ReadKey], behind its namespace limit.
@@ -213,7 +213,7 @@ func unsealKey(ctx context.Context, f *os.File, path string, kind sealedKind, eu
 		return nil, fmt.Errorf("keys: %w", err)
 	}
 	if why := KeyFileFault(fi, euid); why != "" {
-		return nil, fmt.Errorf("keys: the %s %s %s. Move it away so that tilism can make its own, or fix it, and run the command again", kind.name, path, why)
+		return nil, fmt.Errorf("keys: the %s %s %s. Move it away so that Tilism Access can make its own, or fix it, and run the command again", kind.name, path, why)
 	}
 	blob, err := ReadKeyFile(f)
 	if err != nil {

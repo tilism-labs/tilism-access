@@ -131,7 +131,7 @@ func (a Admin) openAsking(ctx context.Context, k Key, ask signer.Ask) (*gate.Gat
 		return nil, nil, fmt.Errorf("the signer for %s holds %s, not the key recorded for it, %s", k.Label,
 			ssh.FingerprintSHA256(g.PublicKey()), ssh.FingerprintSHA256(pub))
 	}
-	return g, pub, nil
+	return g.WithConfig(k.Signer), pub, nil
 }
 
 var errNoSigner = errors.New("none of this device's admin keys can sign here: the others are another device's, or one that is being revoked, or a key that waits for your next publish and can't sign it. Run tilism mode add owner on a device that holds a key")

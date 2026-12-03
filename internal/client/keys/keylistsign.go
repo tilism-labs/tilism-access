@@ -19,7 +19,7 @@ import (
 
 // signsKeyList is whether this device can have k sign the first key list: every admin key but another device's, whose signer is
 // on that device.
-func (k Key) signsKeyList() bool { return k.Kind != kindDevice }
+func (k Key) signsKeyList() bool { return !k.otherDevices() }
 
 // KeyListSigners are the public keys of the admin keys of s that sign the key list of the first publish from this device, in the
 // order of s.Keys. A key that another device holds is left out, because a first publish can't ask that device.
@@ -85,7 +85,7 @@ func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc
 	if err := listNames(kl, k); err != nil {
 		return nil, err
 	}
-	a.say(a.Err, "Touch your key %s to sign the key list that lets it recover your account.\n", k.Label)
+	a.say(a.Err, "%s\n", k.Signer.Asking("the list of your keys with "+k.Label+", which lets it recover your account"))
 	g, pub, err := a.openKeyListSigner(ctx, k, name)
 	if err != nil {
 		return nil, a.keyListRefusal(k, err)

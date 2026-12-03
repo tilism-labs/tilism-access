@@ -20,6 +20,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
@@ -316,7 +317,7 @@ func (r *agentRun) keep(alias string, cert *ssh.Certificate) error {
 	}
 	r.shared.clearRecord("the agent's certificate was renewed")
 	if !r.in.Quiet {
-		r.shared.line(fmt.Sprintf("certificate for %s until %s", alias, time.Unix(int64(cert.ValidBefore), 0).Local().Format("15:04"))) //nolint:gosec // G115: Check holds the end to the head's expiry
+		r.shared.line(fmt.Sprintf("certificate for %s until %s", alias, publish.When(time.Unix(int64(cert.ValidBefore), 0)))) //nolint:gosec // G115: Check holds the end to the head's expiry
 	}
 	return nil
 }

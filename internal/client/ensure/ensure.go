@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/login"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -385,7 +386,7 @@ func (in Input) renewWithTerminal(ctx context.Context, host string) error {
 	}
 	in.clearRecord("your owner login certificate was renewed")
 	if !in.Quiet {
-		in.line("signed in until " + until.Local().Format("15:04"))
+		in.line("signed in until " + publish.When(until))
 	}
 	return nil
 }

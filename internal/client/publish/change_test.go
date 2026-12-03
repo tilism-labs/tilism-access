@@ -229,7 +229,7 @@ func TestARetryOfAKeptChangeNamesTheServerThatHasNoDocumentInIt(t *testing.T) {
 	w.out.Reset()
 	policies, documents := len(w.co.requests), len(w.co.grants)
 	err := w.publish(t)
-	if err == nil || !strings.Contains(err.Error(), "1 of its servers got no grants document") || !strings.Contains(w.out.String(), "web1") {
+	if err == nil || !strings.Contains(err.Error(), "1 of its servers got no access rules") || !strings.Contains(w.out.String(), "web1") {
 		t.Fatalf("the retry = %v with the output %q, want an error that says 1 server got no document and an output that names web1", err, w.out)
 	}
 	if got := slices.Sorted(maps.Keys(w.sent(t, documents))); len(w.co.requests) != policies+1 || !slices.Equal(got, []string{"web2"}) {
@@ -293,11 +293,11 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		w.out.Reset()
 		policies := len(w.co.requests)
 		_, err := p.PublishWithHashes(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "2 of its servers got no grants document") || len(w.co.requests) != policies+1 || len(w.co.grants) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "2 of its servers got no access rules") || len(w.co.requests) != policies+1 || len(w.co.grants) != 0 {
 			t.Fatalf("the retry = %v, with %d more policies and %d documents, want the policy sent alone and an error that says 2 servers got no document", err, len(w.co.requests)-policies, len(w.co.grants))
 		}
 		for _, server := range []string{"web1", "web2"} {
-			if !strings.Contains(w.out.String(), "no grants document for "+server+", because that run could not follow its chain, or the helper declined the documents, or the documents were too large to keep") {
+			if !strings.Contains(w.out.String(), "no access rules for "+server+", because that run could not follow its chain, or the helper declined to sign them, or they were too large to keep") {
 				t.Errorf("the owner was told %q, want the reasons for %s, which name the cap", w.out, server)
 			}
 		}
@@ -337,10 +337,10 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		p.maxChangeOverride, p.removing = 1, "web2"
 		policies, documents := len(w.co.requests), len(w.co.grants)
 		_, err := p.PublishWithHashes(t.Context())
-		if err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "1 of its servers got no grants document") {
+		if err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "1 of its servers got no access rules") {
 			t.Fatalf("publish = %v, want the policy published and an error that says 1 server got no document", err)
 		}
-		for _, want := range []string{"The policy is sent at once", "no server gets a grants document with it"} {
+		for _, want := range []string{"The policy is sent at once", "no server gets its access rules with it"} {
 			if !strings.Contains(shown, want) {
 				t.Errorf("the owner was shown %q before the answer, want it to say %q", shown, want)
 			}
@@ -351,7 +351,7 @@ func TestAChangeOverTheCapIsKeptWithoutItsDocumentsAndNeverRefused(t *testing.T)
 		if _, statErr := os.Stat(w.storeFile()); !errors.Is(statErr, os.ErrNotExist) || len(w.co.requests) != policies+1 || len(w.co.grants) != documents {
 			t.Errorf("the store is %v, and the coordinator took %d policies and %d documents more, want no store, 1 policy and no document", statErr, len(w.co.requests)-policies, len(w.co.grants)-documents)
 		}
-		if !strings.Contains(w.out.String(), "no grants document was made for web1, because") || !strings.Contains(w.out.String(), "so they can't go out while they need more keys; revoke for anything urgent") {
+		if !strings.Contains(w.out.String(), "no access rules were made for web1, because") || !strings.Contains(w.out.String(), "so they can't go out while they need more keys; revoke for anything urgent") {
 			t.Errorf("the owner was told %q, want the cap as the reason that web1 has no document, and a revocation for anything urgent", w.out)
 		}
 	})

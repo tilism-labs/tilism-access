@@ -223,7 +223,7 @@ func holdsAdmin(doc policydoc.Doc, line string) bool {
 func widenings(prev, next policydoc.Doc) (lines []string, more int) {
 	changes, err := policy.Diff(prev, next)
 	if err != nil {
-		return []string{"a change that this version of tilism can't describe: " + err.Error()}, 0
+		return []string{"a change that this version of Tilism Access can't describe: " + err.Error()}, 0
 	}
 	for _, c := range changes {
 		if c.Gone || !c.Widens {

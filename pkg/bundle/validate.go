@@ -214,7 +214,7 @@ func reserved(slot, s string) error {
 
 func notTilismRoot(slot, s string) error {
 	if names.RootAccountOnly(s) {
-		return refuse(ErrName, "%s %s is tilism's root account, which a document names only as the root account", slot, quote([]byte(s)))
+		return refuse(ErrName, "%s %s is Tilism Access's root account, which a document names only as the root account", slot, quote([]byte(s)))
 	}
 	return nil
 }

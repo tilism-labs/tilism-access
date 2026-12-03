@@ -16,7 +16,7 @@ import (
 
 // errNoState is a verify-release on a host that was never installed. The verb looks for state first because
 // Env.Verifier would make state/ for its scratch directory.
-var errNoState = errors.New("this server has no tilism-access state, so there is nothing to upgrade; a first install is checked by tilism host add before upload")
+var errNoState = errors.New("this server has no Tilism Access state, so there is nothing to upgrade; a first install is checked by tilism host add before upload")
 
 type verified struct {
 	Files  []string `bundle:"files"`

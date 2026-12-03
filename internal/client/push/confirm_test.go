@@ -132,7 +132,7 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 		{name: "a report of the sent version at another hash", report: func(r *hostreport.AppliedReport) { r.Hash = hashOf(70) },
 			want: []string{"web1: sent; the host runs v7"}},
 		{name: "a report with no document run", report: func(r *hostreport.AppliedReport) { r.Hash, r.Version = "", 0 },
-			want: []string{"web1: sent; the host runs no grants document"}},
+			want: []string{"web1: sent; the host runs no access rules"}},
 		{name: "a report 1 s older than the bound", report: func(r *hostreport.AppliedReport) { r.TS -= uint64(enrol.MaxReportAge/time.Second) + 1 },
 			want: []string{"web1: sent; its report can't be read: the applied-state report of web1 is from", "which is more than 2m15s before this device's clock"}},
 		{name: "a report 1 s past the clock window", report: func(r *hostreport.AppliedReport) { r.TS += uint64(hostreport.ClockWindow/time.Second) + 1 },
@@ -190,8 +190,8 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 			want: []string{"web1: applied v7", "1 line unread"}, applied: true},
 		{name: "an answer that says a danger line was left, beside a report of the sent document", answer: dangerLeft,
 			want: []string{"web1: applied v7", "1 danger lines"}, applied: true},
-		{name: "a report of the sent document that says its grants document expired", report: func(r *hostreport.AppliedReport) { r.Expired = true },
-			want: []string{"web1: applied v7", "  its report needs a look: its grants document expired"}, applied: true},
+		{name: "a report of the sent document that says its access rules expired", report: func(r *hostreport.AppliedReport) { r.Expired = true },
+			want: []string{"web1: applied v7", "  its report needs a look: its access rules expired"}, applied: true},
 		{name: "a report of the sent document that carries a refused notice", report: func(r *hostreport.AppliedReport) {
 			r.Refused = bundle.NewList(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})
 		}, want: []string{"web1: applied v7", `  its report needs a look: notice "render" "deploy": "a grant is left out"`}, applied: true},
@@ -208,7 +208,7 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, chain: func(t *testing.T) held.Chain { return held.Chain{Records: []held.Record{record(t, 1)}} },
-			want: []string{"web1: applied v7", "  sent 0 grants documents and 1 record."}, applied: true, clear: true},
+			want: []string{"web1: applied v7", "  sent 0 sets of access rules and 1 record."}, applied: true, clear: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,10 +269,10 @@ func TestHostPushSaysWhereAChainStopped(t *testing.T) {
 		want   []string
 	}{
 		{name: "a 2nd session that ssh ends with 255", second: reply{stderr: "Connection closed\n", status: 255},
-			want: []string{"web1: failed after the host answered 1 push (1 grants document and 0 records), and it may have taken the push that was sent next: ",
+			want: []string{"web1: failed after the host answered 1 push (1 set of access rules and 0 records), and it may have taken the push that was sent next: ",
 				"Run tilism status web1 to read what it runs."}},
 		{name: "a 2nd session whose ssh does not start", noSSH: true,
-			want: []string{"web1: stopped after the host answered 1 push (1 grants document and 0 records), and nothing more was sent: ssh failed"}},
+			want: []string{"web1: stopped after the host answered 1 push (1 set of access rules and 0 records), and nothing more was sent: ssh failed"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

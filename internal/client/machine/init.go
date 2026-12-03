@@ -46,7 +46,7 @@ const (
 	question = "What will this machine do? Pick all that apply, e.g. 1 2:\n" +
 		"  1  Owner   approve access with your key: your laptop or desktop\n" +
 		"  2  Agent   an AI agent or script here logs in to your servers\n" +
-		"  3  Server  people and agents log in to this machine through tilism\n"
+		"  3  Server  people and agents log in to this machine through Tilism Access\n"
 	questionNote = "  A machine can be more than one: your laptop is often owner and agent."
 	badAnswer    = "Type one or more numbers from 1 to 3, separated by spaces.\n"
 )

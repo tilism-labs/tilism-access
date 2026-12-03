@@ -92,6 +92,8 @@ func (f *fakes) hold(_ context.Context, wait time.Duration) (Held, error) {
 	return f, nil
 }
 
+func (f *fakes) Asking(what string) string { return what }
+
 func (f *fakes) Release() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -160,7 +162,7 @@ func (f *fakes) NewConsole(_ context.Context, pinned, site string) (bool, error)
 
 func (f *fakes) Opened(string, time.Time) {}
 
-func (f *fakes) Touch(p Purpose) {
+func (f *fakes) Touch(p Purpose, _ func(string) string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.purposes = append(f.purposes, p)

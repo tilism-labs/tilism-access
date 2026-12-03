@@ -28,7 +28,7 @@ const (
 func limitsTold(t *testing.T, told string) [][]string {
 	t.Helper()
 	var texts [][]string
-	for _, text := range strings.Split(told, "Tilism can't see which limit is full.")[1:] {
+	for _, text := range strings.Split(told, "Tilism Access can't see which limit is full.")[1:] {
 		named, _, _ := strings.Cut(text, " may be full")
 		if !strings.Contains(text, "is spent, or that an owner's retire ends.") {
 			t.Fatalf("the text after %q does not say what frees a limit", named)

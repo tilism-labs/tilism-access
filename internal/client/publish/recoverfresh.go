@@ -101,7 +101,7 @@ func recoveringDir(owner string) (string, error) {
 	case err != nil:
 		return "", err
 	case held:
-		return "", fmt.Errorf("%w, which no run of tilism writes there, so nothing was changed. Move %s out of that directory, and run this again", errFreshStateHeld, dirs[0])
+		return "", fmt.Errorf("%w, which no run of Tilism Access writes there, so nothing was changed. Move %s out of that directory, and run this again", errFreshStateHeld, dirs[0])
 	}
 	if err := checkSwapped(dirs[0]); err != nil {
 		return "", err
@@ -200,7 +200,7 @@ func (p Publisher) freshUpToSwap(ctx context.Context, in machine.SetupInput, fil
 		case !old.OfAccount(run.acct):
 			return otherAccount(in.Paths.Owner)
 		case old.HoldsDeviceKey(head.Doc()):
-			return fmt.Errorf("the head policy, version %d, still holds a key of the device whose state the state directory %s holds, and %w. Remove that device with tilism key revoke on a device of the account that you kept, and then run this again", head.Doc().Version, in.Paths.Owner, errStateInUse)
+			return fmt.Errorf("your published policy, version %d, still holds a key of the device whose state the state directory %s holds, and %w. Remove that device with tilism key revoke on a device of the account that you kept, and then run this again", head.Doc().Version, in.Paths.Owner, errStateInUse)
 		}
 		return nil
 	}

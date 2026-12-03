@@ -222,9 +222,9 @@ func (a Admin) Show(label string) error {
 	return nil
 }
 
-// Check runs the key-check challenge for the key called label, or for every key when label is empty, and records when
-// each passes; a failure doesn't stop the others. A check of all keys passes by keys with no signer here and the offline
-// recovery key, never opening its file, while a check that names one is refused or needs the file.
+// Check runs the key-check challenge for the key called label, or for every key when label is empty, and records when each
+// passes; a failure doesn't stop the others. A check of all keys passes by keys with no signer here and the offline recovery
+// key, never opening its file, while a check that names one is refused or needs the file.
 func (a Admin) Check(ctx context.Context, label string) error {
 	return a.LockedState(func(p localstate.Paths, s *State) error {
 		if label != "" && s.find(label) == nil {
@@ -239,8 +239,8 @@ func (a Admin) Check(ctx context.Context, label string) error {
 			switch {
 			case label == "" && !k.hasSigner():
 				continue
-			case k.Kind == kindDevice:
-				failed = append(failed, fmt.Errorf("%s is another device's key, which only that device can check", k.Label))
+			case k.otherDevices():
+				failed = append(failed, fmt.Errorf("%s is a key whose signer is not on this device, which only its holder can check", k.Label))
 				continue
 			}
 			a.say(a.Err, "Checking %s. Touch the key if it asks.\n", k.Label)
@@ -261,39 +261,23 @@ func (a Admin) Check(ctx context.Context, label string) error {
 // LockedState reads the owner state of a machine that has keys and runs fn on it, holding the mode lock and then the
 // owner lock while it runs.
 func (a Admin) LockedState(fn func(p localstate.Paths, s *State) error) error {
-	return a.locked(false, fn)
-}
-
-// LockedLogin is [Admin.LockedState] that also holds the lock of the login certificate, taken after the owner lock. A
-// certificate that `ensure` is signing makes it fail with [localstate.ErrBusy] before anything is read or asked.
-func (a Admin) LockedLogin(fn func(p localstate.Paths, s *State) error) error {
-	return a.locked(true, fn)
+	return a.lockedWith("", func(p localstate.Paths, s *State, _ *localstate.RetiredLock) error { return fn(p, s) })
 }
 
 // LockedRetired is [Admin.LockedState] that also holds the locks of the retired state directory dir, taken after the owner lock
 // without a wait, so a held one is [localstate.ErrBusy] before anything is read. fn removes dir while they are held.
 func (a Admin) LockedRetired(dir string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
-	return a.lockedWith(false, dir, fn)
+	return a.lockedWith(dir, fn)
 }
 
-func (a Admin) locked(ensure bool, fn func(p localstate.Paths, s *State) error) error {
-	return a.lockedWith(ensure, "", func(p localstate.Paths, s *State, _ *localstate.RetiredLock) error { return fn(p, s) })
-}
-
-// lockedWith is [Admin.locked] with the locks of the retired state directory retired last, when it is not "".
-func (a Admin) lockedWith(ensure bool, retired string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
+// lockedWith is the 1 sequence of the locks and the state read, with the locks of the retired state directory retired last,
+// when it is not "".
+func (a Admin) lockedWith(retired string, fn func(p localstate.Paths, s *State, retired *localstate.RetiredLock) error) error {
 	h, err := a.holdLocks(context.Background(), a.lockWait())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = h.Release() }()
-	if ensure {
-		el, err := h.owner.LockEnsure(h.Paths)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = el.Release() }()
-	}
 	var rl *localstate.RetiredLock
 	if retired != "" {
 		if rl, err = h.mode.LockRetired(retired); err != nil {

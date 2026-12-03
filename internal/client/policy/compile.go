@@ -25,6 +25,12 @@ type Sources struct {
 	SyncKeys          policydoc.List[string]
 	Services          policydoc.Services
 	Carried           Carried
+	// HeadGrants are the grants of the head that the policy follows, and none for a first policy. They only let a pair of
+	// grants that give the same access through when the head already held both.
+	HeadGrants policydoc.List[policydoc.Grant]
+	// HeadUnknown is set only by [OwnerSources], whose offline check has no head, so the compile leaves the rule on carried
+	// pairs to `publish`, which checks against the real head.
+	HeadUnknown bool
 }
 
 // Carried are the fields that every reader accepts and that this version of tilism never changes. The policy after a head
@@ -68,8 +74,9 @@ func fileOf(doc policydoc.Doc) File {
 // unscanned judges every host by the root groups of every OS family, because no host has been scanned yet.
 func unscanned(string) rootgroups.Family { return rootgroups.Unknown }
 
-// Compile joins the file with its sources into the policy document and its canonical bytes. policydoc.Encode reads them
-// back as ParseDraft does, so a refusal of a rule or a limit comes from it, and then CheckRootGroups runs.
+// Compile joins the file with its sources into the policy document and its canonical bytes. policydoc.Encode reads them back
+// as ParseDraft does, so a refusal of a rule or a limit comes from it first, then the rule that no publish makes a new pair
+// of grants that give the same access, and then CheckRootGroups.
 func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
 	var doc policydoc.Doc
 	f.setOn(&doc)
@@ -77,6 +84,11 @@ func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
 	raw, err := policydoc.Encode(&doc)
 	if err != nil {
 		return policydoc.Doc{}, nil, err
+	}
+	if !s.HeadUnknown {
+		if err := policydoc.CheckNoNewSameGrant(doc.Grants, s.HeadGrants); err != nil {
+			return policydoc.Doc{}, nil, err
+		}
 	}
 	if err := policydoc.CheckRootGroups(doc, unscanned); err != nil {
 		return policydoc.Doc{}, nil, err
@@ -86,7 +98,7 @@ func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
 
 // ErrHeadRefused is a head that the compile of its own file refuses, as a head that an older build made may be when a rule
 // has tightened since. No policy is made from the head.
-var ErrHeadRefused = errors.New("policy: the head policy's own file has errors")
+var ErrHeadRefused = errors.New("policy: your published policy's own file has errors")
 
 // CompileHead is [CompileData] for a policy made from head and not from policy.yaml, so a publish that carries only what src
 // changes is made from the head the owner verified. The 1 error finding of the grants is [ErrHeadRefused]; warnings never

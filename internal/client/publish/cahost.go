@@ -24,13 +24,13 @@ import (
 
 // The refusals of [checkCAServer]. Each text is a sentence to the owner and holds no key material.
 var (
-	// ErrCANotAdded is a server that this device holds no record of, so it has no pinned key and no tilism access that
+	// ErrCANotAdded is a server that this device holds no record of, so it has no pinned key and no Tilism Access that
 	// host add put there.
 	ErrCANotAdded = errors.New("publish: this device did not add that server, so no CA can be put on it")
-	// ErrCAPinUnconfirmed is a record whose pin nothing but the owner's answer vouched for. A man in the middle could have
-	// answered the enrol with a report key of its own, whose reports would name a CA key that the policy would make every
-	// server trust.
-	ErrCAPinUnconfirmed = errors.New("publish: nothing but your answer vouched for that server's key, and a CA's reach is every server")
+	// ErrCAPinUnconfirmed is a record whose pin nothing verified, a first-use pin whose check the owner skipped. A man in the
+	// middle could have answered the enrol with a report key whose reports would name a CA key of its own, which the policy
+	// would make every server trust.
+	ErrCAPinUnconfirmed = errors.New("publish: nothing verified that server's key, and a CA's reach is every server")
 )
 
 // checkCAServer is the 1 owner of which servers a CA verb may name. A name that is no host name is a [UsageError], a server
@@ -49,7 +49,7 @@ func checkCAServer(paths localstate.Paths, server string, mustVouch bool) error 
 	case !added:
 		return fmt.Errorf("%w. Run tilism host add %s first", ErrCANotAdded, server)
 	case mustVouch && !record.Pin.Vouches():
-		return fmt.Errorf("%w. Check the key on %s with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, and confirm it once host add can (it was pinned by %s)", ErrCAPinUnconfirmed, server, record.Pin)
+		return fmt.Errorf("%w. Check the key on %s with %s, and confirm it once host add can (it was pinned by %s)", ErrCAPinUnconfirmed, server, hosts.KeyCommand, record.Pin)
 	}
 	data, err := policy.ReadFile(filepath.Join(paths.Owner, policy.FileName))
 	if err != nil {
@@ -193,7 +193,7 @@ func caOfReport(a HostCAArgs, head policydoc.Doc, report hostreport.AppliedRepor
 	if isRemoved(k, removed) {
 		return CAMove{}, fmt.Errorf("%w. %s still reports the CA key that tilism ca uninstall removed. Run this again once %[2]s has made its new key, which it does on its next run", ErrCARemoved, a.Server)
 	}
-	held := fmt.Sprintf("%s reports a routine CA key that your account already uses, so it wasn't made your routine CA. Reinstall tilism on %[1]s", a.Server)
+	held := fmt.Sprintf("%s reports a routine CA key that your account already uses, so it wasn't made your routine CA. Reinstall Tilism Access on %[1]s", a.Server)
 	if err := caNotHeld(head, a.Server, k, held); err != nil {
 		return CAMove{}, err
 	}

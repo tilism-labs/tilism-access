@@ -151,7 +151,7 @@ func setDelegated(t *testing.T, id string, principals ...string) func(*bundle.Gr
 
 func TestAPublishCarriesNoPrincipalsOfAnOwnerDocumentTheCurrentKeysDidNotSign(t *testing.T) {
 	t.Parallel()
-	const dropped = "delegated principals of its current grants document are dropped from the next one, because fewer of this policy's admin keys signed"
+	const dropped = "delegated principals of its current access rules are dropped from the next ones, because fewer of this policy's admin keys signed"
 	for _, tc := range []struct {
 		name      string
 		removed   bool

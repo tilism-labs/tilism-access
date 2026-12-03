@@ -209,7 +209,7 @@ func TestParseAcceptsALegalGrantsDocument(t *testing.T) {
 			g.Accounts = put(g.Accounts, "root", Account{Bounded: NewList(Line{CA: "routine", Principal: "root@s2", Command: "/usr/bin/id"})})
 		}},
 		{"a root account and a break-glass account", func(g *Grants) { g.RootAccount, g.BreakGlassAccount = "tlmroot", "owner" }},
-		{"tilism's root account as the root account, with the owner's admin principal on it", func(g *Grants) {
+		{"Tilism Access's root account as the root account, with the owner's admin principal on it", func(g *Grants) {
 			g.RootAccount, g.BreakGlassAccount = names.TilismRootAccount, "owner"
 			g.Accounts = put(g.Accounts, names.TilismRootAccount, Account{AdminPrincipals: NewList(names.TilismRootAccount + "@s2")})
 		}},

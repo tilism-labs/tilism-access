@@ -93,6 +93,8 @@ func (h *ownerHeld) Account() keys.Account {
 	return keys.Account{Tenant: h.State.Tenant, URL: h.State.CoordinatorURL, Pin: h.State.CoordinatorPin}
 }
 
+func (h *ownerHeld) Asking(what string) string { return h.State.Asking(what) }
+
 func (h *ownerHeld) Sign(ctx context.Context, in TokenInput) (string, error) { return h.sign(ctx, in) }
 
 // Release ends the hold. A lock file that can't be unlocked is closed, which ends the lock too.

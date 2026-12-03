@@ -19,7 +19,7 @@ import (
 
 const (
 	name        = "tlmaccess-approver"
-	description = "tilism access: the delegated approver"
+	description = "Tilism Access: the delegated approver"
 )
 
 // The exit codes: 0 for a clean stop (or a printed help or version), 1 for a start that was refused or an approver that

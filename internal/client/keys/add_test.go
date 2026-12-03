@@ -158,13 +158,16 @@ func TestKeyCheckLeavesAnotherDevicesKeyAlone(t *testing.T) {
 	if err := w.admin.Add(t.Context(), "phone", pubFile); err != nil {
 		t.Fatal(err)
 	}
+	w.setState(t, func(s *State) { s.Keys = append(s.Keys, followedRecoveryKeyOf(t)) })
 	if err := w.admin.Check(t.Context(), ""); err != nil {
 		t.Fatalf("Check of all keys = %v", err)
 	}
 	if s := w.ownerState(t); s.Keys[0].Checked != checkTime.Unix() || s.Keys[1].Checked != 0 || s.Keys[0].Label != first.Label {
 		t.Errorf("checked times %d and %d, want the first key checked and the device key not", s.Keys[0].Checked, s.Keys[1].Checked)
 	}
-	if err := w.admin.Check(t.Context(), "phone"); err == nil || !strings.Contains(err.Error(), "another device's key") {
-		t.Errorf("Check of phone = %v, want a refusal that names another device", err)
+	for _, label := range []string{"phone", "spare"} {
+		if err := w.admin.Check(t.Context(), label); err == nil || !strings.Contains(err.Error(), "signer is not on this device") {
+			t.Errorf("Check of %s = %v, want a refusal that says its signer is not on this device", label, err)
+		}
 	}
 }

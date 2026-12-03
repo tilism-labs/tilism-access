@@ -21,7 +21,7 @@ type GrantsFloor struct {
 // ErrGrantsRollback is a grants document that the coordination service serves for a server that is older than the newest
 // one this device accepted, differs at the same version, ties to an older policy, hides a recorded delegated run, or is
 // missing.
-var ErrGrantsRollback = errors.New("the coordination service serves an older grants document than it accepted")
+var ErrGrantsRollback = errors.New("the coordination service serves older access rules than it accepted")
 
 // CheckGrantsFloor holds the grants document that the service serves for server to the floor that this device recorded,
 // including any delegated run the floor recorded. A newer document passes only if it ties to a policy no older than the

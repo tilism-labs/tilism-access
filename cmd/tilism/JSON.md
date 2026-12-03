@@ -1,4 +1,4 @@
-# The machine-readable outputs of tilism
+# The machine-readable outputs of Tilism Access
 
 A command that offers `--json` prints 1 JSON object and a newline on stdout, and each schema below is versioned on its own.
 The 1 exception is `tilism console --json`, which streams JSON Lines, 1 object per line, as its section says.
@@ -8,7 +8,7 @@ has a section here instead.
 
 ## `tilism pending --json`
 
-This is a preview of what waits for the owner, for a program that shows it, such as the tilism app. It is never what a
+This is a preview of what waits for the owner, for a program that shows it, such as the Tilism Access app. It is never what a
 request is approved from: `tilism approve` and the approval window decode and show the real bytes of the request. Nothing in it
 comes from a document that failed its check, and the coordination service's `state` and page cursor never appear.
 
@@ -119,7 +119,7 @@ The rules, each of which holds for version 2:
 ## `tilism approve o-… --json` and `tilism deny o-… --json`
 
 These are the owner's answer on this device to an owner change that a Console session asked for (`pending --json`, rule
-13), for the tilism app. ID is the entry's `id`. The Mac app runs both as a child process, and the iPhone app runs both in
+13), for the Tilism Access app. ID is the entry's `id`. The Mac app runs both as a child process, and the iPhone app runs both in
 a call (`TilismCall`), where the admin key signs through the call's callback with `--key admin`, as in `publish --json`'s
 step 5. Neither asks a question. The terminal's `tilism approve r-…` and `tilism deny r-…`, which answer an agent's
 request, are not part of this section. There is no action `agent_add`: the Console's Add agent opens the app's Add agent
@@ -256,7 +256,7 @@ keys to sign." `head-moved`: "Your policy changed on another device. Approve thi
 
 ## `tilism key list --json`
 
-This is what this device's local state says of its account and its keys, for a program that shows it, such as the tilism app. It
+This is what this device's local state says of its account and its keys, for a program that shows it, such as the Tilism Access app. It
 reads only public facts, which are the account's tenant, service URL and pin, the fingerprint of the read key, the
 `admin_threshold` of the head that this device stored, and each admin key's label, kind, fingerprint, last check, whether a
 published policy holds it and, for a security key, whether its handle document is uploaded. It never holds a key file, the
@@ -331,7 +331,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism key add LABEL --pub FILE --handle FILE --json` and `tilism key add LABEL --signer-cmd CMD --pub FILE --json`
 
-These are the 2 forms by which the tilism app adds an admin key to a device that has its owner state, for a program that
+These are the 2 forms by which the Tilism Access app adds an admin key to a device that has its owner state, for a program that
 shows what was added. Neither form signs a policy or publishes. A key that the head does not hold is staged, and the next
 `tilism publish` carries it into the policy, as it carries every key that `tilism key add` stages, the account's first
 publish included. The app publishes it with `tilism publish --json --change ID`, where ID is the document's `change_id`,
@@ -539,7 +539,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism key upload-handle LABEL --json`
 
-This is what the upload of a security key's handle document did, for the tilism app, which runs it once the publish that
+This is what the upload of a security key's handle document did, for the Tilism Access app, which runs it once the publish that
 carries the key has landed. The handle document is spec/policydoc.md's "The key handle document", and the key signs its own
 document, which rule 1 allows, so the run also proves that the owner can open the handle before it is a way back in. It
 needs no terminal. It goes in these steps, and a step that refuses ends the run with nothing on stdout.
@@ -617,7 +617,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism key drop LABEL --json`
 
-This is what the drop of a staged key did, for the tilism app, which runs it with no terminal when the owner declines the
+This is what the drop of a staged key did, for the Tilism Access app, which runs it with no terminal when the owner declines the
 approval of the publish that would carry the key, so that the next publish of anything does not carry it. It drops only a
 key that no published policy holds. It takes the owner lock, reads the owner state and the head that this device stored,
 and calls no service and runs no signer.
@@ -663,7 +663,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism publish --json [--change ID]`
 
-This is what a publish did, for the tilism app, which publishes each change that the owner makes in it alone, behind that
+This is what a publish did, for the Tilism Access app, which publishes each change that the owner makes in it alone, behind that
 change's 1 approval, and publishes everything that is staged only as its Force publish, which takes an approval too. Every
 approval is the signer helper's: `sign-first-publish` at version 1, and above it `sign-publish`, the 1 approval of
 `sign-host-certs` and the `sign-publish` after it for a publish that reissues host certificates, or `sign-move-publish` for
@@ -950,7 +950,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism key remove LABEL --json`
 
-This is what the removal of the admin key that a move left did, for the tilism app, which runs it while `key add --json`
+This is what the removal of the admin key that a move left did, for the Tilism Access app, which runs it while `key add --json`
 gives `old_key`, and reads the servers that wait from `hosts` at exit 3. The helper's 1 approval of the removal's publish is
 the owner's prompt, and a run that stops at exit 3 signs nothing beyond the move's step 6 (step 1). It is spec/signer.md's
 "Removing the old key", from the build of #1128 on, and LABEL is the move's OLD. It is not `tilism key revoke`, because OLD
@@ -1054,7 +1054,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism key revoke [LABEL] --json [--keep LABEL]... [--confirm-drops HASH | --drop-carry]`
 
-This is the removal of a lost device from a device that the owner still has, for the tilism app, from the build of the
+This is the removal of a lost device from a device that the owner still has, for the Tilism Access app, from the build of the
 app's removal (P4g). The Mac app runs it as a child process, and the iPhone app runs it in a call (`TilismCall`), which
 has no stdin, returns once and lasts at most 300 seconds, so the form asks no question, and each run goes as far as it
 can without the owner and prints the document of where it stopped, as `device add --json` does. In a call the admin key
@@ -1265,7 +1265,7 @@ full description passes 16,777,216 bytes:
     "records": [],
     "lines": [
       "120000 revocations that only SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed stop when this takes effect, giving back access to 40 principals, certificates or keys on 2 servers",
-      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "This removes the key \"mac\" from your account.",
       "It also drops the admin key \"ipad\", a device that you did not keep, and the read keys of both devices.",
       "120000 records that SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs signed are not listed, and 3 of their retires stop acting when this takes effect",
       "The revocations that lapse stop on each server once it takes the policy without the key."
@@ -1335,8 +1335,8 @@ head, and the moved head cleared the removal (rule 6):
     "policy": "sha256:53d726bbe422acf1184090d0ed6111b7112a2552377bbe9310445f3b62147c03",
     "records": ["sha256:e035be77cb285716a4b3fd0889b1fb8c6a0ebeac1ee46ab5f8f52be0820cb80c"],
     "lines": [
-      "This revokes the admin key \"mac\" and publishes a policy without it.",
-      "It also drops the read key of that device, which stops reading once the policy without it is the head.",
+      "This removes the key \"mac\" from your account.",
+      "That device is also signed out of your account once the removal is published.",
       "Your records sign again the revocations of deploy-bot on db1, so they stay in force.",
       "The admin threshold stays at 1."
     ],
@@ -1564,7 +1564,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism change cancel ID`
 
-This drops the change that this device keeps and that the service does not hold, for a program such as the tilism app,
+This drops the change that this device keeps and that the service does not hold, for a program such as the Tilism Access app,
 which takes ID from `kept_change.id` of `status --json` (its rule 11). The section is from the build of `kept_change`
 (#1188), and so are rule 5's drop at no published head and the ID that the app reads. It has no `--json` form, because
 it has no document to print: the app reads the outcome from its exit and then from `status --json`, whose `kept_change`
@@ -1587,7 +1587,7 @@ is null once the change is gone. It needs no network and no key, and a call from
 ## `tilism notifications register --json` and `unregister --json`
 
 These are the answers to the app's registration of its APNs token with the coordination service, for a program that shows or
-acts on them, such as the tilism app. `tilism notifications register --apns-token HEX --environment development|production`
+acts on them, such as the Tilism Access app. `tilism notifications register --apns-token HEX --environment development|production`
 and `tilism notifications unregister` are hidden commands, because only an app holds a token. Each is signed by this device's
 read key, with no touch, and sends a `ts` that is above the `ts` of its last counted call to the account, which is every call
 except one that the service refused for its authentication, its message, its clock or its environment (spec/proto.md,
@@ -1616,7 +1616,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism status --json`
 
-This is what `tilism status` decides of the owner's servers, for a program that shows it, such as the tilism app. It comes from
+This is what `tilism status` decides of the owner's servers, for a program that shows it, such as the Tilism Access app. It comes from
 the same judgement as the human lines (`Publisher.Status` in internal/client/publish), so the 2 forms can't differ on it. It
 reads every host's report through the verifier and the read key, and nothing in it comes from a document that failed its check.
 It is never what a decision is made from, except that the start-over of rule 14 reads from it whether the service holds
@@ -1848,7 +1848,7 @@ The rules, each of which holds for version 2:
     status asked. Case 1 is the coordinator's answer that it holds no version 1 of the tenant, after which
     spec/signer.md, "`forget-first-publish`", allows the forget of a version 1 while no upload of the pair can still
     reach it. No run of this device can, because status reads that answer under the lock of this device's owner state,
-    which every tilism run holds while it uploads a pair, and on a device that keeps no change. Two residuals remain. A
+    which every Tilism Access run holds while it uploads a pair, and on a device that keeps no change. Two residuals remain. A
     request that the coordinator received before a run's timeout can still commit after status's answer, and so can a
     pending file or a state directory that the owner's session copied and restores after status answers. The chain rule
     refuses a second version 1 in both, so neither forks, and the worst case is a lockout.
@@ -1901,7 +1901,7 @@ The rules, each of which holds for version 2:
           only the policy versions of 1 chain, and no grants version, because grants versions count per server. A
           server whose report names a refused document in `rejected` (rule 6) reads "db1 turned down the change, so it
           may still let your lost Mac in, and it won't let a new device in.", and its way on is to reinstall the host
-          and run `tilism host remove NAME` and then `tilism host add NAME`. Every other server reads "tilism can't
+          and run `tilism host remove NAME` and then `tilism host add NAME`. Every other server reads "Tilism Access can't
           confirm that db1 took the change. Until it does, it may still let your lost Mac in.", and its way on is the
           one that the app gives for its `state` in the server list. For a version that dropped only a recovery key,
           both read "may still trust your old recovery key" in place of "may still let your lost Mac in".
@@ -1949,12 +1949,12 @@ The rules, each of which holds for version 2:
     on a disk. An empty directory, which a removal that a crash cut short leaves, is removable too. A directory counts
     as empty when it holds nothing but its lock files, `lock` and `ensure.lock`, which are never key files and which
     any command that locks it makes. R is false for any
-    other directory, such as one whose `state.json` this tilism can't read or that holds files but no `state.json`,
+    other directory, such as one whose `state.json` this Tilism Access can't read or that holds files but no `state.json`,
     because nothing then says whose keys it holds. D is the item's identity, and a reader keys its rows by D, because
     T can be out of order after the clock went back. At R true the app says "An old setup of this Mac is still here,
     with keys your account no longer uses.", with "Remove old setup", which runs `tilism state remove-retired D`, and
     then it reads this document again. An item at R false has no way on in the app, so the app may show it only in a
-    details view, with "tilism keeps this old setup because it holds a key that your account may still use." The
+    details view, with "Tilism Access keeps this old setup because it holds a key that your account may still use." The
     command's `tilism:` line names the files that keep it, which the owner can move out in Terminal.
 17. `stop` is null, and is `removed` at 1 end: the coordination service refused this device's read token in its own error
     body, as `permission_denied` that names `Removed`, which is its answer to a device that another device removed
@@ -2039,7 +2039,7 @@ The document of a device that another device removed, which is exit 1 (rule 17):
 ## `tilism restore dismiss ID [NAME]`
 
 This is the owner's "Don't need it" for 1 item of the checklist that `status --json` prints in `restore` (its rule 15),
-from the build of that checklist (P4f), for a program such as the tilism app, which takes ID and NAME from the item. It
+from the build of that checklist (P4f), for a program such as the Tilism Access app, which takes ID and NAME from the item. It
 records on this device that the owner needs no step for that item, so this device's `restore` leaves it out from then on,
 and every other device still shows it, because each device's dismissals are its own. It has no `--json` form, because it
 has no document to print, and a call from the iPhone app (`TilismCall`) runs it. It needs no network and no key.
@@ -2060,8 +2060,8 @@ has no document to print, and a call from the iPhone app (`TilismCall`) runs it.
 ## `tilism state remove-retired DIR`
 
 This removes 1 state directory that a recovery with `--fresh-state` retired, from the build of the retired state (C1b),
-for a program such as the tilism app, which takes DIR from a `retired` item of `status --json` (its rule 16) whose
-`removable` is true. tilism deletes a retired directory only here, because it holds the admin key files of the device
+for a program such as the Tilism Access app, which takes DIR from a `retired` item of `status --json` (its rule 16) whose
+`removable` is true. Tilism Access deletes a retired directory only here, because it holds the admin key files of the device
 that the account removed, under their passphrases, and can hold recovery key files. It has no `--json` form, because it
 has no document to print, and it needs no network and no key.
 
@@ -2096,16 +2096,16 @@ has no document to print, and it needs no network and no key.
 
 ## `tilism state end-account --confirm-tenant T --json`
 
-This ends the account whose owner state this device holds, from #1673, for the tilism app's Make new keys,
+This ends the account whose owner state this device holds, from #1673, for the Tilism Access app's Make new keys,
 which runs it before it sets anything up again. Start over doesn't run it, because `init owner --drop-account` keeps the
 owner's keys on purpose. T is the tenant of the account that the caller ends, which the app takes from the account
 whose keys it is about to retire and not from `status --json`, and it is empty (`--confirm-tenant=`) for an owner state
 that holds no account, as after `init owner --drop-account`. The command deletes the
 owner state directory, which holds `state.json` with its keys, the rest of the owner files, the ssh config and known_hosts
-that tilism wrote, and the login key, certificate and holder sockets, and it deletes the retired directories and the
+that Tilism Access wrote, and the login key, certificate and holder sockets, and it deletes the retired directories and the
 directories where a recovery with `--fresh-state` began beside it. For each of them it first ends what the state kept of its
 device's keys outside its directory. It deletes with the functions of `tilism state remove-retired DIR` (its section), so
-tilism has 1 way to delete an owner state. It ends the account on this device only: it needs no network and no key, and the
+Tilism Access has 1 way to delete an owner state. It ends the account on this device only: it needs no network and no key, and the
 coordination service and the account's other devices are not told.
 
 ```json
@@ -2138,7 +2138,7 @@ coordination service and the account's other devices are not told.
    left in the state directory's place, so it is false only when the run did not rename the state directory. `removed`
    is the absolute paths of the directories that the run deleted, in the order that it deleted them. `kept` is the
    directories beside the state directory that the run judged and keeps (item 9), and stderr has a line for each that
-   says why, at exit 0 too. `agent_joined` is true when the agent directory holds a join, or a record that this tilism
+   says why, at exit 0 too. `agent_joined` is true when the agent directory holds a join, or a record that this Tilism Access
    can't read, which may hold one (item 10). Every key is always present, and a list with nothing in it is `[]`.
 6. The run takes the mode lock, the state directory's own lock and the lock of the login certificate in it, each without
    a wait, so a held one is exit 75 before anything changes. A device with no owner state and no ended directory has
@@ -2147,7 +2147,7 @@ coordination service and the account's other devices are not told.
    rename moves a link and not what it names. Then the run renames the state directory to its name followed by
    `-ended-` and the UTC time, such as `owner-ended-20261124T120000Z`, in 1 rename within its parent, and syncs the
    parent. The rename takes the state and its ssh config and known_hosts out of ssh's `Include` at once, and that is the
-   only ssh config that tilism wrote. The `Include` line in `~/.ssh/config` stays, because it names a path and not an
+   only ssh config that Tilism Access wrote. The `Include` line in `~/.ssh/config` stays, because it names a path and not an
    account. Once no owner state is in the state directory's place, the run drops the owner mode from the mode file, as
    `tilism mode remove owner` does, so the next `tilism init owner` starts as on a machine that never had one.
 8. The ended directories are then taken up together, and each is deleted in the order of its name, so one that a crash
@@ -2183,14 +2183,14 @@ coordination service and the account's other devices are not told.
     what `remove-retired`'s item 7 says, which a rerun takes up. Status does not show an ended directory, so the app runs
     this command again until it exits 0 before it sets anything up.
 12. On a Mac the app's signer helper holds the admin key and the read key in the keychain, and the app retires those
-    items itself. tilism ends what tilism made: the holders, the items of a store that it sealed a key with, which is the
+    items itself. Tilism Access ends what Tilism Access made: the holders, the items of a store that it sealed a key with, which is the
     Secret Service on Linux, and every file.
 13. An ended directory is never a retired one. Status never lists it in `retired`, and `tilism state remove-retired`
     refuses it as a DIR that breaks its path rule (its item 2), because this command is its 1 deleter.
 
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
-This is what the setup recorded when the tilism app makes this device's first owner key and its 2 recovery keys, for a
+This is what the setup recorded when the Tilism Access app makes this device's first owner key and its 2 recovery keys, for a
 program that shows it and hands the anchor flags to the operator. The app's signer helper CMD holds the key, and `--pub
 FILE` holds its public line. `--read-signer-cmd CMD2` is the helper of this device's read key, as CMD is the admin key's.
 The form requires it with `--signer-cmd` and takes it only with it, so a run without it is refused, a rerun included, and
@@ -2198,7 +2198,7 @@ the app passes both in every run. A state that already holds another read key, a
 `--read-signer-cmd` made included, refuses the flag, because a setup never replaces a device's read key. The refusal of an
 owner whose setup is started says to use another state directory (`tilism --state DIR`). A done owner is refused before the
 state is read, because its mode mark stays beside the default owner directory whatever `--state` names, so its refusal starts
-with `tilism mode remove owner`, which leaves the owner files where they are, and then another state directory. tilism pins CMD2's answer to `pub` as this device's read key,
+with `tilism mode remove owner`, which leaves the owner files where they are, and then another state directory. Tilism Access pins CMD2's answer to `pub` as this device's read key,
 as it pins CMD's as the admin key, from the first answer, as a signer configuration with no pin does (spec/signer.md,
 "Calling the helper"). It runs CMD2 without `--presence`, so a CMD2 whose `sign` could ask the owner for anything fails
 its `pub` (spec/signer.md, "`pub` and the storage"), and the setup is refused with the helper's reason before any key
@@ -2213,7 +2213,7 @@ because no recovery key signs here and the read key is the helper's. It holds on
 touch itself, because the helper takes it.
 
 The first publish, which may run long after this, has each recovery key sign the first key list from the private file whose
-path the setup recorded, so the app keeps both files there until that publish. It asks each file's passphrase as tilism
+path the setup recorded, so the app keeps both files there until that publish. It asks each file's passphrase as Tilism Access
 asks any passphrase: on the terminal when stdin is one, and otherwise from the `SSH_ASKPASS` program, with the prompt as its
 1 argument. The prompt names the key by its number among the recovery keys, so that the app's dialog can say which
 passphrase it wants: `Enter passphrase for recovery key 1 of 2 (PATH): `, and `recovery key 2 of 2` for the second, where
@@ -2288,10 +2288,10 @@ recovery keys of the files NEW1 and NEW2:
 `--drop-account`, added to this form in place of the 2 `--recovery-pub`, drops the account of a device whose first publish is
 refused for good, so that the owner can take the token of a new tenant. That is the case of a tenant that the operator made
 from the old line after a swap: once the app's Start over has run `tilism change cancel` and the helper's
-`forget-first-publish`, tilism keeps no change and stores no head, and the account that the state records is the old
+`forget-first-publish`, Tilism Access keeps no change and stores no head, and the account that the state records is the old
 tenant's. Its form is `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account
 --json`, with the owner key and LABEL that the state holds, which the run holds to the state's as the key step holds them, so
-another key or label is refused with the key step's line. It runs under tilism's owner lock, over a setup that is done
+another key or label is refused with the key step's line. It runs under Tilism Access's owner lock, over a setup that is done
 too. It refuses at exit 1, with 1 `tilism:` line and nothing written, a state that stores a head, whose line says that the
 account is live, a state whose account a device join recorded, whose line names `tilism init --device-token-file`, a state
 that keeps a change, whose line names `tilism change cancel`, a state that holds no owner key, and a state that holds no
@@ -2334,7 +2334,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism init owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json`
 
-This is what the setup recorded when the tilism app imports the account token that the operator sent, for a program that
+This is what the setup recorded when the Tilism Access app imports the account token that the operator sent, for a program that
 shows it. The app has shown the owner the account's tenant, URL and pin and has the owner's yes, so the 3 flags pass
 what the owner confirmed, and the setup refuses a token that names another account before it writes anything. FILE holds
 the token, or is `-` for stdin, which is allowed here because no question shares it. The token is `TENANT URL PIN` or
@@ -2401,14 +2401,14 @@ The rules, each of which holds for version 1:
 
 ## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`
 
-This is what a recovery recorded when the tilism app recovers an account onto a device whose new admin key the app holds,
+This is what a recovery recorded when the Tilism Access app recovers an account onto a device whose new admin key the app holds,
 such as a Mac with its key in the Secure Enclave, for a program that shows it. `--key FILE` is 1 recovery key of the account,
 a recovery key file of spec/recoverykey.md, with its public file beside it, at FILE with `.pub` added. In v0.2 this form takes
 no security key's handle (#1141): a public file whose key is of an `sk-` type is refused at step 1, before any passphrase or
 touch, with 1 `tilism:` line that says to recover with the recovery key file, or with the terminal's `tilism init --recover
 --key FILE` on a machine whose OpenSSH has FIDO support. The app's signer helper CMD holds the new admin key, the file of
 `--pub` holds its public line, and LABEL is its label. CMD2 is the helper of this device's read key, as in the key step's
-form (the section of `init owner --signer-cmd`): tilism pins CMD2's answer to `pub` as this device's read key, signs the
+form (the section of `init owner --signer-cmd`): Tilism Access pins CMD2's answer to `pub` as this device's read key, signs the
 device's read tokens through it once a policy holds it, and keeps no read key file and no passphrase for it. The 3
 `--confirm-*` flags pass the account that the owner confirmed in the app, from the values kept beside the recovery key file
 (spec/recoverykey.md, "What the owner's tool hands the writer") or as typed, so the run asks no y/N and needs no terminal.
@@ -2569,7 +2569,7 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
    step 4). The helper's 1 approval of `sign-recovery-publish`, which names every key by its label and fingerprint, the
    recovery keys apart, and the account's tenant, is where the owner reviews the recovery publish. This form never
    signs the pair each on its own. `tilism`'s step 5 does so for a helper that answers `unknown command` to `follow` and
-   to `sign-recovery-publish`, but tilism signs a pair alone through a helper process only under a question of its own,
+   to `sign-recovery-publish`, but Tilism Access signs a pair alone through a helper process only under a question of its own,
    because such a helper shows the owner nothing of a document that it signs alone, and this form has no terminal to
    ask it on. So a helper that answers `unknown command` to `sign-recovery-publish` ends the run at a stop of rule 7,
    before the recovery publish is published, whose `tilism:` line says that the helper can't take a recovery, and whose
@@ -2582,7 +2582,7 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
 9. The recovery is done when `tilism`'s step 2 or step 4 in spec/signer.md finds it done, and until then no document of
    this form says that it is done.
 
-A recovery key file is asked its passphrase as tilism asks any passphrase: on the terminal when stdin is one, and otherwise
+A recovery key file is asked its passphrase as Tilism Access asks any passphrase: on the terminal when stdin is one, and otherwise
 from the `SSH_ASKPASS` program, with the prompt as its 1 argument, which is how the app's dialog gets it. The prompt is
 `Enter passphrase for recovery key (PATH): `, where PATH is FILE made absolute, and it ends with a space. It names no number,
 unlike the first publish's `recovery key 1 of 2`, because a recovery opens 1 recovery key, whose label it reads only from the
@@ -2665,9 +2665,9 @@ passphrases until `tilism state remove-retired DIR` (its section) removes it, fr
 The app offers that removal for each `retired` item of `status --json` (its rule 16) whose `removable` is true. The
 stops of the flag before the swap are stops of rule 7 while `posted` is false, whose `tilism:` line names what to move out
 of the parent, and they leave the old state and its owner mode as they were. 4 of them are `other` (rule 12): 2 or more
-directories beside the state directory where a recovery began, 1 of them that holds a `state.json`, which no run of tilism
+directories beside the state directory where a recovery began, 1 of them that holds a `state.json`, which no run of Tilism Access
 writes there, a state directory or 1 where a recovery began that is a link or that others can reach, and a `state.json`
-that this tilism can't read, which it does not keep apart, because nothing says whose it is.
+that this Tilism Access can't read, which it does not keep apart, because nothing says whose it is.
 
 The document, from a run with no `--lost` on a device that recovers the account whose head holds the admin keys `mac` and
 `phone`, each with a read key, and 2 recovery keys:
@@ -2752,8 +2752,8 @@ key `mac` as their 1 record:
     "policy": "sha256:2ee36d059fd938441bbfdc31703930de58796cd9fd20f13468220c78cc88c6b5",
     "records": ["sha256:a86475b8b8d18689e76f39b12eb74333ceb921eaedb61857c66205a0ec2407fa"],
     "lines": [
-      "This revokes the admin key \"mac\" and publishes a policy without it.",
-      "It also drops the read key of that device, which stops reading once the policy without it is the head.",
+      "This removes the key \"mac\" from your account.",
+      "That device is also signed out of your account once the removal is published.",
       "The admin threshold stays at 1."
     ],
     "devices": [],
@@ -2917,8 +2917,8 @@ host key document that only `mac` signed, from the same builds:
     "policy": "sha256:2ee36d059fd938441bbfdc31703930de58796cd9fd20f13468220c78cc88c6b5",
     "records": ["sha256:a86475b8b8d18689e76f39b12eb74333ceb921eaedb61857c66205a0ec2407fa"],
     "lines": [
-      "This revokes the admin key \"mac\" and publishes a policy without it.",
-      "It also drops the read key of that device, which stops reading once the policy without it is the head.",
+      "This removes the key \"mac\" from your account.",
+      "That device is also signed out of your account once the removal is published.",
       "The admin threshold stays at 1."
     ],
     "devices": [],
@@ -2975,7 +2975,7 @@ revoke `deploy-bot` on `db1` and `web1`, revoke `ci-runner` on `db1` by a record
     ],
     "lines": [
       "ci-runner regains login on db1 when this takes effect",
-      "This revokes the admin key \"mac\" and publishes a policy without it.",
+      "This removes the key \"mac\" from your account.",
       "It also drops the admin key \"phone\", a device that you did not keep, and the read keys of both devices.",
       "It removes the agent \"backup\", which only \"mac\" added.",
       "Your records sign again the revocations of deploy-bot on db1 and web1, so they stay in force.",
@@ -3231,7 +3231,7 @@ The rules, each of which holds for version 1:
     5. `helper-anchor`: the helper holds a device invite's anchor, for up to 86,400 seconds. "This Mac is holding an
        invite to your account for up to a day. Try again tomorrow."
     6. `helper-no-recovery`: the helper answered `unknown command` to `sign-recovery-publish`, so it can't take a
-       recovery (step 8). "This Mac's tilism app can't recover an account. Update tilism and try again."
+       recovery (step 8). "This Mac's Tilism Access app can't recover an account. Update Tilism Access and try again."
     7. `declined`: the owner's no at the helper's approval. "You didn't approve this on your Mac, so nothing changed.
        Try again to approve it."
     8. `new-key`: the head lacks this device's key after a removal. "This device was removed from your account and needs
@@ -3249,7 +3249,7 @@ The rules, each of which holds for version 1:
     12. `threshold`: a head whose `admin_threshold` is above 1 (step 4). `threshold` is then that `admin_threshold`, a
         JSON integer, and it is null at every other end. "This account needs N approvals for every change, so it can't
         be recovered here.", with `threshold` as N, and then the way on, which no device of the account can take,
-        because no recovery signs at that threshold: "To use tilism again, set up a new account and add your servers to
+        because no recovery signs at that threshold: "To use Tilism Access again, set up a new account and add your servers to
         it."
     13. `carry`: a stop of step 8 whose way on is `--drop-carry`, which is the carry past 256 MiB, lines past
         16,777,216 bytes and lost keys' records that could not be judged. "Your lost device turned off access that
@@ -3395,7 +3395,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N]`
 
-This is what a join recorded when the tilism app joins this device to the owner's account as a new owner device, from the
+This is what a join recorded when the Tilism Access app joins this device to the owner's account as a new owner device, from the
 device token that `tilism device add LABEL` made on another of the owner's devices (spec/pairing.md, "The device invite"),
 for a program that shows it. It is the new device's side of a device invite, whose other side is `device add --json`
 (#1122), and the 2 take their flags in the same style. The app reads the token in its own screen, has the owner compare it
@@ -3417,10 +3417,10 @@ because the form is the app's, and the terminal's form is below.
 FILE is the 1 way that the token reaches a run. A call has no stdin, and its `args` and `env` can reach a log, so the token
 travels in neither, and the flags hold only FILE's path and 3 public fields. The app writes FILE at mode 0600 in a directory
 of its own before the first run, and keeps it unchanged until it stops calling, because every run reads it and the state
-never holds the token's `SECRET`. tilism never writes, moves or removes FILE. Before it reads anything else, a run holds
+never holds the token's `SECRET`. Tilism Access never writes, moves or removes FILE. Before it reads anything else, a run holds
 FILE to these checks, and a failure is refused with 1 `tilism:` line that repeats no byte of the file. FILE is an absolute
 path, and a relative one is refused, so that the file that a run reads never depends on the directory that it started in. It
-is opened without following a symbolic link, and it is a regular file, owned by the user that tilism runs as, with no
+is opened without following a symbolic link, and it is a regular file, owned by the user that Tilism Access runs as, with no
 permission bit for its group or for others, which is mode 0600 or 0400. It holds at most 1,024 bytes (`machine.MaxToken`).
 Its text, without the white space at either end, is 1 device token by `join.DecodeDeviceToken`, so that an account token and
 an agent's join token are refused as text that is no device token. The token's `TENANT`, `URL` and `PIN` are then the
@@ -3522,8 +3522,13 @@ before them, and a step that refuses before step 5's record write ends the run w
    `tlmaccess-keylist`, as `tilism` signs every SSHSIG that no batch carries (signer.md, "`sign --message-stdin`"), because
    the list goes with no new policy and so in no `sign-publish` pair. It is signed so whether `signer_follows` is true or
    false, because a key list is no publish and needs no baseline. The run sends it as a `PublishPolicy` of the same policy
-   whose list gains a signer (spec/policydoc.md, "The rules of the key list"), and it takes the app's second approval. Last,
-   the state records the head as this device's first head, the owner mode is done, and the run exits 0. A refusal of the
+   whose list gains a signer (spec/policydoc.md, "The rules of the key list"), and it takes the app's second approval. Before
+   the list goes out, the run writes `policy.yaml` of that head, rendered as `init --recover` renders it, so that a state that
+   follows the head never lacks it. Once the state records the head as this device's first head, the run pins each host of the
+   head whose host certificate the head vouches for, by the checks of `init --recover`'s pins, and says nothing of them, because stdout holds the document
+   alone. A host that it can't pin is no failure of the join, and neither is a stored head that has lapsed or that the state
+   doesn't follow, which pins no host at all. `tilism login` then follows the chain, and `tilism host add` of each such
+   server pins it. Last, the owner mode is done, and the run exits 0. A refusal of the
    chain is 1 of 2 kinds, which the run tells apart by pairing.md's step 7. The device is off the owner's chain, which is
    the end `off-chain` and no rerun changes, when the document that carries the anchor's hash fails a check that reads only
    its bytes, and when the signer refuses a version that this device verified and sent with
@@ -3579,7 +3584,9 @@ step 6, or at step 7 when the invite reads `INVITE_STATE_APPROVED`, with the rev
 on every run. Once the invite key no longer works, it runs step 7 alone from the anchor, and the device is joined when a
 verified head holds its keys, so a rerun after the end `cancelled` or `expired` with `join_sent` true finishes the join if a
 later publish added its keys. A stop at step 7 after the head and before the state records it goes on at step 7, which
-follows the chain again, and the signer's `follow` and the key list's signature are each taken once. A signer holds the
+follows the chain again, and the signer's `follow` and the key list's signature are each taken once. A stop between
+`policy.yaml` and the state writes `policy.yaml` again, and a stop after the state records the head and before the owner mode is
+done pins the hosts again, and a host that is pinned already counts as pinned. A signer holds the
 anchor for at most 86,400 seconds after the owner approved it (spec/signer.md, "`read-token`"), so a rerun after that whose
 signer has taken no baseline meets `policy none` at step 3 and asks the owner to compare against an invite that no longer
 waits, and the owner then invites again. A rerun after the end `off-chain` prints the same document again, by step 2.
@@ -3591,7 +3598,10 @@ stdin. It makes this device's keys as the key step of `tilism init owner` does, 
 helper. With a helper it asks `follow` as above and asks the owner for the token only after an `unknown command`, and then
 says in a sentence that the key can't sign a later publish with this helper. It prints the code in the line `Your pairing
 code is PDD2-6SCP. Type it on laptop to approve this device.`, takes no `--wait-s`, and waits until the join is done or
-ends, and Ctrl-C is a stop like any other, which a rerun takes up. Neither form has the owner type a code into this device,
+ends, and Ctrl-C is a stop like any other, which a rerun takes up. Before it says that the device is joined it says which
+hosts of the head it pinned, and for those that it could not pin, why and how the owner pins them, in the words of
+`init --recover`. When it has no stored head to pin from, it says that it pinned none and that `tilism login` and then
+`tilism host add` of each server pin them. Neither form has the owner type a code into this device,
 because a device invite needs no confirmation code (spec/pairing.md, "The invite flows").
 
 The examples are a join of the device `desktop` by the device token of pairing.md's worked example, whose invite `laptop`
@@ -3765,7 +3775,7 @@ The rules, each of which holds for version 2:
 
 ## `tilism agent add NAME --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`
 
-This is `tilism agent add NAME` for a program that runs it, such as the tilism app's Add agent sheet, which the Console's
+This is `tilism agent add NAME` for a program that runs it, such as the Tilism Access app's Add agent sheet, which the Console's
 Add agent opens by a deep link, and the iPhone's Add an agent… sheet. It makes the invite for the agent called NAME, writes the
 agent's join token to FILE for the owner to carry to the agent's machine, approves the agent's join by spec/agentdoc.md's
 "Approving a join" once the owner types the code that the agent shows, and publishes the agent's key. It takes the flags,
@@ -3799,7 +3809,12 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
 3. The head. Under the owner lock it takes the terminal's refusals in the terminal's order: a device with no published
    policy, a policy.yaml that has NAME already or can't be read, a read key that is locked, a head that can't be followed,
    has lapsed or holds NAME, a device whose own read key has no `seal_key` in that head, and a helper that answers
-   `seal-pub` with another key. A FILE that exists is refused. When `ListInvites` holds an open or joined invite under
+   `seal-pub` with another key. Then it reads the records that the service lists once, before anything is signed, and
+   refuses a NAME that an ID entry in force under a server's routine CA names, because that entry takes any agent called
+   NAME (spec/revocation.md, "What the active entries take away"), with the line "NAME was revoked, and a revoked agent's
+   name can't be used again while its revocation lasts, because its certificates would be refused. Add the agent under
+   another name." A list that can't be read is refused too, and never reads as a NAME that nothing revokes. A FILE that
+   exists is refused. When `ListInvites` holds an open or joined invite under
    NAME, a run without `--continue` ends at exit 3 with `waiting_for` `["open-invite"]` and `invite` null, and signs
    nothing. A run with `--continue` cancels each with the reason `OWNER`, and an invite that answers
    `INVITE_STATE_APPROVED` is refused, because the policy holds its key, with a line that says to run `tilism agent revoke
@@ -3900,7 +3915,7 @@ phone: "agent-m shows the code for phone. Approve it on phone with tilism agent 
 ## `tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --cancel]`
 
 This is the inviting device's side of a device invite (spec/pairing.md, "The device invite"), for a program that runs it, such
-as the tilism app. It makes an invite for a new owner device called LABEL, writes the invite's device token to FILE for the
+as the Tilism Access app. It makes an invite for a new owner device called LABEL, writes the invite's device token to FILE for the
 owner to carry to the new device, and approves the new device's join on this device by pairing.md's "The approver's steps
 for a device invite". Its other side is the new device's `init --device-token-file FILE --json`, and the 2 take their flags,
 exits and reruns in the same style, so that the 2 sides of 1 invite read as 1 design. Approving an invite that another owner
@@ -3930,7 +3945,7 @@ counts in 1 state directory (that section), so a call keeps them in the call's 1
 FILE is the 1 way that the token leaves a run. The token is the invite's bearer secret (spec/pairing.md, "The device token"), so
 no document holds it, and FILE is an absolute path in a directory of the app's own. The run that makes the invite creates FILE
 at mode 0600, without following a symbolic link and only when nothing is at that path, so a FILE that exists is refused before
-anything is signed. FILE then holds the token's 1 line and a newline. tilism writes FILE once, keeps no copy of the token or of
+anything is signed. FILE then holds the token's 1 line and a newline. Tilism Access writes FILE once, keeps no copy of the token or of
 its `SECRET`, and never reads, moves or removes FILE. The app shows the token from FILE, as text or as a code for the new
 device's camera, and removes FILE once the owner has carried the token or a document has `end` set. While the invite waits, it
 also shows the token's tenant, version and anchor check, which are the document's `invite` (rule 3), because the new device's
@@ -3942,8 +3957,8 @@ A code reaches a run in 1 of 2 ways, and never on the command line. With `--code
 writes before the run starts, and takes its first line without the line ending. With `--code-file PATH`, the run reads the
 first line of PATH, which the iPhone app writes before the call, because a call has no stdin and its `args` and `env` can reach
 a log. PATH is held to the checks that `init --device-token-file --json` holds its FILE to: an absolute path, opened without
-following a symbolic link, a regular file owned by the user that tilism runs as, with no permission bit for its group or for
-others. tilism never writes, moves or removes PATH, and the app removes it once the call returns. Either way the run reads at
+following a symbolic link, a regular file owned by the user that Tilism Access runs as, with no permission bit for its group or for
+others. Tilism Access never writes, moves or removes PATH, and the app removes it once the call returns. Either way the run reads at
 most 64 bytes before the line ending, and a longer line is a typo, which counts for nothing. Input with no line is refused with
 1 `tilism:` line, and no `tilism:` line repeats a byte of what was typed. The line is read by pairing.md's "Reading a typed
 code", so a code that is not 8 characters of the alphabet, after its spaces and its 1 hyphen are dropped, is a typo too.
@@ -4020,7 +4035,7 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    reveals. A reveal of this device that the service holds is the owner's earlier answer, so a later run is not warned again.
 10. The reveal (agentdoc.md's step 7). A device whose admin key a helper holds, at an `admin_threshold` above 1, is refused
     here, before it reveals, because a helper signs only a pair whose `need` is 1 (spec/signer.md, "The checks"), until
-    co-signing is built (access#801). Its line says that an owner device whose admin key tilism holds can approve the invite.
+    co-signing is built (access#801). Its line says that an owner device whose admin key Tilism Access holds can approve the invite.
     Otherwise the run sends E with `RevealInvite`, and the same bytes again once after a call that got no answer, which the
     service answers as a duplicate. When the first of the invite's reveals, in the order that the service serves them, is
     another device's, the new device shows that device's code (spec/pairing.md, "The invite flows"), so the run ends with
@@ -4256,7 +4271,7 @@ The rules, each of which holds for version 1:
 
 ## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --cancel]`
 
-This approves, on this device, the open device invite for LABEL, for a program that runs it, such as the tilism app. Every
+This approves, on this device, the open device invite for LABEL, for a program that runs it, such as the Tilism Access app. Every
 owner device with an entry in the invite's seal can approve, the device that made the invite included (spec/pairing.md, "The
 approver's steps for a device invite"), so the iPhone app approves an invite that the Mac app made with this form, and a device
 whose terminal `device add` stopped finishes its own invite with it. The app goes on with an invite that its own `device add
@@ -4399,8 +4414,8 @@ from the build of this form on (#764).
 ## `tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
 `tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`
 
-This is the owner's side of adding a server that installed tilism by the install command, for a program that runs it,
-such as the tilism app. The server prints a code such as `4F7K-29QD-M3XP` on its own terminal, and the owner types it
+This is the owner's side of adding a server that installed Tilism Access by the install command, for a program that runs it,
+such as the Tilism Access app. The server prints a code such as `4F7K-29QD-M3XP` on its own terminal, and the owner types it
 here. The command follows `device add --json` in style: each run goes as far as it can, prints its document, and the
 app runs it again with what the document asks for. Its other form, the `--peek` line under the heading, takes no NAME
 and no `--addr` and is the first run below. The Mac app runs the bundled CLI as a child process with no terminal and
@@ -4506,7 +4521,7 @@ The rules, each of which holds for version 2:
    server name grammar and is free in the head, unquoted because the CLI checked it, and null otherwise. The sheet
    prefills NAME from `suggested_name` and never from `hostname`. `fingerprint` is the SHA-256 fingerprint of the host
    key in the offer. `os`, `arch` and `build` are the release that the server installed, and its version part must be
-   at or above the floor that this build of tilism holds (rule 8). `root_login` is `direct`
+   at or above the floor that this build of Tilism Access holds (rule 8). `root_login` is `direct`
    when the server's sshd lets root in with keys, `account` when it doesn't and the account `tlmaccess-root` can log in,
    and `blocked` when neither holds. `install_user` is the account that ran the install under sudo, and it is null when
    the offer has none. `delegation` is true when the offer asks for a delegation by carrying `delegate_pub`, and false
@@ -4518,7 +4533,7 @@ The rules, each of which holds for version 2:
    `ca_custody` is not null, and for `file` it says that the key sits unencrypted on db2's disk and passes `--no-tpm`
    only once the owner accepts that.
 5. `gets` is null until the server's confirmation verifies. After that it is what the server gets, or would have got at
-   an end before the approval, and the approval window also shows it. `root_account` is the account that tilism
+   an end before the approval, and the approval window also shows it. `root_account` is the account that Tilism Access
    creates on the server for the owner's root logins. It is `tlmaccess-root` when `offer.root_login` is `account`, and
    null when it is `direct` or `blocked`. `break_glass_account` is the account that carries the owner's emergency keys:
    `root` when `offer.root_login` is `direct`, and the offer's `install_user` when it is `account`, Go-quoted in both.
@@ -4541,7 +4556,7 @@ The rules, each of which holds for version 2:
    approval's publish was built on, so a CA that another device moved while the join waited is the one that it names.
    A server name has no `@`, so the id is never a server. The name is the head's own, which the CLI verified, so it is
    shown raw. With a name, the app shows "Your routine CA moves from web1 to db2." once the run ends, as rule 9 says,
-   with the name in place of web1, and with `@hosted` it shows "Your routine CA moves from tilism's hosted CA to db2,
+   with the name in place of web1, and with `@hosted` it shows "Your routine CA moves from Tilism Access's hosted CA to db2,
    which then signs your agents' certificates in its place."
 6. `waiting_for` is `answer` or `report`. `answer` is a join whose answer is out and whose confirmation hasn't come,
    which on a server with a terminal waits for root to answer db2's question. The app shows `account_check` beside its
@@ -4616,7 +4631,7 @@ The rules, each of which holds for version 2:
    leaves no routine CA, because host remove puts back none. So there the app shows instead "db2 is your routine CA,
    but it refused the policy, so nothing signs your agents' certificates until it applies it. If you remove db2, choose
    another server to sign them.", followed by "web1 can sign them again if you make it your routine CA." when
-   `ca_moves_from` names a server, and by "tilism's hosted CA doesn't come back by itself." when it is `@hosted`.
+   `ca_moves_from` names a server, and by "Tilism Access's hosted CA doesn't come back by itself." when it is `@hosted`.
    Adding a server is this 1 approval, and the owner's first ssh to db2 uses
    the session of `tilism login`, because the approval signs no login certificate. The
    coordination calls before it sign with the read key and need no touch. After the approval the run waits for the
@@ -4660,7 +4675,7 @@ The ids and the words that the app shows are these.
   so reinstall db2." The server's terminal is the truth for `used`,
   because a hostile coordination service can say either.
 - Ends of a join. `joined`: "Added db2." `lost`: "db2's answer was lost on the way, and db2 wasn't added. Run sudo
-  tlmaccess-apply join on db2 again." `old-build`: "db2 installed a tilism release older than this Mac accepts. Copy
+  tlmaccess-apply join on db2 again." `old-build`: "db2 installed a Tilism Access release older than this Mac accepts. Copy
   the install command again and run it on db2." `declined`: "db2 wasn't added. Nothing changed on it." `cancelled`:
   "db2 wasn't added. Nothing changed on it." `mismatch`: "This Mac couldn't confirm the code with db2, so nothing was
   signed. Someone between db2 and this Mac may have changed what db2 sent. Run sudo tlmaccess-apply join on db2 again
@@ -4673,10 +4688,10 @@ The ids and the words that the app shows are these.
   ends the join with the coordination service, so that db2 drops it.
 - Ends of the offer. `offer-refused`: "db2 sent something this Mac can't accept, so it wasn't added." followed by the
   sentence of its `reason`, which is 1 of these and null at every other end. In a peek it is a stop, with the `reason`
-  `format`. `format`: "Reinstall tilism on db2." `host-key-in-use`: the `detail`, which is, for example, "db2 has
+  `format`. `format`: "Reinstall Tilism Access on db2." `host-key-in-use`: the `detail`, which is, for example, "db2 has
   the same SSH host key as web1, as a cloned image does. Give db2 its own host keys, then run the install's join
   again." `krl-listing`: "db2 couldn't check its own SSH key revocation list. Run the install's join again on db2."
-  `ca-key-in-use`: "db2 offered a routine CA key that your account already uses. Reinstall tilism on db2, then run
+  `ca-key-in-use`: "db2 offered a routine CA key that your account already uses. Reinstall Tilism Access on db2, then run
   the install's join again." Nothing is signed.
 - Ends of the account. `root-blocked`: "db2's sshd won't let tlmaccess-root log in." followed by its `detail`.
   `no-break-glass-account`: "Run the install with sudo from your own account on db2, so your emergency keys have an
@@ -4708,8 +4723,8 @@ The ids and the words that the app shows are these.
 
 ## `tilism host install-command [--json] [--os OS]`
 
-This prints the command that the owner pastes on a server to install tilism there, for a program that shows it, such
-as the tilism app's copy row. It prints the command for this account's coordinator, with the SHA-256 that is built into
+This prints the command that the owner pastes on a server to install Tilism Access there, for a program that shows it, such
+as the Tilism Access app's copy row. It prints the command for this account's coordinator, with the SHA-256 that is built into
 this `tilism`, which release prep builds from the signed `SHA256SUMS` of the release that the app bundles.
 
 1. The command downloads the installer into a fresh directory that only the installing user can write, checks the
@@ -4744,7 +4759,7 @@ this `tilism`, which release prep builds from the signed `SHA256SUMS` of the rel
 ## `tilism console [--path PATH] --json`
 
 This signs 1 browser in to the account's Console (spec/signin.md, "The console sign-in token"), for a program that runs
-it, such as the tilism app's Open Console…. It runs the flow of spec/signin.md's "Getting a challenge" and "The sign-in
+it, such as the Tilism Access app's Open Console…. It runs the flow of spec/signin.md's "Getting a challenge" and "The sign-in
 code": it opens the system's default browser at the Console, waits on a loopback port for the browser's challenge, asks
 for the code that the browser shows, and signs the token with this device's admin key, through the signer that its
 state records, as `tilism login` does. The terminal form, `tilism console [--path PATH]`, asks the same questions in

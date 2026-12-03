@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/recovery"
 	"github.com/tilism-labs/tilism-access/internal/host/render"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -157,7 +158,7 @@ func TestKeyRevokeDropsTheKeyAndItsDevicesReadKeyAndTheMarkStaysUntilTheFollower
 	if err := w.publisher().RevokeKey(t.Context(), "phone"); err != nil {
 		t.Fatalf("RevokeKey: %v", err)
 	}
-	if told := w.out.String(); !strings.Contains(told, `revokes the admin key "phone"`) || !strings.Contains(told, "also drops the read key of that device") || !strings.Contains(told, "threshold stays at 1") {
+	if told := w.out.String(); !strings.Contains(told, `removes the key "phone"`) || !strings.Contains(told, "also signed out of your account") || !strings.Contains(told, "threshold stays at 1") {
 		t.Errorf("the owner was shown %q, want the key, its device's read key and the threshold", told)
 	}
 	doc := w.headDoc(t)
@@ -409,6 +410,18 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 			w.serveKeyLists(t, false, true)
 			return w.world
 		}, "phone", "may be withholding it"},
+		{"a device whose keys the tilism app holds, whose helper refuses the record", func(t *testing.T) *world {
+			w := newKeyWorld(t, false).world
+			pin, err := signer.Pin(signertest.OtherPublicKey())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.setState(t, func(s *keys.State) {
+				s.ReadKey, s.ReadKeyStore = lineOf(signertest.OtherPublicKey()), "helper"
+				s.ReadKeySigner = &signer.Config{Kind: signer.KindExec, Cmd: w.helper.cmd(), Pub: pin}
+			})
+			return w
+		}, "phone", "This Mac's keys are in the Tilism Access app. Use Remove… on the device's row."},
 		{"no terminal to confirm on", func(t *testing.T) *world {
 			w := newKeyWorld(t, false).world
 			w.admin.Terminal = false

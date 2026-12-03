@@ -203,6 +203,7 @@ type addition struct {
 	cfg    enrol.ProbeConfig
 	seen   hosts.Seen
 	pinned hosts.Pin
+	typed  string
 
 	// presentedOnly is that the key was read with no login, which only a host that the head names may be added from.
 	presentedOnly bool
@@ -344,19 +345,40 @@ func (ad *addition) storedHeadNames(ctx context.Context) bool {
 
 func (ad *addition) pinnedBy(pin hosts.Pin) {
 	ad.pinned = pin
+	// A fingerprint pin after a typed answer means that the answer matched the key, so every command line that the run gives
+	// from here on carries it as --fingerprint, and a rerun is not asked again.
+	if pin == hosts.PinFingerprint && ad.typed != "" {
+		ad.a.Fingerprint = ad.typed
+	}
 	say(ad.p.Admin.Out, "Host %s presents %s, pinned by %s.\n", ad.a.Name, ssh.FingerprintSHA256(ad.seen.Key), pin)
 }
 
-// ask is the question about a key that nothing vouches for, which only a person at a terminal answers, and no flag answers
-// it. The answer is read 1 byte at a time, so that a later question of this run reads the line after it from the same
-// stream.
+// ask is the question about a key that nothing vouches for, which only a person at a terminal answers, and it does not show
+// the fingerprint that the server presented, so that the answer is a check and not a copy. The answer is read 1 byte at a
+// time, so that a later question of this run reads the line after it from the same stream.
 func (ad *addition) ask() hosts.Ask {
 	in := bufio.NewReader(byteReader{ad.p.Admin.In})
-	return func(fingerprint string) (bool, error) {
-		say(ad.p.Admin.Err, "Nothing vouches for the key that %s presents, %s.\nCheck it on the server with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n", ad.a.Name, fingerprint)
-		return ad.p.Admin.Confirm(in, "Is that the server's key?")
+	return func() (string, error) {
+		say(ad.p.Admin.Err, "Nothing vouches yet for the key that %s presents. On the server, run: %s\n"+
+			"Type the SHA256: fingerprint that it prints, or press Enter to skip the check: ", ad.a.Name, hosts.KeyCommand)
+		line, err := in.ReadString('\n')
+		typed := strings.TrimSpace(line)
+		switch {
+		case err != nil && !errors.Is(err, io.EOF):
+			return "", err
+		case err != nil && typed == "":
+			return "", errNoFingerprintAnswer
+		case strings.EqualFold(typed, "skip"):
+			return "", nil
+		}
+		ad.typed = typed
+		return typed, nil
 	}
 }
+
+// errNoFingerprintAnswer is an input that ended with no answer to [addition.ask]. Only the owner's Enter or "skip" skips the
+// check, so an end of input pins nothing.
+var errNoFingerprintAnswer = errors.New("the input ended with no answer, so nothing was pinned")
 
 type byteReader struct{ io.Reader }
 
@@ -484,7 +506,7 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 		return Enrolled{}, err
 	}
 	ad.installUser = enrolled.InstallUser
-	say(ad.p.Admin.Out, "Enrolled %s, which reports under %s.\n", ad.a.Name, ssh.FingerprintSHA256(enrolled.ReportPub))
+	say(ad.p.Admin.Out, "Enrolled %s.\n", ad.a.Name)
 	var delegateLine string
 	switch pub, why := delegateKey(ad.a.Name, enrolled); {
 	case pub != nil:
@@ -515,7 +537,7 @@ func (ad *addition) enrolAndPublish(ctx context.Context, r reach) (Enrolled, err
 	if err := ad.p.withPolicyEdit(ctx, ad.paths, ad.editPolicy, publish, words); err != nil {
 		return Enrolled{}, ad.afterEnrol(err)
 	}
-	say(ad.p.Admin.Out, "Published version %d, which names %s.\n", out.Head.Version, ad.a.Name)
+	say(ad.p.Admin.Out, "Added %s to your policy.\n", ad.a.Name)
 	ad.sayDelegation()
 	ad.sayRootLogin()
 	if ad.ca != nil {
@@ -554,18 +576,17 @@ func (ad *addition) withRootLogin(data []byte) ([]byte, error) {
 // sayRootLogin is the 1 line about the owner's root login, which a run says only after its publish is out. The approval
 // signs no login certificate, so the owner's first login is the session that `tilism login` signs.
 func (ad *addition) sayRootLogin() {
-	say(ad.p.Admin.Out, "You log in as %s on %s, which reaches root there, once it applies this policy. Adding a server is 1 approval, and the login is the session's: tilism login signs your first login to %s.\n",
-		ad.rootLogin, ad.a.Name, ad.a.Name)
+	say(ad.p.Admin.Out, "%s once it takes this change. Run tilism login to sign in.\n", rootLoginWords(ad.rootLogin, ad.a.Name))
 }
 
 // ErrRootBlocked is an enrol answer whose host's sshd lets neither root nor [names.TilismRootAccount] log in with a key, so
 // that no document could give the owner a way back to root there.
-var ErrRootBlocked = errors.New("publish: the host's sshd lets neither root nor tilism's root account log in with a key")
+var ErrRootBlocked = errors.New("publish: the host's sshd lets neither root nor Tilism Access's root account log in with a key")
 
 // rootAccountFor is the root_account of the host's entry: none for a host whose sshd lets root in with a key, and
-// [names.TilismRootAccount] for one that lets only that account in. Before anything is published it refuses a host that
-// lets neither in ([ErrRootBlocked]) and one whose ssh-keygen can't list a key revocation list ([enrol.ErrNoKRLListing]).
-// The host is enrolled by then, so each refusal names rerun.
+// [names.TilismRootAccount] for one that lets only that account in. Before anything is published it refuses a host that lets
+// neither in ([ErrRootBlocked]) and one whose ssh-keygen can't list a key revocation list ([enrol.ErrNoKRLListing]). The host
+// is enrolled by then, because only the installed service can judge the host's sshd, so each refusal names rerun.
 func rootAccountFor(name string, e hostanchor.Enrolled, rerun string) (string, error) {
 	if !e.KRLListing {
 		return "", fmt.Errorf("host %s is enrolled and not published: %w. Update OpenSSH on %s, then run %s", name, enrol.ErrNoKRLListing, name, rerun)
@@ -576,10 +597,17 @@ func rootAccountFor(name string, e hostanchor.Enrolled, rerun string) (string, e
 	case hostanchor.RootAccount:
 		return names.TilismRootAccount, nil
 	case hostanchor.RootBlocked:
-		return "", fmt.Errorf("%w. %s says that %s. Change that on %s so that %s can log in with a key, then run %s", ErrRootBlocked, name,
-			canon.Quote([]byte(e.RootLoginWhy)), name, names.TilismRootAccount, rerun)
+		return "", fmt.Errorf("%w. %s says that %s. Change that on %s so that %s can log in with a key, then run %s. The host service stays installed on %s, and that run uses it",
+			ErrRootBlocked, name, quoteRootLoginWhy(e.RootLoginWhy), name, names.TilismRootAccount, rerun, name)
 	}
 	return "", fmt.Errorf("%w: host %s answered root_login %s", ErrRootBlocked, name, canon.Quote([]byte(e.RootLogin)))
+}
+
+// quoteRootLoginWhy is a blocked host's reason, the host's text, as a Go-quoted string for the terminal, clipped at
+// [hostanchor.MaxRootLoginWhy]. The clip is a bound and not the usual case, because [hostanchor.ValidRootLoginWhy] already
+// refuses a longer reason.
+func quoteRootLoginWhy(why string) string {
+	return canon.QuoteUpTo([]byte(why), hostanchor.MaxRootLoginWhy)
 }
 
 // probeToEnrol holds a host that the run enrols to the checks of [enrol.Probe], which only a key read with no login skipped.
@@ -611,9 +639,9 @@ func delegateKey(name string, e hostanchor.Enrolled) (ssh.PublicKey, string) {
 	case enrol.TrustedEKIssuer(e.EKIssuer):
 		return e.DelegatePub, ""
 	case e.EKIssuer == "":
-		return nil, fmt.Sprintf("The TPM certificate of %s names no issuer, so tilism does not trust it to keep a delegate key, and you approve its agents' requests.", name)
+		return nil, fmt.Sprintf("The TPM certificate of %s names no issuer, so Tilism Access does not trust it to keep a delegate key, and you approve its agents' requests.", name)
 	}
-	return nil, fmt.Sprintf("The TPM certificate of %s is issued by %s, which tilism does not trust to keep a delegate key, so you approve its agents' requests.", name, canon.Quote([]byte(e.EKIssuer)))
+	return nil, fmt.Sprintf("The TPM certificate of %s is issued by %s, which Tilism Access does not trust to keep a delegate key, so you approve its agents' requests.", name, canon.Quote([]byte(e.EKIssuer)))
 }
 
 // editPolicy is the edit of policy.yaml that [Publisher.withPolicyEdit] restores when nothing was published: the server's
@@ -798,7 +826,7 @@ func (ad *addition) awaitReport(ctx context.Context, out Enrolled) error {
 		return &LookError{fmt.Sprintf("version %d of the policy is published, and host %s has not reported applying it: %s. It applies it when its sync next runs", out.Head.Version, name, why)}
 	}
 	if sent == "" {
-		return notYet("the coordination service took no grants document for it")
+		return notYet("the coordination service took no access rules for it")
 	}
 	_, s, err := ad.p.Admin.Owner()
 	if err != nil {
@@ -832,9 +860,9 @@ func (ad *addition) awaitReport(ctx context.Context, out Enrolled) error {
 		case verdict == enrol.NotYet:
 			last = fmt.Sprintf("its newest report names version %d", report.Version)
 		case verdict == enrol.NotConfirmed:
-			return &LookError{fmt.Sprintf("host %s applied version %d, and its key is not confirmed. %s", name, report.Version, ad.unconfirmed())}
+			return &LookError{fmt.Sprintf("host %s has taken your policy, and its key is not confirmed. %s", name, ad.unconfirmed())}
 		default:
-			say(ad.p.Admin.Out, "%s is enrolled: pin %s %s, applied version %d\n", name, ad.pinned, ssh.FingerprintSHA256(ad.seen.Key), report.Version)
+			say(ad.p.Admin.Out, "%s is enrolled: pin %s %s, and it has taken your policy\n", name, ad.pinned, ssh.FingerprintSHA256(ad.seen.Key))
 			return nil
 		}
 	}

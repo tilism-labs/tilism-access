@@ -126,13 +126,13 @@ func TestOnlyAPublishWithNoOtherChangeAddsTheDevicesSealKey(t *testing.T) {
 	}{
 		{name: "a terminal device with policy.yaml as published", world: published, prepare: terminal, gains: true,
 			says: "1 of these changes widen access.", wantErr: "not confirmed"},
-		{name: "a terminal device with another change in policy.yaml", world: published, says: "Signing this policy, which is version 2", wantErr: "not confirmed",
+		{name: "a terminal device with another change in policy.yaml", world: published, says: "This policy expires ", wantErr: "not confirmed",
 			prepare: func(t *testing.T, w *world) { terminal(t, w); w.writePolicy(t, changedFile) }},
 		{name: "a --signer-cmd device", world: published, says: "Nothing to publish"},
 		{name: "a terminal device whose signed change waits", world: failedLaterWorld, prepare: terminal,
 			wantErr: "the key file of mac can't be read"},
 		{name: "a head whose admin threshold is 2", world: thresholdTwoWorld, prepare: terminal,
-			says: "that change needs 2 of your admin keys, in a publish of its own that they sign, which waits on co-signing (access#801)"},
+			says: "that change needs 2 of your admin keys, in a publish of its own that they sign, which Tilism Access can't gather yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

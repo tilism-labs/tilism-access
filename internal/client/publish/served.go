@@ -277,9 +277,9 @@ func (r servedReader) documentAt(ctx context.Context, server, hash string) (*com
 	entry, ok, err := r.grantsAt(ctx, server, hash)
 	switch {
 	case err != nil:
-		return nil, bundle.Grants{}, fmt.Errorf("the grants document that the chain of %q follows could not be asked for: %w", server, err)
+		return nil, bundle.Grants{}, fmt.Errorf("the access rules that the chain of %q follows could not be asked for: %w", server, err)
 	case !ok:
-		return nil, bundle.Grants{}, fmt.Errorf("the coordination service holds no grants document of %q that the chain follows", server)
+		return nil, bundle.Grants{}, fmt.Errorf("the coordination service holds no access rules of %q that the chain follows", server)
 	case bundle.RecordID(entry.GetObject()) != hash:
 		return nil, bundle.Grants{}, fmt.Errorf("the coordination service serves another document of %q than the one that the chain names", server)
 	}

@@ -145,13 +145,13 @@ func TestAHeldUploadStopsThePublishOnlyWhenTheServiceGaveNoVerdict(t *testing.T)
 		{"a document that the service refuses", func(t *testing.T, w *world, first *commonv1.Entry) {
 			refused := w.holdAfter(t, first, func(g *bundle.Grants) { g.Version, g.Previous = 3, "sha256:"+strings.Repeat("b", 64) })
 			w.holdAfter(t, refused, func(*bundle.Grants) {})
-		}, "", []string{"refused version 3 of the grants document of web1, which this device holds and may have pushed: REFUSAL_CHAIN", "which this device holds and may have pushed"}, 4},
+		}, "", []string{"refused version 3 of the access rules of web1, which this device holds and may have pushed: REFUSAL_CHAIN", "which this device holds and may have pushed"}, 4},
 		{"a store that can't be read", func(t *testing.T, w *world, _ *commonv1.Entry) {
 			w.forgetHeld(t)
 			if err := os.WriteFile(filepath.Join(w.paths.Owner, "held"), []byte("not a directory"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "", []string{"could not read the grants documents that this device holds for web1", "could not read the grants documents that this device holds for web2"}, 0},
+		}, "", []string{"could not read the access rules that this device holds for web1", "could not read the access rules that this device holds for web2"}, 0},
 		{"a held file that is no version", func(t *testing.T, w *world, _ *commonv1.Entry) {
 			if err := os.WriteFile(filepath.Join(w.paths.Owner, "held", "grants", "web1", "stray.txt"), []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
@@ -276,7 +276,7 @@ func TestAHeldDocumentSignedBelowTheThresholdOfTheDocumentItFollowsIsNotSentAfte
 		t.Fatal(err)
 	}
 	w.co.put(doc.Version, alsoSignedBy(t, kept, w.phone).Pair.Policy)
-	if err := w.publish(t); err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "got no grants document") {
+	if err := w.publish(t); err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "got no access rules") {
 		t.Fatalf("the publish that records the completed change = %v, want the servers that lag named", err)
 	}
 	head := w.headDoc(t)
@@ -497,7 +497,7 @@ func TestAHeldDocumentThatFallsShortOfItsRuleIsNotSentAndTheOutputSaysSo(t *test
 			if !tc.noPolicy {
 				wantLines = 1
 			}
-			if got := strings.Count(w.out.String(), "did not send version"); got != wantLines {
+			if got := strings.Count(w.out.String(), "did not send the access rules of"); got != wantLines {
 				t.Errorf("the output names %d held documents that were not sent, want %d: %q", got, wantLines, w.out.String())
 			}
 			if strings.Count(w.out.String(), tc.said) != 1 {
@@ -509,7 +509,7 @@ func TestAHeldDocumentThatFallsShortOfItsRuleIsNotSentAndTheOutputSaysSo(t *test
 
 func (w *world) publishWhileServersLag(t *testing.T) {
 	t.Helper()
-	if err := w.publish(t); err == nil || !strings.Contains(err.Error(), "got no grants document") {
+	if err := w.publish(t); err == nil || !strings.Contains(err.Error(), "got no access rules") {
 		t.Fatalf("publish = %v, want the servers that lag named\n%s", err, w.out.String())
 	}
 }

@@ -40,7 +40,7 @@ impl fmt::Display for DeviceTokenError {
                 "that is not a device token. Make a new device invite on one of your devices and give its token"
             }
             Self::OtherVersion => {
-                "that device token was made by another version of tilism. Make a device invite with a version that this one reads"
+                "that device token was made by another version of Tilism Access. Make a device invite with a version that this one reads"
             }
         })
     }

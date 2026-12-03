@@ -51,7 +51,7 @@ func TestDefaultsForLeavesOutWhatTheHostsSudoersLetTheCallerChoose(t *testing.T)
 			whole: "/etc/sudoers:1 sets the environment of a host, a run-as user or a command"},
 		{name: "a Defaults bound to a command that sets a secure_path of its own", files: map[string]string{"etc/sudoers": "Defaults!/bin/ls secure_path=/tmp\n"},
 			whole: "/etc/sudoers:1 sets the environment of a host, a run-as user or a command"},
-		{name: "a Defaults bound to a command that sets tilism's secure_path and another setting to the same value", files: map[string]string{
+		{name: "a Defaults bound to a command that sets Tilism Access's secure_path and another setting to the same value", files: map[string]string{
 			"etc/sudoers": "Defaults!/bin/ls secure_path=/usr/sbin:/usr/bin, env_file=/usr/sbin:/usr/bin\n",
 		}, whole: "/etc/sudoers:1 sets the environment of a host, a run-as user or a command"},
 		{name: "a Defaults bound to a group that may hold the account", files: map[string]string{"etc/sudoers": "Defaults:%admin setenv\n"},
@@ -86,7 +86,7 @@ func TestDefaultsForLeavesOutWhatTheHostsSudoersLetTheCallerChoose(t *testing.T)
 			whole: "/etc/sudoers:1 is a line that sudo"},
 
 		{name: "no sudoers file"},
-		{name: "a host secure_path, and tilism's own drop-ins with their secure_path", files: map[string]string{
+		{name: "a host secure_path, and Tilism Access's own drop-ins with their secure_path", files: map[string]string{
 			"etc/sudoers":                 "Defaults env_reset, env_keep+=\"LC_* LANG\"\nDefaults secure_path=\"/tmp\"\n@includedir sudoers.d\n",
 			"etc/sudoers.d/tlmaccess-rt":  sudoersHeader + "Defaults:rt !requiretty\nrt ALL=(ALL) NOPASSWD: ALL\n",
 			"etc/sudoers.d/tlmaccess-web": Access{Sudo: []string{"/bin/ls -l", "/bin/df"}}.sudoers("web", ours),

@@ -1395,12 +1395,12 @@ func TestFirstPublishHasEveryAdminKeySignTheKeyListOnItsOwn(t *testing.T) {
 		t.Errorf("the helper was asked %v, want %v", got, firstAsked)
 	}
 	text := w.out.String()
-	for _, s := range []string{"phone is another device's key", "Touch your key backup-1 to sign the key list"} {
+	for _, s := range []string{"phone is another device's key", "Signing the list of your keys with backup-1, which lets it recover your account."} {
 		if !strings.Contains(text, s) {
 			t.Errorf("the owner was told %q, want it to say %q", text, s)
 		}
 	}
-	published, notice := strings.Index(text, "Published version 1"), strings.Index(text, "Move the recovery key's file, "+w.backupFile)
+	published, notice := strings.Index(text, "Published your policy."), strings.Index(text, "Move the recovery key's file, "+w.backupFile)
 	if published < 0 || notice < published {
 		t.Errorf("the notice about the recovery key's file is at %d and the publish's success at %d, want the notice after it", notice, published)
 	}

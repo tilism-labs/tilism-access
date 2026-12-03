@@ -86,7 +86,7 @@ func (a Admin) checkBackupFile(file string, raw, pubRaw []byte, pub ssh.PublicKe
 		return signer.KindSK, nil
 	}
 	if _, err := recoverykey.Check(raw, pubRaw); err != nil {
-		return "", fmt.Errorf("the key file %s is not a recovery key file that tilism reads: %w. Run %s again with the file of your recovery key and its public file", file, err, a.command)
+		return "", fmt.Errorf("the key file %s is not a recovery key file that Tilism Access reads: %w. Run %s again with the file of your recovery key and its public file", file, err, a.command)
 	}
 	return signer.KindFile, nil
 }
@@ -330,7 +330,7 @@ func keepCopy(dst string, raw []byte, limit int64) error {
 
 var errSetupCutShort = errors.New("this device began setting up this account with tilism init owner and did not publish its first policy. Run tilism init owner to finish it, or use another state directory (tilism --state DIR) to recover the account there")
 
-var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the tilism app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tilism --state DIR) to recover in the terminal")
+var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the Tilism Access app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tilism --state DIR) to recover in the terminal")
 
 var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, such as the sealed read key that a recovery in the terminal writes, and the app's recovery never takes such a state over, so nothing was written. Finish that recovery with tilism init --recover --key FILE in the terminal, or use another state directory (tilism --state DIR) to recover with the app")
 

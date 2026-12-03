@@ -19,7 +19,7 @@ import (
 
 const (
 	name        = "tlmaccess-syncd"
-	description = "tilism access: fetches signed updates and sends status reports (no root)"
+	description = "Tilism Access: fetches signed updates and sends status reports (no root)"
 )
 
 func main() {

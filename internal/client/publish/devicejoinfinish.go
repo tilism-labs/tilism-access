@@ -10,7 +10,6 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -65,9 +64,14 @@ func signerRefusal(err error, anchor uint64) walked {
 
 // joined records the admin key's signature of the head's key list before it sends it, so a rerun at the same head signs
 // nothing. A recorded signature that does not verify over this head's list is signed again, because the coordinator takes a
-// list only beside its own policy.
+// list only beside its own policy. The head's policy.yaml is written before the state follows the head, so that state never
+// lacks it.
 func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.DeviceJoinRecord, walk deviceWalk, w walked) error {
 	list, err := policydoc.EncodeKeyList(policydoc.NewKeyList(w.head.Doc(), w.head.Hash()))
+	if err != nil {
+		return err
+	}
+	file, err := renderHeadPolicy(w.head)
 	if err != nil {
 		return err
 	}
@@ -91,6 +95,10 @@ func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.Device
 	if err := s.Follow(w.head.Doc(), w.head.Bytes()); err != nil {
 		return err
 	}
+	save := func() error { return causedBy(stopState, writeHeadPolicy(r.in.Paths.Owner, file)) }
+	if err := r.steps(step{"policy_yaml", save}); err != nil {
+		return err
+	}
 	send := func() error { return r.sendKeyList(ctx, &s, key, walk, w, list, rec.KeyListSig) }
 	if err := r.steps(step{"keylist", send}); err != nil {
 		// A key list that the service refuses for good is refused again by every rerun, so it ends the join.
@@ -100,7 +108,7 @@ func (r deviceJoinRun) joined(ctx context.Context, key keys.Key, rec join.Device
 		}
 		return err
 	}
-	return r.p.markJoined(r.in.Paths, s, rec, r.start.show)
+	return r.p.markJoined(ctx, r.in, s, rec, r.start.show)
 }
 
 // rejoinAdvice is the way back for a join whose key list the coordination service refuses for good. Only a signer that
@@ -159,9 +167,10 @@ func (r deviceJoinRun) sendKeyList(ctx context.Context, s *keys.State, key keys.
 	return err
 }
 
-// markJoined marks the owner mode done, then records that rec ended `joined` at s's first head and prints that document at
-// exit 0. Each write is whole and they come in that order, so a run that stops between them takes both again from the state.
-func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.DeviceJoinRecord, show func(deviceJoinDoc, error) error) error {
+// markJoined pins the head's hosts and marks the owner mode done, then records that rec ended `joined` and prints that
+// document at exit 0. Each write is whole and they come in that order, so a run that stops between them takes all of them
+// again from the state.
+func (p Publisher) markJoined(ctx context.Context, in machine.SetupInput, s keys.State, rec join.DeviceJoinRecord, show func(deviceJoinDoc, error) error) error {
 	if s.Head == nil {
 		return errors.New("the owner state says that a policy is published and records no head, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
 	}
@@ -169,12 +178,67 @@ func (p Publisher) markJoined(paths localstate.Paths, s keys.State, rec join.Dev
 	if err != nil {
 		return err
 	}
-	if err := machine.SetState(paths.Mode, machine.Owner, machine.Done); err != nil {
+	if err := p.pinJoinedHosts(ctx, in, &s); err != nil {
+		return err
+	}
+	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
 		return causedBy(stopState, err)
 	}
 	rec.End, rec.DoneVersion, rec.DoneHash = endJoined, s.Head.Version, s.Head.Hash
-	if err := writeRecord(paths.Owner, rec); err != nil {
+	if err := writeRecord(in.Paths.Owner, rec); err != nil {
 		return err
 	}
 	return show(deviceJoinDocOf(key, rec, "", endJoined), nil)
+}
+
+// pinJoinedHosts pins from the stored head, the one policy.yaml was written from, so that the file and the pins describe 1
+// head. A host that can't be pinned, or a stored head that lapsed or that the state no longer matches, is no failure, because
+// pinning nothing trusts nothing and a stopped join would otherwise be stuck.
+func (p Publisher) pinJoinedHosts(ctx context.Context, in machine.SetupInput, s *keys.State) error {
+	out := io.Discard
+	if in.DeviceJoin.Terminal() {
+		out = p.Admin.Out
+	}
+	head, err := p.StateHead(ctx, in.Paths, *s)
+	switch {
+	case noHeadToPin(err):
+		say(out, "This device pinned none of your servers, because %s. Run tilism login, and then tilism host add NAME for each server that you use, which pins it from your policy.\n", noPinReason(err))
+		return nil
+	case err != nil:
+		return err
+	}
+	service, err := s.Service()
+	if err != nil {
+		return causedBy(stopState, err)
+	}
+	v, err := p.verifier(ctx, in.Paths)
+	if err != nil {
+		return err
+	}
+	tokens, err := p.Admin.OpenReadKey(ctx, in.Paths.Owner, *s)
+	if err != nil {
+		return causedBy(stopSigner, err)
+	}
+	teller := p
+	teller.Admin.Out = out
+	unpinned, err := teller.pinAndTell(ctx, pinCall{paths: in.Paths, service: service, s: s, read: tokens.Read, head: head, verifier: v})
+	if err != nil {
+		return err
+	}
+	tellUnpinned(out, unpinned, nil)
+	return causedBy(stopState, keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, *s)))
+}
+
+// noHeadToPin is whether err from [Publisher.StateHead] says this device holds no head that it may pin from now:
+// [policydoc.ErrExpired], [ErrNoStoredHead] or [ErrStateOffTheStoredHead]. A damaged record is none of these, and stays a
+// failure.
+func noHeadToPin(err error) bool {
+	return errors.Is(err, policydoc.ErrExpired) || errors.Is(err, ErrNoStoredHead) || errors.Is(err, ErrStateOffTheStoredHead)
+}
+
+func noPinReason(err error) string {
+	if errors.Is(err, policydoc.ErrExpired) {
+		return "the policy that it stored has lapsed"
+	}
+	return "it holds no stored policy that its state follows"
 }

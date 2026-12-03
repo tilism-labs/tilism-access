@@ -55,13 +55,13 @@ func TestTheEnrolmentCoreCallsItsReachInOrderAndReturnsItsFailure(t *testing.T) 
 		calls              []string
 		want               error
 	}{
-		{name: "a readKey that fails", fail: "readKey", answer: "y\n", calls: []string{"readKey"}, want: errReach},
-		{name: "a pin that the owner refuses, and a close that fails", fail: "close", answer: "n\n",
+		{name: "a readKey that fails", fail: "readKey", answer: "\n", calls: []string{"readKey"}, want: errReach},
+		{name: "a typed fingerprint of another key, and a close that fails", fail: "close", answer: "SHA256:" + strings.Repeat("A", 43) + "\n",
 			calls: []string{"readKey", "close"}, want: errReach},
-		{name: "an enrol that fails", fail: "enrol", answer: "y\n", calls: []string{"readKey", "enrol", "close"}, want: errReach},
-		{name: "an answer with another host key than the pin", answer: "y\n", otherHostPub: true,
+		{name: "an enrol that fails", fail: "enrol", answer: "\n", calls: []string{"readKey", "enrol", "close"}, want: errReach},
+		{name: "an answer with another host key than the pin", answer: "\n", otherHostPub: true,
 			calls: []string{"readKey", "enrol", "close"}, want: enrol.ErrHostPubNotPin},
-		{name: "a close that fails", fail: "close", answer: "y\n", calls: []string{"readKey", "enrol", "nudge", "close"}, want: errReach},
+		{name: "a close that fails", fail: "close", answer: "\n", calls: []string{"readKey", "enrol", "nudge", "close"}, want: errReach},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAddWorld(t)

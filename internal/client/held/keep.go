@@ -49,15 +49,15 @@ func keepGrants(state string, head policydoc.Doc, docs []*commonv1.Entry, byteCa
 		g, err := decodeGrants(e.GetObject())
 		switch {
 		case err != nil:
-			return fmt.Errorf("held: a grants document does not parse, so none is kept: %w", err)
+			return fmt.Errorf("held: a set of access rules does not parse, so none is kept: %w", err)
 		case g.Tenant != head.Tenant:
-			return errors.New("held: a grants document is for another tenant than the policy, so none is kept")
+			return errors.New("held: a set of access rules is for another tenant than the policy, so none is kept")
 		case !servers[g.Server]:
-			return fmt.Errorf("held: a grants document is for %s, which the policy does not name, so none is kept", g.Server)
+			return fmt.Errorf("held: a set of access rules is for %s, which the policy does not name, so none is kept", g.Server)
 		}
 		line, err := encode(wire.KindGrants, e)
 		if err != nil {
-			return fmt.Errorf("held: the grants document of %s: %w", g.Server, err)
+			return fmt.Errorf("held: the access rules of %s: %w", g.Server, err)
 		}
 		dir, err := serverDir(root, g.Server)
 		if err != nil {
@@ -85,7 +85,7 @@ func DropGrants(state string, docs []*commonv1.Entry) error {
 	for _, e := range docs {
 		g, err := decodeGrants(e.GetObject())
 		if err != nil {
-			errs = append(errs, fmt.Errorf("held: a grants document does not parse, so it is not dropped: %w", err))
+			errs = append(errs, fmt.Errorf("held: a set of access rules does not parse, so it is not dropped: %w", err))
 			continue
 		}
 		dir, err := serverDir(root, g.Server)

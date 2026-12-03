@@ -36,7 +36,7 @@ func Render(doc policydoc.Doc) ([]byte, error) {
 		return nil, r.err
 	}
 	out, err := encode(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{top},
-		HeadComment: fmt.Sprintf("Rendered from policy version %d by tilism init --recover.", doc.Version)})
+		HeadComment: fmt.Sprintf("Rendered from policy version %d by tilism init.", doc.Version)})
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ type renderer struct{ err error }
 
 func (r *renderer) past(path string, unix int64) {
 	if unix > policydoc.MaxExpires && r.err == nil {
-		r.err = fmt.Errorf("%w: %s is the Unix time %d, which is past 9999-12-31T23:59:59Z, and the file spells a year in 4 digits. The policy was written by a tool other than tilism, so a recovery can't render it", ErrNotRenderable, path, unix)
+		r.err = fmt.Errorf("%w: %s is the Unix time %d, which is past 9999-12-31T23:59:59Z, and the file spells a year in 4 digits. The policy was written by a tool other than Tilism Access, so a recovery can't render it", ErrNotRenderable, path, unix)
 	}
 }
 

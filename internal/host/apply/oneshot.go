@@ -10,6 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/generation"
 	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/revert"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
 )
 
 var (
@@ -207,9 +208,8 @@ func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, v
 	return err
 }
 
-// whileRolledBack is the whole of a run on a host marked as rolled back, which keeps the revocation records that sync
-// delivers and applies no grants document. While the rollback is pending, sshd may still serve tilism's lines, so the kept
-// records are rendered into its KRL.
+// whileRolledBack is the whole of a run on a host marked as rolled back, which keeps the revocation records that sync delivers and applies no grants document. While the rollback is
+// pending, sshd may still serve tilism's lines, so the kept records are rendered into its KRL.
 func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	err := p.withdrawn(ctx, t)
 	if merr := p.advanceMark(ctx); merr != nil {
@@ -242,8 +242,8 @@ func (p *Pipeline) withdrawn(ctx context.Context, t Trigger) error {
 	switch {
 	case errors.Is(err, generation.ErrForeignDropIn):
 		path := p.cfg.Publisher.DropIn()
-		p.danger(fmt.Sprintf("this server's rollback is pending, since its drop-in path %q holds a file that tilism did not write, "+
-			"which sshd may serve and which tilism leaves, as removing it could break sshd's own configuration; "+
+		p.danger(fmt.Sprintf("this server's rollback is pending, since its drop-in path %q holds a file that Tilism Access did not write, "+
+			"which sshd may serve and which Tilism Access leaves, as removing it could break sshd's own configuration; "+
 			"once it is removed, run tlmaccess-apply rollback again, which has sshd reload", path))
 		return errors.Join(err, p.markPending(ctx, path))
 	case err != nil:
@@ -271,7 +271,9 @@ func (p *Pipeline) rollBackLanded(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-// settleRollBack records the rollback as done once no reload waits and err is nil, and as pending otherwise.
+// settleRollBack records the rollback as done once no reload waits and err is nil, and as pending otherwise. Only a done
+// rollback takes the accounts back, since until then the owner may reach root only as the root account, whose sudo the
+// run that finishes the rollback needs.
 func (p *Pipeline) settleRollBack(ctx context.Context, err error) error {
 	pending, perr := p.cfg.Generations.ReloadPending()
 	err = errors.Join(err, perr)
@@ -279,9 +281,10 @@ func (p *Pipeline) settleRollBack(ctx context.Context, err error) error {
 		p.report.Dangers = slices.DeleteFunc(p.report.Dangers, func(d string) bool {
 			return d == rollBackPendingDanger || strings.HasPrefix(d, generation.DangerNotReloaded)
 		})
-		p.danger("this server is rolled back: sshd reads no drop-in of tilism's, and nothing applies until it enrols again, " +
-			"which after a grants document needs the recovery path (#339)")
-		if err = p.cfg.Store.SetRollBackDone(ctx); err == nil {
+		p.danger(hostanswer.RolledBackDanger)
+		var taken bool
+		taken, err = p.takeBackAccess(ctx)
+		if err = errors.Join(err, p.cfg.Store.SetRollBackDone(ctx, taken)); err == nil {
 			p.report.RolledBack, p.report.RollBackPending = true, false
 		}
 		return err
@@ -290,7 +293,7 @@ func (p *Pipeline) settleRollBack(ctx context.Context, err error) error {
 	return errors.Join(err, p.markPending(ctx, ""))
 }
 
-const rollBackPendingDanger = "this server's rollback is pending: sshd may still serve tilism's drop-in, since its reload has not landed, and each run tries it again"
+const rollBackPendingDanger = "this server's rollback is pending: sshd may still serve Tilism Access's drop-in, since its reload has not landed, and each run tries it again"
 
 func (p *Pipeline) markPending(ctx context.Context, path string) error {
 	p.report.RollBackPending = true

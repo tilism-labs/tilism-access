@@ -309,7 +309,7 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 			c.Grants[0].Server = "web2"
 			c.Grants[1].Server = "web1"
 			return w, c
-		}, nil, "labels a grants document for server web2", ""},
+		}, nil, "labels a set of access rules for server web2", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

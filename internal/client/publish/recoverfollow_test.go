@@ -226,8 +226,8 @@ func TestTheRecoveryAfterFollow(t *testing.T) {
 				f.co.answerGrants.Store(&count)
 			},
 			check: func(t *testing.T, f *followRun, yes, rerun error) {
-				if !errors.Is(yes, machine.ErrSetupWaiting) || !strings.Contains(yes.Error(), "grants document of web1") || !slices.Equal(f.yesPosted, f.others) {
-					t.Errorf("the yes = %v and posted %v, want the publish wait naming web1's grants document and no cut, only %v", yes, f.yesPosted, f.others)
+				if !errors.Is(yes, machine.ErrSetupWaiting) || !strings.Contains(yes.Error(), "access rules of web1") || !slices.Equal(f.yesPosted, f.others) {
+					t.Errorf("the yes = %v and posted %v, want the publish wait naming web1's access rules and no cut, only %v", yes, f.yesPosted, f.others)
 				}
 				if posted := f.a.postedIDs(); !errors.Is(rerun, errAppRecoverNoRecoveryCall) || f.postedAtGrants != len(f.others) || !slices.Equal(posted, slices.Concat(f.others, f.cuts)) {
 					t.Errorf("the rerun = %v, sent the grants document of web1 after %d records and posted %v, want it after the %d before the cut and then the cut %v",
@@ -527,8 +527,8 @@ func TestAGrantsUploadThatFailsAfterTheRecoveryPublishLandedStopsBeforeTheClose(
 		_, err := keys.RecoveryEntry(a.paths.Owner, s.Recovery.Publish.Grants[0].Hash, keys.GrantsEntry)
 		held = err == nil
 	}
-	if err == nil || !strings.Contains(err.Error(), "grants document of web1") || !held {
-		t.Errorf("the run = %v with the record %+v, want the stop at web1's failed upload before the close, with the recovery publish and its grants document held", err, s.Recovery)
+	if err == nil || !strings.Contains(err.Error(), "access rules of web1") || !held {
+		t.Errorf("the run = %v with the record %+v, want the stop at web1's failed upload before the close, with the recovery publish and its access rules held", err, s.Recovery)
 	}
 }
 

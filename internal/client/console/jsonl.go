@@ -155,7 +155,7 @@ func (l *Lines) Code(ctx context.Context, ask CodeAsk) ([]byte, error) {
 }
 
 // Touch writes nothing, because the signer's own approval describes the sign-in.
-func (l *Lines) Touch(Purpose) {}
+func (l *Lines) Touch(Purpose, func(string) string) {}
 
 // Signed writes `signed`. A line that can't be written leaves the run to end at [Lines.End], which says so.
 func (l *Lines) Signed(p Purpose, _ time.Time) {

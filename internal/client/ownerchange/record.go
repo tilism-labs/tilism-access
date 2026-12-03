@@ -95,7 +95,7 @@ func LoadRecord(owner string) (Record, error) {
 func decodeRecord(raw []byte) (Record, error) {
 	var f recordFile
 	if err := localstate.DecodeJSON(raw, &f); err != nil {
-		return Record{}, fmt.Errorf("it is not a record that this tilism reads: %w", err)
+		return Record{}, fmt.Errorf("it is not a record that this Tilism Access reads: %w", err)
 	}
 	var r Record
 	for i, w := range f.Waiting {

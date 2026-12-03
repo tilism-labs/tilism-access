@@ -74,9 +74,9 @@ func TestTheDevicePublishCarriesNothingStagedOrEdited(t *testing.T) {
 		asks    bool
 	}{
 		{"a helper's key at a threshold of 1", sealedWorld, false, 2, false},
-		{"tilism's key at a threshold of 1", cliSealedWorld, false, 2, true},
+		{"Tilism Access's key at a threshold of 1", cliSealedWorld, false, 2, true},
 		{"a helper's key at a threshold of 2", func(t *testing.T) *world { return sealedWorld(t).raisedToTwo(t) }, true, 1, false},
-		{"tilism's key at a threshold of 2", func(t *testing.T) *world { return cliSealedWorld(t).raisedToTwo(t) }, true, 1, true},
+		{"Tilism Access's key at a threshold of 2", func(t *testing.T) *world { return cliSealedWorld(t).raisedToTwo(t) }, true, 1, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

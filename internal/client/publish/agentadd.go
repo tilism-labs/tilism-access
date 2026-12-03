@@ -47,7 +47,7 @@ func (p Publisher) ApproveAgent(ctx context.Context, name string) (err error) {
 		}
 	}()
 	word := canon.ShellWord(name)
-	say(p.Admin.Err, "Waiting for %s to join the open invite until %s.\n", word, hhmm(a.expires))
+	say(p.Admin.Err, "Waiting for %s to join the open invite until %s.\n", word, Clock(a.expires))
 	return afterRemote(a.finish(ctx), "the invite for "+word+" is open", "tilism agent approve "+word)
 }
 
@@ -61,7 +61,7 @@ func (r *InviteRun) approve(ctx context.Context, tokenOut io.Writer) error {
 	say(tokenOut, "%s\n", token)
 	r.pending.Forget()
 	say(r.p.Admin.Err, "On the agent machine, put this token in a file and run tilism init agent --token-file FILE, or run tilism init agent --token and paste it. The token is a secret that works once.\n"+
-		"Waiting for %s to join until %s. Ctrl-C stops the wait and leaves the invite open until %[2]s: tilism agent approve %[1]s on any of your devices approves it until then, and the next tilism agent add %[1]s offers to cancel it.\n", word, hhmm(r.expires))
+		"Waiting for %s to join until %s. Ctrl-C stops the wait and leaves the invite open until %[2]s: tilism agent approve %[1]s on any of your devices approves it until then, and the next tilism agent add %[1]s offers to cancel it.\n", word, Clock(r.expires))
 	return r.finish(ctx)
 }
 
@@ -85,7 +85,7 @@ func (r *Approval) leftOpen(err error) error {
 	if err == nil || r.ended || r.cancelOnClose || errors.Is(err, join.ErrExpired) || errors.Is(err, ErrOtherOpenInvite) || errors.Is(err, errOtherDeviceFirst) {
 		return err
 	}
-	return fmt.Errorf("%w. The invite stays open until %s, and tilism agent approve %s can approve it until then", err, hhmm(r.expires), canon.ShellWord(r.name))
+	return fmt.Errorf("%w. The invite stays open until %s, and tilism agent approve %s can approve it until then", err, Clock(r.expires), canon.ShellWord(r.name))
 }
 
 // publishAgent is unexported because the publish that adds an agent's key is the approval of the agent's join, allowed only

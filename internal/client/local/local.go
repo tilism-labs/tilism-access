@@ -173,7 +173,7 @@ func (r Result) Notes() []string {
 		}
 	}
 	if r.Cut {
-		notes = append(notes, "(more, which tilism did not keep)")
+		notes = append(notes, "(more, which Tilism Access did not keep)")
 	}
 	return notes
 }

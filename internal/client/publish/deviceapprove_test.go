@@ -331,7 +331,7 @@ func TestAHelperAboveThreshold1RevealsNothing(t *testing.T) {
 	}{
 		{name: "a helper's admin key at a threshold of 2", world: sealedWorld, threshold: 2, want: ErrHelperQuorum},
 		{name: "a helper's admin key at a threshold of 1", world: sealedWorld, threshold: 1},
-		{name: "a key that tilism holds at a threshold of 2", world: cliSealedWorld, threshold: 2},
+		{name: "a key that Tilism Access holds at a threshold of 2", world: cliSealedWorld, threshold: 2},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -553,7 +553,7 @@ func TestDeviceApproveNamesTheDeviceThatMadeTheInviteAndWhen(t *testing.T) {
 	}
 	var said bytes.Buffer
 	saidCode(&said, res)
-	if got := said.String(); !strings.Contains(got, "Your device "+maker+" made this invite at "+hhmm(want.At)) || !strings.HasSuffix(got, "Type the pairing code that the new device shows: ") {
+	if got := said.String(); !strings.Contains(got, "Your device "+maker+" made this invite at "+Clock(want.At)) || !strings.HasSuffix(got, "Type the pairing code that the new device shows: ") {
 		t.Errorf("the terminal says %q, want the inviting device and the time before the question", got)
 	}
 	if got, revoke := said.String(), "tilism key revoke "+maker; !strings.Contains(got, revoke) {

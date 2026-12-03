@@ -39,7 +39,7 @@ func Judge(report hostreport.AppliedReport, sent string, pin hosts.Pin) (v Verdi
 	case pin == "":
 		return NotConfirmed, fmt.Sprintf("this device holds no record of %s, so nothing here confirms its key, and it does not count as applied. Run tilism host add %s on this device", report.Host, report.Host)
 	case !pin.Vouches():
-		return NotConfirmed, fmt.Sprintf("the pin is %s, so nothing confirms its key, and it does not count as applied. Check it on the server with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", pin)
+		return NotConfirmed, fmt.Sprintf("the pin is %s, so nothing confirms its key, and it does not count as applied. Check it on the server with %s", pin, hosts.KeyCommand)
 	}
 	return Applied, ""
 }
@@ -78,7 +78,7 @@ func FindingSet(report hostreport.AppliedReport) (looks, info []Finding) {
 		}
 	}
 	if report.Expired {
-		looks = append(looks, own("its grants document expired, so it dropped the routine and delegated CA lines"))
+		looks = append(looks, own("its access rules expired, so it dropped the routine and delegated CA lines"))
 	}
 	if report.RoutineDropped {
 		looks = append(looks, own("it dropped the routine CA line, because it has had no verified sync for routine_sync_hours"))

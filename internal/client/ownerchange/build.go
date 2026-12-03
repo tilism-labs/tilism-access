@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
@@ -74,22 +73,17 @@ func Build(head policydoc.Doc, c Change, now time.Time) (Edit, error) {
 	return edit(head, c)
 }
 
-// checkGive refuses an access_give whose agent, role or server head lacks. A `tag:T` or `*` in on is a target as policy.yaml
-// reads one.
+// checkGive refuses an access_give whose agent, role or server head lacks, by [policydoc.Lacks], the rule that the
+// coordinator refuses its posting by too.
 func checkGive(head policydoc.Doc, c Change) error {
-	if _, ok := head.Agents.Get(c.Agent); !ok {
+	switch lack, _ := policydoc.Lacks(head, c.policyChange()); lack {
+	case policydoc.LacksAgent:
 		return StopNoAgent
-	}
-	if _, ok := head.Roles.Get(c.As); !ok {
+	case policydoc.LacksRole:
 		return StopNoRole
-	}
-	for _, on := range c.On {
-		if on == "*" || strings.HasPrefix(on, "tag:") {
-			continue
-		}
-		if _, ok := head.Hosts.Get(on); !ok {
-			return StopNoHost
-		}
+	case policydoc.LacksHost:
+		return StopNoHost
+	case policydoc.LacksNothing:
 	}
 	return nil
 }

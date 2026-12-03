@@ -70,12 +70,12 @@ func TestAJoinWithCASaysWhichCASignsOnceItsPublishIsStored(t *testing.T) {
 		{name: "joined, in place of the owner's CA on web1", end: publish.JoinEndJoined, from: "web1",
 			want: []string{"db2 is your routine CA, so it signs your agents' everyday certificates. Its key is " + ssh.FingerprintSHA256(ca), "Your routine CA moves from web1 to db2."}},
 		{name: "joined, in place of the hosted CA", end: publish.JoinEndJoined, from: publish.HostedCA,
-			want: []string{"Your routine CA moves from tilism's hosted CA to db2, which then signs your agents' certificates in its place."}},
+			want: []string{"Your routine CA moves from Tilism Access's hosted CA to db2, which then signs your agents' certificates in its place."}},
 		{name: "apply-refused, in place of the owner's CA on web1", end: publish.JoinEndApplyRefused, from: "web1",
 			want:    []string{"db2 is your routine CA, but it refused the policy", "web1 can sign them again if you make it your routine CA."},
 			wantNot: []string{"Its key is"}},
 		{name: "apply-refused, in place of the hosted CA", end: publish.JoinEndApplyRefused, from: publish.HostedCA,
-			want: []string{"tilism's hosted CA doesn't come back by itself."}},
+			want: []string{"Tilism Access's hosted CA doesn't come back by itself."}},
 		{name: "a stop before the approval", stop: publish.JoinStopService, from: "web1", wantNot: []string{"routine CA"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

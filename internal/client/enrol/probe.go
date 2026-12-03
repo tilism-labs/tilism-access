@@ -20,6 +20,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -64,9 +65,9 @@ var (
 	// ErrScratch is a scratch directory whose name ssh's option parser would not read as 1 file.
 	ErrScratch = errors.New("enrol: the scratch directory has a character that ssh would split or expand in a file name")
 	// ErrNoKRLListing is a host whose ssh-keygen cannot list a key revocation list, so that apply could not check a revocation
-	// by certificate ID there. Its text is a copy of generation.ErrNoKRLListing's, kept in step by hand, because the client
-	// half imports nothing of the host half.
-	ErrNoKRLListing = errors.New("this host's OpenSSH can't list a key revocation list; tilism access needs OpenSSH 8.4 or later")
+	// by certificate ID there. Its text is [hostanswer.NoKRLListing], which generation.ErrNoKRLListing says as well, because
+	// the client half imports nothing of the host half.
+	ErrNoKRLListing = errors.New(hostanswer.NoKRLListing)
 	// ErrKRLCheck is a check of [ErrNoKRLListing] that did not run to its end: ssh or a step on the host failed, or a deadline
 	// or cap ended it. It is neither that refusal nor a pass.
 	ErrKRLCheck = errors.New("enrol: the check that the host's OpenSSH can list a key revocation list could not run")

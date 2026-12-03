@@ -256,7 +256,7 @@ func decodeRecord(name, path string, raw []byte, rec any) error {
 		return fmt.Errorf("join: the %s %s is not a record: %w", name, path, err)
 	}
 	if head.V != recordVersion {
-		return fmt.Errorf("join: the %s %s is version %d, and this tilism reads version %d only. Move it away", name, path, head.V, recordVersion)
+		return fmt.Errorf("join: the %s %s is version %d, and this Tilism Access reads version %d only. Move it away", name, path, head.V, recordVersion)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

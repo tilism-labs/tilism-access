@@ -297,7 +297,7 @@ func droppedFrom(ctx context.Context, kept *keptFetch, recorded keys.Head, head 
 }
 
 func dropsUnrecorded(version, recorded uint64, err error) error {
-	return fmt.Errorf("tilism could not record the keys that policy version %d drops from version %d, so nothing was signed: %w", version, recorded, err)
+	return fmt.Errorf("the keys that policy version %d drops from version %d could not be recorded by Tilism Access, so nothing was signed: %w", version, recorded, err)
 }
 
 // followRecord walks the follower whose record is store to the newest head that fetch serves, and returns it with whether it
@@ -306,11 +306,11 @@ func dropsUnrecorded(version, recorded uint64, err error) error {
 func followRecord(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, now time.Time) (head policydoc.Parsed, expired bool, err error) {
 	f, err := policydoc.NewFollower(ctx, v, fetch, store)
 	if err != nil {
-		return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be followed, so nothing was signed: %w", err)
+		return policydoc.Parsed{}, false, fmt.Errorf("your published policy can't be followed, so nothing was signed: %w", err)
 	}
 	for more := true; more; {
 		if more, err = f.Advance(ctx, now); err != nil {
-			return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be followed, so nothing was signed: %w", err)
+			return policydoc.Parsed{}, false, fmt.Errorf("your published policy can't be followed, so nothing was signed: %w", err)
 		}
 	}
 	head, ok, err := f.Head(now)
@@ -320,7 +320,7 @@ func followRecord(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch,
 	}
 	switch {
 	case err != nil:
-		return policydoc.Parsed{}, false, fmt.Errorf("the head policy can't be read, so nothing was signed: %w", err)
+		return policydoc.Parsed{}, false, fmt.Errorf("your published policy can't be read, so nothing was signed: %w", err)
 	case !ok:
 		return policydoc.Parsed{}, false, errors.New("the follower holds no head policy after it advanced, so nothing was signed")
 	}
@@ -342,7 +342,7 @@ func (p Publisher) FollowHead(ctx context.Context, paths localstate.Paths, servi
 
 // errHeadExpired is the refusal of a head that has lapsed, which only a republish renews.
 func errHeadExpired(head policydoc.Doc) error {
-	return fmt.Errorf("the head policy expired at %s. %s: %w", expiryOf(head), republishAdvice, policydoc.ErrExpired)
+	return fmt.Errorf("your published policy expired at %s. %s: %w", expiryOf(head), republishAdvice, policydoc.ErrExpired)
 }
 
 // ErrNoStoredHead is a device whose follower's record holds no head yet: the record is missing, or it holds only the anchor.

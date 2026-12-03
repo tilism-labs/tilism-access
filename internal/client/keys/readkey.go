@@ -214,7 +214,7 @@ func appKeyConfig(role string) signer.Config {
 	return signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Presence: role == appAdminKeyRole}
 }
 
-var errAppReadKeyOutsideCall = errors.New("keys: this device's read key is held by the tilism app, and only a call from the app can sign with it. Run the command in the app")
+var errAppReadKeyOutsideCall = errors.New("keys: this device's read key is held by the Tilism Access app, and only a call from the app can sign with it. Run the command in the app")
 
 var errNoReadKeyAsk = errors.New("keys: this device has no desktop keyring (Secret Service) and no systemd-creds to seal your read key under, and there is no terminal and no SSH_ASKPASS program to ask for a passphrase to seal it with, and a read key is never kept in a plain file. Run this in a terminal, or set SSH_ASKPASS to a program that asks. Nothing was made")
 

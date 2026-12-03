@@ -1150,7 +1150,7 @@ func TestAGrantsUploadThatFailsAfterThePolicyLandedRecordsJoined(t *testing.T) {
 	w.co.answerGrants.Store(&failGrants)
 	res, err := w.addDevice(t, args)
 	w.co.answerGrants.Store(nil)
-	if err != nil || res.End != DeviceEndJoined || res.Refusal == nil || !strings.Contains(res.Refusal.Error(), "grants document") {
+	if err != nil || res.End != DeviceEndJoined || res.Refusal == nil || !strings.Contains(res.Refusal.Error(), "access rules") {
 		t.Fatalf("the run returned %+v, %v, want the end %q with the failed grants upload as its line\n%s", res, err, DeviceEndJoined, w.out)
 	}
 	w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {

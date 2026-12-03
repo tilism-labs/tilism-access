@@ -356,9 +356,9 @@ func (r *deviceRun) replace(rec join.AddRecord) (deviceStep, error) {
 	}
 	label := canon.ShellWord(r.args.Label)
 	if rec.File == "" {
-		return 0, fmt.Errorf("this device made an invite for %s in a terminal, and it ends at %s. Run %s %[1]s to approve it, or %s to cancel it", label, hhmm(inv.Expires), deviceFlowWords.approve, deviceFlowWords.cancel(label))
+		return 0, fmt.Errorf("this device made an invite for %s in a terminal, and it ends at %s. Run %s %[1]s to approve it, or %s to cancel it", label, Clock(inv.Expires), deviceFlowWords.approve, deviceFlowWords.cancel(label))
 	}
-	return 0, fmt.Errorf("this device made an invite for %s whose token is in %s, and it ends at %s. Run %s %s --token-out %s --json --cancel to cancel it", label, canon.ShellWord(rec.File), hhmm(inv.Expires), deviceFlowWords.add, label, canon.ShellWord(rec.File))
+	return 0, fmt.Errorf("this device made an invite for %s whose token is in %s, and it ends at %s. Run %s %s --token-out %s --json --cancel to cancel it", label, canon.ShellWord(rec.File), Clock(inv.Expires), deviceFlowWords.add, label, canon.ShellWord(rec.File))
 }
 
 // makeInvite makes a new invite up to the mark that FILE was written. Every refusal comes before the signature, so no unusable

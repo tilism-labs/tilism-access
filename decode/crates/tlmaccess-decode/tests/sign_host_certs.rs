@@ -346,12 +346,12 @@ fn the_follow_on_signs_the_request_with_each_certificate_that_the_helper_signed_
     assert_eq!(
         built.preimages(),
         sent,
-        "the preimages of the follow-on that tilism sends"
+        "the preimages of the follow-on that Tilism Access sends"
     );
     assert_eq!(
         built.digest().to_vec(),
         sha256(&follow.bytes()),
-        "the SHA-256 of the stdin of the follow-on that tilism sends"
+        "the SHA-256 of the stdin of the follow-on that Tilism Access sends"
     );
     let certs = run(&world.context(), &request).expect("a request that decodes");
     let signed: Vec<_> = decode_follow_on(&world, &certs, &follow)

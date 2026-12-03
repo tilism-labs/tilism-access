@@ -51,7 +51,7 @@ func LoadHops(state string) (Hops, error) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrHops, HopsFile, err)
 	}
 	if f.Version != hopsVersion {
-		return nil, fmt.Errorf("%w: %s is version %d, and this tilism reads version %d", ErrHops, HopsFile, f.Version, hopsVersion)
+		return nil, fmt.Errorf("%w: %s is version %d, and this Tilism Access reads version %d", ErrHops, HopsFile, f.Version, hopsVersion)
 	}
 	for host, list := range f.Hops {
 		if !names.ValidLowerHost(host) {

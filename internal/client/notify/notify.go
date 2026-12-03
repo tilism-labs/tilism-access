@@ -280,7 +280,7 @@ func readLast(path string) (uint64, error) {
 		return 0, fmt.Errorf("%s: %w", path, err)
 	}
 	if r.Version != recordVersion {
-		return 0, fmt.Errorf("%s has version %d, and this tilism reads version %d", path, r.Version, recordVersion)
+		return 0, fmt.Errorf("%s has version %d, and this Tilism Access reads version %d", path, r.Version, recordVersion)
 	}
 	if err := ownerv1.CheckTime("last_ts", r.LastTS); err != nil {
 		return 0, fmt.Errorf("%s: %w", path, err)

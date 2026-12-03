@@ -28,7 +28,7 @@ var ErrNoKeyList = join.ErrNoKeyList
 
 // ErrHeldRemoved is the refusal of a walk whose head no longer holds the key that the walk is for as an admin key. Nothing can
 // be signed from that key, so no recovery from it is possible.
-var ErrHeldRemoved = errors.New("recovery: the head policy no longer holds this device's admin key")
+var ErrHeldRemoved = errors.New("recovery: your published policy no longer holds this device's admin key")
 
 // History is what a walk from an anchor to the head found: the versions after the anchor, kept in detail up to [MaxSteps].
 type History struct {

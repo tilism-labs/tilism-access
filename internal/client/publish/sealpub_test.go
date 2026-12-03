@@ -208,7 +208,7 @@ func TestAPlainPublishGivesAHelperDeviceTheSealKeyItAnswers(t *testing.T) {
 		{name: "a helper that answers unknown command", world: helperHead(a), says: "Nothing to publish", sealPubs: 1},
 		{name: "a head with no seal key whose admin threshold is 2", world: helperHeadAtTwo(""), answer: b, says: keys.HelperQuorumAdvice},
 		{name: "a head with a seal key whose admin threshold is 2", world: helperHeadAtTwo(a), answer: b, says: "Nothing to publish", never: "seal key"},
-		{name: "a file with another change", world: helperHead(a), answer: b, says: "Signing this policy, which is version 2",
+		{name: "a file with another change", world: helperHead(a), answer: b, says: "This policy expires ",
 			prepare: func(t *testing.T, w *world) { w.writePolicy(t, changedFile) }},
 		{name: "a device whose seal key this CLI holds", world: func(t *testing.T) *world { return publishedWorld(t) }, says: "Nothing to publish",
 			prepare: func(t *testing.T, w *world) {

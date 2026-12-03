@@ -170,7 +170,7 @@ func TestSetupRootGivesTheLoginOfTheServersAccountOnThatServerAlone(t *testing.T
 					t.Errorf("the document of %s changed, though only %s was set up", server, tc.host)
 				}
 			}
-			if told := s.out.String()[out:]; !strings.Contains(told, "log in as "+tc.account+" on "+tc.host) || !strings.Contains(told, tc.host+" takes your root login once it applies the policy. Run tilism login next") {
+			if told := s.out.String()[out:]; !strings.Contains(told, "log in to "+tc.host+" as "+tc.account) || !strings.Contains(told, "Run tilism login next to sign in") {
 				t.Errorf("the owner was told:\n%s", told)
 			}
 		})

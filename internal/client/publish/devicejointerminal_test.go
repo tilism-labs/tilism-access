@@ -131,7 +131,7 @@ func TestTheTerminalAsksForTheTokenOnlyWhenTheHelperReadsNone(t *testing.T) {
 
 var pairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([0-9A-Z]{4}-[0-9A-Z]{4})\. Type it on laptop to approve this device\.$`)
 
-func terminalWorld(t *testing.T) (w *walkWorld, stderr *bytes.Buffer, hook func(step string) error) {
+func terminalWorld(t *testing.T, shape ...func(w *walkWorld, head policydoc.Doc) policydoc.Doc) (w *walkWorld, stderr *bytes.Buffer, hook func(step string) error) {
 	t.Helper()
 	w = servedChain(t, newJoinWorld(t, false), exampleTenant)
 	stderr = w.atTerminal(t, "y\n")
@@ -147,7 +147,11 @@ func terminalWorld(t *testing.T) (w *walkWorld, stderr *bytes.Buffer, hook func(
 				Admin: policydoc.AdminKey{Key: lineOf(signertest.PublicKey()), Label: "desktop", Kind: "se"},
 				Read:  policydoc.ReadKey{Key: s.ReadKey, Device: "desktop"},
 			}
-			w.put(t, w.withDevice(device))
+			head := w.withDevice(device)
+			for _, f := range shape {
+				head = f(w, head)
+			}
+			w.put(t, head)
 		case "reveal":
 			w.agent.script(func(a *deviceAgent) { a.state = ownerv1.InviteState_INVITE_STATE_APPROVED })
 		}

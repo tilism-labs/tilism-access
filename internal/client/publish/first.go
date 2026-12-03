@@ -358,7 +358,7 @@ func (p Publisher) landed(ctx context.Context, paths localstate.Paths, s *keys.S
 	if err := p.record(ctx, paths, s, file, doc, pub.pair.GetPolicy(), pl); err != nil {
 		return err
 	}
-	say(p.Admin.Out, "Published version %d of your policy.\n", doc.Version)
+	say(p.Admin.Out, "Published your policy.\n")
 	if doc.Version == 1 {
 		for _, notice := range keys.FirstPublishNotices(*s) {
 			say(p.Admin.Out, "%s\n", notice)
@@ -653,7 +653,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	if err != nil {
 		return publication{}, err
 	}
-	touch := func() { say(p.Admin.Err, "Touch your key to sign %s.\n", pl.name) }
+	touch := func() { say(p.Admin.Err, "%s\n", g.Asking(pl.name)) }
 	if c.ask == nil {
 		touch()
 	} else {
@@ -723,16 +723,16 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 	}
 	maps.Copy(stuck, c.stuck)
 	c.grants, c.stuck = nil, stuck
-	note := "The grants documents of this policy need more of your admin keys than this device signs with, and are too large to keep until the others have signed them, so this change is made without them, and no server gets a grants document with it."
+	note := "The access rules of this policy need more of your admin keys than this device signs with, and are too large to keep until the others have signed them, so this change is made without them, and no server gets its access rules with it."
 	if changes.Need(head, c.doc, 0) <= 1 {
 		return c, note + " The policy is sent at once, so a removal in it does not reach its hosts: revoke for anything urgent."
 	}
 	return c, note + " The policy is kept on this device until the others have signed it."
 }
 
-const grantsNotKept = "The grants documents of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the documents after it."
+const grantsNotKept = "The access rules of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the access rules after it."
 
-const grantsNotKeptBeside = "The grants documents of this policy are too large to keep beside every revocation offered below. If you keep them all, only the policy is kept, and if the upload fails, tilism publish sends the policy again and tilism publish --republish sends the documents after it."
+const grantsNotKeptBeside = "The access rules of this policy are too large to keep beside every revocation offered below. If you keep them all, only the policy is kept, and if the upload fails, tilism publish sends the policy again and tilism publish --republish sends the access rules after it."
 
 // ErrChangeWaits is a publish that kept a change and sent nothing, because the change needs more of the head's admin keys
 // than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.
@@ -765,7 +765,7 @@ func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int,
 	case missing > 0:
 		return p.waits(id, doc, missing, unsigned, pl.takeBack(doc))
 	case awaits != "":
-		return p.keptFor(id, doc, awaits, "No command adds that key's signature to a kept change yet (#801), so the change waits for it here.", pl.takeBack(doc))
+		return p.keptFor(id, doc, awaits, "No command adds that key's signature to a kept change yet, so the change waits for it here.", pl.takeBack(doc))
 	}
 	return nil
 }
@@ -781,15 +781,15 @@ func (pl plan) takeBack(doc policydoc.Doc) string {
 }
 
 func (p Publisher) keptFor(id string, doc policydoc.Doc, why, next, then string) error {
-	say(p.Admin.Out, "Change %s (version %d) %s.\n", id, doc.Version, why)
-	say(p.Admin.Out, "It is kept on this device and nothing was sent. It ends when the head moves, or at its expiry, %s.\n", expiryOf(doc))
+	say(p.Admin.Out, "Change %s %s.\n", id, why)
+	say(p.Admin.Out, "It is kept on this device and nothing was sent. It ends when another change is published first, or at its expiry, %s.\n", expiryOf(doc))
 	say(p.Admin.Out, "%s To drop it, run tilism change cancel %s%s.\n", next, id, then)
 	return waitsError(id)
 }
 
 func (p Publisher) waitsFor(id string, doc policydoc.Doc) error {
-	say(p.Admin.Out, "Change %s (version %d) was signed by another of your admin keys, and nothing was sent. It waits for tilism approve %s, which is not built yet. It ends when the head moves, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",
-		id, doc.Version, id, expiryOf(doc), id)
+	say(p.Admin.Out, "Change %s was signed by another of your admin keys, and nothing was sent. It waits for tilism approve %s, which is not built yet. It ends when another change is published first, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",
+		id, id, expiryOf(doc), id)
 	return waitsError(id)
 }
 

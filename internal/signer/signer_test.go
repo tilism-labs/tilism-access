@@ -236,6 +236,26 @@ func TestLoadKinds(t *testing.T) {
 	}
 }
 
+func TestAskingTellsTheOwnerWhatTheSignerWaitsFor(t *testing.T) {
+	rows := []struct {
+		name string
+		c    Config
+		want string
+	}{
+		{"an sk key", Config{Kind: KindSK}, "Signing your login. Touch your key."},
+		{"a helper that asks for each signature", Config{Kind: KindExec, Presence: true}, "Signing your login. Approve it when your signer asks."},
+		{"a helper that asks nothing", Config{Kind: KindExec}, "Signing your login."},
+		{"a key file, whose passphrase was asked when it opened", Config{Kind: KindFile}, "Signing your login."},
+	}
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.c.Asking("your login"); got != tc.want {
+				t.Errorf("Asking = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStorageOfAKey(t *testing.T) {
 	rows := []struct {
 		name     string

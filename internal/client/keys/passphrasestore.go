@@ -20,7 +20,7 @@ func readKeyNotice(getenv func(string) string, goos string) string {
 		typed = "You type it once per login session"
 	}
 	return "This device has no keyring, so its read key is encrypted with a passphrase that you choose.\n" +
-		typed + ", and tilism keeps the key unlocked until " + unlockedUntil(getenv, goos) + ".\n" +
+		typed + ", and Tilism Access keeps the key unlocked until " + unlockedUntil(getenv, goos) + ".\n" +
 		"If you forget it, nobody can recover the key. " + machine.SetUpAgain("to make a new owner device") + ".\n"
 }
 
@@ -47,7 +47,7 @@ const (
 )
 
 const agentKeyNotice = "This machine has no keyring, so this agent's key is encrypted with a passphrase.\n" +
-	"tilism asks for it each time it opens the key, on the terminal or through the SSH_ASKPASS program.\n" +
+	"Tilism Access asks for it each time it opens the key, on the terminal or through the SSH_ASKPASS program.\n" +
 	"If it is lost, nobody can recover the key, and the agent must join again with a new token from your owner.\n"
 
 // passphraseStore is the [secretstore.Store] of a device with no keyring: it seals a key under a passphrase that the person

@@ -105,7 +105,7 @@ func wordsOf(p localstate.Paths) map[Mode]words {
 			noBackup: BackupWaiting,
 			stray:    "This machine has owner state but isn't set up as an owner device. Run tilism mode add owner.",
 			left: "Your owner state is still in " + p.Owner + ": revoke this device's keys from another owner device," +
-				" then delete that directory. If tilism added its 2 lines to the top of ~/.ssh/config, they are still there," +
+				" then delete that directory. If Tilism Access added its 2 lines to the top of ~/.ssh/config, they are still there," +
 				" and you delete them yourself:\n  " + include[0] + "\n  " + include[1],
 		},
 		Agent: {
@@ -136,9 +136,9 @@ func wordsOf(p localstate.Paths) map[Mode]words {
 func unusable(path string, err error) string {
 	switch {
 	case errors.Is(err, ErrNewer):
-		return fmt.Sprintf("The mode file %s was written by a newer tilism. Upgrade this tilism.", path)
+		return fmt.Sprintf("The mode file %s was written by a newer Tilism Access. Upgrade this Tilism Access.", path)
 	case errors.Is(err, ErrUnreadable):
-		return fmt.Sprintf("tilism can't read the mode file %s. Fix its permissions, or delete it and run tilism init.", path)
+		return fmt.Sprintf("Tilism Access can't read the mode file %s. Fix its permissions, or delete it and run tilism init.", path)
 	}
 	return fmt.Sprintf("The mode file %s is damaged. Delete it and run tilism init.", path)
 }

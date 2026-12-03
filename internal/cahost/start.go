@@ -262,7 +262,7 @@ func ensureAccount(ctx context.Context, ex Exec, l Layout, custody string, acct 
 	if !exists {
 		_, err := ex.Run(ctx, Command{Program: "useradd", Args: []string{
 			"--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
-			"--comment", "tilism access routine CA (no login)", User,
+			"--comment", "Tilism Access routine CA (no login)", User,
 		}})
 		if err != nil {
 			return Account{}, err

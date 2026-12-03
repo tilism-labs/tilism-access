@@ -1,4 +1,4 @@
-// Command tilism: tilism access: the owner and agent command line, also installed as tlm. The command table lives in
+// Command tilism: Tilism Access: the owner and agent command line, also installed as tlm. The command table lives in
 // internal/client/cmdtab, so this package only wires the process to it.
 package main
 

@@ -40,7 +40,7 @@ func Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, c Cha
 		return Verified{}, fmt.Errorf("its policy: %w", err)
 	}
 	if bytes.Equal(parsed.Bytes(), head.Bytes()) {
-		return Verified{}, errors.New("its policy is the head policy, which is published already")
+		return Verified{}, errors.New("its policy is the one that is published already")
 	}
 	if err := policydoc.Check(head, parsed, now); err != nil && !errors.Is(err, policydoc.ErrQuorum) {
 		return Verified{}, fmt.Errorf("its policy does not follow the head: %w", err)
@@ -59,7 +59,7 @@ func Verify(ctx context.Context, v sigdoc.Verifier, head policydoc.Parsed, c Cha
 	}
 	signers := intersect(parsed.Keys(), listSigned.Keys())
 	for _, g := range c.Grants {
-		name := "grants document of " + g.Server
+		name := "set of access rules for " + g.Server
 		grantsSigned, err := verifyEntry(ctx, v, trusted, bundle.NamespaceGrants, commonv1.MaxGrantsObject, name, g.Request.GetGrants())
 		if err != nil {
 			return Verified{}, err

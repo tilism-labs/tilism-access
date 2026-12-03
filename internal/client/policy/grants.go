@@ -138,7 +138,7 @@ func (h HostGrants) WithHostCert(doc policydoc.Doc, cert string) (HostGrants, er
 func HeadGrants(doc policydoc.Doc) ([]HostGrants, error) {
 	out, found := CompileGrants(fileOf(doc), doc, nil)
 	if hasError(found) {
-		return nil, fmt.Errorf("the published policy does not compile to grants documents: %s", found[0])
+		return nil, fmt.Errorf("the published policy does not compile to access rules: %s", found[0])
 	}
 	return out, nil
 }
@@ -309,10 +309,10 @@ func (c *grantsCompiler) carriedPieces(server string) []piece {
 				changed = append(changed, quote(id))
 			}
 		}
-		c.warn(canon.PathKey("hosts", server), "host %s: %d delegated principals of its current grants document are dropped from the next one, because the keys or the kind of the delegation %s changed since its delegate signed them", quote(server), rekeyed, strings.Join(changed, ", "))
+		c.warn(canon.PathKey("hosts", server), "host %s: %d delegated principals of its current access rules are dropped from the next ones, because the keys or the kind of the delegation %s changed since its delegate signed them", quote(server), rekeyed, strings.Join(changed, ", "))
 	}
 	if len(carried) > 0 && !c.vouches(head) {
-		c.warn(canon.PathKey("hosts", server), "host %s: %d delegated principals of its current grants document are dropped from the next one, because %s", quote(server), principals, unvouchedWhy)
+		c.warn(canon.PathKey("hosts", server), "host %s: %d delegated principals of its current access rules are dropped from the next ones, because %s", quote(server), principals, unvouchedWhy)
 		return nil
 	}
 	return carried

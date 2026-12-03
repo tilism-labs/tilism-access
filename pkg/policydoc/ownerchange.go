@@ -1,6 +1,8 @@
 package policydoc
 
 import (
+	"strings"
+
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
@@ -44,6 +46,43 @@ func Holds(d Doc, c Change) bool {
 	return false
 }
 
+// Lack is the kind of name that an owner change's give names and a head lacks, which [Lacks] answers. It is no refusal
+// of the format: the device and the coordinator each word it as their own refusal.
+type Lack uint8
+
+// The kinds of [Lack], in the order that [Lacks] checks them.
+const (
+	LacksNothing Lack = iota
+	LacksAgent
+	LacksRole
+	LacksHost
+)
+
+// Lacks reports the first name that an access give of c names and d lacks: its agent ([LacksAgent]), its role
+// ([LacksRole]) or a server of c.On ([LacksHost]), in that order. An entry "*" or "tag:T" names no server, and any other
+// action is [LacksNothing]. It is the 1 rule by which the owner's device refuses to build a give and the coordinator
+// refuses to post one.
+func Lacks(d Doc, c Change) (Lack, string) {
+	if c.Action != ActionAccessGive {
+		return LacksNothing, ""
+	}
+	if !d.hasAgent(c.Agent) {
+		return LacksAgent, c.Agent
+	}
+	if _, ok := d.Roles.Get(c.As); !ok {
+		return LacksRole, c.As
+	}
+	for _, on := range c.On.All() {
+		if on == "*" || strings.HasPrefix(on, "tag:") {
+			continue
+		}
+		if _, ok := d.Hosts.Get(on); !ok {
+			return LacksHost, on
+		}
+	}
+	return LacksNothing, ""
+}
+
 // roleAccount is the account of d's role as, and "" when d has no such role. [Parse] refuses a role whose account is "",
 // so a head with no role as holds no give and every take.
 func (d Doc) roleAccount(as string) string {
@@ -62,7 +101,7 @@ func (d Doc) givesEach(c Change, account string) bool {
 
 func (d Doc) gives(c Change, account, on string) bool {
 	for _, g := range d.Grants.All() {
-		if d.routineOf(g, c.Agent, account) && g.Command == "" && g.TTL == c.TTL && g.On == on {
+		if d.routineOf(g, c.Agent, account) && SameGrant(g, Grant{Who: c.Agent, As: g.As, On: on, TTL: c.TTL}) {
 			return true
 		}
 	}

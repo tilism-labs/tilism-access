@@ -380,8 +380,8 @@ func TestEnsureProbeAccountAdoptsOnlyTheAccountThatTilismMade(t *testing.T) {
 		want      string
 		wantStdin string
 	}{
-		{"the account that tilism made", shadowutils, true, passwd, shadow, "998", "", "", ""},
-		{"an account of that name that tilism did not make", busybox, false, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "did not make", ""},
+		{"the account that Tilism Access made", shadowutils, true, passwd, shadow, "998", "", "", ""},
+		{"an account of that name that Tilism Access did not make", busybox, false, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "did not make", ""},
 		{"a login shell", shadowutils, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), shadow, "998", "", "shell", ""},
 		{"a login shell and a locked password", busybox, true, strings.Replace(passwd, "/usr/sbin/nologin", "/bin/bash", 1), strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "shell", ""},
 		{"a locked password that a crash left, where adduser made the account", busybox, true, passwd, strings.Replace(shadow, ":*:", ":!:", 1), "998", "", "", "tlmaccess-probe:*\n"},

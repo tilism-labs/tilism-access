@@ -14,7 +14,7 @@ import (
 
 const (
 	keyringApplication = "tilism-access"
-	itemLabel          = "tilism access key"
+	itemLabel          = "Tilism Access key"
 	passphraseLen      = 32
 	promptTimeout      = 2 * time.Minute
 	defaultAlias       = "default"

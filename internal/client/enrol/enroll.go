@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -47,7 +46,7 @@ var ErrNotRolledBack = errors.New("enrol: the host did not confirm its rollback"
 
 // ErrRollbackPending is a host that answered that its rollback is pending: sshd may still serve tilism's drop-in, and every
 // run of the host service tries the reload again.
-var ErrRollbackPending = fmt.Errorf("%w: it answered that the rollback is pending, and sshd may still serve tilism's configuration", ErrNotRolledBack)
+var ErrRollbackPending = fmt.Errorf("%w: it answered that the rollback is pending, and sshd may still serve Tilism Access's configuration", ErrNotRolledBack)
 
 var ErrHostPubNotPin = errors.New("enrol: the host answered with another host key than the one this device pinned")
 
@@ -146,24 +145,25 @@ func Pull(ctx context.Context, s *Session) error {
 	return nil
 }
 
-// Rollback has the host take tilism out of its sshd over s and returns nil only for an answer that decodes as rolled_back with
-// exit status 0. Every other outcome wraps [ErrNotRolledBack], a pending rollback is [ErrRollbackPending], and the host's text
-// is quoted.
-func Rollback(ctx context.Context, s *Session) error {
+// Rollback has the host take tilism out of its sshd over s and returns a nil error only for an answer that decodes as
+// rolled_back with exit status 0, with the host's danger notes ([hostanswer.RollbackNews]) for the caller to show, since no
+// later report holds them. Every other outcome wraps [ErrNotRolledBack] and gives no lines, and a pending rollback is
+// [ErrRollbackPending].
+func Rollback(ctx context.Context, s *Session) ([]string, error) {
 	res, err := s.RunExit(ctx, rollbackCommand, nil,
-		ownerssh.Limits{Deadline: hostanswer.OneShotWait, MaxStdout: hostanswer.MaxAnswer, MaxStderr: maxStderr})
+		ownerssh.Limits{Deadline: hostanswer.OneShotWait, MaxStdout: hostanswer.MaxAnswer, MaxStderr: maxStderr, StderrTail: true})
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNotRolledBack, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotRolledBack, err)
 	}
 	answer, answerErr := hostanswer.DecodeRolledBack(res.Stdout)
-	said, _, _ := strings.Cut(strings.TrimSpace(string(res.Stderr)), "\n")
+	said := canon.Quote([]byte(hostanswer.Said(hostanswer.Lines(res.Stderr))))
 	switch {
 	case answerErr == nil && answer.RolledBack && res.Status == 0:
-		return nil
+		return hostanswer.RollbackNews(res.Stderr), nil
 	case answerErr == nil && answer.Pending:
-		return fmt.Errorf("%w (its exit status is %d, and it said %s)", ErrRollbackPending, res.Status, canon.Quote([]byte(said)))
+		return nil, fmt.Errorf("%w (its exit status is %d, and it said %s)", ErrRollbackPending, res.Status, said)
 	case answerErr != nil:
-		return fmt.Errorf("%w: its exit status is %d, its answer is not one that tilism reads (%w), and it said %s", ErrNotRolledBack, res.Status, answerErr, canon.Quote([]byte(said)))
+		return nil, fmt.Errorf("%w: its exit status is %d, its answer is not one that Tilism Access reads (%w), and it said %s", ErrNotRolledBack, res.Status, answerErr, said)
 	}
-	return fmt.Errorf("%w: it answered rolled_back with the exit status %d, which tilism does not take as a rollback that landed, and it said %s", ErrNotRolledBack, res.Status, canon.Quote([]byte(said)))
+	return nil, fmt.Errorf("%w: it answered rolled_back with the exit status %d, which Tilism Access does not take as a rollback that landed, and it said %s", ErrNotRolledBack, res.Status, said)
 }

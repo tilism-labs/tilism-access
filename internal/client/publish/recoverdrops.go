@@ -32,7 +32,7 @@ import (
 var (
 	// errAppRecoverCarry is a head whose lost keys signed a served record whose carry this build can't sign ([carryHeld]), so the
 	// drops would let it lapse. Records that could not be judged are the same stop, and --drop-carry gets past both.
-	errAppRecoverCarry = errors.New("a key of a lost device signed a record that the coordination service serves, and the drops would let a retire in it stop acting, or could not judge the records. This tilism can't yet sign again a retire that you keep of a lost device's records, so nothing was signed. " + dropCarryWayOn)
+	errAppRecoverCarry = errors.New("a key of a lost device signed a record that the coordination service serves, and the drops would let a retire in it stop acting, or could not judge the records. This Tilism Access can't yet sign again a retire that you keep of a lost device's records, so nothing was signed. " + dropCarryWayOn)
 	// errAppRecoverCarryTooLarge is a kept carry whose owner records pass the file that keeps a change ([changes.MaxBytes]),
 	// so every carried entry would lapse unasked. The stop names --drop-carry as the way on, so a lost key that floods its
 	// records can't stall the recovery.
@@ -44,7 +44,7 @@ var (
 	// errAppRecoverLostReadAlone is a head that holds a lost device's read key under a label that no lost admin key of the head
 	// has, as after a thief replaced the lost admin key under its label. This build builds the drops from each lost admin key,
 	// so it stops rather than build drops that leave the read key in force.
-	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this tilism builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, which removes the admin key that the head gives that label and the read key of that device, and then run this again")
+	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this Tilism Access builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, which removes the admin key that the head gives that label and the read key of that device, and then run this again")
 )
 
 const dropCarryWayOn = "Run the same command again with --drop-carry to drop them all in 1 step"

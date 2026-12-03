@@ -277,7 +277,7 @@ func (a Approver) sign(g *gate.Gate, d policydoc.Doc, tenant string, req agentdo
 			return nil, ErrDeclined
 		}
 	}
-	say(a.Admin.Err, "Touch your key to sign the certificate.\n")
+	say(a.Admin.Err, "%s\n", g.Asking("the certificate"))
 	if err := g.SignCert(cert); err != nil {
 		return nil, fmt.Errorf("signing the certificate: %w", err)
 	}

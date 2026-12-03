@@ -327,7 +327,7 @@ func TestACAMoveSignsEveryServersGrantsDocumentInItsOneApproval(t *testing.T) {
 		w.writePolicy(t, serversFile)
 		m, policies, documents := caMove(t), len(w.co.requests), len(w.co.grants)
 		err := w.moveCA(t, m)
-		if err == nil || !strings.Contains(err.Error()+w.out.String(), `"web1"`) || !strings.Contains(err.Error(), "1 of its servers got no grants document") {
+		if err == nil || !strings.Contains(err.Error()+w.out.String(), `"web1"`) || !strings.Contains(err.Error(), "1 of its servers got no access rules") {
 			t.Fatalf("the move failed with %v and said %q, want an error that names web1", err, w.out.String())
 		}
 		if got := len(w.co.requests) - policies; got != 1 {

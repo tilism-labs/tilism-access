@@ -32,7 +32,7 @@ func (a *addWorld) enrolledBy(t *testing.T, pin hosts.Pin) {
 	t.Helper()
 	var look *LookError
 	if pin == hosts.PinFirstUse {
-		a.admin.In = strings.NewReader("y\ny\n")
+		a.admin.In = strings.NewReader("\ny\n")
 		if err := a.add(t, a.args(t)); !errors.As(err, &look) {
 			t.Fatalf("the first device's add = %v, want the look that says the key is not confirmed", err)
 		}
@@ -298,8 +298,8 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				a.asDevice2(t)
 				h.Fingerprint = ssh.FingerprintSHA256(enroltest.NewSigner(t).PublicKey())
 			}},
-		{name: "no record, no certificate, a key document that a key the head dropped signed, and only a person's yes, which is refused",
-			first: hosts.PinKnownHosts, in: "y\n", wantErr: enrol.ErrKeyDocUncounted, untouched: true, noKeyDoc: true,
+		{name: "no record, no certificate, a key document that a key the head dropped signed, and only a person's skip, which is refused",
+			first: hosts.PinKnownHosts, in: "\n", wantErr: enrol.ErrKeyDocUncounted, untouched: true, noKeyDoc: true,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
 				a.serveKeyDocFor(t, a.report.PublicKey(), a.droppedKey(t), time.Hour)
 				a.asDevice2(t)
@@ -321,11 +321,11 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 		{name: "a record with no report key above the service's document, which stays unreported and saves nothing", first: hosts.PinKnownHosts,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.unreported(t, 60) },
 			pin:     hosts.PinKnownHosts, cert: true, noReportKey: true, untouched: true, wantOut: "signed by a key that the policy dropped"},
-		{name: "no record and no certificate, which a person's yes pins as first-use with no enrol", first: hosts.PinFirstUse, in: "y\n",
+		{name: "no record and no certificate, which a person's skip pins as first-use with no enrol", first: hosts.PinFirstUse, in: "\n",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { keepsServed(t, a); a.asDevice2(t) },
 			pin:     hosts.PinFirstUse, wantOut: "Its key is not confirmed"},
 		{name: "no record and no certificate, and a document older than the one that this device kept, which is refused before anything is saved",
-			first: hosts.PinFirstUse, in: "y\n", wantErr: hostreport.ErrNotNewer, untouched: true, noKeyDoc: true,
+			first: hosts.PinFirstUse, in: "\n", wantErr: hostreport.ErrNotNewer, untouched: true, noKeyDoc: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				keepsServed(t, a)
 				a.serveKeyDocFor(t, a.report.PublicKey(), a.phone, -time.Hour)

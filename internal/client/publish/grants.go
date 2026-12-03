@@ -34,10 +34,10 @@ import (
 // grants document did not go out with its policy.
 const (
 	removalBehind    = "a removal in this policy has not reached %s; revoke for anything urgent"
-	keptNoDocument   = "the change that an earlier run kept has no grants document for %s, because that run could not follow its chain, or the helper declined the documents, or the documents were too large to keep, or it was a build that did not keep them"
-	grantsTooLarge   = "no grants document was made for %s, because the documents of this policy need more of your admin keys than this device signs with and are over the cap of a kept change, so they can't go out while they need more keys; revoke for anything urgent"
-	lagBehind        = "the grants document that the coordination service holds for %s follows an older policy than the head"
-	noDocumentBehind = "the coordination service holds no grants document for %s"
+	keptNoDocument   = "the change that an earlier run kept has no access rules for %s, because that run could not follow its chain, or the helper declined to sign them, or they were too large to keep, or it was a build that did not keep them"
+	grantsTooLarge   = "no access rules were made for %s, because the access rules of this policy need more of your admin keys than this device signs with and are over the cap of a kept change, so they can't go out while they need more keys; revoke for anything urgent"
+	lagBehind        = "the access rules that the coordination service holds for %s follow an older policy than your published one"
+	noDocumentBehind = "the coordination service holds no access rules for %s"
 	resendAdvice     = "Their documents go with the next publish that can send them, and tilism publish --republish makes one."
 )
 
@@ -97,7 +97,7 @@ func keptGrants(c changes.Change) ([]signedGrants, error) {
 	for i, g := range c.Grants {
 		doc, err := g.Document()
 		if err != nil {
-			return nil, fmt.Errorf("the grants document of %s in the kept change: %w", g.Server, err)
+			return nil, fmt.Errorf("the access rules of %s in the kept change: %w", g.Server, err)
 		}
 		out[i] = signedGrants{server: g.Server, version: doc.Version, hash: bundle.RecordID(g.Request.GetGrants().GetObject()), req: g.Request}
 	}
@@ -235,14 +235,14 @@ func readServedHeads(ctx context.Context, service *svc.Service, s *keys.State, r
 	for _, server := range servers {
 		entry, ok, err := coordinator.GetGrants(ctx, service, s.Tenant, read, server)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("the grants document of %q could not be asked for: %w", server, err)
+			return nil, nil, false, fmt.Errorf("the access rules of %q could not be asked for: %w", server, err)
 		}
 		var served *keys.GrantsFloor
 		var run []string
 		if ok {
 			h, err := reader.head(ctx, server, entry)
 			if err != nil {
-				stuck[server] = fmt.Sprintf("the grants document that the coordination service holds for %q can't be followed: %v", server, err)
+				stuck[server] = fmt.Sprintf("the access rules that the coordination service holds for %q can't be followed: %v", server, err)
 				continue
 			}
 			heads[server], served, run = h, &keys.GrantsFloor{Version: h.root.grants.Version, Hash: h.root.hash, Policy: h.tied}, h.runHashes()
@@ -259,7 +259,7 @@ func readServedHeads(ctx context.Context, service *svc.Service, s *keys.State, r
 
 func (p Publisher) keepFloors(paths localstate.Paths, s keys.State) error {
 	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, s)); err != nil {
-		return fmt.Errorf("the grants documents that the coordination service holds were verified, and this device could not record them: %w", err)
+		return fmt.Errorf("the access rules that the coordination service holds were verified, and this device could not record them: %w", err)
 	}
 	return nil
 }
@@ -340,12 +340,12 @@ func (b baseChains) of(grants []policy.HostGrants) [][]signer.Entry {
 }
 
 func revertedLine(server string, base policy.Head, undone uint64) string {
-	return fmt.Sprintf("the host of %s reverted to version %d (%s) and refused or undid version %d, so its next grants document follows the document that the host runs, as version %d.",
+	return fmt.Sprintf("the host of %s reverted to version %d (%s) and refused or undid version %d, so its next access rules follow the ones that the host runs, as version %d.",
 		server, base.Grants.Version, canon.Quote([]byte(base.Hash)), undone, base.NextVersion())
 }
 
 func unconfirmedLine(server string, head policy.Head, cause error) string {
-	return fmt.Sprintf("the host of %s is unconfirmed: %v. Its next grants document follows the head that the service serves, as version %d.",
+	return fmt.Sprintf("the host of %s is unconfirmed: %v. Its next access rules follow the ones that the service serves, as version %d.",
 		server, cause, head.NextVersion())
 }
 
@@ -397,7 +397,7 @@ func (p Publisher) refuseLaggingServers(ctx context.Context, paths localstate.Pa
 // copy, which a host would refuse, is not left held.
 func (p Publisher) keepGrants(paths localstate.Paths, doc policydoc.Doc, grants []signedGrants) {
 	if err := held.KeepGrants(paths.Owner, doc, grantEntries(grants)); err != nil {
-		sayKeepFailed(p.Admin.Err, "these grants documents", err)
+		sayKeepFailed(p.Admin.Err, "these access rules", err)
 	}
 }
 
@@ -405,7 +405,7 @@ func (p Publisher) keepGrants(paths localstate.Paths, doc policydoc.Doc, grants 
 // sends a document that the service did not take.
 func (p Publisher) dropGrants(paths localstate.Paths, grants []signedGrants) {
 	if err := held.DropGrants(paths.Owner, grantEntries(grants)); err != nil {
-		say(p.Admin.Err, "tilism host push may still send grants documents that the coordination service refused: %v\n", err)
+		say(p.Admin.Err, "tilism host push may still send access rules that the coordination service refused: %v\n", err)
 	}
 }
 
@@ -450,7 +450,7 @@ func (p Publisher) sendGrants(ctx context.Context, service *svc.Service, paths l
 			return hashes, err
 		}
 		hashes[g.server] = hash
-		say(p.Admin.Out, "Published version %d of the grants document of %s.\n", g.version, g.server)
+		say(p.Admin.Out, "Published the access rules of %s.\n", g.server)
 	}
 	if len(pub.stuck) > 0 {
 		return hashes, p.behind(pub.stuck.notes())
@@ -485,7 +485,7 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 	for _, server := range hostNames(head) {
 		chain, skipped, err := held.Load(paths.Owner, s.Tenant, server)
 		if err != nil {
-			say(p.Admin.Err, "tilism publish could not read the grants documents that this device holds for %s, so it sends none of them: %v\n", server, err)
+			say(p.Admin.Err, "tilism publish could not read the access rules that this device holds for %s, so it sends none of them: %v\n", server, err)
 			continue
 		}
 		for _, f := range skipped {
@@ -498,7 +498,7 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 		}
 		follows, err := policies.floorRule(ctx, head, floor)
 		if err != nil {
-			say(p.Admin.Err, "tilism publish did not send the grants documents that this device holds for %s, because the policy that its recorded document ties to could not be read: %v\n", server, err)
+			say(p.Admin.Err, "tilism publish did not send the access rules that this device holds for %s, because the policy that they were made for could not be read: %v\n", server, err)
 			continue
 		}
 		for _, d := range above {
@@ -511,20 +511,20 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 			}
 			next, err := heldQuorum(ctx, v, follows, g)
 			if err != nil {
-				say(p.Admin.Err, "tilism publish did not send version %d of the grants document of %s, which this device holds: %v%s\n", g.version, server, err, quorumAdvice(err))
+				say(p.Admin.Err, "tilism publish did not send the access rules of %s, which this device holds: %v%s\n", server, err, quorumAdvice(err))
 				break
 			}
 			_, err = p.sendOne(ctx, service, paths, s, g, head.Version, "Run tilism publish again to send it", sign)
 			var refusal *refusedUpload
 			if errors.As(err, &refusal) {
 				p.report.refuse(server)
-				say(p.Admin.Err, "the coordination service refused version %d of the grants document of %s, which this device holds and may have pushed: %s. The host may be on a document the service lacks; tilism status shows it.\n", g.version, server, refusal.why)
+				say(p.Admin.Err, "the coordination service refused version %d of the access rules of %s, which this device holds and may have pushed: %s. The host may be on access rules that the service lacks; tilism status shows it.\n", g.version, server, refusal.why)
 				break
 			}
 			if err != nil {
 				return err
 			}
-			say(p.Admin.Out, "Sent version %d of the grants document of %s, which this device held and the coordination service lacked.\n", g.version, server)
+			say(p.Admin.Out, "Sent the access rules of %s, which this device held and the coordination service lacked.\n", server)
 			follows = next
 		}
 	}
@@ -554,7 +554,7 @@ func quorumAdvice(err error) string {
 	var recovery *bundle.RecoveryError
 	switch {
 	case errors.As(err, &recovery) && recovery.Designation:
-		return ". No key can sign it, because a server takes a first recovery key only from the first grants document that it applies"
+		return ". No key can sign it, because a server takes a first recovery key only from the first access rules that it applies"
 	case recovery != nil:
 		return ". A recovery key of this owner has to sign it first"
 	case errors.Is(err, bundle.ErrQuorum):
@@ -587,11 +587,11 @@ func (c *policyChain) floorRule(ctx context.Context, head policydoc.Doc, floor k
 func heldGrants(server string, d held.Document) (signedGrants, bundle.Grants, error) {
 	env, err := wire.Parse(d.Line)
 	if err != nil {
-		return signedGrants{}, bundle.Grants{}, fmt.Errorf("the grants document of %s that this device holds: %w", server, err)
+		return signedGrants{}, bundle.Grants{}, fmt.Errorf("the access rules of %s that this device holds: %w", server, err)
 	}
 	draft, err := bundle.ParseDraft(bundle.KindGrants, env.Object)
 	if err != nil {
-		return signedGrants{}, bundle.Grants{}, fmt.Errorf("the grants document of %s that this device holds: %w", server, err)
+		return signedGrants{}, bundle.Grants{}, fmt.Errorf("the access rules of %s that this device holds: %w", server, err)
 	}
 	doc, _ := draft.DraftGrants()
 	return signedGrants{
@@ -604,7 +604,7 @@ func (p Publisher) behind(notes []string) error {
 	for _, note := range notes {
 		say(p.Admin.Out, "%s\n", note)
 	}
-	return fmt.Errorf("the policy is published, and %d of its servers got no grants document with it. %s", len(notes), resendAdvice)
+	return fmt.Errorf("the policy is published, and %d of its servers got no access rules with it. %s", len(notes), resendAdvice)
 }
 
 // sendOne uploads 1 grants document and records it as the floor of its server's chain once the service has it; only STORED and
@@ -615,9 +615,9 @@ func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths loca
 	resp, err := coordinator.PublishGrants(ctx, p.waiter(), service, s.Tenant, sign, g.req)
 	switch {
 	case coordinator.Unauthenticated(err):
-		return "", coordinator.RefusedToken(fmt.Sprintf("the grants document of %s", g.server), advice, err)
+		return "", coordinator.RefusedToken(fmt.Sprintf("the access rules of %s", g.server), advice, err)
 	case err != nil:
-		return "", fmt.Errorf("the grants document of %s could not be sent. %s: %w", g.server, advice, err)
+		return "", fmt.Errorf("the access rules of %s could not be sent. %s: %w", g.server, advice, err)
 	}
 	// The wire client refuses an unspecified or unknown verdict, and one that disagrees with the refusal or the hash, so only
 	// the verdicts that take the document and REFUSED get here.
@@ -625,12 +625,12 @@ func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths loca
 		return "", &refusedUpload{why: resp.GetRefusal()}
 	}
 	if resp.GetHash() != g.hash {
-		return "", fmt.Errorf("the coordination service answered another hash than the document's for the grants document of %s, and nothing is recorded. %s", g.server, advice)
+		return "", fmt.Errorf("the coordination service answered another hash than the one that this device sent for the access rules of %s, and nothing is recorded. %s", g.server, advice)
 	}
 	p.report.post(g.server)
 	s.AcceptedGrants(g.server, keys.GrantsFloor{Version: g.version, Hash: g.hash, Policy: policyVersion}, nil)
 	if err := keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s)); err != nil {
-		return "", fmt.Errorf("the coordination service holds the grants document of %s, and this device could not record it: %w", g.server, err)
+		return "", fmt.Errorf("the coordination service holds the access rules of %s, and this device could not record it: %w", g.server, err)
 	}
 	return g.hash, nil
 }
@@ -640,7 +640,7 @@ func (p Publisher) sendOne(ctx context.Context, service *svc.Service, paths loca
 type refusedUpload struct{ why ownerv1.Refusal }
 
 func (e *refusedUpload) Error() string {
-	return "the coordination service refused the grants document with " + e.why.String()
+	return "the coordination service refused the access rules with " + e.why.String()
 }
 
 func resendFrom(unsent []signedGrants, next string) string {
@@ -651,7 +651,7 @@ func resendFrom(unsent []signedGrants, next string) string {
 	if next == "" {
 		next = "Run tilism publish to send the documents that this device holds, or tilism publish --republish to sign them again"
 	}
-	return fmt.Sprintf("The policy is published, and these servers hold no new grants document: %s. %s", strings.Join(names, ", "), next)
+	return fmt.Sprintf("The policy is published, and these servers hold no new access rules: %s. %s", strings.Join(names, ", "), next)
 }
 
 // refusedGrants is the 1 error for a grants document that the service refused. REFUSAL_QUORUM and REFUSAL_CHAIN get advice that
@@ -662,13 +662,13 @@ func refusedGrants(g signedGrants, why ownerv1.Refusal, advice string) error {
 	meaning := ""
 	switch {
 	case why == ownerv1.Refusal_REFUSAL_SCOPE:
-		return fmt.Errorf("the coordination service refused version %d of the grants document of %s with %s, which means that it holds no host key document for this server. Run tilism host add %s to send one, because tilism publish is refused the same way until then", g.version, g.server, why, g.server)
+		return fmt.Errorf("the coordination service refused version %d of the access rules of %s with %s, which means that it holds no host key document for this server. Run tilism host add %s to send one, because tilism publish is refused the same way until then", g.version, g.server, why, g.server)
 	case why == ownerv1.Refusal_REFUSAL_QUORUM:
-		meaning = ", which means that the document lacks the signatures of enough admin keys of the document that the service holds for this server now. It goes out only when admin keys that document lists sign it, and a host that no such key can reach is removed and enrolled again"
+		meaning = ", which means that they lack the signatures of enough admin keys of the access rules that the service holds for this server now. They go out only when admin keys that those rules list sign them, and a host that no such key can reach is removed and enrolled again"
 	case why == ownerv1.Refusal_REFUSAL_CHAIN && g.reverted:
 		meaning = ", which means that the service already moved the head of this server for the host's revert, and the host has not applied or refused that document yet. Publish again after the host's next report"
 	case why == ownerv1.Refusal_REFUSAL_CHAIN:
 		meaning = ", which means that the head moved since this device read it, by another publish or by a recovery. Publishing again fetches the head"
 	}
-	return fmt.Errorf("the coordination service refused version %d of the grants document of %s with %s%s. %s", g.version, g.server, why, meaning, advice)
+	return fmt.Errorf("the coordination service refused version %d of the access rules of %s with %s%s. %s", g.version, g.server, why, meaning, advice)
 }

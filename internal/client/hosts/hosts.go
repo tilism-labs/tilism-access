@@ -164,7 +164,7 @@ func Load(dir string) (Hosts, error) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, File, err)
 	}
 	if f.Version != version {
-		return nil, fmt.Errorf("%w: %s is version %d, and this tilism reads version %d", ErrInvalid, File, f.Version, version)
+		return nil, fmt.Errorf("%w: %s is version %d, and this Tilism Access reads version %d", ErrInvalid, File, f.Version, version)
 	}
 	if err := f.Hosts.validate(); err != nil {
 		return nil, err

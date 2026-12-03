@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,19 +197,25 @@ func TestPullRunsTheHostsPullAndSaysWhyItFailed(t *testing.T) {
 }
 
 func TestRollbackTakesOnlyARolledBackAnswer(t *testing.T) {
+	const danger = hostanswer.DangerNote + "this server is rolled back, but the sudoers drop-ins may still be there"
 	tests := []struct {
 		name    string
 		reply   enroltest.Reply
 		wantErr error
 		wantIn  string
+		dangers []string
 	}{
-		{name: "rolled back, with status 0", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n"}},
+		{name: "rolled back, with status 0, a banner and the danger note that every done rollback prints",
+			reply: enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n", Stderr: "Welcome to web1\n" + hostanswer.DangerNote + hostanswer.RolledBackDanger + "\n"}},
+		{name: "rolled back, with a danger note behind a banner longer than the stderr cap",
+			reply:   enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n", Stderr: strings.Repeat("x", 2*maxStderr) + "\n" + danger + "\n"},
+			dangers: []string{danger}},
 		{name: "pending, with the status that the host fails with", reply: enroltest.Reply{Text: `{"pending":true,"rolled_back":false,"v":1}` + "\n", Stderr: "tlmaccess-apply: the rollback is pending\n", Status: 1},
 			wantErr: ErrRollbackPending, wantIn: `"tlmaccess-apply: the rollback is"`},
 		{name: "rolled back, with a status other than 0", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":1}` + "\n", Status: 1}, wantErr: ErrNotRolledBack, wantIn: "exit status 1"},
 		{name: "sudo that wants a password", reply: enroltest.Reply{Stderr: "sudo: a password is required\n", Status: 1}, wantErr: ErrNotRolledBack, wantIn: `"sudo: a password is required"`},
-		{name: "an answer that is not the host's", reply: enroltest.Reply{Text: "ok\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that tilism reads"},
-		{name: "an answer of version 2", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":2}` + "\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that tilism reads"},
+		{name: "an answer that is not the host's", reply: enroltest.Reply{Text: "ok\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that Tilism Access reads"},
+		{name: "an answer of version 2", reply: enroltest.Reply{Text: `{"rolled_back":true,"v":2}` + "\n"}, wantErr: ErrNotRolledBack, wantIn: "not one that Tilism Access reads"},
 		{name: "an answer over the cap", reply: enroltest.Reply{Text: strings.Repeat("a", hostanswer.MaxAnswer+1)}, wantErr: ownerssh.ErrTooLong},
 	}
 	for _, tt := range tests {
@@ -220,9 +227,9 @@ func TestRollbackTakesOnlyARolledBackAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = s.Close() }()
-			err = Rollback(t.Context(), s)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Rollback = %v, want %v", err, tt.wantErr)
+			dangers, err := Rollback(t.Context(), s)
+			if !errors.Is(err, tt.wantErr) || !slices.Equal(dangers, tt.dangers) {
+				t.Fatalf("Rollback = %q, %v; want %q, %v", dangers, err, tt.dangers, tt.wantErr)
 			}
 			if err != nil && !strings.Contains(err.Error(), tt.wantIn) {
 				t.Errorf("the error %q does not hold %q", err, tt.wantIn)

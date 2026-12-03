@@ -59,7 +59,7 @@ const (
 	promptSaved      = "Press Enter once you have saved it: "
 	promptAccount    = "Is that your account? [y/N] "
 	promptInclude    = "Add them? [y/N] "
-	promptServerKey  = "Is that the server's key? [y/N] "
+	promptServerKey  = "or press Enter to skip the check: "
 	promptSign       = "Sign and publish this? [y/N] "
 	promptReadNew    = "Passphrase for this device's read key: "
 	promptReadAgain  = "Type the passphrase for this device's read key again: "
@@ -84,8 +84,7 @@ func TestJourneyOwner(t *testing.T) {
 		{Name: "init owner makes the owner key and the 2 recovery keys", Run: j.initOwner},
 		{Name: "the operator makes the account and init owner takes its token", Run: j.takeAccount},
 		{Name: "publish makes the first policy", Run: j.firstPublish},
-		{Name: "host add pins the server on the first-use answer, installs it and enrols it", Run: j.hostAddFirstUse},
-		{Name: "host add confirms the pin with the server's fingerprint", Run: j.hostAddFingerprint},
+		{Name: "host add pins the server by the fingerprint read on it, installs it and enrols it in 1 run", Run: j.hostAdd},
 		{Name: "the host applies the policy that names it, which status shows", Run: j.hostApplies},
 		{Name: "login signs the owner certificate and writes the ssh config", Run: j.login},
 		{Name: "ssh logs in with the owner certificate and sshd logs its serial", Run: j.sshWithCertificate},
@@ -471,21 +470,15 @@ func (j *ownerJourney) firstPublish(ctx context.Context) error {
 	return err
 }
 
-func (j *ownerJourney) hostAddFirstUse(ctx context.Context) error {
-	_, err := j.run(ctx, cmdtab.ExitLook, []string{"its key is not confirmed"}, []journey.Rule{
-		journey.Typed(promptServerKey, "y"),
-		journey.Typed(promptSign, "y"),
-	}, "host", "add", journeyHost, "--target", journeyAccount+"@"+j.address, "--release", j.fx.V1)
-	return err
-}
-
-func (j *ownerJourney) hostAddFingerprint(ctx context.Context) error {
+func (j *ownerJourney) hostAdd(ctx context.Context) error {
 	fingerprint, err := j.host.fingerprint(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = j.run(ctx, 0, []string{"pin fingerprint"}, []journey.Rule{journey.Typed(promptSign, "y")},
-		"host", "add", journeyHost, "--fingerprint", fingerprint)
+	_, err = j.run(ctx, 0, []string{"pin fingerprint"}, []journey.Rule{
+		journey.Typed(promptServerKey, fingerprint),
+		journey.Typed(promptSign, "y"),
+	}, "host", "add", journeyHost, "--target", journeyAccount+"@"+j.address, "--release", j.fx.V1)
 	return err
 }
 

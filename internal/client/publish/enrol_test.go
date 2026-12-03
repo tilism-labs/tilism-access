@@ -317,10 +317,10 @@ func TestAnEnrollingPublishLeavesWhatItsFailureNeeds(t *testing.T) {
 	}{
 		{name: "after the record is saved, a signature that fails", fault: signertest.FaultFail, head: 1, want: "signing"},
 		{name: "after the pair is signed, a policy that cannot be sent", head: 1, pending: true, want: "could not be sent", inject: func(_ *testing.T, w *world) { w.co.downPublish.Store(true) }},
-		{name: "after the policy is accepted, a grants upload that fails", head: 2, puts: 1, kept: true, grants: 1, want: "grants document", inject: func(_ *testing.T, w *world) { w.co.answerGrants.Store(&failGrants) }},
+		{name: "after the policy is accepted, a grants upload that fails", head: 2, puts: 1, kept: true, grants: 1, want: "access rules", inject: func(_ *testing.T, w *world) { w.co.answerGrants.Store(&failGrants) }},
 		// The service makes the host's row from its key document and refuses a grants document before it, so none goes until it
 		// is out.
-		{name: "after the policy is accepted, a key document that cannot be sent, which holds the grants documents back", head: 2, puts: 1, resends: true, want: "no grants document was sent",
+		{name: "after the policy is accepted, a key document that cannot be sent, which holds the grants documents back", head: 2, puts: 1, resends: true, want: "no access rules were sent",
 			inject: func(_ *testing.T, w *world) { w.co.answerHostKey.Store(&failHostKey) }},
 		{name: "after the coordinator stored the key document, a save that fails", head: 2, puts: 1, storeBroken: true, want: "could not record it", grants: 1, inject: breakHosts},
 	}
@@ -385,7 +385,7 @@ func TestAnEnrollingPublishSendsTheOtherServersDocumentsWhateverBecameOfTheKeyDo
 		want   string
 		web1   bool
 	}{
-		{"a key document that can't be sent", func(_ *testing.T, w *world) { w.co.answerHostKey.Store(&failHostKey) }, "no grants document was sent for it", false},
+		{"a key document that can't be sent", func(_ *testing.T, w *world) { w.co.answerHostKey.Store(&failHostKey) }, "no access rules were sent for it", false},
 		{"a key document that the service took and this device could not record", breakHosts, "could not record it", true},
 	}
 	for _, tc := range tests {

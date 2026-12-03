@@ -210,10 +210,9 @@ type inviteSession struct {
 	call    coordinator.Signer
 }
 
-// InviteAgent makes the invite of the agent called name, seals it and sends it to the coordination service. Every refusal, such
-// as a name that is no agent's ([UsageError]) or a run with no terminal ([ErrNeedsTerminal]), comes before an admin key signs
-// the invite, the 1 touch of the run. After a transport error it sends the same request again, with no second signature and no
-// second seal.
+// InviteAgent makes the invite of the agent called name, seals it and sends it to the coordination service. Every refusal, such as a name that is no agent's
+// ([UsageError]) or a run with no terminal ([ErrNeedsTerminal]), comes before an admin key signs the invite, the 1 touch of the run. After a transport error it sends
+// the same request again, with no second signature and no second seal.
 func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, error) {
 	a, err := p.newAgentApproval(name, "an invite asks you for the agent's pairing code", "tilism agent add")
 	if err != nil {
@@ -235,7 +234,7 @@ func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, er
 			// is [Approval.Close]'s, which runs on its own life, because ctx is likely dead by now.
 			r.cancelOnClose = true
 			_ = r.Close()
-			err = fmt.Errorf("%w. If the coordination service stored the invite, it ends at %s", err, hhmm(r.pending.Expires()))
+			err = fmt.Errorf("%w. If the coordination service stored the invite, it ends at %s", err, Clock(r.pending.Expires()))
 		}
 		r.pending.Forget()
 		return nil, err
@@ -353,12 +352,16 @@ func earliest(a, b time.Time) time.Time {
 	return b
 }
 
-// begin is the part of [Publisher.InviteAgent] that holds the owner lock: after [Approval.open], it settles the open invites
+// begin is the part of [Publisher.InviteAgent] that holds the owner lock: after [Approval.open] and
+// [Approval.refuseRevokedName], it settles the open invites
 // for the name, makes and seals the invite over the head that open followed, which the token anchors, and has an admin key
 // sign it.
 func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.State) (*commonv1.Signed, error) {
 	p := r.p
 	if err := r.open(ctx, paths, s); err != nil {
+		return nil, err
+	}
+	if err := r.refuseRevokedName(ctx); err != nil {
 		return nil, err
 	}
 	acct, err := keys.AccountOf(s.Tenant, s.CoordinatorURL, s.CoordinatorPin)
@@ -375,12 +378,12 @@ func (r *InviteRun) begin(ctx context.Context, paths localstate.Paths, s *keys.S
 		return nil, err
 	}
 	r.id, r.want, r.expires = r.token.InviteID(), r.pending.Want(), r.pending.Expires()
-	return p.signInvite(ctx, *s, r.pending.Document(), fmt.Sprintf("Touch your key to sign the invite for %s.\n", r.name))
+	return p.signInvite(ctx, *s, r.pending.Document(), "the invite for "+r.name)
 }
 
-// signInvite has an admin key sign doc, an agent invite, through the gate. touch is what the owner is told once the gate has
-// allowed the signature and before it is made.
-func (p Publisher) signInvite(ctx context.Context, s keys.State, doc []byte, touch string) (*commonv1.Signed, error) {
+// signInvite has an admin key sign doc, an agent invite, through the gate. what names the invite in the line that the owner
+// reads once the gate has allowed the signature and before it is made.
+func (p Publisher) signInvite(ctx context.Context, s keys.State, doc []byte, what string) (*commonv1.Signed, error) {
 	g, err := p.Admin.SigningGate(ctx, s)
 	if err != nil {
 		return nil, err
@@ -388,7 +391,7 @@ func (p Publisher) signInvite(ctx context.Context, s keys.State, doc []byte, tou
 	if err := g.Register(agentdoc.NamespaceInvite, doc); err != nil {
 		return nil, err
 	}
-	say(p.Admin.Err, "%s", touch)
+	say(p.Admin.Err, "%s\n", g.Asking(what))
 	sig, err := sshsig.Sign(g, agentdoc.NamespaceInvite, doc)
 	if err != nil {
 		return nil, fmt.Errorf("signing the invite: %w", err)
@@ -447,7 +450,7 @@ func (r *InviteRun) settleOpenInvites(ctx context.Context) error {
 	}
 	for _, row := range rows {
 		until := time.Unix(int64(row.GetExpires()), 0) //nolint:gosec // G115: the wire client holds expires to 2^53-1
-		yes, err := r.p.Admin.Confirm(r.in, fmt.Sprintf("An invite for %s is open until %s, and tilism agent approve %s approves it on any of your devices. Cancel it and make a new one?", r.name, hhmm(until), canon.ShellWord(r.name)))
+		yes, err := r.p.Admin.Confirm(r.in, fmt.Sprintf("An invite for %s is open until %s, and tilism agent approve %s approves it on any of your devices. Cancel it and make a new one?", r.name, Clock(until), canon.ShellWord(r.name)))
 		switch {
 		case err != nil:
 			return err
@@ -641,7 +644,7 @@ func (r *Approval) Open(ctx context.Context, stored *ownerv1.StoredInvite, joine
 	seal, err := agentdoc.DecodeSeal(joined.Seal())
 	if err != nil {
 		r.cancelOnClose = true
-		return nil, r.recorded(pins, fmt.Errorf("the coordination service served the invite with a seal that no tilism makes, so this device reveals nothing and asks for no code: %w", err))
+		return nil, r.recorded(pins, fmt.Errorf("the coordination service served the invite with a seal that no Tilism Access makes, so this device reveals nothing and asks for no code: %w", err))
 	}
 	nonce, device, joined, err := r.openOwn(ctx, stored, joined, pins, seal)
 	if err != nil {
@@ -737,7 +740,7 @@ func (r *Approval) openOwn(ctx context.Context, stored *ownerv1.StoredInvite, jo
 func (r *Approval) CheckSeal(ctx context.Context, paths localstate.Paths, s *keys.State, stored *ownerv1.StoredInvite, verified agentdoc.VerifiedInvite) error {
 	seal, err := agentdoc.DecodeSeal(stored.GetSeal())
 	if err != nil {
-		return fmt.Errorf("the coordination service serves the invite with a seal that no tilism makes, so this device approves nothing: %w", err)
+		return fmt.Errorf("the coordination service serves the invite with a seal that no Tilism Access makes, so this device approves nothing: %w", err)
 	}
 	check := func(head policydoc.Doc) error {
 		device, err := r.state.InviteDevice(head)
@@ -853,7 +856,7 @@ func (r *Approval) firstRevealIs(ctx context.Context, device string, joined *joi
 	if err := joined.Invite().CheckReveal(first.GetDevice(), first.GetReveal()); err != nil {
 		return r.recorded(pins, fmt.Errorf("the coordination service lists first a reveal that no device of yours sealed, so the %s shows no code and nothing was asked: %w. Run %s", w.party, err, r.cancelAndGiveToken()))
 	}
-	return &OtherDeviceFirstError{Device: first.GetDevice(), text: fmt.Sprintf("%[1]s: the %[2]s shows the pairing code of %[3]q, whose reveal came first, so run %[4]s %[5]s on %[3]q until %[6]s and not here, or run %[7]s", errOtherDeviceFirst, w.party, first.GetDevice(), w.approve, canon.ShellWord(r.name), hhmm(r.expires), r.cancelAndGiveToken())}
+	return &OtherDeviceFirstError{Device: first.GetDevice(), text: fmt.Sprintf("%[1]s: the %[2]s shows the pairing code of %[3]q, whose reveal came first, so run %[4]s %[5]s on %[3]q until %[6]s and not here, or run %[7]s", errOtherDeviceFirst, w.party, first.GetDevice(), w.approve, canon.ShellWord(r.name), Clock(r.expires), r.cancelAndGiveToken())}
 }
 
 // Check compares typed, 1 line that the owner typed, with the expected code that [Approval.Reveal] returned. A typo
@@ -886,7 +889,7 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected) (join.M
 		if !r.p.Admin.Now().Before(r.expires) {
 			return join.Matched{}, join.ErrExpired
 		}
-		say(r.p.Admin.Err, "Type the pairing code that tilism shows on the agent's machine: ")
+		say(r.p.Admin.Err, "Type the pairing code that Tilism Access shows on the agent's machine: ")
 		typed, err := join.ReadCodeInput(r.in)
 		if err != nil {
 			return join.Matched{}, err
@@ -1002,7 +1005,7 @@ func (r *Approval) cancelAfter(ctx context.Context, cause error) error {
 	switch {
 	case err != nil:
 		r.cancelOnClose = true
-		return oneLine(cause, fmt.Errorf("the invite could not be cancelled. This device approves it no more and tries the cancel again when this command ends. The invite ends at %s anyway: %w", hhmm(r.expires), err))
+		return oneLine(cause, fmt.Errorf("the invite could not be cancelled. This device approves it no more and tries the cancel again when this command ends. The invite ends at %s anyway: %w", Clock(r.expires), err))
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return oneLine(cause, &approvedError{text: fmt.Sprintf("your policy holds that key already: run %s %s", w.revoke, r.name)})
 	}
@@ -1100,11 +1103,9 @@ func (r *Approval) Close() error {
 	state, err := r.cancel(ctx, ownerv1.CancelReason_CANCEL_REASON_OWNER)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the invite for %s could not be cancelled, and it ends at %s: %w", r.name, hhmm(r.expires), err)
+		return fmt.Errorf("the invite for %s could not be cancelled, and it ends at %s: %w", r.name, Clock(r.expires), err)
 	case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
 		return fmt.Errorf("%w, so the invite for %s is not cancelled", ErrInviteApproved, r.name)
 	}
 	return nil
 }
-
-func hhmm(t time.Time) string { return t.Format("15:04") }

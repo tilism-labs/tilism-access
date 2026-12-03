@@ -99,7 +99,7 @@ func TestFindingSetSplitsEachFindingIntoKindSubjectAndText(t *testing.T) {
 			want:   Finding{Text: `refused or undid version 2: "sshd -t refused it"`}, line: `refused or undid version 2: "sshd -t refused it"`},
 		{name: "a grants document that expired",
 			report: hostreport.AppliedReport{Expired: true},
-			want:   Finding{Text: "its grants document expired, so it dropped the routine and delegated CA lines"}, line: "its grants document expired, so it dropped the routine and delegated CA lines"},
+			want:   Finding{Text: "its access rules expired, so it dropped the routine and delegated CA lines"}, line: "its access rules expired, so it dropped the routine and delegated CA lines"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			looks, _ := FindingSet(tc.report)

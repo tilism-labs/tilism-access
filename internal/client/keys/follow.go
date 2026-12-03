@@ -9,9 +9,9 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// Follow moves the admin keys of s to head, a head that this device did not publish: it adds head's keys that s lacks, drops
-// keys that head does not hold, and clears [State.Removing] marks of keys that head no longer holds. The caller holds the
-// owner lock and saves.
+// Follow moves the admin keys of s to head, a head that this device did not publish: it adds head's keys that s lacks, gives
+// each key with no signer here its kind from head, drops keys that head does not hold, and clears [State.Removing] marks of
+// keys that head no longer holds. The caller holds the owner lock and saves.
 func (s *State) Follow(head policydoc.Doc, raw []byte) error {
 	added, err := s.keysMissingFrom(head)
 	if err != nil {
@@ -25,7 +25,25 @@ func (s *State) Follow(head policydoc.Doc, raw []byte) error {
 	s.Removing = slices.DeleteFunc(s.Removing, func(line string) bool { id := secretID(line); return !held[id] && !heldRead[id] })
 	s.Accepted(head, raw)
 	s.Keys = append(s.Keys, added...)
+	kinds := make(map[string]string, head.AdminKeys.Len())
+	for _, a := range head.AdminKeys.All() {
+		kinds[secretID(a.Key)] = followedKind(a)
+	}
+	for i, k := range s.Keys {
+		if kind, ok := kinds[secretID(k.Pub)]; ok && k.otherDevices() {
+			s.Keys[i].Kind = kind
+		}
+	}
 	return nil
+}
+
+// followedKind is [kindRecovery] when the verified head designates a as a recovery key, which is the owner's signed
+// designation, and [kindDevice] otherwise, because every other kind is the other device's unverified report.
+func followedKind(a policydoc.AdminKey) string {
+	if a.Kind == policydoc.KindRecovery {
+		return kindRecovery
+	}
+	return kindDevice
 }
 
 func (s *State) keysMissingFrom(head policydoc.Doc) ([]Key, error) {

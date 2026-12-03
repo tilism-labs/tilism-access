@@ -150,7 +150,7 @@ func TestStatusLines(t *testing.T) {
 		}, applied: "version 1", expected: "1", looks: []string{"another document at version 1"}},
 		{name: "a host that applied nothing", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash, r.Version = "", 0 })
-		}, applied: "nothing", expected: "1", looks: []string{"has applied no grants document"}},
+		}, applied: "nothing", expected: "1", looks: []string{"has applied no access rules"}},
 		{name: "a host that reverted the document that it refused", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestStatusLines(t *testing.T) {
 		}, looks: []string{`notice "network-denial-off": "the sandbox did not hold"`}, info: []string{"network-denial-residual"}},
 		{name: "a host that dropped its routine lines at the expiry", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Expired = true })
-		}, looks: []string{"its grants document expired"}},
+		}, looks: []string{"its access rules expired"}},
 		{name: "a host that dropped the routine CA line for want of a verified sync", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.RoutineDropped = true })
 		}, looks: []string{"dropped the routine CA line"}},
@@ -565,7 +565,7 @@ func TestStatusRefusesWhatItCannotTrustBeforeItShowsALine(t *testing.T) {
 		}
 		w.co.chains["web1"] = w.co.chains["web1"][:1]
 		st, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: []string{"web1"}})
-		if err == nil || !strings.Contains(err.Error(), "older grants document") || len(st.Servers) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "older access rules") || len(st.Servers) != 0 {
 			t.Errorf("Status = %+v, %v, want the floor's refusal and no line", st, err)
 		}
 	})

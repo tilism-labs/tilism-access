@@ -108,7 +108,7 @@ func (p Publisher) revocationOn(ctx context.Context, paths localstate.Paths, s *
 }
 
 func errRevocationExpired(doc policydoc.Doc) error {
-	return fmt.Errorf("the head policy expired at %s, so nothing was revoked. %s", expiryOf(doc), republishAdvice)
+	return fmt.Errorf("your published policy expired at %s, so nothing was revoked. %s", expiryOf(doc), republishAdvice)
 }
 
 // openStoredRevocation is [Publisher.openRevocation] for a run that asks the coordination service nothing and opens no read
@@ -402,13 +402,13 @@ func (r revocation) signAsOwner(ctx context.Context, named [][]byte) func(msg []
 			return nil, err
 		}
 		if len(named) > 0 {
-			say(r.p.Admin.Err, "Touch your key to sign the revocation.\n")
+			say(r.p.Admin.Err, "%s\n", g.Asking("the revocation"))
 			return g.SignRecord(msg, named, r.p.confirmRetire)
 		}
 		if err := g.Register(bundle.NamespaceRevokeOwner, msg); err != nil {
 			return nil, err
 		}
-		say(r.p.Admin.Err, "Touch your key to sign the revocation.\n")
+		say(r.p.Admin.Err, "%s\n", g.Asking("the revocation"))
 		return sshsig.Sign(g, bundle.NamespaceRevokeOwner, msg)
 	}
 }

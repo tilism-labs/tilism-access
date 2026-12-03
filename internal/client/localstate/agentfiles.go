@@ -88,7 +88,7 @@ func ListApprovedCerts(dir string) ([]ApprovedCert, error) {
 		return nil, fmt.Errorf("localstate: %w", err)
 	}
 	if len(entries) > maxApprovedEntries {
-		return nil, fmt.Errorf("localstate: %s holds more than %d entries, which no run of tilism leaves. Remove the ones that are not approved certificates", approved, maxApprovedEntries)
+		return nil, fmt.Errorf("localstate: %s holds more than %d entries, which no run of Tilism Access leaves. Remove the ones that are not approved certificates", approved, maxApprovedEntries)
 	}
 	var out []ApprovedCert
 	for _, e := range entries {

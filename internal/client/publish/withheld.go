@@ -139,7 +139,7 @@ func withheldTarget(ctx context.Context, service *svc.Service, s *keys.State, re
 	}
 	h, ok := served[server]
 	if !ok {
-		return servedHead{}, false, fmt.Errorf("the coordination service holds no grants document of %q", server)
+		return servedHead{}, false, fmt.Errorf("the coordination service holds no access rules of %q", server)
 	}
 	return h, rose, nil
 }

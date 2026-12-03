@@ -170,8 +170,12 @@ func TestRecoverPublishesThePolicyWithoutTheLostKeyAndHoldsTheNewReadKey(t *test
 		t.Errorf("the first key is %+v, want backup-1, a recovery key that is a file in the owner state directory", backup)
 	}
 	for _, k := range s.Keys[1:] {
-		if k.Kind != "device" || k.Storage != "device" {
-			t.Errorf("%s is held as %s/%s, want another device's key", k.Label, k.Kind, k.Storage)
+		want := "device"
+		if k.Label == "backup-2" {
+			want = "recovery"
+		}
+		if k.Kind != want || k.Storage != "device" {
+			t.Errorf("%s is held as %s/%s, want %s/device, a key that another device holds", k.Label, k.Kind, k.Storage, want)
 		}
 	}
 	if s.NewAccount || !s.Published || s.ReadKeyStaged || s.ReadKey == "" || s.Head == nil || s.Head.Version != 4 || s.Tenant != tenant {
@@ -200,7 +204,7 @@ func TestRecoverPublishesThePolicyWithoutTheLostKeyAndHoldsTheNewReadKey(t *test
 	if got := r.mode(t); got != machine.Done {
 		t.Errorf("the owner mode is %q, want done", got)
 	}
-	for _, say := range []string{"at policy version 3", "Your other admin keys, mac, backup-2, stay"} {
+	for _, say := range []string{"This device is set up from your backup key", "Your other admin keys, mac, backup-2, stay"} {
 		if !strings.Contains(r.out.String(), say) {
 			t.Errorf("the output lacks %q:\n%s", say, r.out)
 		}
@@ -1092,8 +1096,8 @@ func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneI
 			}
 			var out bytes.Buffer
 			tellUnpinned(&out, []string{"web1"}, got)
-			if has := strings.Contains(out.String(), "tilism couldn't read its record, so add it again to be sure that it can report"); has != (len(tc.want) > 0) {
-				t.Errorf("the end says that tilism could not read the record = %v, want %v:\n%s", has, len(tc.want) > 0, out.String())
+			if has := strings.Contains(out.String(), "Tilism Access couldn't read its record, so add it again to be sure that it can report"); has != (len(tc.want) > 0) {
+				t.Errorf("the end says that Tilism Access could not read the record = %v, want %v:\n%s", has, len(tc.want) > 0, out.String())
 			}
 		})
 	}

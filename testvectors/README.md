@@ -22,9 +22,9 @@ reads or renders them.
 - `sshsig/manifest.json` is canonical JSON with 1 entry per case, and the files it names sit beside it. An entry has
   `id`, `files` (a role such as `pub`, `msg` or `sig`, mapped to a path relative to the family directory), `namespace`,
   `want`, `reason`, `source` and `openssh`.
-- `want` is tilism's verdict, `accept` or `refuse`, and `reason` names the sentinel error of `pkg/sshsig` that a refusal
+- `want` is Tilism Access's verdict, `accept` or `refuse`, and `reason` names the sentinel error of `pkg/sshsig` that a refusal
   carries, without its `Err` prefix. `openssh` maps each version in the table below to the verdict of its
-  `ssh-keygen -Y verify`. Where the two differ, tilism refuses on purpose what OpenSSH accepts.
+  `ssh-keygen -Y verify`. Where the two differ, Tilism Access refuses on purpose what OpenSSH accepts.
 - `source` is `ssh-keygen` when that version signed the case, and `authored` when the generator built the bytes: a
   tampered signature, or a FIDO signature made in software, since `ssh-keygen` needs a device for those.
 - Case ids that start with `refusal-` are the byte-input rows of `pkg/sshsig`'s refusal table. The others are

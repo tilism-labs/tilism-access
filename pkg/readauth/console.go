@@ -128,7 +128,7 @@ func (c *ConsoleClaims) validate() error {
 	if !ValidChallenge(c.Chal) {
 		return fmt.Errorf("%w: chal is not the unpadded URL-safe base64 of %d bytes", ErrMalformed, challengeBytes)
 	}
-	if !validPath(c.Path) {
+	if !ValidPath(c.Path) {
 		return fmt.Errorf("%w: path is not a return path", ErrMalformed)
 	}
 	if policydoc.ValidConsoleURL(c.Site) != nil {
@@ -145,10 +145,10 @@ func ValidChallenge(s string) bool {
 	return err == nil && len(b) == challengeBytes
 }
 
-// validPath reports whether s is 1 to 128 bytes, starting with "/" and not with "//", each byte printable ASCII other
-// than `"`, "#" and `\`. Every `\` is refused, so a browser that reads `\` as "/" never reads the path as another
-// origin.
-func validPath(s string) bool {
+// ValidPath reports whether s is a return path: 1 to 128 bytes, starting with "/" and not with "//", each byte printable
+// ASCII other than `"`, "#" and `\`. Every `\` is refused, so a browser that reads `\` as "/" never reads the path as
+// another origin.
+func ValidPath(s string) bool {
 	if len(s) < 1 || len(s) > maxPath || s[0] != '/' || (len(s) > 1 && s[1] == '/') {
 		return false
 	}

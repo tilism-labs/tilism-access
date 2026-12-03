@@ -67,7 +67,7 @@ var presentRows = []struct {
 	{name: "a relative argument is under ~/.ssh", file: "Include st2/config\n", present: true},
 	{name: "CRLF line ends", file: "# x\r\nInclude STATE/ssh/config\r\n", present: true, ssh: true},
 	{name: "a comment after the argument", file: "Include STATE/ssh/config # here\n", present: true, ssh: true},
-	{name: "the 2 lines that tilism writes, for a path with a space", file: "LINES", spaced: true, present: true, ssh: true},
+	{name: "the 2 lines that Tilism Access writes, for a path with a space", file: "LINES", spaced: true, present: true, ssh: true},
 	{name: "after an option, as p0.1 wrote it", file: "HostKeyAlias theirs\nInclude STATE/ssh/config\n", ssh: true},
 	{name: "inside a Host block that matches", file: "Host *\nInclude STATE/ssh/config\n"},
 	{name: "inside a Host block that doesn't", file: "Host other\nInclude STATE/ssh/config\n", ssh: true},
@@ -133,7 +133,7 @@ func TestPresentAgreesWithSSH(t *testing.T) {
 			applied := strings.Contains(string(out), "\nhostkeyalias tilism-sentinel\n")
 			path := l.configFor(tc.spaced)
 			if says := Present([]byte(l.fill(tc.file)), l.home, path); applied != says {
-				t.Errorf("ssh applies tilism's config = %v, and Present says %v, for\n%s", applied, says, l.fill(tc.file))
+				t.Errorf("ssh applies Tilism Access's config = %v, and Present says %v, for\n%s", applied, says, l.fill(tc.file))
 			}
 		})
 	}
@@ -144,8 +144,8 @@ func TestIncludeLinesQuoteOnlyAPathWithASpace(t *testing.T) {
 		path string
 		want [2]string
 	}{
-		{"/s/ssh/config", [2]string{"Include /s/ssh/config", "# added by tilism; delete both lines to undo"}},
-		{"/my state/ssh/config", [2]string{`Include "/my state/ssh/config"`, "# added by tilism; delete both lines to undo"}},
+		{"/s/ssh/config", [2]string{"Include /s/ssh/config", "# added by Tilism Access; delete both lines to undo"}},
+		{"/my state/ssh/config", [2]string{`Include "/my state/ssh/config"`, "# added by Tilism Access; delete both lines to undo"}},
 	}
 	for _, tc := range tests {
 		if got := IncludeLines(tc.path); got != tc.want {

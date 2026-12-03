@@ -50,7 +50,7 @@ func (p *Pipeline) stepWith(ctx context.Context, l *state.Ledger, w accounts.Wan
 		p.danger("an account of the document is refused: " + r.Error())
 	}
 	for _, name := range res.Lost {
-		p.danger("the account " + name + " that tilism added to groups is not on this host any more, so tilism forgets the memberships that it took back")
+		p.danger("the account " + name + " that Tilism Access added to groups is not on this host any more, so Tilism Access forgets the memberships that it took back")
 	}
 	err = errors.Join(err, l.Done(res.Ran))
 	return errors.Join(err, p.forgetGone(ctx, l, reported))
@@ -66,7 +66,7 @@ func (p *Pipeline) forgetGone(ctx context.Context, l *state.Ledger, reported map
 	for _, name := range unread {
 		if !reported[name] {
 			reported[name] = true
-			p.danger("the host's name service cannot say whether the account " + name + " that tilism made is still there, so it stays tilism's")
+			p.danger("the host's name service cannot say whether the account " + name + " that Tilism Access made is still there, so it stays Tilism Access's")
 		}
 	}
 	return l.Forget(gone)
@@ -131,6 +131,28 @@ func (p *Pipeline) retryRoles(ctx context.Context) error {
 		p.danger("the accounts are not brought to the applied document, and the next run tries again: " + err.Error())
 	}
 	return nil
+}
+
+// takeBackAccess brings the accounts of a rolled-back host to a Want that lists nothing, so every drop-in of apply's own and every membership that
+// tilism added goes, and a later way into these accounts cannot reach root. A failed takeaway is a danger line and never the error, and each later
+// run tries it again.
+func (p *Pipeline) takeBackAccess(ctx context.Context) (bool, error) {
+	if taken, err := p.cfg.Store.RollBackAccessTaken(ctx); err != nil || taken {
+		return taken, err
+	}
+	w, err := accounts.NewWant(bundle.Grants{}, p.cfg.Family)
+	if err == nil {
+		err = p.accountStep(ctx, w)
+	}
+	if err != nil {
+		// accounts.Env reads the whole host even for an empty Want, so a failed read keeps every drop-in, the root
+		// account's included, and lands here too.
+		p.danger(fmt.Sprintf("this server is rolled back, but the sudoers drop-ins that Tilism Access wrote (%s), the root account's "+
+			"passwordless one included, may still be there, since they could not be taken back: %v; each run tries again",
+			accounts.DropIns(p.cfg.Platform.Profile().SudoersDir), err))
+		return false, nil
+	}
+	return true, nil
 }
 
 // revertFacts runs the account step for the confirmed document g before the render of a revert, so that the scan of the accounts that reach root reads the groups

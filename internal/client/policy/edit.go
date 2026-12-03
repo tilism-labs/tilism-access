@@ -460,7 +460,10 @@ func AddOwnerGrant(data []byte, account, host string) ([]byte, error) {
 	if !names.ValidAccount(account) || !names.ValidLowerHost(host) {
 		return nil, fmt.Errorf("%w: %s on %s", errBadOwnerGrant, canon.Quote([]byte(account)), canon.Quote([]byte(host)))
 	}
-	out, err := appendGrants(data, flowMapping("who", policydoc.OwnerWho, "as", account, "on", host))
+	out, err := appendGrants(data, newGrant{
+		node:  flowMapping("who", policydoc.OwnerWho, "as", account, "on", host),
+		grant: policydoc.Grant{Who: policydoc.OwnerWho, As: account, On: host},
+	})
 	if errors.Is(err, errGrantsNotList) {
 		return nil, fmt.Errorf("%w: %w", errBadOwnerGrant, err)
 	}
@@ -472,20 +475,25 @@ var errGrantsNotList = errors.New("grants is not a list")
 // AddRoutineGrants is data, a policy.yaml, with the routine grant `{who, as, on, ttl}` for each entry of on at the end of
 // `grants`. ttl is in seconds and 0 writes none, and a grant that the file holds already is not written again.
 func AddRoutineGrants(data []byte, who, as string, on []string, ttl uint64) ([]byte, error) {
-	nodes := make([]*yaml.Node, 0, len(on))
+	grants := make([]newGrant, 0, len(on))
 	for _, target := range on {
 		kv := []string{"who", who, "as", as, "on", target}
 		if ttl != 0 {
 			kv = append(kv, "ttl", spell(ttl))
 		}
-		nodes = append(nodes, flowMapping(kv...))
+		grants = append(grants, newGrant{node: flowMapping(kv...), grant: policydoc.Grant{Who: who, As: as, On: target, TTL: ttl}})
 	}
-	return appendGrants(data, nodes...)
+	return appendGrants(data, grants...)
 }
 
-// appendGrants is data with each of grants at the end of `grants`, except a grant that the file holds already ([sameGrant]),
-// so that a second run never writes a duplicate line.
-func appendGrants(data []byte, grants ...*yaml.Node) ([]byte, error) {
+type newGrant struct {
+	node  *yaml.Node
+	grant policydoc.Grant
+}
+
+// appendGrants is data with each of grants at the end of `grants`, except a grant that gives the same access as one that the
+// file holds already ([policydoc.SameGrant]), so that an untimed grant never joins a line that spells its 1h.
+func appendGrants(data []byte, grants ...newGrant) ([]byte, error) {
 	doc, found := parse(data)
 	if found != nil {
 		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
@@ -501,20 +509,42 @@ func appendGrants(data []byte, grants ...*yaml.Node) ([]byte, error) {
 	case list.Kind != yaml.SequenceNode:
 		return nil, errGrantsNotList
 	}
+	held, err := heldGrants(data, list)
+	if err != nil {
+		return nil, err
+	}
 	added := false
-	for _, grant := range grants {
-		if slices.ContainsFunc(list.Content, func(g *yaml.Node) bool { return sameGrant(g, grant) }) {
+	for _, g := range grants {
+		if slices.ContainsFunc(held, func(h policydoc.Grant) bool { return policydoc.SameGrant(h, g.grant) }) {
 			continue
 		}
 		if len(list.Content) == 0 {
 			list.Style &^= yaml.FlowStyle
 		}
-		list.Content, added = append(list.Content, grant), true
+		list.Content, added = append(list.Content, g.node), true
+		held = append(held, g.grant)
 	}
 	if !added {
 		return data, nil
 	}
 	return encode(&doc)
+}
+
+// heldGrants is judged after appendGrants's checks so that a `grants` that is not a list keeps its own refusal. An empty
+// list is not decoded, because the decode refuses a `grants` of [] or no value.
+func heldGrants(data []byte, list *yaml.Node) ([]policydoc.Grant, error) {
+	if len(list.Content) == 0 {
+		return nil, nil
+	}
+	f, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	held := make([]policydoc.Grant, 0, f.Grants.Len())
+	for _, g := range f.Grants.All() {
+		held = append(held, g)
+	}
+	return held, nil
 }
 
 var ErrNoSuchGrant = errors.New("policy.yaml has none of the grants to take away")
@@ -556,18 +586,6 @@ func flowMapping(kv ...string) *yaml.Node {
 		m.Content = append(m.Content, text(s))
 	}
 	return m
-}
-
-func sameGrant(a, b *yaml.Node) bool {
-	if a.Kind != yaml.MappingNode || len(a.Content) != len(b.Content) {
-		return false
-	}
-	for i := 0; i+1 < len(b.Content); i += 2 {
-		if v := section(a, b.Content[i].Value); v == nil || v.Value != b.Content[i+1].Value {
-			return false
-		}
-	}
-	return true
 }
 
 // ErrNoDelegationID is a host that has no delegation in policy.yaml and whose name can't be the ID of one, because the name

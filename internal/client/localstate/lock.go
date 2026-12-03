@@ -34,8 +34,9 @@ type AgentLock struct{ lock }
 
 const EnsureLockFile = "ensure.lock"
 
-// EnsureLock is the lock of the owner's login certificate, which `tilism login` and `tilism ensure` take so that only 1 of
-// them signs it at a time. `login` takes it after the owner lock, and `ensure` takes it alone.
+// EnsureLock is the lock of the owner's login certificate, which `tilism login` and `tilism ensure` take so that only 1 of them
+// signs it at a time. `login` takes it after the owner lock and keeps it while it lets the owner lock go, and `ensure` takes it
+// alone.
 type EnsureLock struct{ lock }
 
 // LockMode takes the mode file's lock, exclusive and without waiting. A second writer gets ErrBusy.

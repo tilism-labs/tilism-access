@@ -41,7 +41,7 @@ const (
 	publishAgain   = "running the same command again follows the head and goes on from it"
 	publishFinal   = "The recovery record lets go of the refused recovery publish, because its signed bytes can't change, and keeps the drops"
 	publishResign  = "Running the same command again builds a new recovery publish for your approval in the app"
-	publishKept    = publishHeld + ", and this tilism does not send it again with a new token, so recover with a tilism that does"
+	publishKept    = publishHeld + ", and this Tilism Access does not send it again with a new token, so recover with a Tilism Access that does"
 	publishNotSent = "the coordination service may hold it all the same. " + publishHeld + ", and " + publishAgain
 )
 
@@ -317,7 +317,7 @@ func recordedGrants(dir string, recorded []keys.RecordedGrants) ([]signedGrants,
 		}
 		draft, err := bundle.ParseDraft(bundle.KindGrants, e.GetObject())
 		if err != nil {
-			return nil, fmt.Errorf("the recorded grants document of %s: %w", g.Server, err)
+			return nil, fmt.Errorf("the recorded access rules of %s: %w", g.Server, err)
 		}
 		doc, _ := draft.DraftGrants()
 		grants[i] = signedGrants{server: g.Server, version: doc.Version, hash: g.Hash, req: &ownerv1.PublishGrantsRequest{Grants: e}}

@@ -183,7 +183,7 @@ func TestOfferAddsTheLinesAtTheTopAndKeepsTheOldFileAsItWas(t *testing.T) {
 			}
 			if tc.old == nil {
 				if got := perm(t, w.sshDir()); got != 0o700 {
-					t.Errorf("a ~/.ssh that tilism made has mode %v, want 0700", got)
+					t.Errorf("a ~/.ssh that Tilism Access made has mode %v, want 0700", got)
 				}
 			}
 		})

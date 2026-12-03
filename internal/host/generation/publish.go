@@ -28,7 +28,7 @@ var ErrBadPublisher = errors.New("generation: not a publisher that can check a g
 
 // ErrForeignDropIn is a file or a link at the drop-in path that is not tilism's link into the store, which Withdraw leaves
 // where it is.
-var ErrForeignDropIn = errors.New("generation: the drop-in path holds something that is not tilism's link")
+var ErrForeignDropIn = errors.New("generation: the drop-in path holds something that is not Tilism Access's link")
 
 var (
 	// ErrPublished wraps a failure of Publish that came after its swap: the generation is live and a later step, such as
@@ -261,13 +261,13 @@ func (p *Publisher) unapplied(ctx context.Context, damage error) (string, error)
 	linked, err := p.ownDropIn()
 	switch {
 	case err != nil && !errors.Is(err, ErrForeignDropIn):
-		return damage.Error() + ", and tilism's drop-in link cannot be read: " + err.Error(), nil
+		return damage.Error() + ", and Tilism Access's drop-in link cannot be read: " + err.Error(), nil
 	case !linked && none:
 		return "", nil
 	case !linked:
 		return damage.Error(), nil
 	}
-	line := damage.Error() + ", so tilism's drop-in link, which names no generation, is removed"
+	line := damage.Error() + ", so Tilism Access's drop-in link, which names no generation, is removed"
 	danger, err := p.unlink(ctx, true)
 	if danger != "" {
 		line += ": " + danger

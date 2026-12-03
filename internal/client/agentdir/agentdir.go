@@ -120,13 +120,13 @@ func Load(dir string) (Record, error) {
 	}
 	var r Record
 	if err := localstate.DecodeJSON(raw, &r); err != nil {
-		return Record{}, fmt.Errorf("agentdir: %s is not a record this tilism reads: %w", RecordFile, err)
+		return Record{}, fmt.Errorf("agentdir: %s is not a record this Tilism Access reads: %w", RecordFile, err)
 	}
 	if r.Version != recordVersion {
-		return Record{}, fmt.Errorf("agentdir: %s has version %d, and this tilism reads version %d. Upgrade tilism if the file is newer", RecordFile, r.Version, recordVersion)
+		return Record{}, fmt.Errorf("agentdir: %s has version %d, and this Tilism Access reads version %d. Upgrade Tilism Access if the file is newer", RecordFile, r.Version, recordVersion)
 	}
 	if err := r.Check(); err != nil {
-		return Record{}, fmt.Errorf("agentdir: %s is not a record this tilism reads: %w", RecordFile, err)
+		return Record{}, fmt.Errorf("agentdir: %s is not a record this Tilism Access reads: %w", RecordFile, err)
 	}
 	return r, nil
 }
@@ -138,7 +138,7 @@ func Save(dir string, r Record) error {
 		return err
 	}
 	if err := r.Check(); err != nil {
-		return fmt.Errorf("agentdir: %s would not be a record this tilism reads: %w", RecordFile, err)
+		return fmt.Errorf("agentdir: %s would not be a record this Tilism Access reads: %w", RecordFile, err)
 	}
 	r.Version = recordVersion
 	raw, err := json.Marshal(r)
@@ -243,7 +243,7 @@ func open(ctx context.Context, a keys.Admin, dir string, create bool) (*keys.Age
 func checkRecord(rec Record, have, create bool) error {
 	switch {
 	case rec.Key != "" && rec.KeyStore == "":
-		return fmt.Errorf("agentdir: %s records a key and no store that sealed it, so it is not a record that this tilism wrote", RecordFile)
+		return fmt.Errorf("agentdir: %s records a key and no store that sealed it, so it is not a record that this Tilism Access wrote", RecordFile)
 	case rec.KeyStore == "" && have:
 		return fmt.Errorf("agentdir: %s is there and %s records no store that sealed it. Restore %s, or move the key away to make a new agent key", SealedKeyFile, RecordFile, RecordFile)
 	case rec.Key != "" && !have:

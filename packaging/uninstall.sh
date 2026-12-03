@@ -1,5 +1,5 @@
 #!/bin/sh
-# uninstall.sh removes the tilism access host service: under systemd the 4 units of apply and sync, disabled, and under
+# uninstall.sh removes the Tilism Access host service: under systemd the 4 units of apply and sync, disabled, and under
 # sysvinit cron's file and sync's init script, and on both the 2 binaries of apply and sync. It keeps /etc/tilism-access, the
 # spool and the sync account, which are the host's record of what was applied and who may log in, and it touches no sshd
 # configuration. Every server holds the routine CA's account and key pair from its enrol on, and while no CA runs here the
@@ -143,8 +143,8 @@ sysvinit_remove() {
 # Any link there stops the removal, even one that is not tilism's: a refusal costs the operator one command, and a link
 # missed costs a host that trusts a removed service. packaging/freebsd/+PRE_DEINSTALL does the same, with the same note.
 if [ -L "$DROPIN" ]; then
-	printf 'tilism-access: %s still links tilism into sshd, so the service is not removed.\n' "$DROPIN" >&2
-	echo "tilism-access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
+	printf 'Tilism Access: %s still links Tilism Access into sshd, so the service is not removed.\n' "$DROPIN" >&2
+	echo "Tilism Access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
 	exit 1
 fi
 

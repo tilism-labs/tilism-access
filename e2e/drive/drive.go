@@ -116,7 +116,7 @@ func (h Host) EnrolKeys(ctx context.Context, anchor []byte) (Enrolled, error) {
 	}
 	got, err := hostanchor.DecodeEnrolled(bytes.TrimSuffix(res.Stdout, []byte("\n")))
 	if err != nil {
-		return Enrolled{}, fmt.Errorf("drive: the answer of enroll is not one that tilism reads: %w\nstdout %s", err, res.Stdout)
+		return Enrolled{}, fmt.Errorf("drive: the answer of enroll is not one that Tilism Access reads: %w\nstdout %s", err, res.Stdout)
 	}
 	want, err := h.must(ctx, lab.Cmd{Argv: []string{"cat", HostKeyPub}})
 	if err != nil {

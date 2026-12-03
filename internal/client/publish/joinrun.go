@@ -758,7 +758,7 @@ func hostKeyDetail(name, holder string) string {
 }
 
 func rootBlockedDetail(joined hostjoin.Joined) string {
-	return fmt.Sprintf("It says %s. Add %s there, then add %s again.", canon.Quote([]byte(joined.Offer.RootLoginWhy)), names.TilismRootAccount, joined.Name)
+	return fmt.Sprintf("It says %s. Add %s there, then add %s again.", quoteRootLoginWhy(joined.Offer.RootLoginWhy), names.TilismRootAccount, joined.Name)
 }
 
 func applyRefusedDetail(server, why string) string {

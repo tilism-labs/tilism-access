@@ -185,10 +185,9 @@ type Report struct {
 	Signings []string
 }
 
-// Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, ends the sessions that the
-// applied state no longer admits, and last judges the requests that the inbox held. A prologue that fails skips body, the
-// epilogue and the signer and stages no grants document, since a publish over a state that cannot be believed could widen
-// access, but the inbox's revocation records still land. The Report is the run's whatever the error.
+// Run takes the state lock, runs the prologue, the inbox step when t has an inbox, then body, ends the sessions that the applied state no longer admits, and last judges
+// the requests that the inbox held. A prologue that fails skips body, the epilogue and the signer and stages no grants document, since a publish over a state that cannot
+// be believed could widen access, but the inbox's revocation records still land. The Report is the run's whatever the error.
 func (p *Pipeline) Run(ctx context.Context, t Trigger, body func(context.Context) error) (rep Report, err error) {
 	unlock, err := p.cfg.Store.Lock(ctx)
 	if err != nil {

@@ -220,6 +220,10 @@ type Key struct {
 // key.
 func (k Key) hasSigner() bool { return k.Kind != kindDevice && k.Kind != kindRecovery }
 
+// otherDevices reports whether k's signer is on another device, so that nothing here can open it: a key of [kindDevice], or a
+// recovery key that [State.Follow] took from the head, which records no signer.
+func (k Key) otherDevices() bool { return k.Kind == kindDevice || k.Signer.Kind == "" }
+
 // MarkRemoving marks the keys of lines, admin or read keys of the head, so that the next publish drops them and no admin
 // key among them signs again here. A line that is no key is an error and nothing is marked; the caller saves.
 func (s *State) MarkRemoving(lines ...string) error {
@@ -293,7 +297,18 @@ func (s State) signerIndex() int {
 	if i := slices.IndexFunc(s.Keys, func(k Key) bool { return k.hasSigner() && usable(k) }); i >= 0 {
 		return i
 	}
-	return slices.IndexFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery && usable(k) })
+	return slices.IndexFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery && !k.otherDevices() && usable(k) })
+}
+
+// Asking is the line that the owner reads before the key that signs for this device signs what, the line of the gate that
+// [Admin.SigningGate] opens over that key. A state with no such key says only what is signed, and SigningGate then
+// refuses.
+func (s State) Asking(what string) string {
+	i := s.signerIndex()
+	if i < 0 {
+		return signer.Config{}.Asking(what)
+	}
+	return s.Keys[i].Signer.Asking(what)
 }
 
 // HelperSignsAlone reports whether the policy of a publish is signed by an exec helper, so that the helper's own approval is
@@ -302,6 +317,12 @@ func (s State) signerIndex() int {
 func (s State) HelperSignsAlone() bool {
 	i := s.signerIndex()
 	return i >= 0 && s.Keys[i].Signer.CanBatch()
+}
+
+// AppHoldsKeys reports whether the tilism app holds this device's keys: an exec helper signs for it and a helper or the app
+// holds its read key. A terminal setup whose signer is an exec helper of its own, with a sealed read key, is not the app's.
+func (s State) AppHoldsKeys() bool {
+	return s.HelperSignsAlone() && (s.ReadKeyStore == helperReadKeyStore || s.ReadKeyStore == appReadKeyStore)
 }
 
 func (s State) SignerLabel() string {
@@ -334,7 +355,7 @@ func (s State) FirstPolicyDevice() string {
 	return s.Keys[0].Label
 }
 
-var ErrNewerState = errors.New("the owner state was written by a newer tilism. Upgrade this tilism")
+var ErrNewerState = errors.New("the owner state was written by a newer Tilism Access. Upgrade this Tilism Access")
 
 // Load reads the owner state in dir. A state that is not there has no keys. A field it does not know is refused, so a
 // misspelt or newer file is never half read.
@@ -365,13 +386,13 @@ func loadIn(root *os.Root) (State, error) {
 func parseState(raw []byte) (State, error) {
 	var s State
 	if err := localstate.DecodeJSON(raw, &s); err != nil {
-		return State{}, fmt.Errorf("keys: %s is not a state this tilism reads: %w", localstate.StateFile, err)
+		return State{}, fmt.Errorf("keys: %s is not a state this Tilism Access reads: %w", localstate.StateFile, err)
 	}
 	if s.Version > stateVersion {
 		return State{}, ErrNewerState
 	}
 	if err := s.validate(); err != nil {
-		return State{}, fmt.Errorf("keys: %s is not a state this tilism reads: %w", localstate.StateFile, err)
+		return State{}, fmt.Errorf("keys: %s is not a state this Tilism Access reads: %w", localstate.StateFile, err)
 	}
 	return s, nil
 }
@@ -392,7 +413,7 @@ func (s State) validate() error {
 		return err
 	}
 	if err := s.validateRecovery(); err != nil {
-		return fmt.Errorf("it holds a recovery record that this tilism does not read: %w", err)
+		return fmt.Errorf("it holds a recovery record that this Tilism Access does not read: %w", err)
 	}
 	return s.validateChecklist()
 }

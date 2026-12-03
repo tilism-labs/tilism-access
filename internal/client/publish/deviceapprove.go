@@ -27,7 +27,7 @@ var (
 
 	// ErrHelperQuorum is a device whose admin key a signer helper holds, at an admin threshold above 1. A helper signs only a
 	// publish that 1 admin key may sign, so the reveal that leads to the device's publish is not sent.
-	ErrHelperQuorum = errors.New("a signer helper signs only a publish that 1 admin key may sign, and your policy needs more, so this device can't approve a device invite until a helper can co-sign a publish that needs more (access#801). An owner device whose admin key tilism holds can approve it")
+	ErrHelperQuorum = errors.New("a signer helper signs only a publish that 1 admin key may sign, and your policy needs more, so this device can't approve a device invite until a helper can co-sign a publish that needs more. An owner device whose admin key Tilism Access holds can approve it")
 )
 
 // deviceRules has no files that hold a label, because a device's keys enter the policy only through the publish of the verified
@@ -180,12 +180,12 @@ func (p Publisher) inTerminal(ctx context.Context, in *bufio.Reader, res DeviceR
 		switch res.Waiting {
 		case DeviceWaitJoin:
 			if !waitSaid {
-				say(p.Admin.Err, "Waiting for %s to join until %s. Ctrl-C stops the wait and leaves the invite open, and %s %[1]s on any of your devices takes it up.\n", label, hhmm(res.Invite.Expires), deviceFlowWords.approve)
+				say(p.Admin.Err, "Waiting for %s to join until %s. Ctrl-C stops the wait and leaves the invite open, and %s %[1]s on any of your devices takes it up.\n", label, Clock(res.Invite.Expires), deviceFlowWords.approve)
 				waitSaid = true
 			}
 		case DeviceWaitFollow:
 			if !p.Admin.Now().Before(res.Invite.Expires.Add(waitGrace)) {
-				return fmt.Errorf("%w, and the wait for the invite for %s ended at %s, so this command stops trying. Run tilism status to check whether %[2]s was added", res.Refusal, label, hhmm(res.Invite.Expires.Add(waitGrace)))
+				return fmt.Errorf("%w, and the wait for the invite for %s ended at %s, so this command stops trying. Run tilism status to check whether %[2]s was added", res.Refusal, label, Clock(res.Invite.Expires.Add(waitGrace)))
 			}
 			say(p.Admin.Err, "%v. Trying again.\n", res.Refusal)
 		case DeviceWaitHeadMoved:
@@ -221,7 +221,7 @@ func saidCode(w io.Writer, res DeviceResult) {
 	if by := res.Invite.InvitedBy; by != nil {
 		maker := canon.ShellWord(by.Device)
 		say(w, "Your device %s made this invite at %s. If you did not make it there, press Ctrl-C and run %s, and then run %s %s, so that its key can't make the next invite.\n",
-			maker, hhmm(by.At), deviceFlowWords.cancel(canon.ShellWord(res.Label)), deviceFlowWords.revoke, maker)
+			maker, Clock(by.At), deviceFlowWords.cancel(canon.ShellWord(res.Label)), deviceFlowWords.revoke, maker)
 	}
 	say(w, "Type the pairing code that the new device shows: ")
 }

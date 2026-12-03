@@ -162,12 +162,24 @@ func noteRollBack(ctx context.Context, e Env) error {
 	case err != nil:
 		return err
 	case pending && foreign != "":
-		noteDanger(e, "this server's rollback is pending, since its drop-in path %q holds a file that tilism did not write, "+
+		noteDanger(e, "this server's rollback is pending, since its drop-in path %q holds a file that Tilism Access did not write, "+
 			"which sshd may serve; once it is removed, run tlmaccess-apply rollback again", foreign)
 	case pending:
-		noteDanger(e, "this server's rollback is pending: sshd may still serve tilism's drop-in, since its reload has not landed, and each run tries it again")
+		noteDanger(e, "this server's rollback is pending: sshd may still serve Tilism Access's drop-in, since its reload has not landed, and each run tries it again")
 	default:
 		noteDanger(e, "this server is rolled back, so it writes no applied report, and the one below is the last from before the rollback")
+		return noteAccessLeft(ctx, e, st)
 	}
+	return nil
+}
+
+// noteAccessLeft notes, on a server whose rollback is done, that no run has taken back the accounts' sudoers drop-ins yet,
+// so that status never reads as a rollback that left no access while tlmaccess-root may still have its sudo.
+func noteAccessLeft(ctx context.Context, e Env, st *state.Store) error {
+	taken, err := st.RollBackAccessTaken(ctx)
+	if err != nil || taken {
+		return err
+	}
+	noteDanger(e, "this server's sudoers drop-ins of Tilism Access's accounts may still be in place, and each run tries to take them back")
 	return nil
 }

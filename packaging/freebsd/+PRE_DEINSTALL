@@ -1,5 +1,5 @@
 #!/bin/sh
-# pkg(8) pre-deinstall for tilism access on FreeBSD and OPNsense: refuses while tilism's drop-in is linked into sshd's
+# pkg(8) pre-deinstall for Tilism Access on FreeBSD and OPNsense: refuses while tilism's drop-in is linked into sshd's
 # configuration, and changes nothing. Removing the package then would leave sshd trusting tilism's last applied document,
 # with no apply to revoke anything, until the policy expires. Taking tilism out of sshd is the operator's step, and
 # `tlmaccess-apply rollback` is the one code that decides which link is tilism's, so this script does not remove it.
@@ -19,8 +19,8 @@ DROPINS="/etc/ssh/sshd_config.d/10-tlmaccess.conf /usr/local/etc/ssh/sshd_config
 
 for dropin in $DROPINS; do
 	if [ -L "$dropin" ]; then
-		echo "tilism-access: $dropin still links tilism into sshd, so the package is not removed." >&2
-		echo "tilism-access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
+		echo "Tilism Access: $dropin still links Tilism Access into sshd, so the package is not removed." >&2
+		echo "Tilism Access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
 		exit 1
 	fi
 done

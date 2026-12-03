@@ -61,9 +61,9 @@ func TestMismatchesNamesEachHalfFinishedSetup(t *testing.T) {
 		{"owner and agent under one user", true, Stored{Owner: Done, Agent: Done}, nil, Present, Unknown, []string{ownerwarn.DangerLine}},
 		{"an unknown agent probe withholds the danger line", true, Stored{Owner: Done}, nil, Unknown, Unknown, nil},
 		{"a mode file that can't be read is the only mode line", true, nil, ErrUnreadable, Present, Present,
-			[]string{"tilism can't read the mode file MODEFILE. Fix its permissions, or delete it and run tilism init.", ownerwarn.DangerLine}},
-		{"a mode file from a newer tilism", true, nil, ErrNewer, Unknown, Unknown,
-			[]string{"The mode file MODEFILE was written by a newer tilism. Upgrade this tilism."}},
+			[]string{"Tilism Access can't read the mode file MODEFILE. Fix its permissions, or delete it and run tilism init.", ownerwarn.DangerLine}},
+		{"a mode file from a newer Tilism Access", true, nil, ErrNewer, Unknown, Unknown,
+			[]string{"The mode file MODEFILE was written by a newer Tilism Access. Upgrade this Tilism Access."}},
 		{"a mode file that is damaged", false, nil, ErrInvalid, Unknown, Unknown,
 			[]string{"The mode file MODEFILE is damaged. Delete it and run tilism init."}},
 	}

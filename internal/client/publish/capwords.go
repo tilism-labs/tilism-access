@@ -72,7 +72,7 @@ func capLimits(entry *commonv1.Entry, adminThreshold uint64) string {
 	if !outsideTotal {
 		full = append(full, "the total of records on the server")
 	}
-	return "Tilism can't see which limit is full. On a server that the record is for, " + joinAnd(full) +
+	return "Tilism Access can't see which limit is full. On a server that the record is for, " + joinAnd(full) +
 		" may be full, and each is freed by a record that counts there and is spent, or that an owner's retire ends."
 }
 

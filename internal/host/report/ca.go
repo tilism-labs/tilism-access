@@ -43,7 +43,7 @@ func caNoticeText(fault hostreport.Refusal, host string) string {
 		return fmt.Sprintf("%s couldn't make its routine CA key in its TPM (%s), so it can't be your routine CA until its TPM works. "+
 			"Fix the TPM, and %s tries again.", host, fault.Text, host)
 	case hostreport.KindCAKeyAccount:
-		return host + " has an account tlmaccess-ca that tilism didn't make, so it makes no routine CA key. Remove or rename that account."
+		return host + " has an account tlmaccess-ca that Tilism Access didn't make, so it makes no routine CA key. Remove or rename that account."
 	case hostreport.KindCAStart:
 		return fmt.Sprintf("%s is named as your routine CA, but its CA didn't start (%s). Check its journal.", host, fault.Text)
 	}

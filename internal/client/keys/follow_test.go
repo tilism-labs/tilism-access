@@ -36,6 +36,32 @@ func TestFollowKeepsTheKeyWhoseFIDOTwinTheHeadHolds(t *testing.T) {
 	}
 }
 
+func TestFollowGivesAKeyWithNoSignerHereTheKindThatTheHeadDesignates(t *testing.T) {
+	_, line := newPubFile(t)
+	tests := []struct {
+		name string
+		had  []Key
+		kind string
+		want string
+	}{
+		{"a recovery key that the head designates", nil, policydoc.KindRecovery, kindRecovery},
+		{"a recovery key that an earlier follow recorded as another device's", []Key{{Label: "recovery-1", Pub: line, Storage: kindDevice, Kind: kindDevice}}, policydoc.KindRecovery, kindRecovery},
+		{"another device's key", nil, signer.StorageSE, kindDevice},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := State{Keys: tc.had, Published: true, Head: &Head{Version: 1, Threshold: 1}}
+			head := policydoc.Doc{Version: 2, AdminThreshold: 1, AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: line, Label: "recovery-1", Kind: tc.kind})}
+			if err := s.Follow(head, []byte("the head")); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Keys) != 1 || s.Keys[0].Kind != tc.want || !s.Keys[0].otherDevices() {
+				t.Errorf("the keys after the follow are %+v, want 1 key of kind %s with no signer here", s.Keys, tc.want)
+			}
+		})
+	}
+}
+
 func TestAcceptedRecordsOnlyTheAdminKeysThatARecordedHeadHeldAndDoesNotHold(t *testing.T) {
 	_, kept := newPubFile(t)
 	_, lost := newPubFile(t)

@@ -14,20 +14,20 @@ import (
 
 // rollbackWarning is what `tilism local rollback` says before it asks. A rollback withdraws tilism's whole drop-in, and the
 // break-glass keys are in the key files that it names, so they go too.
-const rollbackWarning = `This takes tilism out of sshd on this server until it enrols again, which needs the recovery of #339 once a
-grants document has applied. sshd then reads only this server's own key files, as it did before enrolment:
-owner certificates, routine and agent access, and the keys that tilism rendered, break-glass among them, stop
+const rollbackWarning = `This takes Tilism Access out of sshd on this server, and once your access rules have applied here, Tilism Access
+can't enrol it again yet. sshd then reads only this server's own key files, as it did before enrolment:
+owner certificates, routine and agent access, and the keys that Tilism Access rendered, break-glass among them, stop
 working here. If none of your keys is in the accounts' own authorized_keys, you can no longer log in.
 `
 
 const (
 	rollbackQuestion = "Roll this server back?"
-	rolledBackLine   = "tilism is out of sshd on this server, which serves its own sshd configuration now."
+	rolledBackLine   = "Tilism Access is out of sshd on this server, which serves its own sshd configuration now."
 	statusSealed     = "This server holds a signed applied-state report. tilism status NAME on an owner device reads it verified."
 	statusNeedsRoot  = "The rest needs root, through sudo."
 )
 
-// noReportNote is the note of root's status for a server with no report. With [hostanswer.DangerNote] it decides the
+// noReportNote is the note of root's status for a server with no report. With [hostanswer.Dangers] it decides the
 // status's exit.
 const noReportNote = hostanswer.NotePrefix + "status: " + hostanswer.NoReport
 
@@ -109,7 +109,7 @@ func localRollback(ctx context.Context, c *Call, r local.Runner) error {
 	}
 	sayAll(c.Stderr, notes)
 	if answerErr != nil {
-		return fmt.Errorf("tlmaccess-apply rollback exited %d, and its answer is not one that tilism reads: %w", res.Exit, answerErr)
+		return fmt.Errorf("tlmaccess-apply rollback exited %d, and its answer is not one that Tilism Access reads: %w", res.Exit, answerErr)
 	}
 	return fmt.Errorf("tlmaccess-apply rollback exited %d, so its answer is not taken as a rollback that landed", res.Exit)
 }
@@ -144,7 +144,7 @@ func localStatus(ctx context.Context, c *Call, r local.Runner) error {
 	if res.Exit == 0 {
 		say(c.Stdout, "%s\n", statusSealed)
 	}
-	if res.Exit != 0 || res.Says(hostanswer.DangerNote) {
+	if res.Exit != 0 || hostanswer.Dangers(res.Stderr) != nil {
 		return &ExitError{ExitLook, nil}
 	}
 	return nil
@@ -163,7 +163,7 @@ func printLiveness(ctx context.Context, c *Call, r local.Runner) error {
 		if res.Exit != 0 {
 			err = fmt.Errorf("it exited %d", res.Exit)
 		}
-		return fmt.Errorf("tlmaccess-apply status gave no answer that tilism reads: %w", err)
+		return fmt.Errorf("tlmaccess-apply status gave no answer that Tilism Access reads: %w", err)
 	}
 	if live.Started == 0 {
 		say(c.Stdout, "tlmaccess-apply %s, has not run yet\n", live.Version)

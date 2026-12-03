@@ -31,7 +31,7 @@ func (a Admin) EnsureSealKey(ctx context.Context, dir string, s *State, head *po
 	}
 	defer keepPassphrase(store)()
 	if usesHolder(store) {
-		a.say(a.Err, "This device has no seal key yet, so tilism makes one and seals it under your read key's passphrase, which it asks for once.\n")
+		a.say(a.Err, "This device has no seal key yet, so Tilism Access makes one and seals it under your read key's passphrase, which it asks for once.\n")
 		opened, err := readKeySigner(ctx, dir, os.Geteuid(), store, false)
 		if err != nil {
 			return false, err
@@ -61,7 +61,7 @@ func (a Admin) recordHelperSealKey(ctx context.Context, dir string, s *State, he
 	case err != nil:
 		return false, err
 	case sealKey != "" && sealKeyTaken(*s, head)(sealKey):
-		return false, errors.New("keys: the signer helper answers a seal key that your policy can't give this device, because it is the point of a key that the policy holds or another read key's seal key, so tilism wrote none")
+		return false, errors.New("keys: the signer helper answers a seal key that your policy can't give this device, because it is the point of a key that the policy holds or another read key's seal key, so Tilism Access wrote none")
 	}
 	if sealKey == s.SealKey {
 		return sealKey != "", nil
@@ -104,7 +104,7 @@ func askSealPub(g *gate.Gate, label, device string) (string, error) {
 	case err != nil:
 		return "", err
 	case label != device:
-		return "", fmt.Errorf("keys: the signer helper of %q holds the seal key of the read key whose device is %q, and your policy gives this device's read key the device %q, so tilism takes no seal key from the helper", label, label, device)
+		return "", fmt.Errorf("keys: the signer helper of %q holds the seal key of the read key whose device is %q, and your policy gives this device's read key the device %q, so Tilism Access takes no seal key from the helper", label, label, device)
 	}
 	return sealKey, nil
 }

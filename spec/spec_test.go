@@ -2,6 +2,7 @@ package spec
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"go/ast"
@@ -31,6 +32,7 @@ import (
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
@@ -132,6 +134,54 @@ func TestTheDeviceInviteAndDeviceJoinExamplesOfPairingMdDecode(t *testing.T) {
 	}
 	if _, err := agentdoc.DecodeDeviceJoin([]byte(block("The device join is the 415 bytes below"))); err != nil {
 		t.Errorf("the device join example: %v", err)
+	}
+}
+
+func TestTheExampleOfTheSignUpClaimsIsWhatTheBuilderWrites(t *testing.T) {
+	fence := regexp.MustCompile("(?s)```\n(.*?)\n```")
+	_, worked, _ := strings.Cut(read(t, "readauth.md"), "## A worked example")
+	workedAud := fence.FindStringSubmatch(worked)
+	lines, ok := section(read(t, "signin.md"), "Example of the sign-up claims")
+	text := strings.Join(lines, "\n")
+	blocks := fence.FindAllStringSubmatch(text, -1)
+	code := regexp.MustCompile("The code is `([A-Za-z0-9_-]+)`").FindStringSubmatch(text)
+	size := regexp.MustCompile(`The object is (\d+) bytes long`).FindStringSubmatch(text)
+	sum := regexp.MustCompile("its SHA-256 is `([0-9a-f]{64})`").FindStringSubmatch(text)
+	if workedAud == nil || !ok || len(blocks) != 2 || code == nil || size == nil || sum == nil {
+		t.Fatal("readauth.md has no worked audience, or signin.md's example has not its 2 blocks, its code, its length and its SHA-256")
+	}
+	f := strings.Fields(workedAud[1])
+	if len(f) != 3 {
+		t.Fatalf("readauth.md's worked audience %q is not TENANT URL PIN", workedAud[1])
+	}
+	s, err := svc.New(f[1], f[2], "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aud, err := readauth.SignUpAudience(s)
+	if err != nil || aud != blocks[0][1] {
+		t.Fatalf("SignUpAudience = %q, %v; want signin.md's %q", aud, err, blocks[0][1])
+	}
+	keys := os.DirFS("../testvectors/keys")
+	key := func(name string) string {
+		b, err := fs.ReadFile(keys, name+".pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	hash, err := readauth.SignUpCodeHash(code[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := key("ed25519-other")
+	doc, err := readauth.SignUpPayload(aud, hash, []string{key("ed25519"), other}, []string{key("ecdsa-p256")}, []string{other}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sha256.Sum256(doc)
+	if string(doc) != blocks[1][1] || strconv.Itoa(len(doc)) != size[1] || hex.EncodeToString(got[:]) != sum[1] {
+		t.Errorf("SignUpPayload = %s (%d bytes, SHA-256 %x); want signin.md's %s bytes with SHA-256 %s:\n%s", doc, len(doc), got, size[1], sum[1], blocks[1][1])
 	}
 }
 

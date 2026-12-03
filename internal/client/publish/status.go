@@ -542,7 +542,7 @@ func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation
 		l.look(StateUnconfirmed, doubt)
 	case verdict == enrol.Applied:
 	case report.Hash == "":
-		l.look(StateBehind, fmt.Sprintf("has applied no grants document, and version %d is expected", want.version))
+		l.look(StateBehind, fmt.Sprintf("has applied no access rules, and version %d is expected", want.version))
 	case report.Version < want.version:
 		l.look(StateBehind, fmt.Sprintf("applied version %d, which is below the expected version %d", report.Version, want.version))
 	case report.Version > want.version:

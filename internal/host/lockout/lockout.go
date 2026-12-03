@@ -31,7 +31,7 @@ var (
 	// ErrOverridden is a setting of tilism's drop-in that another line of sshd's configuration wins over, so that sshd
 	// does not read the generation's key files, its KRL or its host certificate for the account, or a HostKeyAlgorithms
 	// that keeps sshd from offering the host certificate that it reads.
-	ErrOverridden = errors.New("lockout: another line of sshd's configuration wins over tilism's drop-in")
+	ErrOverridden = errors.New("lockout: another line of sshd's configuration wins over Tilism Access's drop-in")
 	// ErrUnjudged is an account that could not be judged, because `sshd -T` or the name service failed, its entry was bad,
 	// or the check ran past its deadline. A generation that widens access is refused when it cannot be judged.
 	ErrUnjudged = errors.New("lockout: whether sshd lets an account in cannot be told")

@@ -276,6 +276,29 @@ func TestARollbackAnswersRolledBackOnlyOnceItLanded(t *testing.T) {
 	}
 }
 
+func TestARolledBackStatusNamesTheDropInsUntilARunTookThemBack(t *testing.T) {
+	const left = "sudoers drop-ins of Tilism Access's accounts may still be in place"
+	for _, c := range []struct {
+		name, mark string
+		says       bool
+	}{
+		{"a done rollback whose takeaway has not worked", `{}`, true},
+		{"a done rollback whose accounts a run took back", `{"access_taken":true}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t).enrolled(testTenant)
+			r.pipe = &fakePipeline{r: r, rep: apply.Report{}}
+			if code := r.run("", "rollback"); code != 0 {
+				t.Fatalf("rollback exited %d (%s)", code, r.errOut.String())
+			}
+			r.write(r.path("state", "rolled-back.json"), c.mark)
+			if code := r.run("", "status"); code != 0 || strings.Contains(r.errOut.String(), hostanswer.DangerNote+"this server's "+left) != c.says {
+				t.Errorf("status exited %d with %q; want 0, and the drop-ins named: %v", code, r.errOut.String(), c.says)
+			}
+		})
+	}
+}
+
 func TestARollbackWhoseReloadWaitsIsPendingAndFails(t *testing.T) {
 	for _, c := range []struct {
 		name, mark, named string

@@ -45,7 +45,7 @@ var (
 	ErrNotInPolicy = errors.New("publish: policy.yaml names no host of that name")
 	// ErrAnchorVersion is a first grants document for the host that is not the version that its anchor names, which the
 	// host would refuse.
-	ErrAnchorVersion = errors.New("publish: the host's first grants document would not be the version that its anchor names. Run host add again")
+	ErrAnchorVersion = errors.New("publish: the host's first access rules would not be the version that its anchor names. Run host add again")
 	// ErrAdminChange is a publish that changes the admin keys or their threshold and enrols a host at once. The anchor holds
 	// the head's, and the host verifies its first document under them.
 	ErrAdminChange = errors.New("publish: this publish changes the admin keys or their threshold, which the host's anchor holds. Publish the key change first, then add the host")
@@ -279,7 +279,7 @@ func (en *enrolling) vet(head policydoc.Doc, c compiled) error {
 	case i < 0 && stuck:
 		return fmt.Errorf("%w: host %s: %s", ErrUnfollowed, at, note)
 	case i < 0:
-		return fmt.Errorf("%w: host %s gets no grants document in this publish", ErrAnchorVersion, at)
+		return fmt.Errorf("%w: host %s gets no access rules in this publish", ErrAnchorVersion, at)
 	case c.grants[i].Grants.Version != en.Version:
 		return fmt.Errorf("%w: host %s would get version %d, and the anchor says %d", ErrAnchorVersion, at, c.grants[i].Grants.Version, en.Version)
 	}
@@ -329,13 +329,13 @@ func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, servi
 	at := canon.Quote([]byte(en.Name))
 	store, err := hosts.Load(paths.Owner)
 	if err != nil {
-		return nil, fmt.Errorf("the policy that names host %s is published, and its key document was not sent, so no grants document was sent for it. %s: %w", at, keyDocAdvice, err)
+		return nil, fmt.Errorf("the policy that names host %s is published, and its key document was not sent, so no access rules were sent for it. %s: %w", at, keyDocAdvice, err)
 	}
 	record := store[en.Name]
 	kept, err := enrol.UploadKeyDoc(ctx, pl.call, service, en.tenant, en.trust, record.KeyDoc, k.doc, k.sig, p.Admin.Now())
 	p.noteKeyDocAnswer(paths, s, en.Name, err)
 	if err != nil {
-		return nil, fmt.Errorf("the policy that names host %s is published, and its key document was not kept, so no grants document was sent for it. %s: %w", at, keyDocAdvice, err)
+		return nil, fmt.Errorf("the policy that names host %s is published, and its key document was not kept, so no access rules were sent for it. %s: %w", at, keyDocAdvice, err)
 	}
 	record.KeyDoc = kept
 	store[en.Name] = record
@@ -345,4 +345,4 @@ func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, servi
 	return kept, nil
 }
 
-const keyDocAdvice = "Run host add again for the key document, and then tilism publish for its grants document"
+const keyDocAdvice = "Run host add again for the key document, and then tilism publish for its access rules"

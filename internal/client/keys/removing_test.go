@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -16,6 +17,7 @@ func TestAMarkedKeyNeverSignsAndTheRecoveryKeySignsOnlyWhenNothingElseCan(t *tes
 		name     string
 		recovery bool
 		file     bool
+		followed bool
 		mark     []int
 		want     string
 		errText  string
@@ -26,6 +28,7 @@ func TestAMarkedKeyNeverSignsAndTheRecoveryKeySignsOnlyWhenNothingElseCan(t *tes
 		{name: "the recovery key does not sign while another key can", recovery: true, file: true, want: "laptop"},
 		{name: "a marked recovery key does not sign either", recovery: true, file: true, mark: []int{0, 1}, errText: "none of this device's admin keys can sign here"},
 		{name: "a recovery key whose file is gone is refused with its path", recovery: true, mark: []int{0}, errText: filepath.Join("keys", recoveryLabels[0])},
+		{name: "a recovery key that another device holds does not sign", recovery: true, followed: true, mark: []int{0}, errText: "none of this device's admin keys can sign here"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,6 +36,9 @@ func TestAMarkedKeyNeverSignsAndTheRecoveryKeySignsOnlyWhenNothingElseCan(t *tes
 			w.setState(t, func(s *State) {
 				if tc.recovery {
 					s.Keys[1] = recoveryKeyOf(w)
+				}
+				if tc.followed {
+					s.Keys[1].Storage, s.Keys[1].Signer = kindDevice, signer.Config{}
 				}
 				for _, i := range tc.mark {
 					if err := s.MarkRemoving(s.Keys[i].Pub); err != nil {

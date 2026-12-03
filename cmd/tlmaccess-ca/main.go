@@ -23,7 +23,7 @@ import (
 
 const (
 	name        = "tlmaccess-ca"
-	description = "tilism access: the routine CA service"
+	description = "Tilism Access: the routine CA service"
 )
 
 // The exit codes: 0 for a clean stop or a finished one-shot mode, 1 for a failure, 2 for a wrong command line, and for

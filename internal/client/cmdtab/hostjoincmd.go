@@ -297,7 +297,7 @@ func hostJoinSentence(res publish.JoinResult) string {
 		"used":                        fmt.Sprintf("Another account answered this code. If %s shows a new code, type that. If it shows an account, that account isn't yours, so reinstall %[1]s.", name),
 		publish.JoinEndJoined:         fmt.Sprintf("Added %s.", name),
 		"lost":                        fmt.Sprintf("%s's answer was lost on the way, and %[1]s wasn't added. Run sudo tlmaccess-apply join on %[1]s again.", name),
-		publish.JoinEndOldBuild:       fmt.Sprintf("%s installed a tilism release older than this device accepts. Copy the install command again and run it on %[1]s.", name),
+		publish.JoinEndOldBuild:       fmt.Sprintf("%s installed a Tilism Access release older than this device accepts. Copy the install command again and run it on %[1]s.", name),
 		publish.JoinEndDeclined:       fmt.Sprintf("%s wasn't added. Nothing changed on it.", name),
 		"cancelled":                   fmt.Sprintf("%s wasn't added. Nothing changed on it.", name),
 		"mismatch":                    fmt.Sprintf("This device couldn't confirm the code with %s, so nothing was signed. Someone between %[1]s and this device may have changed what %[1]s sent. Run sudo tlmaccess-apply join on %[1]s again for a new code.", name),
@@ -320,9 +320,9 @@ func hostJoinSentence(res publish.JoinResult) string {
 			name),
 	}
 	reasons := map[string]string{
-		publish.JoinReasonFormat:     fmt.Sprintf("Reinstall tilism on %s.", name),
+		publish.JoinReasonFormat:     fmt.Sprintf("Reinstall Tilism Access on %s.", name),
 		publish.JoinReasonKRLListing: fmt.Sprintf("%s couldn't check its own SSH key revocation list. Run the install's join again on %[1]s.", name),
-		publish.JoinReasonCAKeyInUse: fmt.Sprintf("%s offered a routine CA key that your account already uses. Reinstall tilism on %[1]s, then run the install's join again.", name),
+		publish.JoinReasonCAKeyInUse: fmt.Sprintf("%s offered a routine CA key that your account already uses. Reinstall Tilism Access on %[1]s, then run the install's join again.", name),
 	}
 	id := res.Stop
 	if id == "" {
@@ -360,7 +360,7 @@ func routineCASentence(res publish.JoinResult, name string) string {
 		switch from {
 		case "":
 		case publish.HostedCA:
-			s += " tilism's hosted CA doesn't come back by itself."
+			s += " Tilism Access's hosted CA doesn't come back by itself."
 		default:
 			s += fmt.Sprintf(" %s can sign them again if you make it your routine CA.", from)
 		}
@@ -370,7 +370,7 @@ func routineCASentence(res publish.JoinResult, name string) string {
 	switch from {
 	case "":
 	case publish.HostedCA:
-		s += fmt.Sprintf(" Your routine CA moves from tilism's hosted CA to %s, which then signs your agents' certificates in its place.", name)
+		s += fmt.Sprintf(" Your routine CA moves from Tilism Access's hosted CA to %s, which then signs your agents' certificates in its place.", name)
 	default:
 		s += fmt.Sprintf(" Your routine CA moves from %s to %s.", from, name)
 	}

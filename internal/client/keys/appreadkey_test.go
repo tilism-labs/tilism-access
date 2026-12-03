@@ -82,7 +82,7 @@ func TestOpenReadKeyInACallSignsOnlyWithTheReadKeyThatTheAppHolds(t *testing.T) 
 		{name: "the app's read key, once a policy holds it", store: appReadKeyStore, call: true, read: signertest.ServeOther, signer: readKey, asked: []string{"read pub", "read sign"}},
 		{name: "the app's read key while it is staged", store: appReadKeyStore, staged: true, call: true, read: signertest.ServeOther, signer: adminKey, asked: []string{"admin pub", "admin sign"}},
 		{name: "the app's read key asked to sign a policy", store: appReadKeyStore, call: true, read: signertest.ServeOther, policy: true, err: ErrReadNamespace.Error(), asked: []string{"read pub"}},
-		{name: "the app's read key outside a call", store: appReadKeyStore, err: "held by the tilism app"},
+		{name: "the app's read key outside a call", store: appReadKeyStore, err: "held by the Tilism Access app"},
 		{name: "an app whose read key is its admin key", store: appReadKeyStore, call: true, read: signertest.Serve, err: "not the key recorded for it", asked: []string{"read pub"}},
 		{name: "a read key that a store holds, in a call", store: "fake-store", call: true, read: signertest.ServeOther, err: "which a call does not open"},
 	}

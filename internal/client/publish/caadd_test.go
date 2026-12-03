@@ -185,6 +185,7 @@ func TestAddingAServerAsTheCARefusesKeysThatTheOwnerDidNotChoose(t *testing.T) {
 	}
 	rows = append(rows,
 		row{name: "host add/a pin that nothing but an answer vouches for", wantErr: ErrCAPinUnconfirmed, run: func(t *testing.T, a *addWorld) error {
+			a.admin.In = strings.NewReader("\n")
 			a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), CA: caKeysOf(t, hostreport.CustodyTPM), RootLogin: hostanchor.RootDirect, KRLListing: true})
 			h := a.args(t)
 			h.CAChoice = ca
@@ -239,7 +240,7 @@ func TestTheRootLoginRidesInTheAddUnlessTheFileGivesItAlready(t *testing.T) {
 		wantGrant   bool
 	}{
 		{name: "a server that root logs in to", file: entry, wantAccount: names.RootAccount, wantGrant: true},
-		{name: "a server with tilism's root account", wantAccount: names.TilismRootAccount, wantGrant: true,
+		{name: "a server with Tilism Access's root account", wantAccount: names.TilismRootAccount, wantGrant: true,
 			file: "hosts:\n  web1: {target: " + addTarget + ", root_account: " + names.TilismRootAccount + "}\nroutine_sync_hours: 24\n"},
 		{name: "a file whose grant on every server gives the login already", wantAccount: names.RootAccount,
 			file: entry + "grants:\n  - {who: owner, as: root, on: \"*\"}\n"},
@@ -275,7 +276,7 @@ func TestAJoinsGetsSayWhatItsApprovalSigns(t *testing.T) {
 		wantFrom  string
 	}{
 		{name: "a server that root logs in to", head: policydoc.Doc{AdminThreshold: 1}, root: hostanchor.RootDirect, wantLogin: names.RootAccount},
-		{name: "a server that only tilism's root account reaches", head: policydoc.Doc{AdminThreshold: 1}, root: hostanchor.RootAccount, wantLogin: names.TilismRootAccount},
+		{name: "a server that only Tilism Access's root account reaches", head: policydoc.Doc{AdminThreshold: 1}, root: hostanchor.RootAccount, wantLogin: names.TilismRootAccount},
 		{name: "a blocked root login", head: policydoc.Doc{AdminThreshold: 1}, root: hostanchor.RootBlocked},
 		{name: "--ca under the owner's CA on ca1", head: ownCA, root: hostanchor.RootDirect, ca: true, wantLogin: names.RootAccount, wantFrom: "ca1"},
 		{name: "--ca with a blocked root login under the owner's CA on ca1", head: ownCA, root: hostanchor.RootBlocked, ca: true, wantFrom: "ca1"},

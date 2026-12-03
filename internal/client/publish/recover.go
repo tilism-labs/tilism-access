@@ -16,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -200,7 +201,7 @@ func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, 
 	if err != nil {
 		return err
 	}
-	file, err := renderRecovered(head)
+	file, err := renderHeadPolicy(head)
 	if err != nil {
 		return err
 	}
@@ -211,12 +212,12 @@ func (p Publisher) setUpFromBackup(ctx context.Context, paths localstate.Paths, 
 	if err := p.saveRecovered(paths, head, file, s); err != nil {
 		return err
 	}
-	say(a.Out, "This device is set up from your backup key %s, at policy version %d.\n", admin.Label, head.Doc().Version)
+	say(a.Out, "This device is set up from your backup key %s.\n", admin.Label)
 	return nil
 }
 
-// renderRecovered is policy.yaml of head, rendered before anything of the state is written.
-func renderRecovered(head policydoc.Parsed) ([]byte, error) {
+// renderHeadPolicy is policy.yaml of head, rendered before anything of the state is written.
+func renderHeadPolicy(head policydoc.Parsed) ([]byte, error) {
 	file, err := policy.Render(head.Doc())
 	if err != nil {
 		return nil, fmt.Errorf("policy version %d can't be written as policy.yaml, so nothing more was written: %w", head.Doc().Version, err)
@@ -224,11 +225,18 @@ func renderRecovered(head policydoc.Parsed) ([]byte, error) {
 	return file, nil
 }
 
+// writeHeadPolicy writes file, the policy.yaml of [renderHeadPolicy], to the owner state directory. It is written before
+// the state that follows that head, so that a state without its policy.yaml never exists and a rerun repairs what a crash
+// left.
+func writeHeadPolicy(owner string, file []byte) error {
+	return localstate.WriteFile(filepath.Join(owner, policy.FileName), file)
+}
+
 // saveRecovered writes s after the follower's record and any key file of s: first file, the policy.yaml of head
-// ([renderRecovered]), and last state.json, so that a state without its policy.yaml never exists and a rerun finds no state until
-// both are written.
+// ([renderHeadPolicy]), and last state.json, so that a state without its policy.yaml never exists and a rerun finds no state
+// until both are written.
 func (p Publisher) saveRecovered(paths localstate.Paths, head policydoc.Parsed, file []byte, s keys.State) error {
-	if err := localstate.WriteFile(filepath.Join(paths.Owner, policy.FileName), file); err != nil {
+	if err := writeHeadPolicy(paths.Owner, file); err != nil {
 		return err
 	}
 	if err := s.Follow(head.Doc(), head.Bytes()); err != nil {
@@ -480,10 +488,10 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	for _, h := range addAgain {
 		again = append(again, h.name)
 		if h.unread {
-			say(w, "%s keeps your access rules and still lets you log in, but tilism couldn't read its record, so add it again to be sure that it can report.\n", h.name)
+			say(w, "%s keeps your access rules and still lets you log in, but Tilism Access couldn't read its record, so add it again to be sure that it can report.\n", h.name)
 			continue
 		}
-		say(w, "%s keeps your access rules and still lets you log in, but it can't report to tilism until it is added again.\n", h.name)
+		say(w, "%s keeps your access rules and still lets you log in, but it can't report to Tilism Access until it is added again.\n", h.name)
 	}
 	if len(unpinned) == 1 {
 		say(w, "To pin %s, take these steps:\n", unpinned[0])
@@ -491,7 +499,7 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 		say(w, "To pin %s, take these steps for each server:\n", joinAnd(unpinned))
 	}
 	say(w, "  1. Reach the server without tilism: with its break-glass key if the account has one, otherwise at its console.\n")
-	say(w, "  2. Read the fingerprint of its host key there with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.\n")
+	say(w, "  2. Read the fingerprint of its host key there with %s.\n", hosts.KeyCommand)
 	say(w, "  3. Run tilism host add NAME --fingerprint FP, which pins its ssh host key.\n")
 	say(w, "  4. Run tilism login.\n")
 	switch len(again) {
@@ -502,7 +510,7 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	default:
 		say(w, "To add %s again, so that they can report, go on for each of them:\n", joinAnd(again))
 	}
-	say(w, "  5. Run tilism host remove NAME, reinstall tilism access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
+	say(w, "  5. Run tilism host remove NAME, reinstall Tilism Access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
 }
 
 // recovered ends a recovery in which every owed step returned nil: it retakes the locks that the run let go and marks the mode
@@ -609,5 +617,5 @@ func adminKeyOf(doc policydoc.Doc, backup ssh.PublicKey) (policydoc.AdminKey, er
 			return k, nil
 		}
 	}
-	return policydoc.AdminKey{}, fmt.Errorf("this backup key is no admin key of the head policy, version %d, so the account does not trust it any more and nothing was written past the record of the walk. Ask an owner device that you still have to add a new key", doc.Version)
+	return policydoc.AdminKey{}, fmt.Errorf("this backup key is no admin key of your published policy, version %d, so the account does not trust it any more and nothing was written past the record of the walk. Ask an owner device that you still have to add a new key", doc.Version)
 }

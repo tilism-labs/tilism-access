@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -100,7 +101,7 @@ func (a *addWorld) servedDanger(t *testing.T) string {
 		t.Fatal(err)
 	}
 	g, _ := draft.DraftGrants()
-	return fmt.Sprintf("danger: web1 was not rolled back, so it keeps applying version %d of its grants document, and no revocation reaches it, until %s.", g.Version, time.Unix(g.Expires, 0).UTC().Format(time.RFC3339))
+	return fmt.Sprintf("danger: web1 was not rolled back, so it keeps applying version %d of its access rules, and no revocation reaches it, until %s.", g.Version, time.Unix(g.Expires, 0).UTC().Format(time.RFC3339))
 }
 
 const (
@@ -146,13 +147,19 @@ func TestHostRemove(t *testing.T) {
 		caDropped bool
 	}{
 		{name: "a reachable host is rolled back, published without, and its record dropped", delegate: true, rollbacks: 1, outcome: outcomeRemoved,
-			wantOut: []string{"web1 confirmed its rollback", "web1 is out of the policy (version 4), and serves its own sshd configuration", "sudo sh uninstall.sh", "Its last host certificate lapses at", "re-enrol of #339", "Run tilism login to rewrite your ssh config without web1"}},
+			reply:   enroltest.Reply{Text: rolledBackAnswer, Stderr: hostanswer.DangerNote + hostanswer.RolledBackDanger + "\n"},
+			wantOut: []string{"web1 confirmed its rollback", "web1 is out of the policy, and serves its own sshd configuration", "sudo sh uninstall.sh", "Its last host certificate lapses at", "Tilism Access can't add web1 again yet", "Run tilism login to rewrite your ssh config without web1"},
+			notOut:  []string{"web1 said"}},
+		{name: "a confirmed rollback beside a danger note shows the note and publishes", rollbacks: 1, outcome: outcomeRemoved,
+			reply:   enroltest.Reply{Text: rolledBackAnswer, Stderr: "Welcome to web1\n" + hostanswer.DangerNote + "the drop-ins may still be there\n"},
+			wantOut: []string{"web1 confirmed its rollback", `  web1 said "tlmaccess-apply: danger: the drop-ins may still be there"`, "web1 is out of the policy"},
+			notOut:  []string{"Welcome to web1"}},
 		{name: "a file that already lacks web1 while the head lists it publishes", rollbacks: 1, outcome: outcomeRemoved,
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
 				a.writePolicy(t, "hosts:\n  db1: {target: "+removeDB1+"}\nroutine_sync_hours: 24\ngrants:\n  - {who: owner, as: deploy, on: db1}\n")
 			}},
 		{name: "a head without web1 and a leftover record drops the record and publishes nothing", outcome: outcomeRecordGone,
-			wantOut: []string{"web1 is out of the policy (version 4), and its record is dropped from this device", "did not see whether it was rolled back", "re-enrol of #339"},
+			wantOut: []string{"web1 is out of the policy, and its record is dropped from this device", "did not see whether it was rolled back", "Tilism Access can't add web1 again yet"},
 			notOut:  []string{"serves its own sshd configuration", "uninstall.sh"},
 			prepare: func(t *testing.T, a *addWorld, _ *bool) { a.saveStore(t, removeOnce(t, a)) }},
 		{name: "a head without web1 and a leftover record that is marked rolled back says that the host confirmed", outcome: outcomeRecordGone,
@@ -182,7 +189,7 @@ func TestHostRemove(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, _ *bool) { removeOnce(t, a) }},
 		{name: "a forced removal that the person confirms shows the danger line and publishes without a rollback", outcome: outcomeRemoved, danger: true,
 			prepare: func(_ *testing.T, _ *addWorld, force *bool) { *force = true },
-			wantOut: []string{"web1 is not rolled back, because of --force", "and was not rolled back, so it still serves tilism's sshd configuration"}},
+			wantOut: []string{"web1 is not rolled back, because of --force", "and was not rolled back, so it still serves Tilism Access's sshd configuration"}},
 		// A helper that batches asks in its own window, so the person is asked at the terminal only when it has no batch.
 		{name: "a forced removal that the person declines shows the danger line and changes nothing", in: "n\n", outcome: outcomeUntouched, danger: true, failText: "not confirmed",
 			prepare: func(t *testing.T, a *addWorld, force *bool) {

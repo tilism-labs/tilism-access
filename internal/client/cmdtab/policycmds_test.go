@@ -56,7 +56,7 @@ func TestCheckOfflineJudgesTheFileOfTheOwnerStateOrOfItsFlag(t *testing.T) {
 		stderr   string
 	}{
 		{"a clean file in the owner state", "hosts:\n  web1: {}\n", []string{"check", "--offline"}, ExitDone, "policy.yaml has no errors", ""},
-		{"the example of policy-file.md", string(example), []string{"check", "--offline"}, ExitDone, "come from the published head", ""},
+		{"the example of policy-file.md", string(example), []string{"check", "--offline"}, ExitDone, "also checks it against your published policy", ""},
 		{"a key of the file that is the device's read key", "hosts: {}\nagents:\n  a: {key: " + readKey + "}\n", []string{"check", "--offline"}, ExitFailed, "(Key)", ""},
 		{"a finding in the owner state's file", "hosts: {}\nadmin_keys: []\n", []string{"check", "--offline"}, ExitFailed,
 			`policy.yaml:2: unknown field "admin_keys" in the top level of the file (admin keys come from "tilism key add")`, ""},

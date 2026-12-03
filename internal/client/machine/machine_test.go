@@ -84,7 +84,7 @@ func TestInit(t *testing.T) {
 		{name: "a named mode runs its setup", args: []string{"owner"}, calls: []Mode{Owner}},
 		{name: "setups run owner, server, agent whatever the order given", args: []string{"agent", "--token-file", "-", "server", "owner"}, calls: []Mode{Owner, Server, Agent}},
 		{name: "--recover runs the recovery and never the owner setup", args: recoverArgs, calls: []Mode{recoverCall}},
-		{name: "numbers answer the question", terminal: true, input: "1 2\n", calls: []Mode{Owner, Agent}, says: "3  Server  people and agents log in to this machine through tilism\n"},
+		{name: "numbers answer the question", terminal: true, input: "1 2\n", calls: []Mode{Owner, Agent}, says: "3  Server  people and agents log in to this machine through Tilism Access\n"},
 		{name: "typed words answer it too", terminal: true, input: "Owner server\n", calls: []Mode{Owner, Server}},
 		{name: "a bad answer is asked again", terminal: true, input: "9\nowner x\n\n3\n", calls: []Mode{Server},
 			says: "Type one or more numbers from 1 to 3, separated by spaces.\n> "},

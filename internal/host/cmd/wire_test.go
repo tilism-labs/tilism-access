@@ -176,7 +176,7 @@ func TestProbeMakesTheProbeAccountBeforeSshdStartsAndRefusesOneThatTilismDidNotM
 		wantKept  []string
 	}{
 		{"a host with no probe account", "", true, true, []string{"deploy", "tlmaccess-probe"}},
-		{"an account of that name that tilism did not make", "tlmaccess-probe:x:998:998::/nonexistent:/usr/sbin/nologin", false, false, []string{"deploy"}},
+		{"an account of that name that Tilism Access did not make", "tlmaccess-probe:x:998:998::/nonexistent:/usr/sbin/nologin", false, false, []string{"deploy"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			host, f := probeHost(t, row.passwd)

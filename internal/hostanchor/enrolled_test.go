@@ -107,7 +107,7 @@ func TestDecodeEnrolledHoldsEachFieldToItsRules(t *testing.T) {
 		{"a reason beside a root login that is not blocked", answerAs(``, ``, `"root_login":"account","root_login_why":"no",`), false},
 		{"a reason over the cap", answerAs(``, ``, fmt.Sprintf(`"root_login":"blocked","root_login_why":%q,`, strings.Repeat("a", MaxRootLoginWhy+1))), false},
 		{"an install user that is root", answerAs(``, `"install_user":"root",`, `"root_login":"direct",`), false},
-		{"an install user that is tilism's root account", answerAs(``, `"install_user":"tlmaccess-root",`, `"root_login":"account",`), false},
+		{"an install user that is Tilism Access's root account", answerAs(``, `"install_user":"tlmaccess-root",`, `"root_login":"account",`), false},
 		{"a delegate key with no issuer", answer(fmt.Sprintf(`"delegate_pub":%q,`, p256)), true},
 		{"a delegate key of another type", answer(fmt.Sprintf(`"delegate_pub":%q,`, report)), false},
 		{"a delegate key on another curve", answer(fmt.Sprintf(`"delegate_pub":%q,`, p384)), false},

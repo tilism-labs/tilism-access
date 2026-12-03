@@ -78,6 +78,7 @@ func startsAsCertificate(tbs []byte) bool {
 // gives the signer back.
 type Gate struct {
 	signer     ssh.Signer
+	config     signer.Config
 	baseline   Baseline
 	ask        func() error
 	once       sync.Once
@@ -111,6 +112,14 @@ func LoadAsking(ctx context.Context, c signer.Config, ask signer.Ask) (*Gate, er
 	}
 	return New(s), nil
 }
+
+// WithConfig records c, the config that the gate's signer was loaded from, and returns the gate. Only [Gate.Asking] reads it.
+func (g *Gate) WithConfig(c signer.Config) *Gate {
+	g.config = c
+	return g
+}
+
+func (g *Gate) Asking(what string) string { return g.config.Asking(what) }
 
 // WithBaseline sets what the gate knows of the policy chain, and returns the gate. Until it is set, the gate signs no
 // policy, no bundle object and no host certificate.
@@ -551,7 +560,7 @@ var ErrNoApproval = errors.New("gate: no approved publish to sign")
 
 // ErrNotApproved is a request to [Gate.SignApproved] whose grants documents are not what the approval showed with only the
 // certificates added. Nothing was signed and no helper ran.
-var ErrNotApproved = errors.New("gate: refusing to sign grants documents that are not the ones the owner approved")
+var ErrNotApproved = errors.New("gate: refusing to sign access rules that are not the ones the owner approved")
 
 // Approval is the publish that [Gate.SignHostCerts] sent to the helper with the certificates, which the owner approved.
 // [Gate.SignApproved] holds the follow-on to those bytes, so a caller that was led astray cannot ask for a signature of
@@ -638,7 +647,7 @@ func (p Publish) checkCertified(certs []*ssh.Certificate) error {
 	for _, raw := range p.Grants {
 		doc, _, err := cutHostCert(raw)
 		if err != nil {
-			return fmt.Errorf("%w: a grants document: %w", signer.ErrShape, err)
+			return fmt.Errorf("%w: a set of access rules: %w", signer.ErrShape, err)
 		}
 		keep[doc.Server] = doc.HostCertKeep
 	}
@@ -647,11 +656,11 @@ func (p Publish) checkCertified(certs []*ssh.Certificate) error {
 		kept, ofBundle := keep[c.KeyId]
 		switch {
 		case !ofBundle:
-			return fmt.Errorf("%w: a host certificate for %q, which no grants document of the publish is for", signer.ErrShape, c.KeyId)
+			return fmt.Errorf("%w: a host certificate for %q, which no access rules of the publish are for", signer.ErrShape, c.KeyId)
 		case seen[c.KeyId]:
 			return fmt.Errorf("%w: 2 host certificates for %q", signer.ErrShape, c.KeyId)
 		case kept:
-			return fmt.Errorf("%w: the grants document of %q says host_cert_keep, and the server gets a certificate", signer.ErrShape, c.KeyId)
+			return fmt.Errorf("%w: the access rules of %q say host_cert_keep, and the server gets a certificate", signer.ErrShape, c.KeyId)
 		}
 		seen[c.KeyId] = true
 	}
@@ -696,15 +705,15 @@ func (g *Gate) SignApproved(a Approval, grants [][]byte) (Signed, error) {
 // mismatch is caught here as [ErrNotApproved].
 func (a Approval) holds(grants [][]byte) error {
 	if len(grants) != len(a.publish.Grants) {
-		return fmt.Errorf("%w: %d grants documents, and the approval showed %d", ErrNotApproved, len(grants), len(a.publish.Grants))
+		return fmt.Errorf("%w: %d sets of access rules, and the approval showed %d", ErrNotApproved, len(grants), len(a.publish.Grants))
 	}
 	for i, raw := range grants {
 		doc, cut, err := cutHostCert(raw)
 		if err != nil {
-			return fmt.Errorf("%w: grants document %d: %w", ErrNotApproved, i, err)
+			return fmt.Errorf("%w: set of access rules %d: %w", ErrNotApproved, i, err)
 		}
 		if !bytes.Equal(cut, a.publish.Grants[i]) {
-			return fmt.Errorf("%w: grants document %d, for %q, is not the one that was shown", ErrNotApproved, i, doc.Server)
+			return fmt.Errorf("%w: set of access rules %d, for %q, is not the one that was shown", ErrNotApproved, i, doc.Server)
 		}
 		var carried []byte
 		if doc.HostCert != "" {
@@ -715,7 +724,7 @@ func (a Approval) holds(grants [][]byte) error {
 			carried = cert.Marshal()
 		}
 		if !bytes.Equal(carried, a.certs[doc.Server]) {
-			return fmt.Errorf("%w: the host certificate in the grants document of %q is not the one that was signed for it", ErrNotApproved, doc.Server)
+			return fmt.Errorf("%w: the host certificate in the access rules of %q is not the one that was signed for it", ErrNotApproved, doc.Server)
 		}
 	}
 	return nil

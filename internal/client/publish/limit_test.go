@@ -49,7 +49,7 @@ func TestAPublishThatTheLimitHoldsBackWaitsAndSendsTheSameBytesAgain(t *testing.
 				return err
 			},
 			sent:     func(co *coordinatorFake) []proto.Message { return messages(co.grants) },
-			wantSent: 3, line: "takes 10 new grants documents for each server at once",
+			wantSent: 3, line: "takes 10 new sets of access rules for each server at once",
 			asked: slices.Concat(firstAsked, []string{"sign-host-certs", "sign-publish"})},
 	}
 	for _, tc := range tests {

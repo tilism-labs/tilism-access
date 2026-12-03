@@ -3,14 +3,17 @@ package publish
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
@@ -116,7 +119,9 @@ func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T
 		id      string
 		refused bool
 		breaks  bool
+		noHead  string
 	}{
+		{name: "after policy.yaml is written", stop: "policy_yaml"},
 		{name: "after the signature is recorded", stop: "keylist_sig"},
 		{name: "after the signature is recorded and a later publish moved the head", stop: "keylist_sig", moved: true},
 		{name: "after the coordinator held the list and its answer was lost", lose: true, says: keyListNotSent + ": ", id: stopService},
@@ -128,12 +133,15 @@ func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T
 		{name: "after the coordinator refused the list for good, with a signer that keeps no baseline", refuse: ownerv1.Refusal_REFUSAL_CHAIN,
 			fault: signertest.FaultSignOnly, says: ". " + keyListFinal + ". ", ends: rejoinAdvice("desktop"), refused: true},
 		{name: "after the state recorded the first head", stop: "keylist"},
+		{name: "after the state recorded the first head, with the head lapsed by the rerun", stop: "keylist", noHead: "lapsed"},
+		{name: "after the state recorded the first head, with no head stored", stop: "keylist", noHead: "unstored"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWalkWorld(t, exampleTenant)
-			head := w.withDevice(w.device())
+			head := w.withHosts(t, w.withDevice(w.device()), "web1")
 			w.put(t, head)
+			w.serveHost(t, head, "web1")
 			signed := w.adminSigns(t)
 			var stop func(step string) error
 			if tc.stop != "" {
@@ -190,7 +198,20 @@ func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T
 			if tc.moved {
 				head.Version, head.Previous = 9, policydoc.Hash(signedPolicy(t, head).Doc)
 				w.put(t, head)
+				w.serveHost(t, head, "web1")
 				wantVersion, wantSigns = head.Version, 2
+			}
+			wantPins := map[string]hosts.Pin{"web1": hosts.PinHostCert}
+			switch tc.noHead {
+			case "lapsed":
+				w.now = time.Unix(head.Expires+1, 0)
+			case "unstored":
+				if err := os.Remove(filepath.Join(w.paths.Owner, localstate.FollowerFile)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.noHead != "" {
+				wantPins = map[string]hosts.Pin{}
 			}
 			if err := w.run(t, nil); err != nil {
 				t.Fatalf("the rerun = %v, want exit 0", err)
@@ -205,6 +226,19 @@ func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T
 			sent, err := policydoc.DecodeKeyList(lists[len(lists)-1].GetObject())
 			if err != nil || sent.Version != wantVersion {
 				t.Errorf("the last key list sent is of version %d (%v), want version %d", sent.Version, err, wantVersion)
+			}
+			if !tc.refused {
+				held := w.agent.chain.heldLists()
+				if len(held) == 0 {
+					t.Fatal("the coordinator holds no key list after the rerun")
+				}
+				if kl, err := policydoc.DecodeKeyList(held[len(held)-1].GetObject()); err != nil || kl.Version != wantVersion {
+					t.Errorf("the last key list held is of version %d (%v), want version %d", kl.Version, err, wantVersion)
+				}
+			}
+			w.wantHeadPolicy(t, head)
+			if got := w.pinned(t); !maps.Equal(got, wantPins) {
+				t.Errorf("the rerun pinned %v, want %v", got, wantPins)
 			}
 		})
 	}

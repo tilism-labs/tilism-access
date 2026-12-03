@@ -116,10 +116,10 @@ func readKeptRecord(path string) (keptRecord, error) {
 	}
 	var rec keptRecord
 	if err := localstate.DecodeJSON(raw, &rec); err != nil {
-		return keptRecord{}, fmt.Errorf("agentdir: %s is not a record this tilism reads: %w", path, err)
+		return keptRecord{}, fmt.Errorf("agentdir: %s is not a record this Tilism Access reads: %w", path, err)
 	}
 	if rec.Version != keptVersion {
-		return keptRecord{}, fmt.Errorf("agentdir: %s has version %d, and this tilism reads version %d. Upgrade tilism if the file is newer", path, rec.Version, keptVersion)
+		return keptRecord{}, fmt.Errorf("agentdir: %s has version %d, and this Tilism Access reads version %d. Upgrade Tilism Access if the file is newer", path, rec.Version, keptVersion)
 	}
 	return rec, nil
 }
@@ -157,7 +157,7 @@ func pruneKept(reqDir string, now time.Time) (int, error) {
 		return 0, fmt.Errorf("agentdir: %w", err)
 	}
 	if len(entries) > maxKeptEntries {
-		return 0, fmt.Errorf("agentdir: %s holds more than %d entries, which no run of tilism leaves. Remove the ones that are not requests", reqDir, maxKeptEntries)
+		return 0, fmt.Errorf("agentdir: %s holds more than %d entries, which no run of Tilism Access leaves. Remove the ones that are not requests", reqDir, maxKeptEntries)
 	}
 	left := 0
 	for _, e := range entries {

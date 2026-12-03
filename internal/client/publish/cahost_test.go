@@ -238,7 +238,7 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 		}},
 		{name: "a pin that nothing but an answer vouched for", wantErr: ErrCAPinUnconfirmed, world: func(t *testing.T) *addWorld {
 			a := newAddWorld(t)
-			a.admin.In = strings.NewReader("y\ny\n")
+			a.admin.In = strings.NewReader("\ny\n")
 			var look *LookError
 			if err := a.add(t, a.args(t)); !errors.As(err, &look) {
 				t.Fatalf("host add with a first-use pin = %v, want the look that says the key is not confirmed", err)
@@ -362,7 +362,7 @@ func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 
 func TestTheWordsBeforeTheApprovalNameTheCAThatAMoveReplaces(t *testing.T) {
 	t.Parallel()
-	const other, hosted = "Your routine CA is on ca1 now. Once this publish is out ca1 signs nothing, and tilism ca uninstall ca1 removes its key.", "Your routine CA is tilism's hosted CA now."
+	const other, hosted = "Your routine CA is on ca1 now. Once this publish is out ca1 signs nothing, and tilism ca uninstall ca1 removes its key.", "Your routine CA is Tilism Access's hosted CA now."
 	ca, relay := keyLineOf(t), keyLineOf(t)
 	for _, tc := range []struct {
 		name string
@@ -373,7 +373,7 @@ func TestTheWordsBeforeTheApprovalNameTheCAThatAMoveReplaces(t *testing.T) {
 		{name: "the owner's CA on ca1", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer, CAHost: policydoc.CAHost{Name: "ca1", RelayKey: relay}}, want: other},
 		{name: "the owner's CA on web1", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer, CAHost: policydoc.CAHost{Name: "web1", RelayKey: relay}}},
 		{name: "the owner's CA with no host", head: policydoc.Doc{RoutineCA: ca, RoutineCAOperator: names.OperatorCustomer}},
-		{name: "tilism's hosted CA", head: policydoc.Doc{RoutineCA: ca}, want: hosted},
+		{name: "Tilism Access's hosted CA", head: policydoc.Doc{RoutineCA: ca}, want: hosted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -662,7 +662,7 @@ func TestCAUninstallARemovalThatFailsIsAnError(t *testing.T) {
 		want    string
 	}{
 		{name: "a sudo that needs a password", reply: enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"}, want: "Running tilism ca uninstall web1 again finishes what it began"},
-		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: enrol.ErrCAUserTaken, want: "Nothing was removed on web1, because tilism never deletes an account that it did not make"},
+		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: enrol.ErrCAUserTaken, want: "Nothing was removed on web1, because Tilism Access never deletes an account that it did not make"},
 		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, wantErr: enrol.ErrCAPlatform, want: "Nothing was removed on web1, because a CA runs only on a server that has Linux with systemd"},
 	}
 	for _, tc := range tests {
@@ -737,7 +737,7 @@ func TestCAUninstallWritesNoSharedSSHFileAndRemovesItsPrivateDirectory(t *testin
 func TestCAUninstallNeedsNoLockNoVouchingPinAndWritesOnlyItsMark(t *testing.T) {
 	t.Parallel()
 	a := newAddWorld(t)
-	a.admin.In = strings.NewReader("y\ny\n")
+	a.admin.In = strings.NewReader("\ny\n")
 	var look *LookError
 	if err := a.addNamed(t); !errors.As(err, &look) {
 		t.Fatalf("host add with a first-use pin = %v, want the look that says the key is not confirmed", err)

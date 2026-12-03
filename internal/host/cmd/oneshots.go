@@ -62,13 +62,12 @@ func revertNow(ctx context.Context, e Env, args []string) error {
 	return answer(e, &reverted{Reverted: rep.Refused, V: outputVersion})
 }
 
-var errRollBackPending = errors.New("the rollback is pending: sshd may still serve tilism's drop-in and trust its CA, " +
+var errRollBackPending = errors.New("the rollback is pending: sshd may still serve Tilism Access's drop-in and trust its CA, " +
 	"since its reload did not land; every run tries the reload again, and tlmaccess-apply status says so until it lands")
 
-// rollback takes tilism out of sshd's configuration until the host enrols again: the run marks the host as rolled back,
-// withdraws tilism's drop-in link and has sshd reload, and every later run applies nothing. A rollback whose reload has
-// not landed answers that it is pending and fails. One that landed answers rolled_back even when a later step failed,
-// which every later run tries again.
+// rollback takes tilism out of sshd's configuration until the host enrols again: the run marks the host as rolled back, withdraws tilism's drop-in link,
+// has sshd reload, and once that has landed takes back the sudoers drop-ins and group memberships that tilism added. A rollback whose reload has not
+// landed answers that it is pending and fails. One that landed answers rolled_back even when a later step failed, which every later run tries again.
 func rollback(ctx context.Context, e Env, args []string) error {
 	if err := flags(flag.NewFlagSet("rollback", flag.ContinueOnError), args); err != nil {
 		return err

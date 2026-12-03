@@ -86,7 +86,7 @@ func getGrants(ctx context.Context, s *svc.Service, tenant string, sign Signer, 
 	case err != nil:
 		return nil, false, err
 	case resp.GetGrants() == nil:
-		return nil, false, fmt.Errorf("coordinator: the answer for the grants document of %q holds none", req.GetServer())
+		return nil, false, fmt.Errorf("coordinator: the answer for the access rules of %q holds none", req.GetServer())
 	}
 	return resp.GetGrants(), true, nil
 }

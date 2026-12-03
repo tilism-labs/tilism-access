@@ -378,7 +378,7 @@ pub enum TextFault {
     Empty,
     /// A character outside 0x20 to 0x7E, which a describer should have escaped.
     NotPrintableAscii,
-    /// The reason does not start with a lowercase ASCII letter, so it cannot continue "tilism access is trying to".
+    /// The reason does not start with a lowercase ASCII letter, so it cannot continue "Tilism Access is trying to".
     NotLowercaseStart,
     EndsWithPeriod,
     /// The reason has more than the 120 characters that macOS shows.
@@ -582,7 +582,7 @@ impl Refusal {
                 f.write_str("the message does not match the hash in the preimage")
             }
             Self::UnknownNamespace(namespace) => {
-                write!(f, "the namespace {namespace} is not one tilism defines")
+                write!(f, "the namespace {namespace} is not one Tilism Access defines")
             }
             Self::NotSignedByKey { namespace, role } => {
                 write!(
@@ -591,7 +591,7 @@ impl Refusal {
                 )
             }
             Self::Certificate(fault) => {
-                write!(f, "not a certificate that tilism signs: {fault}")
+                write!(f, "not a certificate that Tilism Access signs: {fault}")
             }
             Self::OwnKey => f.write_str("the helper's own key is not a valid key line"),
             Self::OwnSealKey => f.write_str(
@@ -853,7 +853,7 @@ impl fmt::Display for CertFault {
             Self::Window => f.write_str("it does not end after it starts"),
             Self::TimeRange => f.write_str("it ends after the year 9999"),
             Self::UnknownCriticalOption => {
-                f.write_str("it has a critical option that tilism does not know")
+                f.write_str("it has a critical option that Tilism Access does not know")
             }
             Self::ExtensionData => f.write_str("an extension has data"),
             Self::EmptyValue => {

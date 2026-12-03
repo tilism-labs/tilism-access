@@ -72,7 +72,7 @@ func endAccountLines(report *publish.EndReport) []string {
 		lines = append(lines, fmt.Sprintf("Removed %s.", dir))
 	}
 	for _, dir := range report.Kept {
-		lines = append(lines, fmt.Sprintf("Kept %s, because it holds another account's state or one that tilism can't read.", dir))
+		lines = append(lines, fmt.Sprintf("Kept %s, because it holds another account's state or one that Tilism Access can't read.", dir))
 	}
 	if report.AgentJoined {
 		lines = append(lines, "Kept the agent on this device, because it is an identity of its own with its own key, so it is still joined to the account that ended.")

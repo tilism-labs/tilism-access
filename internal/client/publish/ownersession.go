@@ -14,7 +14,7 @@ import (
 
 // notYetApplied ends the advice of every command that logs in to an enrolled server as the owner. The command does not try
 // the owner's own login as well, because a server that has applied takes only the owner certificate.
-const notYetApplied = "A server that has not applied its first grants document refuses the owner's login for a while. Run tilism status, and run this again once it shows the server applied."
+const notYetApplied = "A server that has not applied its first access rules refuses the owner's login for a while. Run tilism status, and run this again once it shows the server applied."
 
 // writeOwnerConfig writes the owner's ssh config for head and the pins of this device. The caller holds the owner lock,
 // which [sshconfig.Write] and [hosts.Load] need held.

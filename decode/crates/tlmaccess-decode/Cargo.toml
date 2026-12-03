@@ -1,6 +1,6 @@
 [package]
 name = "tlmaccess-decode"
-description = "Independent decoder for tilism access signed documents, with no FFI"
+description = "Independent decoder for Tilism Access signed documents, with no FFI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

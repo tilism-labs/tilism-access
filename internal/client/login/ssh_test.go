@@ -242,7 +242,7 @@ func TestALoginWhoseConfigCannotBeWrittenKeepsTheCertificateAndFails(t *testing.
 		t.Fatal(err)
 	}
 	err := w.run(MaxLife)
-	until := time.Unix(w.head.Expires, 0).Local().Format("15:04")
+	until := time.Unix(w.head.Expires, 0).Local().Format("2006-01-02 15:04 MST")
 	if err == nil || !strings.Contains(err.Error(), "you are signed in until "+until+", but the ssh config wasn't written") {
 		t.Fatalf("login = %v, want an error that says that the owner is signed in until %s and the config wasn't written", err, until)
 	}

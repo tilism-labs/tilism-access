@@ -1,5 +1,5 @@
 #!/bin/sh
-# install.sh installs the tilism access host service from the release directory that it sits in:
+# install.sh installs the Tilism Access host service from the release directory that it sits in:
 # tlmaccess-apply (root, no network), tlmaccess-syncd (its own account), the sync account, the spool, and what starts
 # them. Under systemd that is the 4 units of apply and sync, which `tlmaccess-apply install-units` writes from the binary
 # with the routine CA's unit, which it does not enable. Under sysvinit on Debian it is cron's file, which runs apply every
@@ -85,7 +85,7 @@ MAX_SIG=8192
 MAX_PUB=8192
 MAX_BINARY=268435456
 
-README_ETC="written by tlmaccess-apply: this server's tilism access configuration and owner-signed trust anchor; read by tlmaccess-apply. Change access with tilism on an owner device, not here."
+README_ETC="written by tlmaccess-apply: this server's Tilism Access configuration and owner-signed trust anchor; read by tlmaccess-apply. Change access with Tilism Access on an owner device, not here."
 README_INBOX="written by tlmaccess-syncd: fetched bytes, unverified until tlmaccess-apply checks them"
 README_OUTBOX="written by tlmaccess-apply: reports it signed; read by tlmaccess-syncd"
 
@@ -350,7 +350,7 @@ ensure_account() {
 	if ! getent passwd "$ACCOUNT" >/dev/null; then
 		command -v useradd >/dev/null 2>&1 || die "useradd is not installed, and the account $ACCOUNT is missing"
 		say "making the account $ACCOUNT"
-		useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment "tilism access sync (no login)" "$ACCOUNT"
+		useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment "Tilism Access sync (no login)" "$ACCOUNT"
 		_made=1
 	fi
 	_problem=$(account_problem)

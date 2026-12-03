@@ -1,5 +1,5 @@
 [Unit]
-Description=tilism access: runs tlmaccess-apply when tlmaccess-syncd fetches an update
+Description=Tilism Access: runs tlmaccess-apply when tlmaccess-syncd fetches an update
 
 [Path]
 PathChanged=/var/lib/tilism-access/inbox

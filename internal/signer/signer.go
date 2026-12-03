@@ -42,6 +42,19 @@ type Config struct {
 // not say that the helper has the subcommands, and one that has none answers [ErrBatchUnsupported].
 func (c Config) CanBatch() bool { return c.Kind == KindExec || c.Kind == KindExecLegacy }
 
+// Asking is the line that the owner reads before the signer of c signs what. An sk key waits for a touch and an exec
+// helper may approve by Touch ID or a third-party prompt, so the line names no method.
+func (c Config) Asking(what string) string {
+	line := "Signing " + what + "."
+	switch {
+	case c.Kind == KindSK:
+		return line + " Touch your key."
+	case c.CanBatch() && c.Presence:
+		return line + " Approve it when your signer asks."
+	}
+	return line
+}
+
 // Errors that a caller tells apart with [errors.Is]. None of their messages holds key material, and what a helper
 // printed on stderr only ever appears quoted and cut to 4 KiB.
 var (

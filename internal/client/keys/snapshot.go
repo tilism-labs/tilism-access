@@ -45,9 +45,10 @@ func storedFiles() []string {
 	}
 }
 
-// Snapshot is the owner state of a command that only reads it and asks the coordination service, so that no lock is held while
-// the service answers. The command takes it under a short hold ([Admin.TakeSnapshot]), makes its calls with no lock, and saves
-// under a second short hold ([Snapshot.Keep]) only when the stored state is still the one that it read.
+// Snapshot is the owner state of a command that only reads it and asks the coordination service or, for `tilism login`, the
+// person, so that no lock is held while they answer. The command takes it under a short hold ([Admin.TakeSnapshot]), makes its
+// calls with no lock, and saves under a second short hold ([Snapshot.Keep]) only when the stored state is still the one that it
+// read.
 type Snapshot struct {
 	Paths localstate.Paths
 	State State
@@ -59,6 +60,17 @@ type Snapshot struct {
 // the locks. read must ask the network nothing, and a nil read reads only the state. Another command's lock that outlasts
 // [Admin.LockWait] is [localstate.ErrBusy].
 func (a Admin) TakeSnapshot(ctx context.Context, read func(p localstate.Paths, s State) error) (*Snapshot, error) {
+	return a.takeSnapshot(ctx, func(h *HeldState, s State) error {
+		if read == nil {
+			return nil
+		}
+		return read(h.Paths, s)
+	})
+}
+
+// takeSnapshot is [Admin.TakeSnapshot] with read given the held locks, so that [Admin.LockedLogin] can take the lock of the
+// login certificate through the owner lock, in the order of every other command.
+func (a Admin) takeSnapshot(ctx context.Context, read func(h *HeldState, s State) error) (*Snapshot, error) {
 	h, err := a.holdLocks(ctx, a.lockWait())
 	if err != nil {
 		return nil, err
@@ -72,13 +84,47 @@ func (a Admin) TakeSnapshot(ctx context.Context, read func(p localstate.Paths, s
 	if err != nil {
 		return nil, err
 	}
-	if read != nil {
-		if err := read(h.Paths, s); err != nil {
-			return nil, err
-		}
+	if err := read(h, s); err != nil {
+		return nil, err
 	}
 	return &Snapshot{Paths: h.Paths, State: s, admin: a, stamp: stamp}, nil
 }
+
+// LockedLogin holds the login certificate's lock from the snapshot to the end, so that `ensure` never signs between login's
+// signature and its keep, and releases the owner locks while ask waits on the person. A state that moved meanwhile is
+// [ErrStateMoved] with nothing written. Retaking the owner locks under the certificate's lock can't deadlock, because every
+// holder of the owner lock tries the certificate's lock once and never waits.
+func (a Admin) LockedLogin(ctx context.Context, ask func(snap *Snapshot) (keep func() error, err error)) error {
+	var cert *localstate.EnsureLock
+	snap, err := a.takeSnapshot(ctx, func(h *HeldState, _ State) (err error) {
+		cert, err = h.owner.LockEnsure(h.Paths)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cert.Release() }()
+	keep, err := ask(snap)
+	if err != nil {
+		return err
+	}
+	if err := snap.Keep(ctx, keep); errors.Is(err, ErrStateMoved) {
+		return errLoginMoved
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// errLoginMoved is [ErrStateMoved] for `tilism login`, in the words the owner reads at the terminal, because a login is made
+// again only by the owner.
+var errLoginMoved = stateMoved("another tilism command changed this device's setup while tilism login waited for you, so this login was not kept. Run tilism login again")
+
+type stateMoved string
+
+func (e stateMoved) Error() string { return string(e) }
+
+func (stateMoved) Unwrap() error { return ErrStateMoved }
 
 // Keep takes the locks again and runs keep only when every stored file holds the bytes that the snapshot read; otherwise it is
 // [ErrStateMoved], or [localstate.ErrBusy] when another command's lock outlasts [Admin.LockWait], with nothing run. keep asks

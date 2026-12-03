@@ -36,6 +36,11 @@ func deviceKeyOf(t *testing.T) Key {
 	return Key{Label: "phone", Pub: keyLine(softSigner(t).PublicKey()), Storage: kindDevice, Kind: kindDevice}
 }
 
+func followedRecoveryKeyOf(t *testing.T) Key {
+	t.Helper()
+	return Key{Label: "spare", Pub: keyLine(softSigner(t).PublicKey()), Storage: kindDevice, Kind: kindRecovery}
+}
+
 func putKeyFile(t *testing.T, k Key) {
 	t.Helper()
 	handle, err := handleFile(false)
@@ -264,14 +269,14 @@ func TestSignKeyListAsksEachRecoveryKeyFileByItsNumberUpTo3Times(t *testing.T) {
 func TestKeyListSignersLeaveOutAnotherDevicesKey(t *testing.T) {
 	w := newWorld(t, "", presence)
 	laptop, backup := skKey(w), backupKeyOf(w)
-	got, err := State{Keys: []Key{laptop, deviceKeyOf(t), backup}}.KeyListSigners()
+	got, err := State{Keys: []Key{laptop, deviceKeyOf(t), followedRecoveryKeyOf(t), backup}}.KeyListSigners()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || secretID(keyLine(got[0])) != secretID(laptop.Pub) || secretID(keyLine(got[1])) != secretID(backup.Pub) {
 		t.Errorf("KeyListSigners = %v, want the laptop's key and the backup's, in that order", got)
 	}
-	if _, err := (State{Keys: []Key{{Label: "bad", Pub: "not a key", Kind: signer.StorageSK}}}).KeyListSigners(); err == nil {
+	if _, err := (State{Keys: []Key{{Label: "bad", Pub: "not a key", Kind: signer.StorageSK, Signer: signer.Config{Kind: signer.KindSK}}}}).KeyListSigners(); err == nil {
 		t.Error("KeyListSigners took a key line that is no key")
 	}
 }

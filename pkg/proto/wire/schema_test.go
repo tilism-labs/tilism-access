@@ -104,7 +104,7 @@ func ourFiles(t *testing.T) []protoreflect.FileDescriptor {
 		return true
 	})
 	if len(out) == 0 {
-		t.Fatal("no tilism access file is registered in this test")
+		t.Fatal("no Tilism Access file is registered in this test")
 	}
 	return out
 }
@@ -121,7 +121,7 @@ func methods(t *testing.T) []protoreflect.MethodDescriptor {
 		}
 	}
 	if len(out) == 0 {
-		t.Fatal("no tilism access service is registered in this test")
+		t.Fatal("no Tilism Access service is registered in this test")
 	}
 	return out
 }

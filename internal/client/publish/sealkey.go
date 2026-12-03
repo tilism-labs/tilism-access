@@ -22,7 +22,7 @@ func (p Publisher) gainSealKey(ctx context.Context, paths localstate.Paths, s *k
 		say(p.Admin.Err, "This device can't add its seal key to your policy yet. %s. Until then this device makes no invite.\n", keys.HelperQuorumAdvice)
 		return false
 	case head.AdminThreshold > 1:
-		say(p.Admin.Err, "This device can't add its seal key to your policy yet, because that change needs %d of your admin keys, in a publish of its own that they sign, which waits on co-signing (access#801). Until then this device makes no invite.\n", head.AdminThreshold)
+		say(p.Admin.Err, "This device can't add its seal key to your policy yet, because that change needs %d of your admin keys, in a publish of its own that they sign, which Tilism Access can't gather yet. Until then this device makes no invite.\n", head.AdminThreshold)
 		return false
 	}
 	_, err := p.Admin.EnsureSealKey(ctx, paths.Owner, s, &head)

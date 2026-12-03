@@ -391,6 +391,29 @@ func CheckAnchor(a Anchor) error {
 	return nil
 }
 
+// CheckRecoveryIdentities refuses 2 recovery keys of 1 identity ([sshsig.SecretID]) and a recovery key that is not an
+// admin key but has an admin key's identity, so a key keeps 1 role. A nil key panics.
+func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
+	adminEncodings := map[string]bool{}
+	adminSecrets := map[string]bool{}
+	for _, k := range admin {
+		adminEncodings[string(k.Marshal())] = true
+		adminSecrets[sshsig.SecretID(k)] = true
+	}
+	seen := map[string]bool{}
+	for i, k := range recovery {
+		id := sshsig.SecretID(k)
+		if seen[id] {
+			return fmt.Errorf("recovery_keys %d has the identity of an earlier recovery key", i)
+		}
+		seen[id] = true
+		if !adminEncodings[string(k.Marshal())] && adminSecrets[id] {
+			return fmt.Errorf("recovery_keys %d is no admin key and has the identity of 1", i)
+		}
+	}
+	return nil
+}
+
 const maxAnchorReadKeys = 4
 
 // CheckAnchorReadKeys refuses read keys that a coordinator may not hold in a tenant's anchor, after running

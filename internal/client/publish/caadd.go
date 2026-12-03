@@ -56,7 +56,7 @@ func caOf(head policydoc.Doc, name string, k hostreport.CAKeys, c CAChoice) (CAM
 	if err := caCustodyOf(name, k, c); err != nil {
 		return CAMove{}, err
 	}
-	held := fmt.Sprintf("%s offered a routine CA key that your account already uses, so it wasn't added. Reinstall tilism on %[1]s, then add it again", name)
+	held := fmt.Sprintf("%s offered a routine CA key that your account already uses, so it wasn't added. Reinstall Tilism Access on %[1]s, then add it again", name)
 	if err := caNotHeld(head, name, k, held); err != nil {
 		return CAMove{}, err
 	}
@@ -126,7 +126,7 @@ func (p Publisher) sayCAChoice(head policydoc.Doc, m CAMove) {
 	switch from := caMovesFrom(head, m.Name); from {
 	case "":
 	case HostedCA:
-		say(p.Admin.Out, "Your routine CA is tilism's hosted CA now. Once this publish is out it signs nothing for you, and %s signs in its place.\n", m.Name)
+		say(p.Admin.Out, "Your routine CA is Tilism Access's hosted CA now. Once this publish is out it signs nothing for you, and %s signs in its place.\n", m.Name)
 	default:
 		say(p.Admin.Out, "Your routine CA is on %s now. Once this publish is out %s signs nothing, and tilism ca uninstall %s removes its key.\n", from, from, from)
 	}

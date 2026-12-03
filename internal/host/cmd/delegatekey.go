@@ -125,15 +125,15 @@ func (h *host) ekIssuer() (string, error) {
 	}
 	switch {
 	case errors.Is(err, tpmkey.ErrNoEKCertificate):
-		note(h.e, "this TPM holds no endorsement key certificate, so tilism will not delegate to this server")
+		note(h.e, "this TPM holds no endorsement key certificate, so Tilism Access will not delegate to this server")
 		return "", nil
 	case errors.Is(err, tpmkey.ErrEKCertificate):
-		note(h.e, "%v, so tilism will not delegate to this server", err)
+		note(h.e, "%v, so Tilism Access will not delegate to this server", err)
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("the TPM failed, and enrol needs it to read the issuer of its endorsement key certificate: %w", err)
 	case !hostanchor.ValidIssuer(issuer):
-		note(h.e, "the issuer of this TPM's endorsement key certificate is not printable ASCII of 1 to %d bytes, so tilism will not delegate to this server", hostanchor.MaxIssuer)
+		note(h.e, "the issuer of this TPM's endorsement key certificate is not printable ASCII of 1 to %d bytes, so Tilism Access will not delegate to this server", hostanchor.MaxIssuer)
 		return "", nil
 	}
 	return issuer, nil

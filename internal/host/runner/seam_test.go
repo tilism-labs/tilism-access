@@ -34,8 +34,8 @@ var exemptDirs = map[string]string{
 }
 
 var writesOwnTree = map[string]string{
-	hostDir + "/generation/generation.go": "opens a root on tilism's state directory, after rootowned has accepted its chain, and makes, renames and removes generations inside it",
-	hostDir + "/scratch/scratch.go":       "makes and sweeps directories inside tilism's state tree and its store, and removes the probe's own, each after rootowned has accepted the chain",
+	hostDir + "/generation/generation.go": "opens a root on Tilism Access's state directory, after rootowned has accepted its chain, and makes, renames and removes generations inside it",
+	hostDir + "/scratch/scratch.go":       "makes and sweeps directories inside Tilism Access's state tree and its store, and removes the probe's own, each after rootowned has accepted the chain",
 	hostDir + "/spool/fdio.go":            "opens, makes, writes, chowns, chmods, renames and unlinks only inside the spool directories that spool.Open or spool.OpenSync checked, relative to their descriptors and never following a link, except moveInto, which renames into the inbox by the path inbox/<name> under the base's descriptor, safe because the base is root's at 0755 and no one else can swap the inbox",
 	"pkg/sshsig/openssh.go":               "makes and removes its own verify directory under the scratch root its caller gave, through os.Root",
 }
@@ -379,7 +379,7 @@ func TestHostGuardFindsEachPatternAndNothingInnocent(t *testing.T) {
 			[]string{"a.go:4 imports C"}},
 		{"assembly and C beside the Go files", map[string]string{"internal/host/a/a.go": "package a\n", "internal/host/a/b.s": "", "internal/host/a/c.c": ""},
 			[]string{"internal/host/a/b.s is a source", "internal/host/a/c.c is a source"}},
-		{"a file under tilism's own tree may write but not run", map[string]string{"internal/host/scratch/scratch.go": "package scratch\n\nimport (\n\t\"os\"\n\t\"syscall\"\n)\n\nvar _ = []any{os.MkdirAll, syscall.Kill}\n"},
+		{"a file under Tilism Access's own tree may write but not run", map[string]string{"internal/host/scratch/scratch.go": "package scratch\n\nimport (\n\t\"os\"\n\t\"syscall\"\n)\n\nvar _ = []any{os.MkdirAll, syscall.Kill}\n"},
 			[]string{"scratch.go:8 uses syscall.Kill"}},
 		{"a package a binary imports, through another package", map[string]string{
 			"cmd/tlmaccess-apply/main.go": applyHead + "\t_ \"" + imp + "pkg/y\"\n)\n",

@@ -18,7 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
-const Description = "tilism access: the owner and agent command line"
+const Description = "Tilism Access: the owner and agent command line"
 
 type Set uint8
 

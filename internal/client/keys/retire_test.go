@@ -189,7 +189,7 @@ func TestCheckRetiredRemovableKeepsADirectoryThatHoldsAKeyOfTheHeadOrNoStateThat
 		{name: "a private key file over the cap of a key file", state: &ours, files: map[string]string{"keys/big": overCap}, keeps: "keys/big"},
 		{name: "a state whose device's read key the head holds", state: &deviceHeld, keeps: "a key of the device whose state it holds"},
 		{name: "files and no state", files: map[string]string{"head.json": "{}"}, keeps: "no state.json"},
-		{name: "a state that this tilism can't read", files: map[string]string{localstate.StateFile: "{"}, keeps: "can't be read"},
+		{name: "a state that this Tilism Access can't read", files: map[string]string{localstate.StateFile: "{"}, keeps: "can't be read"},
 		{name: "a state of another account", state: &other, keeps: "another account"},
 	}
 	for _, tc := range tests {

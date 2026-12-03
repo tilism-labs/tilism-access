@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -89,7 +91,7 @@ func (p Publisher) RemoveHost(ctx context.Context, r HostRemove) error {
 	case rolledBack:
 		say(p.Admin.Out, "%s confirmed its rollback in an earlier run, so no ssh runs now.\n", r.Name)
 	case r.Force:
-		say(p.Admin.Out, "%s is not rolled back, because of --force: the host keeps applying its last grants document, and the publish shows until when.\n", r.Name)
+		say(p.Admin.Out, "%s is not rolled back, because of --force: the host keeps applying its last access rules, and the publish shows until when.\n", r.Name)
 	default:
 		if err := p.rollBack(ctx, r); err != nil {
 			return err
@@ -197,12 +199,13 @@ func (p Publisher) rollBack(ctx context.Context, r HostRemove) error {
 		return fmt.Errorf("%w. Nothing was changed, and %s publishes without the rollback", err, HostRemove{Name: r.Name, Force: true}.Command())
 	}
 	say(p.Admin.Out, "Rolling %s back over ssh, as the owner, trusting the key that this device holds for it.\n", r.Name)
-	err = enrol.Rollback(ctx, session)
+	dangers, err := enrol.Rollback(ctx, session)
 	if closeErr := session.Close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
 	if err == nil {
 		say(p.Admin.Out, "%s confirmed its rollback: it serves its own sshd configuration now.\n", r.Name)
+		sayRollbackDangers(p.Admin.Out, r.Name, dangers)
 		return p.markRolledBack(ctx, r)
 	}
 	advice := fmt.Sprintf("If %s can't be reached, run %s, which publishes without its rollback and leaves it its last access until that expires, or take it out by hand first: %s. %s", r.Name, HostRemove{Name: r.Name, Force: true}.Command(), byHandRollback, notYetApplied)
@@ -210,6 +213,17 @@ func (p Publisher) rollBack(ctx context.Context, r HostRemove) error {
 		advice = fmt.Sprintf("Run tilism local status on %s, and run %s again once the rollback landed", r.Name, r.Command())
 	}
 	return fmt.Errorf("%s was not rolled back, so nothing was published and nothing was changed on this device: %w. %s", r.Name, err, advice)
+}
+
+// sayRollbackDangers writes the danger notes that host printed beside a confirmed rollback, each quoted and clipped at
+// [hostreport.MaxRefusedText] because the text is the host's.
+func sayRollbackDangers(w io.Writer, host string, dangers []string) {
+	if len(dangers) == 0 {
+		return
+	}
+	for _, line := range dangers {
+		say(w, "  %s said %s\n", host, canon.QuoteUpTo([]byte(line), hostreport.MaxRefusedText))
+	}
 }
 
 // markRolledBack sets [hosts.Host.RolledBack] under the owner lock and waits for another command's lock, because a run that gives up
@@ -250,7 +264,7 @@ func (p Publisher) publishRemoval(ctx context.Context, paths localstate.Paths, r
 	}
 	pub := p
 	pub.removing, pub.forceRemove = r.Name, r.Force
-	words := editWords{lead: r.Name + " is out of tilism's hands", kept: "is left without it", change: "The removal"}
+	words := editWords{lead: r.Name + " is out of Tilism Access's hands", kept: "is left without it", change: "The removal"}
 	if r.Force {
 		words.lead = r.Name + " was not rolled back"
 	}
@@ -281,7 +295,7 @@ func lookAfter(err error, lead, step, rerun string) *LookError {
 // says how the host stands only by [hosts.Host.RolledBack].
 func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, rm removal, resumed bool) error {
 	record := rm.record
-	version, dropped, err := p.dropRecordOnceOut(ctx, r.Name)
+	dropped, err := p.dropRecordOnceOut(ctx, r.Name)
 	switch {
 	case err != nil:
 		if look := lookAfter(err, r.Name+" is out of the policy, and its record is still on this device", "dropping the record", r.Command()); look != nil {
@@ -293,18 +307,18 @@ func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, rm removal, 
 	}
 	switch {
 	case resumed && record.RolledBack:
-		say(p.Admin.Out, "%s is out of the policy (version %d), and its record is dropped from this device. An earlier run published without it, after %s confirmed its rollback: it serves its own sshd configuration.\n", r.Name, version, r.Name)
+		say(p.Admin.Out, "%s is out of the policy, and its record is dropped from this device. An earlier run published without it, after %s confirmed its rollback: it serves its own sshd configuration.\n", r.Name, r.Name)
 	case resumed:
-		say(p.Admin.Out, "%s is out of the policy (version %d), and its record is dropped from this device. An earlier run published without it, and this run did not see whether it was rolled back. If it was not, take it out of tilism's hands by hand: %s.\n", r.Name, version, byHandRollback)
+		say(p.Admin.Out, "%s is out of the policy, and its record is dropped from this device. An earlier run published without it, and this run did not see whether it was rolled back. If it was not, take it out of Tilism Access's hands by hand: %s.\n", r.Name, byHandRollback)
 	case r.Force:
-		say(p.Admin.Out, "%s is out of the policy (version %d), and was not rolled back, so it still serves tilism's sshd configuration. Take it out of tilism's hands by hand: %s.\n", r.Name, version, byHandRollback)
+		say(p.Admin.Out, "%s is out of the policy, and was not rolled back, so it still serves Tilism Access's sshd configuration. Take it out of Tilism Access's hands by hand: %s.\n", r.Name, byHandRollback)
 	default:
-		say(p.Admin.Out, "%s is out of the policy (version %d), and serves its own sshd configuration. The host service stays installed and applies nothing. sudo sh uninstall.sh from the release removes it (packaging/uninstall.sh).\n", r.Name, version)
+		say(p.Admin.Out, "%s is out of the policy, and serves its own sshd configuration. The host service stays installed and applies nothing. sudo sh uninstall.sh from the release removes it.\n", r.Name)
 	}
 	if end, ok := certEnd(record.HostCert); ok {
 		say(p.Admin.Out, "Its last host certificate lapses at %s.\n", end.UTC().Format(time.RFC3339))
 	}
-	say(p.Admin.Out, "Adding %s again needs the re-enrol of #339 (v0.2). Run tilism login to rewrite your ssh config without %s.\n", r.Name, r.Name)
+	say(p.Admin.Out, "Tilism Access can't add %s again yet. Run tilism login to rewrite your ssh config without %s.\n", r.Name, r.Name)
 	switch {
 	case rm.head.CAHost.Name == r.Name:
 		say(p.Admin.Out, "Your policy no longer names %s as your routine CA's server, so no routine certificate is signed until tilism ca host on another server moves the CA there.\n", r.Name)
@@ -318,13 +332,12 @@ func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, rm removal, 
 // dropRecordOnceOut deletes the record of name under the owner lock once the head that this device follows no longer lists
 // it; dropped is false while it does. It is the 1 place that deletes a host's record, so a record never goes before the
 // policy that names the host is out.
-func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (version uint64, dropped bool, err error) {
+func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (dropped bool, err error) {
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		head, err := p.StateHead(ctx, paths, *s)
 		if err != nil {
 			return err
 		}
-		version = head.Doc().Version
 		if _, listed := head.Doc().Hosts.Get(name); listed {
 			return nil
 		}
@@ -344,7 +357,7 @@ func (p Publisher) dropRecordOnceOut(ctx context.Context, name string) (version 
 		markCleared := s.ClearNotNewer(name)
 		return p.saveKeyDocDrop(paths, *s, docDropped || markCleared)
 	})
-	return version, dropped && err == nil, err
+	return dropped && err == nil, err
 }
 
 // certEnd is when the host certificate in line ends. A line that is empty or no certificate has no end.
@@ -373,11 +386,11 @@ func (p Publisher) forcedRemovalDanger(ctx context.Context, paths localstate.Pat
 		return "", err
 	}
 	if head, ok := served[p.removing]; ok {
-		return fmt.Sprintf("danger: %s was not rolled back, so it keeps applying version %d of its grants document, and no revocation reaches it, until %s.",
+		return fmt.Sprintf("danger: %s was not rolled back, so it keeps applying version %d of its access rules, and no revocation reaches it, until %s.",
 			p.removing, head.head.Grants.Version, time.Unix(head.head.Grants.Expires, 0).UTC().Format(time.RFC3339)), nil
 	}
 	if _, unfollowable := stuck[p.removing]; unfollowable {
-		return fmt.Sprintf("danger: %s was not rolled back, and the grants document that the coordination service serves it can't be followed here, so how long it keeps its last access is not known, and no revocation reaches it.", p.removing), nil
+		return fmt.Sprintf("danger: %s was not rolled back, and the access rules that the coordination service serves it can't be followed here, so how long it keeps its last access is not known, and no revocation reaches it.", p.removing), nil
 	}
-	return fmt.Sprintf("danger: %s was not rolled back, and the coordination service holds no grants document for it, so it applies none that this device knows of.", p.removing), nil
+	return fmt.Sprintf("danger: %s was not rolled back, and the coordination service holds no access rules for it, so it applies none that this device knows of.", p.removing), nil
 }

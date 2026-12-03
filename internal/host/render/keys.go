@@ -286,7 +286,7 @@ func (r *renderer) boundedLines(name string, b *strings.Builder) error {
 					continue
 				}
 				if !r.in.Created(name) {
-					r.danger("account %s: no line of delegation %s for %s, since it forces no command and tilism did not create the account, whose root reach the scan may not see", name, l.CA, l.Principal)
+					r.danger("account %s: no line of delegation %s for %s, since it forces no command and Tilism Access did not create the account, whose root reach the scan may not see", name, l.CA, l.Principal)
 					continue
 				}
 			}

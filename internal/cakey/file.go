@@ -39,7 +39,7 @@ func CreateFile(path string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cakey: %w", err)
 	}
-	block, err := ssh.MarshalPrivateKey(priv, "tilism routine CA")
+	block, err := ssh.MarshalPrivateKey(priv, "Tilism Access routine CA")
 	if err != nil {
 		return nil, fmt.Errorf("cakey: %w", err)
 	}

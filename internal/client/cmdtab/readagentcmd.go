@@ -26,7 +26,7 @@ func loginAgentHandler(ctx context.Context, c *Call) error {
 func serveHolder(ctx context.Context, c *Call, command string, serve func(context.Context, *os.File, *net.UnixListener, string) error) error {
 	sock := c.Values("socket")
 	if len(c.Args) != 0 || len(sock) != 1 {
-		return &ExitError{ExitUsage, fmt.Errorf("%s takes only --socket PATH, and is started by tilism itself", command)}
+		return &ExitError{ExitUsage, fmt.Errorf("%s takes only --socket PATH, and is started by Tilism Access itself", command)}
 	}
 	key, l, err := readagent.Inherited()
 	if err != nil {

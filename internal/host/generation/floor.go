@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 
 	"github.com/tilism-labs/tilism-access/internal/host/render"
+	"github.com/tilism-labs/tilism-access/internal/hostanswer"
 )
 
 // ErrNoKRLListing is a host whose ssh-keygen cannot list a key revocation list, as OpenSSH 8.2's cannot. It refuses the
 // host and not any one document, so it does not wrap [ErrKRL]: the host's status must not read as if a document were bad.
-var ErrNoKRLListing = errors.New("this host's OpenSSH can't list a key revocation list; tilism access needs OpenSSH 8.4 or later")
+var ErrNoKRLListing = errors.New(hostanswer.NoKRLListing)
 
 const krlListingHeader = "# KRL version "
 

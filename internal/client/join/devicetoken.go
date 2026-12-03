@@ -28,7 +28,7 @@ const deviceTokenWords = 10
 // nothing of the text, because the text may hold the invite secret.
 var ErrMalformedDeviceToken = errors.New("that is not a device token. Make a new device invite on one of your devices and give its token")
 
-var ErrDeviceTokenVersion = errors.New("that device token was made by another version of tilism. Make a device invite with a version that this one reads")
+var ErrDeviceTokenVersion = errors.New("that device token was made by another version of Tilism Access. Make a device invite with a version that this one reads")
 
 var deviceToken = tokenKind{
 	word: deviceTokenWord, family: deviceTokenFamily, words: deviceTokenWords,

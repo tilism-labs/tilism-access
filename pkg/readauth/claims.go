@@ -52,17 +52,26 @@ func validAudience(aud string) error {
 	if len(aud) > maxAudience {
 		return fmt.Errorf("audience is over %d bytes", maxAudience)
 	}
-	f := strings.Split(aud, " ")
-	if len(f) != 3 {
+	tenant, service, ok := strings.Cut(aud, " ")
+	if !ok {
 		return errors.New("want TENANT URL PIN")
 	}
-	if !ValidTenant(f[0]) {
+	if !ValidTenant(tenant) {
 		return errors.New("tenant is not a lower-case UUID")
 	}
-	if !strings.HasPrefix(f[1], "https://") {
+	return validServiceAudience(service)
+}
+
+// validServiceAudience accepts "URL PIN" with an https URL and a pin in the one spelling of [svc.ParsePin].
+func validServiceAudience(service string) error {
+	url, pin, ok := strings.Cut(service, " ")
+	if !ok || strings.Contains(pin, " ") {
+		return errors.New("want URL PIN")
+	}
+	if !strings.HasPrefix(url, "https://") {
 		return errors.New("URL is not an https URL")
 	}
-	_, err := svc.ParsePin(f[2])
+	_, err := svc.ParsePin(pin)
 	return err
 }
 

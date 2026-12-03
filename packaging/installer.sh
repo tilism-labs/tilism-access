@@ -1,5 +1,5 @@
 #!/bin/sh
-# The installer installs tilism access on a server that has none and starts the server's join.
+# The installer installs Tilism Access on a server that has none and starts the server's join.
 # The owner's copied command checked this file's SHA-256 before sudo ran it, and packaging.Installer rendered the 4
 # values below into it at release prep, so they are as trusted as the command. Everything that it downloads comes from a
 # host that is not: nothing of the release runs until SHA256SUMS verifies under the key that this file carries, every file
@@ -40,9 +40,9 @@ MAX_FILE=268435456
 MAX_TIME=600
 
 WORK=
-say() { printf 'tilism installer: %s\n' "$*"; }
+say() { printf 'Tilism Access installer: %s\n' "$*"; }
 die() {
-	printf 'tilism installer: %s\n' "$*" >&2
+	printf 'Tilism Access installer: %s\n' "$*" >&2
 	exit 1
 }
 cleanup() {
@@ -74,12 +74,12 @@ find_target() {
 	case $(uname -s) in
 	Linux) _os=linux SBIN=/usr/sbin HASH=sha256_linux ;;
 	FreeBSD) _os=freebsd SBIN=/usr/local/sbin HASH=sha256_freebsd ;;
-	*) die "tilism access installs on Linux and FreeBSD only, and this is $(clip "$(uname -s)")" ;;
+	*) die "Tilism Access installs on Linux and FreeBSD only, and this is $(clip "$(uname -s)")" ;;
 	esac
 	case $_os-$(uname -m) in
 	linux-x86_64 | freebsd-amd64) TARGET=$_os-amd64 ;;
 	linux-aarch64) TARGET=linux-arm64 ;;
-	*) die "tilism access has no release for $_os on $(clip "$(uname -m)")" ;;
+	*) die "Tilism Access has no release for $_os on $(clip "$(uname -m)")" ;;
 	esac
 }
 

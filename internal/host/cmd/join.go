@@ -594,7 +594,7 @@ func (j *joiner) confirm(ctx context.Context, a hostanchor.Answer, sid []byte, e
 	defer stop(nil)
 	watched := make(chan struct{})
 	go func() { defer close(watched); j.watchEnd(ask, stop, sid, ends) }()
-	line, err := j.term.Ask(ask, accountLines(a, check)+fmt.Sprintf("Does the owner's tilism app show the account check %s? [y/N] ", check))
+	line, err := j.term.Ask(ask, accountLines(a, check)+fmt.Sprintf("Does the owner's Tilism Access app show the account check %s? [y/N] ", check))
 	closed := context.Cause(ask)
 	stop(nil)
 	<-watched
@@ -706,7 +706,7 @@ func (j *joiner) showCode(code string) error {
 	if j.term == nil {
 		return nil
 	}
-	if err := j.term.Show(fmt.Sprintf("Type this code in the owner's tilism app within 15 minutes: %s\n", shown)); err != nil {
+	if err := j.term.Show(fmt.Sprintf("Type this code in the owner's Tilism Access app within 15 minutes: %s\n", shown)); err != nil {
 		return errors.Join(errJoinClosed, err)
 	}
 	return nil
