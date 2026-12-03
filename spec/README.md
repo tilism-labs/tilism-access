@@ -19,7 +19,7 @@ The specification covers the grants document that a server applies, the revocati
 | `hostjoin.md` | Adding a server from the server: the code that it shows, the PAKE that checks it, the account check, the offer and the answer, and the steps of the server and of the owner's device. |
 | `policydoc.md` | The policy document, its chain and quorum, and the lookups every reader of it shares. |
 | `readauth.md` | The read token and the call token: their header, document, checks, namespaces and replay rules. |
-| `signin.md` | The 3 things an owner's device signs for sign-in: the console sign-in token with its challenge, the sign-in method change document and the sign-up claims, and the checks the coordinator makes of each. |
+| `signin.md` | The 4 things an owner's device signs for sign-in: the console sign-in token with its challenge, the sign-in method change document, the sign-up claims and the account closure document, and the checks the coordinator makes of each. |
 | `auditlog.md` | The rows of a tenant's activity log, their hash chain, the signed head, the cleartext members that a reader can check, and what an owner's device checks of them. |
 | `proto.md` | The open protobuf schema, its size caps and validation, and what the Connect wire layer enforces. |
 | `push.md` | The owner's push of grants documents and revocation records to a host over ssh, the envelope of each line, what the host does with it, and its answer. |

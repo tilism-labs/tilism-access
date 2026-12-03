@@ -11,8 +11,10 @@ option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;own
 // other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this
 // service when an admin key or a read key of the tenant's stored policy head signed it, expired head or not, and before
 // a head exists only when an admin key of the anchor signed it. GetKeyHandle, SignUp, RegisterHostJoin,
-// GetHostJoinAnswer and ConfirmHostJoin are the exceptions and take no token, and RegisterNotifications and
-// UnregisterNotifications take a token of a read key of the stored head alone.
+// GetHostJoinAnswer, ConfirmHostJoin and RedeemJoinCode are the exceptions and take no token, and neither does a repeat
+// of an applied closure on PostClosure. CreateJoinRequest takes a sign-in handle, LiftJoinBlock and PostClosure take a
+// token of an admin key alone, and RegisterNotifications and UnregisterNotifications take a token of a read key of the
+// stored head alone.
 // Every call is unary and the caller sends JSON.
 service OwnerService {
   // PublishPolicy uploads the next policy document, in the namespace tlmaccess-policy. The coordinator decides from the
@@ -220,6 +222,82 @@ service OwnerService {
   // CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
   // coordinator spends no call token on it.
   rpc CancelHostJoin(CancelHostJoinRequest) returns (CancelHostJoinResponse) {}
+  // CreateJoinRequest stores a new device's join request, signed in the namespace tlmaccess-join-request. It takes the
+  // sign-in handle of RedeemJoinCode in the Tlmaccess-Handle header and no token, and it stores and spends the handle,
+  // so it has no idempotency level.
+  rpc CreateJoinRequest(CreateJoinRequestRequest) returns (CreateJoinRequestResponse) {}
+  // ListJoinRequests returns the tenant's live join requests, newest first, at most 16.
+  rpc ListJoinRequests(ListJoinRequestsRequest) returns (ListJoinRequestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetJoinRequest returns 1 join request with its answer, its reveal and its proof. The request's own key may read it
+  // as well as the owner's keys.
+  rpc GetJoinRequest(GetJoinRequestRequest) returns (GetJoinRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // AnswerJoinRequest stores an owner device's answer nonce for an open join request, and the first answer stands.
+  rpc AnswerJoinRequest(AnswerJoinRequestRequest) returns (AnswerJoinRequestResponse) {}
+  // RevealJoinRequest stores the new device's reveal nonce for an answered join request, under the request's own key.
+  rpc RevealJoinRequest(RevealJoinRequestRequest) returns (RevealJoinRequestResponse) {}
+  // CancelJoinRequest ends a live join request. It moves only toward no, so a read key may sign it.
+  rpc CancelJoinRequest(CancelJoinRequestRequest) returns (CancelJoinRequestResponse) {}
+  // ProveJoinRequest stores the new device's proof of the role swap for a revealed join request, under the request's
+  // own key, and the first proof stands (pairing.md, "The proof of the role swap").
+  rpc ProveJoinRequest(ProveJoinRequestRequest) returns (ProveJoinRequestResponse) {}
+  // RedeemJoinCode spends the join code that a device's sign-in ended in, under its PKCE verifier, for the
+  // sign-in handle that CreateJoinRequest takes. It takes no token, because the code and the verifier authenticate it,
+  // and it spends a code, so it has no idempotency level.
+  rpc RedeemJoinCode(RedeemJoinCodeRequest) returns (RedeemJoinCodeResponse) {
+    // Anyone can call it, so the request is capped well under the default. The largest legal one is the code and a
+    // verifier of 128 characters, 200 bytes with the names and separators, and the cap leaves room for the space that a
+    // writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 256;
+  }
+  // BlockJoinIdentity blocks the sign-in identity that a join request or a method names, ends its sessions and deletes
+  // its join codes, handles and join requests in 1 step. It moves only toward no, so a read key may sign it.
+  rpc BlockJoinIdentity(BlockJoinIdentityRequest) returns (BlockJoinIdentityResponse) {}
+  // ListJoinBlocks returns the tenant's blocks, newest first, at most 64.
+  rpc ListJoinBlocks(ListJoinBlocksRequest) returns (ListJoinBlocksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // LiftJoinBlock deletes a block. Only an admin key of the stored head may sign its token, because a lift lets an
+  // identity sign in again.
+  rpc LiftJoinBlock(LiftJoinBlockRequest) returns (LiftJoinBlockResponse) {}
+  // StartMethodAdd starts the run of an add of a sign-in method under a change ID and the S256 challenge of a verifier
+  // that only the calling device holds (signin.md, "The run of an add").
+  rpc StartMethodAdd(StartMethodAddRequest) returns (StartMethodAddResponse) {}
+  // FinishMethodAdd redeems the code that ends a run under its verifier, and returns the method that the coordinator
+  // verified. It spends the code, so it has no idempotency level.
+  rpc FinishMethodAdd(FinishMethodAddRequest) returns (FinishMethodAddResponse) {}
+  // ApplyMethodChange applies a sign-in method change document and its 1 signature, in the namespace
+  // tlmaccess-signin-method.
+  rpc ApplyMethodChange(ApplyMethodChangeRequest) returns (ApplyMethodChangeResponse) {
+    // The largest legal request is a document of 2,048 bytes and a signature of 4,096, 8,230 bytes in JSON with the names
+    // and separators, and the cap leaves room for the space that a writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 12288;
+  }
+  // ListMethodChanges returns the applied method changes of the tenant, newest first, at most 100, with no page token.
+  rpc ListMethodChanges(ListMethodChangesRequest) returns (ListMethodChangesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListSignInMethods returns every sign-in method of the tenant with the attributes that a removal of each names, and
+  // the tenant's creation time, as the coordinator's word.
+  rpc ListSignInMethods(ListSignInMethodsRequest) returns (ListSignInMethodsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // PostClosure uploads an account closure document, signed in the namespace tlmaccess-closure, which closes the
+  // account once its signatures meet the need (signin.md, "The account closure document"). Only an admin key may sign
+  // its token, and a repeat of an applied closure takes none. It may delete the tenant, so it has no idempotency level.
+  rpc PostClosure(PostClosureRequest) returns (PostClosureResponse) {
+    // A repeat takes no token, so the request is capped well under the default. The largest legal one is a document of
+    // 2,048 bytes and 16 signatures of 4,096, 90,238 bytes with the names and separators, and the cap leaves room for the
+    // space that a writer may add.
+    option (tilism.access.common.v1.max_request_bytes) = 98304;
+  }
+  // GetClosure returns the tenant's live candidate closure, as it was uploaded and merged.
+  rpc GetClosure(GetClosureRequest) returns (GetClosureResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -238,8 +316,8 @@ enum UploadVerdict {
 }
 
 // Refusal is the reason of a refused upload or narrowing. Each value is a name from the refusal tables of bundle.md,
-// revocation.md, canonical-form.md, policydoc.md, hostreport.md, sshsig.md or readauth.md, without the Err prefix, in
-// capitals with underscores. A name that only a host can give is left out. In the answer of Narrow, which no
+// revocation.md, canonical-form.md, policydoc.md, hostreport.md, sshsig.md, readauth.md or signin.md, without the Err
+// prefix, in capitals with underscores. A name that only a host can give is left out. In the answer of Narrow, which no
 // table covers, SCOPE is a scope with no stored head, a ca that is not the routine_ca of every head in it, or a serial
 // entry, and CAP is a list of entries that needs more than 16 records. RELEASED (29) and REVOKED (30) come from the
 // routine CA's table in proto.md, and appear only in CAService's PostResultRequest. No response of OwnerService,
@@ -276,6 +354,10 @@ enum Refusal {
   REFUSAL_WINDOW = 28;
   REFUSAL_RELEASED = 29;
   REFUSAL_REVOKED = 30;
+  // METHOD is signin.md's Method: a method change that does not apply.
+  REFUSAL_METHOD = 31;
+  // SPENT is signin.md's Spent: a method change whose change ID is spent.
+  REFUSAL_SPENT = 32;
 }
 
 // RequestState is where a request stands. EXPIRED is derived from the request's ts and the coordinator's clock when the
@@ -499,6 +581,15 @@ enum ActivityKind {
   // OWNER_CHANGE_DENIED is the denial of an owner change, by the key that signed the call or by the admin key that made the
   // denying console session.
   ACTIVITY_KIND_OWNER_CHANGE_DENIED = 17;
+  // SESSION_STARTED is a provider or passkey sign-in that opened a console session. Its actor is console, its subject the
+  // session's public ID and its detail the method, the display identity and the method's ID (spec/proto.md).
+  ACTIVITY_KIND_SESSION_STARTED = 18;
+  // SESSION_ENDED is a device-token session's end of another session. Its subject is the ended session's public ID.
+  ACTIVITY_KIND_SESSION_ENDED = 19;
+  // IDENTITY_BLOCKED is a block of a sign-in identity by BlockJoinIdentity. Its subject is "method " and the method's ID.
+  ACTIVITY_KIND_IDENTITY_BLOCKED = 20;
+  // IDENTITY_UNBLOCKED is a lift of a block by LiftJoinBlock, with the subject of the block's row.
+  ACTIVITY_KIND_IDENTITY_UNBLOCKED = 21;
 }
 
 // ActivityEvent names what changed (record IDs, entry counts, a document hash and version) and never copies the edit,
@@ -521,7 +612,7 @@ message ActivityEvent {
 
 message ListActivityRequest {
   optional string after = 1;
-  // kinds limits the page to these kinds, at most 16. It is empty for every kind except ACTIVITY_KIND_CERT_ISSUED,
+  // kinds limits the page to these kinds, at most 32. It is empty for every kind except ACTIVITY_KIND_CERT_ISSUED,
   // which only a list that names it selects.
   repeated ActivityKind kinds = 2;
   // limit is 1 to 1,000.
@@ -750,6 +841,9 @@ message StoredInvite {
   bytes seal = 5;
   // reveals are the reveals that RevealInvite stored, oldest first, at most 16, with no device twice.
   repeated InviteReveal reveals = 6;
+  // proof is the proof of the role swap that AgentService.ProveInvite stored for a device invite, exactly 32 bytes. It is
+  // set only with a reveal.
+  optional bytes proof = 7;
 }
 
 // InviteReveal is 1 owner device's reveal for an invite, as RevealInvite stored it. The agent checks it against the
@@ -1230,4 +1324,339 @@ message CancelHostJoinResponse {
   // join had ended first. A cancel never answers WAITING, ANSWERED or CONFIRMED, and the check of the response refuses
   // each of them.
   HostJoinState state = 1;
+}
+
+// JoinRequestState is where a join request stands. APPROVED and EXPIRED are derived from the policy head and the clock
+// each time the request is read, and CANCELLED is the only final state.
+enum JoinRequestState {
+  JOIN_REQUEST_STATE_UNSPECIFIED = 0;
+  // OPEN is a stored request that no owner device has answered.
+  JOIN_REQUEST_STATE_OPEN = 1;
+  // ANSWERED is a request whose answer is stored, before the new device has revealed.
+  JOIN_REQUEST_STATE_ANSWERED = 2;
+  // REVEALED is a request whose reveal is stored.
+  JOIN_REQUEST_STATE_REVEALED = 3;
+  // APPROVED is a request whose key the policy head holds.
+  JOIN_REQUEST_STATE_APPROVED = 4;
+  // CANCELLED is a request that an owner device cancelled.
+  JOIN_REQUEST_STATE_CANCELLED = 5;
+  // EXPIRED is a request whose 600 seconds after its ts have passed, and that is not approved.
+  JOIN_REQUEST_STATE_EXPIRED = 6;
+}
+
+// StoredJoinRequest is a join request as the coordinator holds it. A reader verifies request by pairing.md and decides
+// nothing from state or identity.
+message StoredJoinRequest {
+  // request is the join request document exactly as the new key signed it, in tlmaccess-join-request.
+  tilism.access.common.v1.Signed request = 1;
+  // state is the coordinator's word on where the request stands.
+  JoinRequestState state = 2;
+  // answer is the answer nonce E that AnswerJoinRequest stored, exactly 32 bytes, absent in OPEN.
+  optional bytes answer = 3;
+  // reveal is the reveal nonce N that RevealJoinRequest stored, exactly 32 bytes, set only with an answer.
+  optional bytes reveal = 4;
+  // proof is the proof of the role swap that ProveJoinRequest stored, exactly 32 bytes, set only with a reveal.
+  optional bytes proof = 5;
+  // identity is the sign-in identity whose handle made the request, as the coordinator's word.
+  JoinIdentity identity = 6;
+}
+
+message CreateJoinRequestRequest {
+  // request is the join request document and the new key's signature over it.
+  tilism.access.common.v1.Signed request = 1;
+}
+
+message CreateJoinRequestResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // state is the request's state, set when the verdict is not REFUSED and only then.
+  optional JoinRequestState state = 3;
+}
+
+message ListJoinRequestsRequest {}
+
+message ListJoinRequestsResponse {
+  // requests are the tenant's live join requests, newest first, at most 16.
+  repeated StoredJoinRequest requests = 1;
+}
+
+message GetJoinRequestRequest {
+  // request_id is the request's request_id, 32 lowercase hex characters.
+  string request_id = 1;
+}
+
+message GetJoinRequestResponse {
+  StoredJoinRequest request = 1;
+}
+
+message AnswerJoinRequestRequest {
+  // request_id is the request's request_id, 32 lowercase hex characters.
+  string request_id = 1;
+  // answer is the owner device's answer nonce E, exactly 32 bytes.
+  bytes answer = 2;
+}
+
+message AnswerJoinRequestResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // state is the request's state after the call, set when the verdict is not REFUSED and only then.
+  optional JoinRequestState state = 3;
+}
+
+message RevealJoinRequestRequest {
+  // request_id is the request's request_id, 32 lowercase hex characters.
+  string request_id = 1;
+  // reveal is the new device's reveal nonce N, exactly 32 bytes.
+  bytes reveal = 2;
+}
+
+message RevealJoinRequestResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // state is the request's state after the call, set when the verdict is not REFUSED and only then.
+  optional JoinRequestState state = 3;
+}
+
+message CancelJoinRequestRequest {
+  // request_id is the request's request_id, 32 lowercase hex characters.
+  string request_id = 1;
+  // reason is why the owner's device cancels.
+  CancelReason reason = 2;
+}
+
+message CancelJoinRequestResponse {
+  // state is the request's state after the call. A cancel never answers a live state, and the check of the response
+  // refuses each of them.
+  JoinRequestState state = 1;
+}
+
+message ProveJoinRequestRequest {
+  // request_id is the request's request_id, 32 lowercase hex characters.
+  string request_id = 1;
+  // proof is the new device's proof of the role swap, exactly 32 bytes.
+  bytes proof = 2;
+}
+
+message ProveJoinRequestResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+// JoinIdentity is the sign-in identity that made a join request or that a block names, as the coordinator's word. It
+// holds no subject and no credential ID.
+message JoinIdentity {
+  // method_id is the method's random ID, 32 lowercase hex characters.
+  string method_id = 1;
+  // method is apple, github, google or passkey.
+  string method = 2;
+  // email is the email that the provider verified, for apple and google only.
+  optional string email = 3;
+  // login is the GitHub login, for github only.
+  optional string login = 4;
+  // passkey_label is the name that the coordinator gave the passkey, 1 to 64 bytes of printable ASCII, for passkey only
+  // and always for it.
+  optional string passkey_label = 5;
+}
+
+message RedeemJoinCodeRequest {
+  // code is the one-use join code, the unpadded URL-safe base64 of 32 bytes, 43 characters.
+  string code = 1;
+  // code_verifier is the PKCE verifier whose S256 challenge the device sent when it started the sign-in, 43 to 128
+  // characters.
+  string code_verifier = 2;
+}
+
+// RedeemJoinCodeResponse is the coordinator's word on the account that the new device is about to join, which the
+// join's code later binds on both sides.
+message RedeemJoinCodeResponse {
+  // handle is the sign-in handle for CreateJoinRequest, 43 characters of URL-safe base64, live for 60 seconds until a
+  // stored join request, or the 3rd call under it that is refused or answered as a duplicate, spends it.
+  string handle = 1;
+  // tenant is the tenant that the code's identity holds, as the UUID of readauth.md.
+  string tenant = 2;
+  // head_version is the version of the tenant's stored policy head.
+  uint64 head_version = 3;
+  // head_hash is the hash of that head, sha256: and 64 lowercase hex characters.
+  string head_hash = 4;
+  // admin_labels are the labels of the head's admin keys in the head's order, 1 to 16.
+  repeated string admin_labels = 5;
+  // created_at is when the coordinator made the tenant, in Unix seconds.
+  uint64 created_at = 6;
+}
+
+message BlockJoinIdentityRequest {
+  // from names the identity to block, by a join request or by the method's ID.
+  oneof from {
+    // request_id is the request_id of a join request, 32 lowercase hex characters.
+    string request_id = 1;
+    // method_id is the ID of a method, as an ACTIVITY_KIND_SESSION_STARTED row or ListSignInMethods names it.
+    string method_id = 2;
+  }
+}
+
+message BlockJoinIdentityResponse {
+  // block is the block, which for an identity that was blocked already is the one that it holds.
+  JoinBlock block = 1;
+}
+
+// JoinBlock is a block of a sign-in identity. Every field but block_id is the coordinator's word.
+message JoinBlock {
+  // block_id is the block's random ID, 32 lowercase hex characters.
+  string block_id = 1;
+  // identity is the identity that the block holds out.
+  JoinIdentity identity = 2;
+  // blocked_at is when the coordinator stored the block, in Unix seconds.
+  uint64 blocked_at = 3;
+}
+
+message ListJoinBlocksRequest {}
+
+message ListJoinBlocksResponse {
+  // blocks are the tenant's blocks, newest first, at most 64.
+  repeated JoinBlock blocks = 1;
+}
+
+message LiftJoinBlockRequest {
+  // block_id is the ID of the block to lift, 32 lowercase hex characters.
+  string block_id = 1;
+}
+
+message LiftJoinBlockResponse {}
+
+message StartMethodAddRequest {
+  // change is the change ID that the device chose for the add, 32 lowercase hex characters.
+  string change = 1;
+  // provider is the kind of the method to add: apple, github, google or passkey.
+  string provider = 2;
+  // code_challenge is the S256 challenge of the device's PKCE verifier, 43 characters of URL-safe base64.
+  string code_challenge = 3;
+}
+
+message StartMethodAddResponse {
+  // run is the run's ID, 43 characters of URL-safe base64, which the device's sign-in sheet carries.
+  string run = 1;
+}
+
+message FinishMethodAddRequest {
+  // run is the run's ID that StartMethodAdd answered.
+  string run = 1;
+  // code is the one-use code that the run ended in, 43 characters of URL-safe base64.
+  string code = 2;
+  // code_verifier is the PKCE verifier whose challenge the start named, 43 to 128 characters.
+  string code_verifier = 3;
+}
+
+message FinishMethodAddResponse {
+  // record is the method and the attributes that the coordinator verified in the run.
+  MethodRecord record = 1;
+}
+
+// MethodRecord is a method and its attributes, with the field sets and grammars of signin.md, "The method change
+// object", and its omission rule applied. It is the coordinator's word.
+message MethodRecord {
+  // provider is apple, github, google or passkey.
+  string provider = 1;
+  // subject is the provider's stable subject, for a provider identity only.
+  optional string subject = 2;
+  // email is the email that the provider verified, for apple and google only.
+  optional string email = 3;
+  // login is the GitHub login, for github only.
+  optional string login = 4;
+  // credential is the passkey's credential ID, for passkey only.
+  optional string credential = 5;
+  // key_hash is the SHA-256 of the passkey's public key, for passkey only.
+  optional string key_hash = 6;
+}
+
+message ApplyMethodChangeRequest {
+  // change is the method change document and the 1 signature of an admin key over it, in tlmaccess-signin-method.
+  tilism.access.common.v1.Signed change = 1;
+}
+
+message ApplyMethodChangeResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+}
+
+message ListMethodChangesRequest {}
+
+message ListMethodChangesResponse {
+  // changes are the applied changes of the tenant, newest first, at most 100.
+  repeated AppliedMethodChange changes = 1;
+}
+
+// AppliedMethodChange is a method change exactly as it was signed and applied.
+message AppliedMethodChange {
+  // change is the document and its signature.
+  tilism.access.common.v1.Signed change = 1;
+  // applied_at is when the coordinator applied it, in Unix seconds, as its word.
+  uint64 applied_at = 2;
+}
+
+message ListSignInMethodsRequest {}
+
+// ListSignInMethodsResponse is the coordinator's word on the tenant's sign-in methods.
+message ListSignInMethodsResponse {
+  // methods are every sign-in method of the tenant, at most 64.
+  repeated SignInMethod methods = 1;
+  // providers_on is whether the provider methods are on.
+  bool providers_on = 2;
+  // account_created_at is when the coordinator made the tenant, in Unix seconds.
+  uint64 account_created_at = 3;
+}
+
+// SignInMethod is 1 sign-in method of a tenant, with its display fields and the attributes that a remove of it names.
+message SignInMethod {
+  // id is the method's random ID, 32 lowercase hex characters.
+  string id = 1;
+  // kind is apple, github, google or passkey.
+  string kind = 2;
+  // email is the verified email, for apple and google only.
+  optional string email = 3;
+  // login is the GitHub login, for github only.
+  optional string login = 4;
+  // passkey_label is the passkey's name, for passkey only and always for it.
+  optional string passkey_label = 5;
+  // synced is whether the passkey's authenticator said that it is backed up, for passkey only.
+  optional bool synced = 6;
+  // added_at is when the method was added, by an applied add or by the sign-up, in Unix seconds.
+  uint64 added_at = 7;
+  // added_from is the label of the admin key that signed the applied add, absent for the sign-up's identity.
+  optional string added_from = 8;
+  // last_used_at is when the method last signed in, absent when it has not.
+  optional uint64 last_used_at = 9;
+  // this_session is whether the method made the asking console session, which is false on every OwnerService call.
+  bool this_session = 10;
+  // subject is the provider's stable subject, for a provider identity only and always for it.
+  optional string subject = 11;
+  // credential is the passkey's credential ID, for passkey only and always for it.
+  optional string credential = 12;
+  // key_hash is the SHA-256 of the passkey's public key, for passkey only and always for it.
+  optional string key_hash = 13;
+}
+
+message PostClosureRequest {
+  // closure is the closure document and 1 to 16 signatures over it in tlmaccess-closure. It is an Entry because a Signed
+  // holds 1 signature.
+  tilism.access.common.v1.Entry closure = 1;
+}
+
+message PostClosureResponse {
+  UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional Refusal refusal = 2;
+  // deleted is true exactly when the account is closed and the tenant is gone, which the closing device acts on.
+  bool deleted = 3;
+}
+
+message GetClosureRequest {}
+
+message GetClosureResponse {
+  // closure is the live candidate closure as it was uploaded and merged, absent when the tenant holds none.
+  optional tilism.access.common.v1.Entry closure = 1;
 }

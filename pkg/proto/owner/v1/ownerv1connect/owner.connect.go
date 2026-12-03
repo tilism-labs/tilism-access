@@ -115,6 +115,57 @@ const (
 	// OwnerServiceCancelHostJoinProcedure is the procedure name of the OwnerService's CancelHostJoin
 	// RPC.
 	OwnerServiceCancelHostJoinProcedure = "/tilism.access.owner.v1.OwnerService/CancelHostJoin"
+	// OwnerServiceCreateJoinRequestProcedure is the procedure name of the OwnerService's
+	// CreateJoinRequest RPC.
+	OwnerServiceCreateJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/CreateJoinRequest"
+	// OwnerServiceListJoinRequestsProcedure is the procedure name of the OwnerService's
+	// ListJoinRequests RPC.
+	OwnerServiceListJoinRequestsProcedure = "/tilism.access.owner.v1.OwnerService/ListJoinRequests"
+	// OwnerServiceGetJoinRequestProcedure is the procedure name of the OwnerService's GetJoinRequest
+	// RPC.
+	OwnerServiceGetJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/GetJoinRequest"
+	// OwnerServiceAnswerJoinRequestProcedure is the procedure name of the OwnerService's
+	// AnswerJoinRequest RPC.
+	OwnerServiceAnswerJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/AnswerJoinRequest"
+	// OwnerServiceRevealJoinRequestProcedure is the procedure name of the OwnerService's
+	// RevealJoinRequest RPC.
+	OwnerServiceRevealJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/RevealJoinRequest"
+	// OwnerServiceCancelJoinRequestProcedure is the procedure name of the OwnerService's
+	// CancelJoinRequest RPC.
+	OwnerServiceCancelJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/CancelJoinRequest"
+	// OwnerServiceProveJoinRequestProcedure is the procedure name of the OwnerService's
+	// ProveJoinRequest RPC.
+	OwnerServiceProveJoinRequestProcedure = "/tilism.access.owner.v1.OwnerService/ProveJoinRequest"
+	// OwnerServiceRedeemJoinCodeProcedure is the procedure name of the OwnerService's RedeemJoinCode
+	// RPC.
+	OwnerServiceRedeemJoinCodeProcedure = "/tilism.access.owner.v1.OwnerService/RedeemJoinCode"
+	// OwnerServiceBlockJoinIdentityProcedure is the procedure name of the OwnerService's
+	// BlockJoinIdentity RPC.
+	OwnerServiceBlockJoinIdentityProcedure = "/tilism.access.owner.v1.OwnerService/BlockJoinIdentity"
+	// OwnerServiceListJoinBlocksProcedure is the procedure name of the OwnerService's ListJoinBlocks
+	// RPC.
+	OwnerServiceListJoinBlocksProcedure = "/tilism.access.owner.v1.OwnerService/ListJoinBlocks"
+	// OwnerServiceLiftJoinBlockProcedure is the procedure name of the OwnerService's LiftJoinBlock RPC.
+	OwnerServiceLiftJoinBlockProcedure = "/tilism.access.owner.v1.OwnerService/LiftJoinBlock"
+	// OwnerServiceStartMethodAddProcedure is the procedure name of the OwnerService's StartMethodAdd
+	// RPC.
+	OwnerServiceStartMethodAddProcedure = "/tilism.access.owner.v1.OwnerService/StartMethodAdd"
+	// OwnerServiceFinishMethodAddProcedure is the procedure name of the OwnerService's FinishMethodAdd
+	// RPC.
+	OwnerServiceFinishMethodAddProcedure = "/tilism.access.owner.v1.OwnerService/FinishMethodAdd"
+	// OwnerServiceApplyMethodChangeProcedure is the procedure name of the OwnerService's
+	// ApplyMethodChange RPC.
+	OwnerServiceApplyMethodChangeProcedure = "/tilism.access.owner.v1.OwnerService/ApplyMethodChange"
+	// OwnerServiceListMethodChangesProcedure is the procedure name of the OwnerService's
+	// ListMethodChanges RPC.
+	OwnerServiceListMethodChangesProcedure = "/tilism.access.owner.v1.OwnerService/ListMethodChanges"
+	// OwnerServiceListSignInMethodsProcedure is the procedure name of the OwnerService's
+	// ListSignInMethods RPC.
+	OwnerServiceListSignInMethodsProcedure = "/tilism.access.owner.v1.OwnerService/ListSignInMethods"
+	// OwnerServicePostClosureProcedure is the procedure name of the OwnerService's PostClosure RPC.
+	OwnerServicePostClosureProcedure = "/tilism.access.owner.v1.OwnerService/PostClosure"
+	// OwnerServiceGetClosureProcedure is the procedure name of the OwnerService's GetClosure RPC.
+	OwnerServiceGetClosureProcedure = "/tilism.access.owner.v1.OwnerService/GetClosure"
 )
 
 var (
@@ -419,6 +470,138 @@ var (
 			Procedure:  OwnerServiceCancelHostJoinProcedure,
 		}
 	})
+	ownerServiceCreateJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("CreateJoinRequest"),
+			Procedure:  OwnerServiceCreateJoinRequestProcedure,
+		}
+	})
+	ownerServiceListJoinRequestsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ListJoinRequests"),
+			Procedure:        OwnerServiceListJoinRequestsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceGetJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("GetJoinRequest"),
+			Procedure:        OwnerServiceGetJoinRequestProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceAnswerJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("AnswerJoinRequest"),
+			Procedure:  OwnerServiceAnswerJoinRequestProcedure,
+		}
+	})
+	ownerServiceRevealJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RevealJoinRequest"),
+			Procedure:  OwnerServiceRevealJoinRequestProcedure,
+		}
+	})
+	ownerServiceCancelJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("CancelJoinRequest"),
+			Procedure:  OwnerServiceCancelJoinRequestProcedure,
+		}
+	})
+	ownerServiceProveJoinRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ProveJoinRequest"),
+			Procedure:  OwnerServiceProveJoinRequestProcedure,
+		}
+	})
+	ownerServiceRedeemJoinCodeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RedeemJoinCode"),
+			Procedure:  OwnerServiceRedeemJoinCodeProcedure,
+		}
+	})
+	ownerServiceBlockJoinIdentitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("BlockJoinIdentity"),
+			Procedure:  OwnerServiceBlockJoinIdentityProcedure,
+		}
+	})
+	ownerServiceListJoinBlocksSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ListJoinBlocks"),
+			Procedure:        OwnerServiceListJoinBlocksProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceLiftJoinBlockSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("LiftJoinBlock"),
+			Procedure:  OwnerServiceLiftJoinBlockProcedure,
+		}
+	})
+	ownerServiceStartMethodAddSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("StartMethodAdd"),
+			Procedure:  OwnerServiceStartMethodAddProcedure,
+		}
+	})
+	ownerServiceFinishMethodAddSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("FinishMethodAdd"),
+			Procedure:  OwnerServiceFinishMethodAddProcedure,
+		}
+	})
+	ownerServiceApplyMethodChangeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ApplyMethodChange"),
+			Procedure:  OwnerServiceApplyMethodChangeProcedure,
+		}
+	})
+	ownerServiceListMethodChangesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ListMethodChanges"),
+			Procedure:        OwnerServiceListMethodChangesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServiceListSignInMethodsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("ListSignInMethods"),
+			Procedure:        OwnerServiceListSignInMethodsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	ownerServicePostClosureSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("PostClosure"),
+			Procedure:  OwnerServicePostClosureProcedure,
+		}
+	})
+	ownerServiceGetClosureSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("GetClosure"),
+			Procedure:        OwnerServiceGetClosureProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -546,6 +729,56 @@ type OwnerServiceClient interface {
 	// CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
 	// coordinator spends no call token on it.
 	CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error)
+	// CreateJoinRequest stores a new device's join request, signed in the namespace tlmaccess-join-request. It takes the
+	// sign-in handle of RedeemJoinCode in the Tlmaccess-Handle header and no token, and it stores and spends the handle,
+	// so it has no idempotency level.
+	CreateJoinRequest(context.Context, *v1.CreateJoinRequestRequest) (*v1.CreateJoinRequestResponse, error)
+	// ListJoinRequests returns the tenant's live join requests, newest first, at most 16.
+	ListJoinRequests(context.Context, *v1.ListJoinRequestsRequest) (*v1.ListJoinRequestsResponse, error)
+	// GetJoinRequest returns 1 join request with its answer, its reveal and its proof. The request's own key may read it
+	// as well as the owner's keys.
+	GetJoinRequest(context.Context, *v1.GetJoinRequestRequest) (*v1.GetJoinRequestResponse, error)
+	// AnswerJoinRequest stores an owner device's answer nonce for an open join request, and the first answer stands.
+	AnswerJoinRequest(context.Context, *v1.AnswerJoinRequestRequest) (*v1.AnswerJoinRequestResponse, error)
+	// RevealJoinRequest stores the new device's reveal nonce for an answered join request, under the request's own key.
+	RevealJoinRequest(context.Context, *v1.RevealJoinRequestRequest) (*v1.RevealJoinRequestResponse, error)
+	// CancelJoinRequest ends a live join request. It moves only toward no, so a read key may sign it.
+	CancelJoinRequest(context.Context, *v1.CancelJoinRequestRequest) (*v1.CancelJoinRequestResponse, error)
+	// ProveJoinRequest stores the new device's proof of the role swap for a revealed join request, under the request's
+	// own key, and the first proof stands (pairing.md, "The proof of the role swap").
+	ProveJoinRequest(context.Context, *v1.ProveJoinRequestRequest) (*v1.ProveJoinRequestResponse, error)
+	// RedeemJoinCode spends the join code that a device's sign-in ended in, under its PKCE verifier, for the
+	// sign-in handle that CreateJoinRequest takes. It takes no token, because the code and the verifier authenticate it,
+	// and it spends a code, so it has no idempotency level.
+	RedeemJoinCode(context.Context, *v1.RedeemJoinCodeRequest) (*v1.RedeemJoinCodeResponse, error)
+	// BlockJoinIdentity blocks the sign-in identity that a join request or a method names, ends its sessions and deletes
+	// its join codes, handles and join requests in 1 step. It moves only toward no, so a read key may sign it.
+	BlockJoinIdentity(context.Context, *v1.BlockJoinIdentityRequest) (*v1.BlockJoinIdentityResponse, error)
+	// ListJoinBlocks returns the tenant's blocks, newest first, at most 64.
+	ListJoinBlocks(context.Context, *v1.ListJoinBlocksRequest) (*v1.ListJoinBlocksResponse, error)
+	// LiftJoinBlock deletes a block. Only an admin key of the stored head may sign its token, because a lift lets an
+	// identity sign in again.
+	LiftJoinBlock(context.Context, *v1.LiftJoinBlockRequest) (*v1.LiftJoinBlockResponse, error)
+	// StartMethodAdd starts the run of an add of a sign-in method under a change ID and the S256 challenge of a verifier
+	// that only the calling device holds (signin.md, "The run of an add").
+	StartMethodAdd(context.Context, *v1.StartMethodAddRequest) (*v1.StartMethodAddResponse, error)
+	// FinishMethodAdd redeems the code that ends a run under its verifier, and returns the method that the coordinator
+	// verified. It spends the code, so it has no idempotency level.
+	FinishMethodAdd(context.Context, *v1.FinishMethodAddRequest) (*v1.FinishMethodAddResponse, error)
+	// ApplyMethodChange applies a sign-in method change document and its 1 signature, in the namespace
+	// tlmaccess-signin-method.
+	ApplyMethodChange(context.Context, *v1.ApplyMethodChangeRequest) (*v1.ApplyMethodChangeResponse, error)
+	// ListMethodChanges returns the applied method changes of the tenant, newest first, at most 100, with no page token.
+	ListMethodChanges(context.Context, *v1.ListMethodChangesRequest) (*v1.ListMethodChangesResponse, error)
+	// ListSignInMethods returns every sign-in method of the tenant with the attributes that a removal of each names, and
+	// the tenant's creation time, as the coordinator's word.
+	ListSignInMethods(context.Context, *v1.ListSignInMethodsRequest) (*v1.ListSignInMethodsResponse, error)
+	// PostClosure uploads an account closure document, signed in the namespace tlmaccess-closure, which closes the
+	// account once its signatures meet the need (signin.md, "The account closure document"). Only an admin key may sign
+	// its token, and a repeat of an applied closure takes none. It may delete the tenant, so it has no idempotency level.
+	PostClosure(context.Context, *v1.PostClosureRequest) (*v1.PostClosureResponse, error)
+	// GetClosure returns the tenant's live candidate closure, as it was uploaded and merged.
+	GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -679,6 +912,56 @@ type OwnerServiceHandler interface {
 	// CancelHostJoin ends a host join that the caller's tenant claimed and answered. A repeat changes nothing, and the
 	// coordinator spends no call token on it.
 	CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error)
+	// CreateJoinRequest stores a new device's join request, signed in the namespace tlmaccess-join-request. It takes the
+	// sign-in handle of RedeemJoinCode in the Tlmaccess-Handle header and no token, and it stores and spends the handle,
+	// so it has no idempotency level.
+	CreateJoinRequest(context.Context, *v1.CreateJoinRequestRequest) (*v1.CreateJoinRequestResponse, error)
+	// ListJoinRequests returns the tenant's live join requests, newest first, at most 16.
+	ListJoinRequests(context.Context, *v1.ListJoinRequestsRequest) (*v1.ListJoinRequestsResponse, error)
+	// GetJoinRequest returns 1 join request with its answer, its reveal and its proof. The request's own key may read it
+	// as well as the owner's keys.
+	GetJoinRequest(context.Context, *v1.GetJoinRequestRequest) (*v1.GetJoinRequestResponse, error)
+	// AnswerJoinRequest stores an owner device's answer nonce for an open join request, and the first answer stands.
+	AnswerJoinRequest(context.Context, *v1.AnswerJoinRequestRequest) (*v1.AnswerJoinRequestResponse, error)
+	// RevealJoinRequest stores the new device's reveal nonce for an answered join request, under the request's own key.
+	RevealJoinRequest(context.Context, *v1.RevealJoinRequestRequest) (*v1.RevealJoinRequestResponse, error)
+	// CancelJoinRequest ends a live join request. It moves only toward no, so a read key may sign it.
+	CancelJoinRequest(context.Context, *v1.CancelJoinRequestRequest) (*v1.CancelJoinRequestResponse, error)
+	// ProveJoinRequest stores the new device's proof of the role swap for a revealed join request, under the request's
+	// own key, and the first proof stands (pairing.md, "The proof of the role swap").
+	ProveJoinRequest(context.Context, *v1.ProveJoinRequestRequest) (*v1.ProveJoinRequestResponse, error)
+	// RedeemJoinCode spends the join code that a device's sign-in ended in, under its PKCE verifier, for the
+	// sign-in handle that CreateJoinRequest takes. It takes no token, because the code and the verifier authenticate it,
+	// and it spends a code, so it has no idempotency level.
+	RedeemJoinCode(context.Context, *v1.RedeemJoinCodeRequest) (*v1.RedeemJoinCodeResponse, error)
+	// BlockJoinIdentity blocks the sign-in identity that a join request or a method names, ends its sessions and deletes
+	// its join codes, handles and join requests in 1 step. It moves only toward no, so a read key may sign it.
+	BlockJoinIdentity(context.Context, *v1.BlockJoinIdentityRequest) (*v1.BlockJoinIdentityResponse, error)
+	// ListJoinBlocks returns the tenant's blocks, newest first, at most 64.
+	ListJoinBlocks(context.Context, *v1.ListJoinBlocksRequest) (*v1.ListJoinBlocksResponse, error)
+	// LiftJoinBlock deletes a block. Only an admin key of the stored head may sign its token, because a lift lets an
+	// identity sign in again.
+	LiftJoinBlock(context.Context, *v1.LiftJoinBlockRequest) (*v1.LiftJoinBlockResponse, error)
+	// StartMethodAdd starts the run of an add of a sign-in method under a change ID and the S256 challenge of a verifier
+	// that only the calling device holds (signin.md, "The run of an add").
+	StartMethodAdd(context.Context, *v1.StartMethodAddRequest) (*v1.StartMethodAddResponse, error)
+	// FinishMethodAdd redeems the code that ends a run under its verifier, and returns the method that the coordinator
+	// verified. It spends the code, so it has no idempotency level.
+	FinishMethodAdd(context.Context, *v1.FinishMethodAddRequest) (*v1.FinishMethodAddResponse, error)
+	// ApplyMethodChange applies a sign-in method change document and its 1 signature, in the namespace
+	// tlmaccess-signin-method.
+	ApplyMethodChange(context.Context, *v1.ApplyMethodChangeRequest) (*v1.ApplyMethodChangeResponse, error)
+	// ListMethodChanges returns the applied method changes of the tenant, newest first, at most 100, with no page token.
+	ListMethodChanges(context.Context, *v1.ListMethodChangesRequest) (*v1.ListMethodChangesResponse, error)
+	// ListSignInMethods returns every sign-in method of the tenant with the attributes that a removal of each names, and
+	// the tenant's creation time, as the coordinator's word.
+	ListSignInMethods(context.Context, *v1.ListSignInMethodsRequest) (*v1.ListSignInMethodsResponse, error)
+	// PostClosure uploads an account closure document, signed in the namespace tlmaccess-closure, which closes the
+	// account once its signatures meet the need (signin.md, "The account closure document"). Only an admin key may sign
+	// its token, and a repeat of an applied closure takes none. It may delete the tenant, so it has no idempotency level.
+	PostClosure(context.Context, *v1.PostClosureRequest) (*v1.PostClosureResponse, error)
+	// GetClosure returns the tenant's live candidate closure, as it was uploaded and merged.
+	GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -726,6 +1009,24 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceAnswerHostJoinSpec(), Handler: adapter.answerHostJoin},
 		connect.Method{Spec: ownerServiceWaitHostJoinSpec(), Handler: adapter.waitHostJoin},
 		connect.Method{Spec: ownerServiceCancelHostJoinSpec(), Handler: adapter.cancelHostJoin},
+		connect.Method{Spec: ownerServiceCreateJoinRequestSpec(), Handler: adapter.createJoinRequest},
+		connect.Method{Spec: ownerServiceListJoinRequestsSpec(), Handler: adapter.listJoinRequests},
+		connect.Method{Spec: ownerServiceGetJoinRequestSpec(), Handler: adapter.getJoinRequest},
+		connect.Method{Spec: ownerServiceAnswerJoinRequestSpec(), Handler: adapter.answerJoinRequest},
+		connect.Method{Spec: ownerServiceRevealJoinRequestSpec(), Handler: adapter.revealJoinRequest},
+		connect.Method{Spec: ownerServiceCancelJoinRequestSpec(), Handler: adapter.cancelJoinRequest},
+		connect.Method{Spec: ownerServiceProveJoinRequestSpec(), Handler: adapter.proveJoinRequest},
+		connect.Method{Spec: ownerServiceRedeemJoinCodeSpec(), Handler: adapter.redeemJoinCode},
+		connect.Method{Spec: ownerServiceBlockJoinIdentitySpec(), Handler: adapter.blockJoinIdentity},
+		connect.Method{Spec: ownerServiceListJoinBlocksSpec(), Handler: adapter.listJoinBlocks},
+		connect.Method{Spec: ownerServiceLiftJoinBlockSpec(), Handler: adapter.liftJoinBlock},
+		connect.Method{Spec: ownerServiceStartMethodAddSpec(), Handler: adapter.startMethodAdd},
+		connect.Method{Spec: ownerServiceFinishMethodAddSpec(), Handler: adapter.finishMethodAdd},
+		connect.Method{Spec: ownerServiceApplyMethodChangeSpec(), Handler: adapter.applyMethodChange},
+		connect.Method{Spec: ownerServiceListMethodChangesSpec(), Handler: adapter.listMethodChanges},
+		connect.Method{Spec: ownerServiceListSignInMethodsSpec(), Handler: adapter.listSignInMethods},
+		connect.Method{Spec: ownerServicePostClosureSpec(), Handler: adapter.postClosure},
+		connect.Method{Spec: ownerServiceGetClosureSpec(), Handler: adapter.getClosure},
 	)
 }
 
@@ -890,6 +1191,78 @@ func (UnimplementedOwnerServiceHandler) WaitHostJoin(context.Context, *v1.WaitHo
 
 func (UnimplementedOwnerServiceHandler) CancelHostJoin(context.Context, *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.CancelHostJoin is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) CreateJoinRequest(context.Context, *v1.CreateJoinRequestRequest) (*v1.CreateJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.CreateJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ListJoinRequests(context.Context, *v1.ListJoinRequestsRequest) (*v1.ListJoinRequestsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListJoinRequests is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) GetJoinRequest(context.Context, *v1.GetJoinRequestRequest) (*v1.GetJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.GetJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) AnswerJoinRequest(context.Context, *v1.AnswerJoinRequestRequest) (*v1.AnswerJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.AnswerJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) RevealJoinRequest(context.Context, *v1.RevealJoinRequestRequest) (*v1.RevealJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RevealJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) CancelJoinRequest(context.Context, *v1.CancelJoinRequestRequest) (*v1.CancelJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.CancelJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ProveJoinRequest(context.Context, *v1.ProveJoinRequestRequest) (*v1.ProveJoinRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ProveJoinRequest is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) RedeemJoinCode(context.Context, *v1.RedeemJoinCodeRequest) (*v1.RedeemJoinCodeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RedeemJoinCode is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) BlockJoinIdentity(context.Context, *v1.BlockJoinIdentityRequest) (*v1.BlockJoinIdentityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.BlockJoinIdentity is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ListJoinBlocks(context.Context, *v1.ListJoinBlocksRequest) (*v1.ListJoinBlocksResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListJoinBlocks is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) LiftJoinBlock(context.Context, *v1.LiftJoinBlockRequest) (*v1.LiftJoinBlockResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.LiftJoinBlock is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) StartMethodAdd(context.Context, *v1.StartMethodAddRequest) (*v1.StartMethodAddResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.StartMethodAdd is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) FinishMethodAdd(context.Context, *v1.FinishMethodAddRequest) (*v1.FinishMethodAddResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.FinishMethodAdd is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ApplyMethodChange(context.Context, *v1.ApplyMethodChangeRequest) (*v1.ApplyMethodChangeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ApplyMethodChange is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ListMethodChanges(context.Context, *v1.ListMethodChangesRequest) (*v1.ListMethodChangesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListMethodChanges is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) ListSignInMethods(context.Context, *v1.ListSignInMethodsRequest) (*v1.ListSignInMethodsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.ListSignInMethods is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) PostClosure(context.Context, *v1.PostClosureRequest) (*v1.PostClosureResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.PostClosure is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.GetClosure is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -1211,6 +1584,150 @@ func (c *ownerServiceClient) WaitHostJoin(ctx context.Context, req *v1.WaitHostJ
 func (c *ownerServiceClient) CancelHostJoin(ctx context.Context, req *v1.CancelHostJoinRequest) (*v1.CancelHostJoinResponse, error) {
 	var res v1.CancelHostJoinResponse
 	if err := c.client.CallUnary(ctx, ownerServiceCancelHostJoinSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) CreateJoinRequest(ctx context.Context, req *v1.CreateJoinRequestRequest) (*v1.CreateJoinRequestResponse, error) {
+	var res v1.CreateJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceCreateJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ListJoinRequests(ctx context.Context, req *v1.ListJoinRequestsRequest) (*v1.ListJoinRequestsResponse, error) {
+	var res v1.ListJoinRequestsResponse
+	if err := c.client.CallUnary(ctx, ownerServiceListJoinRequestsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) GetJoinRequest(ctx context.Context, req *v1.GetJoinRequestRequest) (*v1.GetJoinRequestResponse, error) {
+	var res v1.GetJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceGetJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) AnswerJoinRequest(ctx context.Context, req *v1.AnswerJoinRequestRequest) (*v1.AnswerJoinRequestResponse, error) {
+	var res v1.AnswerJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceAnswerJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) RevealJoinRequest(ctx context.Context, req *v1.RevealJoinRequestRequest) (*v1.RevealJoinRequestResponse, error) {
+	var res v1.RevealJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceRevealJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) CancelJoinRequest(ctx context.Context, req *v1.CancelJoinRequestRequest) (*v1.CancelJoinRequestResponse, error) {
+	var res v1.CancelJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceCancelJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ProveJoinRequest(ctx context.Context, req *v1.ProveJoinRequestRequest) (*v1.ProveJoinRequestResponse, error) {
+	var res v1.ProveJoinRequestResponse
+	if err := c.client.CallUnary(ctx, ownerServiceProveJoinRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) RedeemJoinCode(ctx context.Context, req *v1.RedeemJoinCodeRequest) (*v1.RedeemJoinCodeResponse, error) {
+	var res v1.RedeemJoinCodeResponse
+	if err := c.client.CallUnary(ctx, ownerServiceRedeemJoinCodeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) BlockJoinIdentity(ctx context.Context, req *v1.BlockJoinIdentityRequest) (*v1.BlockJoinIdentityResponse, error) {
+	var res v1.BlockJoinIdentityResponse
+	if err := c.client.CallUnary(ctx, ownerServiceBlockJoinIdentitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ListJoinBlocks(ctx context.Context, req *v1.ListJoinBlocksRequest) (*v1.ListJoinBlocksResponse, error) {
+	var res v1.ListJoinBlocksResponse
+	if err := c.client.CallUnary(ctx, ownerServiceListJoinBlocksSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) LiftJoinBlock(ctx context.Context, req *v1.LiftJoinBlockRequest) (*v1.LiftJoinBlockResponse, error) {
+	var res v1.LiftJoinBlockResponse
+	if err := c.client.CallUnary(ctx, ownerServiceLiftJoinBlockSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) StartMethodAdd(ctx context.Context, req *v1.StartMethodAddRequest) (*v1.StartMethodAddResponse, error) {
+	var res v1.StartMethodAddResponse
+	if err := c.client.CallUnary(ctx, ownerServiceStartMethodAddSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) FinishMethodAdd(ctx context.Context, req *v1.FinishMethodAddRequest) (*v1.FinishMethodAddResponse, error) {
+	var res v1.FinishMethodAddResponse
+	if err := c.client.CallUnary(ctx, ownerServiceFinishMethodAddSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ApplyMethodChange(ctx context.Context, req *v1.ApplyMethodChangeRequest) (*v1.ApplyMethodChangeResponse, error) {
+	var res v1.ApplyMethodChangeResponse
+	if err := c.client.CallUnary(ctx, ownerServiceApplyMethodChangeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ListMethodChanges(ctx context.Context, req *v1.ListMethodChangesRequest) (*v1.ListMethodChangesResponse, error) {
+	var res v1.ListMethodChangesResponse
+	if err := c.client.CallUnary(ctx, ownerServiceListMethodChangesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) ListSignInMethods(ctx context.Context, req *v1.ListSignInMethodsRequest) (*v1.ListSignInMethodsResponse, error) {
+	var res v1.ListSignInMethodsResponse
+	if err := c.client.CallUnary(ctx, ownerServiceListSignInMethodsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) PostClosure(ctx context.Context, req *v1.PostClosureRequest) (*v1.PostClosureResponse, error) {
+	var res v1.PostClosureResponse
+	if err := c.client.CallUnary(ctx, ownerServicePostClosureSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) GetClosure(ctx context.Context, req *v1.GetClosureRequest) (*v1.GetClosureResponse, error) {
+	var res v1.GetClosureResponse
+	if err := c.client.CallUnary(ctx, ownerServiceGetClosureSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1692,6 +2209,222 @@ func (h ownerServiceHandler) cancelHostJoin(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.CancelHostJoin(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) createJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) listJoinRequests(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListJoinRequestsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListJoinRequests(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) getJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) answerJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AnswerJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AnswerJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) revealJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevealJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevealJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) cancelJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) proveJoinRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProveJoinRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ProveJoinRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) redeemJoinCode(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RedeemJoinCodeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RedeemJoinCode(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) blockJoinIdentity(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BlockJoinIdentityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BlockJoinIdentity(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) listJoinBlocks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListJoinBlocksRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListJoinBlocks(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) liftJoinBlock(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LiftJoinBlockRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.LiftJoinBlock(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) startMethodAdd(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StartMethodAddRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.StartMethodAdd(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) finishMethodAdd(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FinishMethodAddRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FinishMethodAdd(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) applyMethodChange(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ApplyMethodChangeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ApplyMethodChange(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) listMethodChanges(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMethodChangesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMethodChanges(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) listSignInMethods(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSignInMethodsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSignInMethods(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) postClosure(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PostClosureRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PostClosure(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) getClosure(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetClosureRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetClosure(ctx, &req)
 	if err != nil {
 		return err
 	}

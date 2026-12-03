@@ -170,7 +170,7 @@ A verifier MUST refuse an empty namespace, and MUST refuse a namespace that has 
 
 A verifier MUST refuse a signature whose namespace is not the one the caller asked for, with the reason `Namespace`. [vector: sshsig/refusal-namespace-other]
 
-The table lists every namespace in which a Tilism Access component signs or verifies, and the ones that v0.2 specifies before their code is built, whose rows say "from v0.2". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no Tilism Access object uses.
+The table lists every namespace in which a Tilism Access component signs or verifies, and the ones that v0.2 and v0.2.1 specify before their code is built, whose rows say "from v0.2" or "from v0.2.1". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no Tilism Access object uses.
 
 | Namespace | What is signed | Who signs | Described in |
 |---|---|---|---|
@@ -200,6 +200,7 @@ The table lists every namespace in which a Tilism Access component signs or veri
 | `tlmaccess-console` | a console sign-in token, from v0.2 | 1 admin key of the tenant's policy head | `signin.md` |
 | `tlmaccess-signin-method` | a sign-in method change document, from v0.2 | 1 admin key of the tenant's policy head, or of its anchor before it has a head | `signin.md` |
 | `tlmaccess-signup` | the sign-up claims, from v0.2 | every admin key of the anchor that the sign-up sends | `signin.md` |
+| `tlmaccess-closure` | an account closure document, from v0.2.1 | the threshold of the head's admin keys that are not recovery keys and 1 recovery key, or before a head the anchor's and 1 recovery key that the coordinator stores with it, as a list of 1 to 16, and never a read key | `signin.md` |
 | `tlmaccess-key-check` | a key check, which no other component reads | the owner's own new or existing admin key, on the owner's device | this file |
 | `tlmaccess-audit-head` | a head of a tenant's activity log | the tenant's audit-head key, which the coordinator holds | `auditlog.md` |
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |

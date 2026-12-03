@@ -42,6 +42,8 @@ const (
 	AgentServiceJoinInviteProcedure = "/tilism.access.agent.v1.AgentService/JoinInvite"
 	// AgentServiceGetInviteProcedure is the procedure name of the AgentService's GetInvite RPC.
 	AgentServiceGetInviteProcedure = "/tilism.access.agent.v1.AgentService/GetInvite"
+	// AgentServiceProveInviteProcedure is the procedure name of the AgentService's ProveInvite RPC.
+	AgentServiceProveInviteProcedure = "/tilism.access.agent.v1.AgentService/ProveInvite"
 )
 
 var (
@@ -114,6 +116,13 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	agentServiceProveInviteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ProveInvite"),
+			Procedure:  AgentServiceProveInviteProcedure,
+		}
+	})
 )
 
 // AgentServiceClient is a client for the tilism.access.agent.v1.AgentService service.
@@ -142,6 +151,9 @@ type AgentServiceClient interface {
 	// GetInvite returns the state of the invite that the calling invite key belongs to, in whatever state the invite is in
 	// until its expiry time.
 	GetInvite(context.Context, *v1.GetInviteRequest) (*v1.GetInviteResponse, error)
+	// ProveInvite stores a new owner device's proof of the role swap for the device invite of the calling invite key, and
+	// the first proof stands (pairing.md, "The proof of the role swap").
+	ProveInvite(context.Context, *v1.ProveInviteRequest) (*v1.ProveInviteResponse, error)
 }
 
 // NewAgentServiceClient constructs a client for the tilism.access.agent.v1.AgentService service.
@@ -176,6 +188,9 @@ type AgentServiceHandler interface {
 	// GetInvite returns the state of the invite that the calling invite key belongs to, in whatever state the invite is in
 	// until its expiry time.
 	GetInvite(context.Context, *v1.GetInviteRequest) (*v1.GetInviteResponse, error)
+	// ProveInvite stores a new owner device's proof of the role swap for the device invite of the calling invite key, and
+	// the first proof stands (pairing.md, "The proof of the role swap").
+	ProveInvite(context.Context, *v1.ProveInviteRequest) (*v1.ProveInviteResponse, error)
 }
 
 // RegisterAgentServiceHandler registers svc as the tilism.access.agent.v1.AgentService
@@ -192,6 +207,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceRequestCertSpec(), Handler: adapter.requestCert},
 		connect.Method{Spec: agentServiceJoinInviteSpec(), Handler: adapter.joinInvite},
 		connect.Method{Spec: agentServiceGetInviteSpec(), Handler: adapter.getInvite},
+		connect.Method{Spec: agentServiceProveInviteSpec(), Handler: adapter.proveInvite},
 	)
 }
 
@@ -232,6 +248,10 @@ func (UnimplementedAgentServiceHandler) JoinInvite(context.Context, *v1.JoinInvi
 
 func (UnimplementedAgentServiceHandler) GetInvite(context.Context, *v1.GetInviteRequest) (*v1.GetInviteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.agent.v1.AgentService.GetInvite is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ProveInvite(context.Context, *v1.ProveInviteRequest) (*v1.ProveInviteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.agent.v1.AgentService.ProveInvite is not implemented")
 }
 
 type agentServiceClient struct {
@@ -305,6 +325,14 @@ func (c *agentServiceClient) JoinInvite(ctx context.Context, req *v1.JoinInviteR
 func (c *agentServiceClient) GetInvite(ctx context.Context, req *v1.GetInviteRequest) (*v1.GetInviteResponse, error) {
 	var res v1.GetInviteResponse
 	if err := c.client.CallUnary(ctx, agentServiceGetInviteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ProveInvite(ctx context.Context, req *v1.ProveInviteRequest) (*v1.ProveInviteResponse, error) {
+	var res v1.ProveInviteResponse
+	if err := c.client.CallUnary(ctx, agentServiceProveInviteSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -414,6 +442,18 @@ func (h agentServiceHandler) getInvite(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.GetInvite(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) proveInvite(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProveInviteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ProveInvite(ctx, &req)
 	if err != nil {
 		return err
 	}

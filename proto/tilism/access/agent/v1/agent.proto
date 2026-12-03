@@ -10,9 +10,9 @@ option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;age
 
 // AgentService is what an agent's tlmaccess client calls. A procedure marked NO_SIDE_EFFECTS takes a read token and every
 // other procedure takes a call token (readauth.md). The coordinator accepts a token only from the key of an agent in
-// the tenant's stored policy head while that head has not expired, and the caller is that agent. JoinInvite and
-// GetInvite take the invite key in its place. A procedure that takes an id answers not_found for an id that is another
-// agent's, as for an unknown one. Every call is unary and the caller sends JSON.
+// the tenant's stored policy head while that head has not expired, and the caller is that agent. JoinInvite,
+// GetInvite and ProveInvite take the invite key in its place. A procedure that takes an id answers not_found for an id
+// that is another agent's, as for an unknown one. Every call is unary and the caller sends JSON.
 service AgentService {
   // CreateRequest stores the agent's signed request, in the namespace tlmaccess-agent-request. A refused request carries
   // a Refusal. A retry of the same bytes is DUPLICATE and answers with the request's current state, and that lookup runs
@@ -53,6 +53,9 @@ service AgentService {
   rpc GetInvite(GetInviteRequest) returns (GetInviteResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // ProveInvite stores a new owner device's proof of the role swap for the device invite of the calling invite key, and
+  // the first proof stands (pairing.md, "The proof of the role swap").
+  rpc ProveInvite(ProveInviteRequest) returns (ProveInviteResponse) {}
 }
 
 message CreateRequestRequest {
@@ -165,4 +168,15 @@ message GetInviteResponse {
   tilism.access.common.v1.Signed invite = 2;
   // reveals are the reveals that RevealInvite stored, oldest first, at most 16, with no device twice.
   repeated tilism.access.owner.v1.InviteReveal reveals = 3;
+}
+
+message ProveInviteRequest {
+  // proof is the new device's proof of the role swap, exactly 32 bytes.
+  bytes proof = 1;
+}
+
+message ProveInviteResponse {
+  tilism.access.owner.v1.UploadVerdict verdict = 1;
+  // refusal is set when the verdict is REFUSED, and only then.
+  optional tilism.access.owner.v1.Refusal refusal = 2;
 }

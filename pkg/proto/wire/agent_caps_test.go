@@ -72,6 +72,7 @@ func TestAgentCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"RequestCert", 0, 0, &agentv1.RequestCertResponse{Certs: [][]byte{make([]byte, ownerv1.MaxCert)}, NotAfter: canon.MaxSafeInt}, true},
 		{"JoinInvite", 0, 0, &agentv1.JoinInviteRequest{Join: &commonv1.Entry{Object: make([]byte, 2<<10), Sigs: slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 2)}}, false},
 		{"GetInvite", 0, 0, &agentv1.GetInviteResponse{State: ownerv1.InviteState_INVITE_STATE_JOINED, Invite: worstSigned(agentdoc.MaxInvite), Reveals: worstReveals()}, true},
+		{"ProveInvite", 0, 0, nil, false},
 	})
 }
 

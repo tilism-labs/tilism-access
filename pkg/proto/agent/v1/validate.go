@@ -117,3 +117,9 @@ func (x *GetInviteResponse) Validate() error {
 	}
 	return ownerv1.CheckReveals(x.GetReveals())
 }
+
+func (x *ProveInviteRequest) Validate() error { return ownerv1.CheckProof(x.GetProof()) }
+
+func (x *ProveInviteResponse) Validate() error {
+	return ownerv1.CheckVerdict(x.GetVerdict(), x.Refusal)
+}

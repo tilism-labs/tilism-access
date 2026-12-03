@@ -318,7 +318,7 @@ var refusalFiles = map[string][]string{
 	"../pkg/hostreport":  {"hostreport.md"},
 	"../pkg/agentdoc":    {"agentdoc.md", "pairing.md"},
 	"../pkg/sshsig":      {"sshsig.md"},
-	"../pkg/readauth":    {"readauth.md"},
+	"../pkg/readauth":    {"readauth.md", "signin.md"},
 	"../pkg/approval":    {"proto.md"},
 	"../pkg/routinecert": {"proto.md"},
 }

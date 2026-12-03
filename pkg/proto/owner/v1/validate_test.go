@@ -433,11 +433,11 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"narrowing key that is not a key", &ownerv1.GetCoordinatorKeysResponse{NarrowingKey: ptr("junk")}, "narrowing_key"},
 		{"audit head key that is not a key", &ownerv1.GetCoordinatorKeysResponse{AuditHeadKeys: []string{ed, "junk"}}, "audit head key 1"},
 
-		{"17 kinds", &ownerv1.ListActivityRequest{Limit: 1, Kinds: repeat(ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, 17)}, "kinds"},
+		{"33 kinds", &ownerv1.ListActivityRequest{Limit: 1, Kinds: repeat(ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, ownerv1.MaxKinds+1)}, "kinds"},
 		{"unspecified kind", &ownerv1.ListActivityRequest{Limit: 1, Kinds: []ownerv1.ActivityKind{0}}, "kind 0"},
 		{"kind that is not a known value", &ownerv1.ListActivityRequest{Limit: 1, Kinds: []ownerv1.ActivityKind{99}}, "kind 0"},
 		{"activity limit 0", &ownerv1.ListActivityRequest{}, "limit"},
-		{"activity request", &ownerv1.ListActivityRequest{Limit: 1, After: ptr("c"), Kinds: repeat(ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, 16)}, ""},
+		{"activity request", &ownerv1.ListActivityRequest{Limit: 1, After: ptr("c"), Kinds: repeat(ownerv1.ActivityKind_ACTIVITY_KIND_LOGIN, ownerv1.MaxKinds)}, ""},
 		{"empty page of events", &ownerv1.ListActivityResponse{}, ""},
 		{"event with no time", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{Kind: 1, Actor: "a", Subject: "s"}}}, "at 0"},
 		{"event with no kind", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{At: 1, Actor: "a", Subject: "s"}}}, "kind"},
@@ -740,7 +740,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"audit page with a row of 131,073 bytes", auditPage(ed, [][]byte{make([]byte, 128<<10+1)}), "row 0 is 131073"},
 		{"audit page of 5 rows of 131,072 bytes", auditPage(ed, repeat(make([]byte, 128<<10), 5)), "rows count"},
 	}
-	runValidateRows(t, tests)
+	runValidateRows(t, append(tests, signinRows()...))
 }
 
 func TestRefusalHasAValueNamedForEachSshsigReasonAKeyDocumentReaches(t *testing.T) {
@@ -800,5 +800,14 @@ func TestEveryRefusalFieldOfTheServicePackagesRefusesTheTwoThatOnlyPostResultCar
 	})
 	if swept == 0 {
 		t.Error("no message with a refusal is registered, so nothing was checked")
+	}
+}
+
+// A filter that names every kind is the only way to select ACTIVITY_KIND_CERT_ISSUED with the rest, so a new kind that
+// takes the count past the cap fails here.
+func TestTheKindsCapHoldsEveryActivityKind(t *testing.T) {
+	kinds := len(ownerv1.ActivityKind_name) - 1
+	if ownerv1.MaxKinds < kinds {
+		t.Fatalf("MaxKinds is %d, under the %d activity kinds that a filter of every kind names", ownerv1.MaxKinds, kinds)
 	}
 }

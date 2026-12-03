@@ -50,9 +50,11 @@ const (
 	// MaxApnsToken is the most bytes in 1 APNs device token. Apple fixes no length, so the cap leaves room above the 100
 	// bytes of its retired binary interface and still bounds what a coordinator stores.
 	MaxApnsToken = 256
+	// MaxKinds is the most kinds that 1 ListActivity filter names. It stays above the count of ActivityKind values, so a
+	// filter that names every kind, the only way to select ACTIVITY_KIND_CERT_ISSUED with the rest, is legal.
+	MaxKinds = 32
 
 	maxCursor = 128
-	maxKinds  = 16
 	// maxNote is the longest denied_note, the same 500 bytes as the reason of a request.
 	maxNote = 500
 	// maxJoinedFrom is the longest joined_from, over an IPv6 address with a zone and a port.
@@ -302,8 +304,8 @@ func (x *GetCoordinatorKeysResponse) Validate() error {
 }
 
 func (x *ListActivityRequest) Validate() error {
-	if len(x.GetKinds()) > maxKinds {
-		return fmt.Errorf("%d kinds, over the %d limit", len(x.GetKinds()), maxKinds)
+	if len(x.GetKinds()) > MaxKinds {
+		return fmt.Errorf("%d kinds, over the %d limit", len(x.GetKinds()), MaxKinds)
 	}
 	for i, k := range x.GetKinds() {
 		if err := CheckEnum("kind", int32(k), ActivityKind_name); err != nil {
@@ -594,8 +596,9 @@ func (x *CreateInviteResponse) Validate() error {
 }
 
 // Validate refuses an invite document that is missing or over its cap, a seal over its cap, reveals that fail
-// [CheckReveals], an unknown state, a join that fails [CheckJoin] or disagrees with the state, and a bad joined_from. An
-// absent invite is refused as one with no document, because the getters answer for a nil receiver.
+// [CheckReveals], a proof that is not 32 bytes or has no reveal, an unknown state, a join that fails [CheckJoin] or
+// disagrees with the state, and a bad joined_from. An absent invite is refused as one with no document, because the
+// getters answer for a nil receiver.
 func (x *StoredInvite) Validate() error {
 	if err := commonv1.ValidateSigned(x.GetInvite(), maxInviteDoc); err != nil {
 		return fmt.Errorf("invite: %w", err)
@@ -605,6 +608,12 @@ func (x *StoredInvite) Validate() error {
 	}
 	if err := CheckReveals(x.GetReveals()); err != nil {
 		return err
+	}
+	if err := checkNonce("proof", x.Proof, x.Proof != nil, proofBytes); err != nil {
+		return err
+	}
+	if x.Proof != nil && len(x.GetReveals()) == 0 {
+		return errors.New("proof is set with no reveal")
 	}
 	if err := CheckEnum("state", int32(x.GetState()), InviteState_name); err != nil {
 		return err

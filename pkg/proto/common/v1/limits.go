@@ -48,5 +48,16 @@ const (
 	// send because they take no token. The largest legal ones are 100 and 157 bytes, which leaves room for the space that
 	// a writer may add.
 	HostJoinServerWireMax = 256
-	DefaultWireMax        = 1 << 20
+	// RedeemJoinCodeWireMax is the cap of a RedeemJoinCode request, which anyone can send because it takes no token. The
+	// largest legal one is 200 bytes, which leaves room for the space that a writer may add after each of its 3 colons and
+	// commas.
+	RedeemJoinCodeWireMax = 256
+	// ApplyMethodChangeWireMax is the cap of an ApplyMethodChange request: 12 KiB. The largest legal one, a document of
+	// 2,048 bytes and a signature of 4,096, is 8,230 bytes.
+	ApplyMethodChangeWireMax = 12 << 10
+	// PostClosureWireMax is the cap of a PostClosure request, whose repeat of an applied closure anyone can send because
+	// it takes no token: 96 KiB. The largest legal one, a document of 2,048 bytes and 16 signatures of 4,096, is 90,238
+	// bytes.
+	PostClosureWireMax = 96 << 10
+	DefaultWireMax     = 1 << 20
 )

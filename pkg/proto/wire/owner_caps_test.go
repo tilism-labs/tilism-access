@@ -97,6 +97,24 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"AnswerHostJoin", 0, 0, worstAnswerHostJoin(), false},
 		{"WaitHostJoin", 0, 0, nil, false},
 		{"CancelHostJoin", 0, 0, nil, false},
+		{"CreateJoinRequest", 0, 0, &ownerv1.CreateJoinRequestRequest{Request: worstSigned(2 << 10)}, false},
+		{"ListJoinRequests", 0, 0, &ownerv1.ListJoinRequestsResponse{Requests: slices.Repeat([]*ownerv1.StoredJoinRequest{worstJoinRequest()}, 16)}, true},
+		{"GetJoinRequest", 0, 0, &ownerv1.GetJoinRequestResponse{Request: worstJoinRequest()}, true},
+		{"AnswerJoinRequest", 0, 0, nil, false},
+		{"RevealJoinRequest", 0, 0, nil, false},
+		{"CancelJoinRequest", 0, 0, nil, false},
+		{"ProveJoinRequest", 0, 0, nil, false},
+		{"RedeemJoinCode", commonv1.RedeemJoinCodeWireMax, 0, &ownerv1.RedeemJoinCodeRequest{Code: strings.Repeat("A", 43), CodeVerifier: strings.Repeat("v", 128)}, false},
+		{"BlockJoinIdentity", 0, 0, nil, false},
+		{"ListJoinBlocks", 0, 0, nil, false},
+		{"LiftJoinBlock", 0, 0, nil, false},
+		{"StartMethodAdd", 0, 0, nil, false},
+		{"FinishMethodAdd", 0, 0, nil, false},
+		{"ApplyMethodChange", commonv1.ApplyMethodChangeWireMax, 0, &ownerv1.ApplyMethodChangeRequest{Change: worstSigned(2 << 10)}, false},
+		{"ListMethodChanges", 0, 0, &ownerv1.ListMethodChangesResponse{Changes: slices.Repeat([]*ownerv1.AppliedMethodChange{{Change: worstSigned(2 << 10), AppliedAt: canon.MaxSafeInt}}, 100)}, true},
+		{"ListSignInMethods", 0, 0, worstSignInMethods(), true},
+		{"PostClosure", commonv1.PostClosureWireMax, 0, &ownerv1.PostClosureRequest{Closure: worstEntry(2 << 10)}, false},
+		{"GetClosure", 0, 0, &ownerv1.GetClosureResponse{Closure: worstEntry(2 << 10)}, true},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -270,11 +288,32 @@ func worstInvite() *ownerv1.StoredInvite {
 		State:      ownerv1.InviteState_INVITE_STATE_JOINED,
 		Join:       &commonv1.Entry{Object: make([]byte, 2<<10), Sigs: slices.Repeat([][]byte{make([]byte, commonv1.MaxSigBytes)}, 2)},
 		JoinedFrom: proto.String(strings.Repeat("a", 64)),
+		Proof:      make([]byte, 32),
 	}
 }
 
 func worstInviteRow() *ownerv1.InviteRow {
 	return &ownerv1.InviteRow{InviteId: strings.Repeat("f", 32), Agent: strings.Repeat("a", 32), State: ownerv1.InviteState_INVITE_STATE_APPROVED, Expires: canon.MaxSafeInt}
+}
+
+func worstJoinRequest() *ownerv1.StoredJoinRequest {
+	nonce := make([]byte, 32)
+	return &ownerv1.StoredJoinRequest{Request: worstSigned(2 << 10), State: ownerv1.JoinRequestState_JOIN_REQUEST_STATE_REVEALED,
+		Answer: nonce, Reveal: nonce, Proof: nonce,
+		Identity: &ownerv1.JoinIdentity{MethodId: strings.Repeat("f", 32), Method: "google", Email: proto.String(strings.Repeat("a", 252) + "@b")}}
+}
+
+func worstSignInMethods() *ownerv1.ListSignInMethodsResponse {
+	m := &ownerv1.SignInMethod{Id: strings.Repeat("f", 32), Kind: "passkey", PasskeyLabel: proto.String(strings.Repeat("a", 64)),
+		Synced: proto.Bool(true), AddedAt: canon.MaxSafeInt, AddedFrom: proto.String(strings.Repeat("a", 32)), LastUsedAt: proto.Uint64(canon.MaxSafeInt),
+		Credential: proto.String(strings.Repeat("A", 1364)), KeyHash: proto.String("sha256:" + strings.Repeat("f", 64))}
+	methods := make([]*ownerv1.SignInMethod, 64)
+	for i := range methods {
+		c := proto.CloneOf(m)
+		c.Id = fmt.Sprintf("%032x", i)
+		methods[i] = c
+	}
+	return &ownerv1.ListSignInMethodsResponse{Methods: methods, ProvidersOn: true, AccountCreatedAt: canon.MaxSafeInt}
 }
 
 func worstCandidateChange() *ownerv1.CandidateChange {

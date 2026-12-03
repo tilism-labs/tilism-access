@@ -46,8 +46,9 @@ const fn entry(
 ///
 /// `NOBODY` is for the namespaces that only other keys sign in (delegates, the narrowing key, sync keys, hosts, agents,
 /// a new owner device that sends a join request, the coordinator's audit-head key, the release key) and for
-/// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method` and
-/// `tlmaccess-signup` are NOBODY until the decoder describes them (signin.md, from v0.2), so no helper signs in either
+/// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method`,
+/// `tlmaccess-signup` and `tlmaccess-closure` are NOBODY until the decoder describes them (signin.md, from v0.2 and
+/// v0.2.1), so no helper signs in any of them
 /// before then. `tlmaccess-device-join` is the admin key's, because a new device's admin key signs its join beside the
 /// invite key, whose secret `tilism` holds from the device token (pairing.md). `tlmaccess-console` is the admin key's
 /// alone, because a read key signs with no prompt and signin.md forbids it there. `tlmaccess-read` and `tlmaccess-call`
@@ -101,6 +102,7 @@ static TABLE: &[Entry] = &[
     entry(console::NAMESPACE, ADMIN, Some(console::describe)),
     entry("tlmaccess-signin-method", NOBODY, None),
     entry("tlmaccess-signup", NOBODY, None),
+    entry("tlmaccess-closure", NOBODY, None),
     entry(key_check::NAMESPACE, ADMIN, Some(key_check::describe)),
     entry("tlmaccess-audit-head", NOBODY, None),
     entry("tlmaccess-release", NOBODY, None),

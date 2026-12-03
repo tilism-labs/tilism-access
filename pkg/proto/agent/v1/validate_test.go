@@ -133,6 +133,9 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"invite answer with the invite at the format cap and 16 reveals", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite), Reveals: reveals(16)}, ""},
 		{"invite answer with the invite past the format cap", &agentv1.GetInviteResponse{State: joined, Invite: signed(agentdoc.MaxInvite + 1)}, "payload"},
 		{"invite answer with 17 reveals, which shows that it runs the reveal rules", &agentv1.GetInviteResponse{State: joined, Invite: signed(1), Reveals: reveals(17)}, "17 reveals"},
+		{"proof of 32 bytes", &agentv1.ProveInviteRequest{Proof: make([]byte, 32)}, ""},
+		{"proof of 31 bytes", &agentv1.ProveInviteRequest{Proof: make([]byte, 31)}, "proof is 31"},
+		{"proof answer that disagrees with its refusal, which shows that it runs the verdict check", &agentv1.ProveInviteResponse{Verdict: refused}, "refusal is set exactly"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

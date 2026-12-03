@@ -933,6 +933,104 @@ func (x *GetInviteResponse) GetReveals() []*v11.InviteReveal {
 	return nil
 }
 
+type ProveInviteRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// proof is the new device's proof of the role swap, exactly 32 bytes.
+	Proof         []byte `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProveInviteRequest) Reset() {
+	*x = ProveInviteRequest{}
+	mi := &file_tilism_access_agent_v1_agent_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProveInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProveInviteRequest) ProtoMessage() {}
+
+func (x *ProveInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_agent_v1_agent_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProveInviteRequest.ProtoReflect.Descriptor instead.
+func (*ProveInviteRequest) Descriptor() ([]byte, []int) {
+	return file_tilism_access_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ProveInviteRequest) GetProof() []byte {
+	if x != nil {
+		return x.Proof
+	}
+	return nil
+}
+
+type ProveInviteResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Verdict v11.UploadVerdict      `protobuf:"varint,1,opt,name=verdict,proto3,enum=tilism.access.owner.v1.UploadVerdict" json:"verdict,omitempty"`
+	// refusal is set when the verdict is REFUSED, and only then.
+	Refusal       *v11.Refusal `protobuf:"varint,2,opt,name=refusal,proto3,enum=tilism.access.owner.v1.Refusal,oneof" json:"refusal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProveInviteResponse) Reset() {
+	*x = ProveInviteResponse{}
+	mi := &file_tilism_access_agent_v1_agent_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProveInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProveInviteResponse) ProtoMessage() {}
+
+func (x *ProveInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tilism_access_agent_v1_agent_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProveInviteResponse.ProtoReflect.Descriptor instead.
+func (*ProveInviteResponse) Descriptor() ([]byte, []int) {
+	return file_tilism_access_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ProveInviteResponse) GetVerdict() v11.UploadVerdict {
+	if x != nil {
+		return x.Verdict
+	}
+	return v11.UploadVerdict(0)
+}
+
+func (x *ProveInviteResponse) GetRefusal() v11.Refusal {
+	if x != nil && x.Refusal != nil {
+		return *x.Refusal
+	}
+	return v11.Refusal(0)
+}
+
 var File_tilism_access_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_tilism_access_agent_v1_agent_proto_rawDesc = "" +
@@ -998,7 +1096,14 @@ const file_tilism_access_agent_v1_agent_proto_rawDesc = "" +
 	"\x11GetInviteResponse\x129\n" +
 	"\x05state\x18\x01 \x01(\x0e2#.tilism.access.owner.v1.InviteStateR\x05state\x127\n" +
 	"\x06invite\x18\x02 \x01(\v2\x1f.tilism.access.common.v1.SignedR\x06invite\x12>\n" +
-	"\areveals\x18\x03 \x03(\v2$.tilism.access.owner.v1.InviteRevealR\areveals2\x8e\b\n" +
+	"\areveals\x18\x03 \x03(\v2$.tilism.access.owner.v1.InviteRevealR\areveals\"*\n" +
+	"\x12ProveInviteRequest\x12\x14\n" +
+	"\x05proof\x18\x01 \x01(\fR\x05proof\"\xa2\x01\n" +
+	"\x13ProveInviteResponse\x12?\n" +
+	"\averdict\x18\x01 \x01(\x0e2%.tilism.access.owner.v1.UploadVerdictR\averdict\x12>\n" +
+	"\arefusal\x18\x02 \x01(\x0e2\x1f.tilism.access.owner.v1.RefusalH\x00R\arefusal\x88\x01\x01B\n" +
+	"\n" +
+	"\b_refusal2\xf8\b\n" +
 	"\fAgentService\x12n\n" +
 	"\rCreateRequest\x12,.tilism.access.agent.v1.CreateRequestRequest\x1a-.tilism.access.agent.v1.CreateRequestResponse\"\x00\x12h\n" +
 	"\n" +
@@ -1013,7 +1118,8 @@ const file_tilism_access_agent_v1_agent_proto_rawDesc = "" +
 	"\vRequestCert\x12*.tilism.access.agent.v1.RequestCertRequest\x1a+.tilism.access.agent.v1.RequestCertResponse\"\x00\x12e\n" +
 	"\n" +
 	"JoinInvite\x12).tilism.access.agent.v1.JoinInviteRequest\x1a*.tilism.access.agent.v1.JoinInviteResponse\"\x00\x12e\n" +
-	"\tGetInvite\x12(.tilism.access.agent.v1.GetInviteRequest\x1a).tilism.access.agent.v1.GetInviteResponse\"\x03\x90\x02\x01BAZ?github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;agentv1b\x06proto3"
+	"\tGetInvite\x12(.tilism.access.agent.v1.GetInviteRequest\x1a).tilism.access.agent.v1.GetInviteResponse\"\x03\x90\x02\x01\x12h\n" +
+	"\vProveInvite\x12*.tilism.access.agent.v1.ProveInviteRequest\x1a+.tilism.access.agent.v1.ProveInviteResponse\"\x00BAZ?github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_tilism_access_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -1027,7 +1133,7 @@ func file_tilism_access_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_tilism_access_agent_v1_agent_proto_rawDescData
 }
 
-var file_tilism_access_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_tilism_access_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_tilism_access_agent_v1_agent_proto_goTypes = []any{
 	(*CreateRequestRequest)(nil),           // 0: tilism.access.agent.v1.CreateRequestRequest
 	(*CreateRequestResponse)(nil),          // 1: tilism.access.agent.v1.CreateRequestResponse
@@ -1047,57 +1153,63 @@ var file_tilism_access_agent_v1_agent_proto_goTypes = []any{
 	(*JoinInviteResponse)(nil),             // 15: tilism.access.agent.v1.JoinInviteResponse
 	(*GetInviteRequest)(nil),               // 16: tilism.access.agent.v1.GetInviteRequest
 	(*GetInviteResponse)(nil),              // 17: tilism.access.agent.v1.GetInviteResponse
-	(*v1.Signed)(nil),                      // 18: tilism.access.common.v1.Signed
-	(v11.UploadVerdict)(0),                 // 19: tilism.access.owner.v1.UploadVerdict
-	(v11.Refusal)(0),                       // 20: tilism.access.owner.v1.Refusal
-	(v11.RequestState)(0),                  // 21: tilism.access.owner.v1.RequestState
-	(*v11.AccessRequest)(nil),              // 22: tilism.access.owner.v1.AccessRequest
-	(*v1.Entry)(nil),                       // 23: tilism.access.common.v1.Entry
-	(v11.InviteState)(0),                   // 24: tilism.access.owner.v1.InviteState
-	(*v11.InviteReveal)(nil),               // 25: tilism.access.owner.v1.InviteReveal
+	(*ProveInviteRequest)(nil),             // 18: tilism.access.agent.v1.ProveInviteRequest
+	(*ProveInviteResponse)(nil),            // 19: tilism.access.agent.v1.ProveInviteResponse
+	(*v1.Signed)(nil),                      // 20: tilism.access.common.v1.Signed
+	(v11.UploadVerdict)(0),                 // 21: tilism.access.owner.v1.UploadVerdict
+	(v11.Refusal)(0),                       // 22: tilism.access.owner.v1.Refusal
+	(v11.RequestState)(0),                  // 23: tilism.access.owner.v1.RequestState
+	(*v11.AccessRequest)(nil),              // 24: tilism.access.owner.v1.AccessRequest
+	(*v1.Entry)(nil),                       // 25: tilism.access.common.v1.Entry
+	(v11.InviteState)(0),                   // 26: tilism.access.owner.v1.InviteState
+	(*v11.InviteReveal)(nil),               // 27: tilism.access.owner.v1.InviteReveal
 }
 var file_tilism_access_agent_v1_agent_proto_depIdxs = []int32{
-	18, // 0: tilism.access.agent.v1.CreateRequestRequest.request:type_name -> tilism.access.common.v1.Signed
-	19, // 1: tilism.access.agent.v1.CreateRequestResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
-	20, // 2: tilism.access.agent.v1.CreateRequestResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	21, // 3: tilism.access.agent.v1.CreateRequestResponse.state:type_name -> tilism.access.owner.v1.RequestState
-	22, // 4: tilism.access.agent.v1.GetRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
-	21, // 5: tilism.access.agent.v1.WaitRequestRequest.state_was:type_name -> tilism.access.owner.v1.RequestState
-	22, // 6: tilism.access.agent.v1.WaitRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
-	22, // 7: tilism.access.agent.v1.ListRequestsResponse.requests:type_name -> tilism.access.owner.v1.AccessRequest
-	23, // 8: tilism.access.agent.v1.AgentServiceGetPolicyResponse.policy:type_name -> tilism.access.common.v1.Entry
-	18, // 9: tilism.access.agent.v1.AgentServiceGetHostKeyResponse.key_doc:type_name -> tilism.access.common.v1.Signed
-	18, // 10: tilism.access.agent.v1.RequestCertRequest.ask:type_name -> tilism.access.common.v1.Signed
-	23, // 11: tilism.access.agent.v1.JoinInviteRequest.join:type_name -> tilism.access.common.v1.Entry
-	19, // 12: tilism.access.agent.v1.JoinInviteResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
-	20, // 13: tilism.access.agent.v1.JoinInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
-	24, // 14: tilism.access.agent.v1.JoinInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
-	24, // 15: tilism.access.agent.v1.GetInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
-	18, // 16: tilism.access.agent.v1.GetInviteResponse.invite:type_name -> tilism.access.common.v1.Signed
-	25, // 17: tilism.access.agent.v1.GetInviteResponse.reveals:type_name -> tilism.access.owner.v1.InviteReveal
-	0,  // 18: tilism.access.agent.v1.AgentService.CreateRequest:input_type -> tilism.access.agent.v1.CreateRequestRequest
-	2,  // 19: tilism.access.agent.v1.AgentService.GetRequest:input_type -> tilism.access.agent.v1.GetRequestRequest
-	4,  // 20: tilism.access.agent.v1.AgentService.WaitRequest:input_type -> tilism.access.agent.v1.WaitRequestRequest
-	6,  // 21: tilism.access.agent.v1.AgentService.ListRequests:input_type -> tilism.access.agent.v1.ListRequestsRequest
-	8,  // 22: tilism.access.agent.v1.AgentService.GetPolicy:input_type -> tilism.access.agent.v1.AgentServiceGetPolicyRequest
-	10, // 23: tilism.access.agent.v1.AgentService.GetHostKey:input_type -> tilism.access.agent.v1.AgentServiceGetHostKeyRequest
-	12, // 24: tilism.access.agent.v1.AgentService.RequestCert:input_type -> tilism.access.agent.v1.RequestCertRequest
-	14, // 25: tilism.access.agent.v1.AgentService.JoinInvite:input_type -> tilism.access.agent.v1.JoinInviteRequest
-	16, // 26: tilism.access.agent.v1.AgentService.GetInvite:input_type -> tilism.access.agent.v1.GetInviteRequest
-	1,  // 27: tilism.access.agent.v1.AgentService.CreateRequest:output_type -> tilism.access.agent.v1.CreateRequestResponse
-	3,  // 28: tilism.access.agent.v1.AgentService.GetRequest:output_type -> tilism.access.agent.v1.GetRequestResponse
-	5,  // 29: tilism.access.agent.v1.AgentService.WaitRequest:output_type -> tilism.access.agent.v1.WaitRequestResponse
-	7,  // 30: tilism.access.agent.v1.AgentService.ListRequests:output_type -> tilism.access.agent.v1.ListRequestsResponse
-	9,  // 31: tilism.access.agent.v1.AgentService.GetPolicy:output_type -> tilism.access.agent.v1.AgentServiceGetPolicyResponse
-	11, // 32: tilism.access.agent.v1.AgentService.GetHostKey:output_type -> tilism.access.agent.v1.AgentServiceGetHostKeyResponse
-	13, // 33: tilism.access.agent.v1.AgentService.RequestCert:output_type -> tilism.access.agent.v1.RequestCertResponse
-	15, // 34: tilism.access.agent.v1.AgentService.JoinInvite:output_type -> tilism.access.agent.v1.JoinInviteResponse
-	17, // 35: tilism.access.agent.v1.AgentService.GetInvite:output_type -> tilism.access.agent.v1.GetInviteResponse
-	27, // [27:36] is the sub-list for method output_type
-	18, // [18:27] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	20, // 0: tilism.access.agent.v1.CreateRequestRequest.request:type_name -> tilism.access.common.v1.Signed
+	21, // 1: tilism.access.agent.v1.CreateRequestResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
+	22, // 2: tilism.access.agent.v1.CreateRequestResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
+	23, // 3: tilism.access.agent.v1.CreateRequestResponse.state:type_name -> tilism.access.owner.v1.RequestState
+	24, // 4: tilism.access.agent.v1.GetRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
+	23, // 5: tilism.access.agent.v1.WaitRequestRequest.state_was:type_name -> tilism.access.owner.v1.RequestState
+	24, // 6: tilism.access.agent.v1.WaitRequestResponse.request:type_name -> tilism.access.owner.v1.AccessRequest
+	24, // 7: tilism.access.agent.v1.ListRequestsResponse.requests:type_name -> tilism.access.owner.v1.AccessRequest
+	25, // 8: tilism.access.agent.v1.AgentServiceGetPolicyResponse.policy:type_name -> tilism.access.common.v1.Entry
+	20, // 9: tilism.access.agent.v1.AgentServiceGetHostKeyResponse.key_doc:type_name -> tilism.access.common.v1.Signed
+	20, // 10: tilism.access.agent.v1.RequestCertRequest.ask:type_name -> tilism.access.common.v1.Signed
+	25, // 11: tilism.access.agent.v1.JoinInviteRequest.join:type_name -> tilism.access.common.v1.Entry
+	21, // 12: tilism.access.agent.v1.JoinInviteResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
+	22, // 13: tilism.access.agent.v1.JoinInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
+	26, // 14: tilism.access.agent.v1.JoinInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
+	26, // 15: tilism.access.agent.v1.GetInviteResponse.state:type_name -> tilism.access.owner.v1.InviteState
+	20, // 16: tilism.access.agent.v1.GetInviteResponse.invite:type_name -> tilism.access.common.v1.Signed
+	27, // 17: tilism.access.agent.v1.GetInviteResponse.reveals:type_name -> tilism.access.owner.v1.InviteReveal
+	21, // 18: tilism.access.agent.v1.ProveInviteResponse.verdict:type_name -> tilism.access.owner.v1.UploadVerdict
+	22, // 19: tilism.access.agent.v1.ProveInviteResponse.refusal:type_name -> tilism.access.owner.v1.Refusal
+	0,  // 20: tilism.access.agent.v1.AgentService.CreateRequest:input_type -> tilism.access.agent.v1.CreateRequestRequest
+	2,  // 21: tilism.access.agent.v1.AgentService.GetRequest:input_type -> tilism.access.agent.v1.GetRequestRequest
+	4,  // 22: tilism.access.agent.v1.AgentService.WaitRequest:input_type -> tilism.access.agent.v1.WaitRequestRequest
+	6,  // 23: tilism.access.agent.v1.AgentService.ListRequests:input_type -> tilism.access.agent.v1.ListRequestsRequest
+	8,  // 24: tilism.access.agent.v1.AgentService.GetPolicy:input_type -> tilism.access.agent.v1.AgentServiceGetPolicyRequest
+	10, // 25: tilism.access.agent.v1.AgentService.GetHostKey:input_type -> tilism.access.agent.v1.AgentServiceGetHostKeyRequest
+	12, // 26: tilism.access.agent.v1.AgentService.RequestCert:input_type -> tilism.access.agent.v1.RequestCertRequest
+	14, // 27: tilism.access.agent.v1.AgentService.JoinInvite:input_type -> tilism.access.agent.v1.JoinInviteRequest
+	16, // 28: tilism.access.agent.v1.AgentService.GetInvite:input_type -> tilism.access.agent.v1.GetInviteRequest
+	18, // 29: tilism.access.agent.v1.AgentService.ProveInvite:input_type -> tilism.access.agent.v1.ProveInviteRequest
+	1,  // 30: tilism.access.agent.v1.AgentService.CreateRequest:output_type -> tilism.access.agent.v1.CreateRequestResponse
+	3,  // 31: tilism.access.agent.v1.AgentService.GetRequest:output_type -> tilism.access.agent.v1.GetRequestResponse
+	5,  // 32: tilism.access.agent.v1.AgentService.WaitRequest:output_type -> tilism.access.agent.v1.WaitRequestResponse
+	7,  // 33: tilism.access.agent.v1.AgentService.ListRequests:output_type -> tilism.access.agent.v1.ListRequestsResponse
+	9,  // 34: tilism.access.agent.v1.AgentService.GetPolicy:output_type -> tilism.access.agent.v1.AgentServiceGetPolicyResponse
+	11, // 35: tilism.access.agent.v1.AgentService.GetHostKey:output_type -> tilism.access.agent.v1.AgentServiceGetHostKeyResponse
+	13, // 36: tilism.access.agent.v1.AgentService.RequestCert:output_type -> tilism.access.agent.v1.RequestCertResponse
+	15, // 37: tilism.access.agent.v1.AgentService.JoinInvite:output_type -> tilism.access.agent.v1.JoinInviteResponse
+	17, // 38: tilism.access.agent.v1.AgentService.GetInvite:output_type -> tilism.access.agent.v1.GetInviteResponse
+	19, // 39: tilism.access.agent.v1.AgentService.ProveInvite:output_type -> tilism.access.agent.v1.ProveInviteResponse
+	30, // [30:40] is the sub-list for method output_type
+	20, // [20:30] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_tilism_access_agent_v1_agent_proto_init() }
@@ -1111,13 +1223,14 @@ func file_tilism_access_agent_v1_agent_proto_init() {
 	file_tilism_access_agent_v1_agent_proto_msgTypes[7].OneofWrappers = []any{}
 	file_tilism_access_agent_v1_agent_proto_msgTypes[8].OneofWrappers = []any{}
 	file_tilism_access_agent_v1_agent_proto_msgTypes[15].OneofWrappers = []any{}
+	file_tilism_access_agent_v1_agent_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tilism_access_agent_v1_agent_proto_rawDesc), len(file_tilism_access_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
