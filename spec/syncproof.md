@@ -54,7 +54,7 @@ This is the proof of the corpus. It answers a host `s2` that runs the head with 
 A host accepts a proof as a sync only if the signature has verified and every check below holds. Each check compares a field with the host's own state, so no corpus case can show it. A proof that fails the signature or the parse is refused, and a proof that parses and fails a check below MUST NOT count as a sync. (no vector: needs host state)
 
 1. The `aud` MUST equal, byte for byte, the audience that the host writes for its tenant and its coordination service. (no vector: needs host state)
-2. The `nonce` MUST be 1 of the host's last 2 report nonces. (no vector: needs host state)
+2. The `nonce` MUST be 1 of the host's last 2 report nonces. [vector: revocation/stale-old-nonce]
 3. The `host` MUST be this server. (no vector: needs host state)
 4. The `head_hash` MUST be the hash of the grants document that the host has applied, and the `head_version` MUST be the version of that document. A proof for another head is not a sync, and the host logs it as withheld. (no vector: needs host state)
 5. The `records` MUST equal the digest of the host's own verified records, as revocation.md computes it. (no vector: needs host state)

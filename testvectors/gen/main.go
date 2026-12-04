@@ -112,7 +112,11 @@ func (g *gen) generate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return g.flush(fams, signerCases, pushCases)
+	revocationCases, err := g.revocationCases(ctx)
+	if err != nil {
+		return err
+	}
+	return g.flush(fams, signerCases, pushCases, revocationCases)
 }
 
 func (g *gen) stage(files map[string][]byte, modes map[string]os.FileMode) (string, error) {
@@ -270,7 +274,7 @@ func (g *gen) verify(ctx context.Context, v testvectors.Version, r *rec) (string
 
 // flush writes the files and then the manifest of each family, last, so that a run that fails part way never leaves a
 // manifest that names a file that is not there.
-func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntry, pushCases []testvectors.PushEntry) error {
+func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntry, pushCases []testvectors.PushEntry, revocationCases []testvectors.RevocationEntry) error {
 	manifests := map[string][]byte{}
 	slices.SortFunc(signerCases, func(a, b testvectors.SignerEntry) int { return strings.Compare(a.ID, b.ID) })
 	signerManifest, err := canon.Encode(testvectors.SignerManifest{Cases: canon.NewList(signerCases...)})
@@ -284,6 +288,12 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 		return err
 	}
 	manifests[path.Join(pushFamily, "manifest.json")] = pushManifest
+	slices.SortFunc(revocationCases, func(a, b testvectors.RevocationEntry) int { return strings.Compare(a.ID, b.ID) })
+	revocationManifest, err := canon.Encode(testvectors.RevocationManifest{Cases: canon.NewList(revocationCases...)})
+	if err != nil {
+		return err
+	}
+	manifests[path.Join(testvectors.RevocationFamily, "manifest.json")] = revocationManifest
 	for fam, recs := range fams {
 		manifest, err := encodeManifest(recs)
 		if err != nil {
@@ -317,6 +327,7 @@ func (g *gen) flush(fams map[string][]*rec, signerCases []testvectors.SignerEntr
 	}
 	fmt.Printf("%s: %d cases\n", signerFamily, len(signerCases))
 	fmt.Printf("%s: %d cases\n", pushFamily, len(pushCases))
+	fmt.Printf("%s: %d cases\n", testvectors.RevocationFamily, len(revocationCases))
 	fmt.Printf("%d files written\n", written)
 	return nil
 }

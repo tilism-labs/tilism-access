@@ -17,7 +17,7 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin closure
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin closure revocation
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
@@ -100,6 +100,8 @@ func IDs(family string) ([]string, error) {
 		return idsOf(LoadPairing())
 	case "push":
 		return idsOf(LoadPush())
+	case RevocationFamily:
+		return idsOf(LoadRevocation())
 	}
 	return idsOf(Load(family))
 }
