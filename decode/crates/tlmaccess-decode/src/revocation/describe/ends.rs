@@ -10,7 +10,7 @@
 //! says of all its retires, with no judged server, so its lines take forms 1, 2 and 4.
 
 use std::collections::hash_map::Entry as Slot;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 
 use super::{named_entry, scope_text};
@@ -20,6 +20,7 @@ use crate::description::Detail;
 use crate::headline::{KeyName, Line, Name};
 use crate::names::RevocationScope;
 use crate::policy::Doc;
+use crate::policy::targets::Target as On;
 use crate::refusal::Refusal;
 use crate::revocation::{HeldRole, Record, Shape};
 use crate::show::{counted, joined, number};
@@ -56,6 +57,9 @@ pub(crate) struct Reach<'s, 'a> {
     /// carry did not judge, and the count headline, which joins the servers of many records, are denied it
     /// (revocation.md, "What the owner's tool does").
     complement: bool,
+    /// The values of a grant's `on` or a scope's `hosts` through which a policy's subject reaches the servers, which
+    /// form 4 names in parentheses (signer.md, "Approval headlines"). Every other line has none.
+    through: &'s [&'a str],
 }
 
 impl<'s, 'a> Reach<'s, 'a> {
@@ -66,6 +70,7 @@ impl<'s, 'a> Reach<'s, 'a> {
             later,
             scope: Some(scope),
             complement: true,
+            through: &[],
         }
     }
 
@@ -81,6 +86,7 @@ impl<'s, 'a> Reach<'s, 'a> {
             later: false,
             scope: None,
             complement: false,
+            through: &[],
         }
     }
 
@@ -107,6 +113,32 @@ impl<'s, 'a> Reach<'s, 'a> {
                 unjudged: &[],
             }),
             complement: false,
+            through: &[],
+        }
+    }
+
+    /// The servers where a subject of a policy gains or loses, in a headline of a policy's change (signer.md, "Approval
+    /// headlines"): `named`, in name order, are the line's servers, `servers`, every server of the policy, are the
+    /// scope's servers and all judged, `later` is whether the subject reaches every server enrolled later by `*`, and
+    /// `through` are the values of `on` or of a scope's `hosts` through which it reaches them. It takes forms 1, 2 and 4
+    /// in that order, as a record of tenant scope does, and form 4 names `through` in parentheses, each once and byte by
+    /// byte, so that neither a move from 1 tag to another nor a gain on other servers named one by one reads the same.
+    pub(crate) fn policy(
+        named: &'s [&'a str],
+        later: bool,
+        servers: &'s [&'a str],
+        through: &'s [&'a str],
+    ) -> Self {
+        Self {
+            through,
+            ..Self::count(
+                named,
+                later,
+                Scope {
+                    judged: servers,
+                    unjudged: &[],
+                },
+            )
         }
     }
 
@@ -159,6 +191,17 @@ impl<'s, 'a> Reach<'s, 'a> {
         }
         let mut count = vec![W::number(named.len()), W::fixed(" servers")];
         count.extend(later.then(|| W::fixed(" and every server enrolled later")));
+        let through: BTreeSet<&str> = self.through.iter().copied().collect();
+        if !through.is_empty() {
+            count.push(W::fixed(" ("));
+            for (at, on) in through.into_iter().enumerate() {
+                if at > 0 {
+                    count.push(W::fixed(", "));
+                }
+                count.push(W::on(on)?);
+            }
+            count.push(W::fixed(")"));
+        }
         Ok(vec![W::join(count)])
     }
 
@@ -210,6 +253,8 @@ trait Words: Sized {
     type Fault;
     fn fixed(phrase: &'static str) -> Self;
     fn server(name: &str) -> Result<Self, Self::Fault>;
+    /// A value of a grant's `on` or a scope's `hosts`, as the document spells it.
+    fn on(value: &str) -> Result<Self, Self::Fault>;
     fn number(count: usize) -> Self;
     fn join(parts: Vec<Self>) -> Self;
 }
@@ -223,6 +268,15 @@ impl Words for Line {
 
     fn server(name: &str) -> Result<Self, Refusal> {
         Name::server(name).map(|name| Self::name(&name))
+    }
+
+    /// `*`, `tag:` and a tag, or a host's key, each part held to its grammar, which a tag shares with a server name.
+    fn on(value: &str) -> Result<Self, Refusal> {
+        match On::of(value) {
+            On::Any => Ok(Self::fixed("*")),
+            On::Tag(tag) => Ok(Self::join([Self::fixed("tag:"), Self::server(tag)?])),
+            On::Host(host) => Self::server(host),
+        }
     }
 
     fn number(count: usize) -> Self {
@@ -243,6 +297,10 @@ impl Words for Text {
 
     fn server(name: &str) -> Result<Self, Infallible> {
         Ok(escape(name))
+    }
+
+    fn on(value: &str) -> Result<Self, Infallible> {
+        Ok(escape(value))
     }
 
     fn number(count: usize) -> Self {
@@ -889,6 +947,58 @@ mod tests {
                 "{}",
                 row.name
             );
+        }
+    }
+
+    /// A policy's line names in form 4 the values of `on` through which its subject reaches the servers, each once and
+    /// in byte order, so a move from 1 tag to another over the same servers reads as the change it is. It takes no form
+    /// 3, and forms 1 and 2 name no value.
+    #[test]
+    fn a_policy_line_in_form_4_names_the_targets_that_reach_its_servers() {
+        let all = judged();
+        let servers: Vec<&str> = all.iter().take(17).map(String::as_str).collect();
+        let nine = &servers[..9];
+        let line = |named: &[&str], later: bool, through: &[&str]| {
+            Reach::policy(named, later, &servers, through)
+                .line()
+                .expect("server names")
+                .as_str()
+                .to_owned()
+        };
+        let rows = [
+            (
+                "form 4 through 1 tag",
+                line(nine, false, &["tag:a"]),
+                "9 servers (tag:a)",
+            ),
+            (
+                "form 4 through another tag",
+                line(nine, false, &["tag:b"]),
+                "9 servers (tag:b)",
+            ),
+            (
+                "form 4 through a host and a tag, each once",
+                line(&servers[..10], false, &["tag:web", "db1", "tag:web"]),
+                "10 servers (db1, tag:web)",
+            ),
+            (
+                "form 4 and later through *",
+                line(nine, true, &["*"]),
+                "9 servers and every server enrolled later (*)",
+            ),
+            (
+                "form 2 names no target",
+                line(&servers[..2], false, &["tag:a"]),
+                "s01, s02",
+            ),
+            (
+                "form 1 names no target",
+                line(&servers, true, &["*"]),
+                "every server of the tenant",
+            ),
+        ];
+        for (name, got, want) in rows {
+            assert_eq!(got, want, "{name}");
         }
     }
 

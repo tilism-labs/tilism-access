@@ -23,8 +23,8 @@ use tlmaccess_decode::canonical::Limits;
 use tlmaccess_decode::grants::{Grants, Reason};
 use tlmaccess_decode::{
     BundleChainFault, BundleHead, BundleTieFault, Context, Decoded, Detail, EntryFault, KeyLine,
-    KeyRole, PolicyHead, Quoted, REASON_LIMIT, Refusal, StoredFault, Subcommand, TiedEntry,
-    TiedField, TiedPolicy, decode,
+    KeyRole, PolicyHead, Quoted, Refusal, StoredFault, Subcommand, TiedEntry, TiedField,
+    TiedPolicy, decode,
 };
 
 const NAMESPACE: &str = "tlmaccess-grants";
@@ -261,11 +261,17 @@ fn against(stored: &Doc, doc: &Doc) -> Result<Decoded, Refusal> {
     against_under(&describing_policy(), stored, doc)
 }
 
+/// The change sentence, which a grants document holds in its details, because it has no open value of its own.
 fn change_of(decoded: &Decoded) -> &str {
-    decoded
-        .description()
-        .change()
-        .expect("a grants document has a change sentence")
+    assert_eq!(
+        decoded.description().change(),
+        None,
+        "a grants document holds no open value"
+    );
+    let [sentence] = detail(decoded, "what changed")[..] else {
+        panic!("a grants document has 1 change sentence");
+    };
+    sentence
 }
 
 fn detail<'a>(decoded: &'a Decoded, label: &str) -> Vec<&'a str> {
@@ -925,10 +931,10 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     // The stored document that the app took in as an owner document, which is how it holds a bundle that it signed.
     let described =
         |stored: &Doc, version: u64, next: &Doc| described_as(false, stored, version, next);
-    let headline = |decoded: Result<Decoded, Refusal>| {
+    let applies = |decoded: Result<Decoded, Refusal>| {
         decoded.map_or_else(
             |refusal| refusal.to_string(),
-            |decoded| decoded.description().headlines()[0].to_owned(),
+            |decoded| detail(&decoded, "what this applies").concat(),
         )
     };
     let follows = |version: u64| format!("which follows the stored version {version}.");
@@ -941,21 +947,20 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     let mut rows = Rows::default();
     rows.holds(
         "the next version that names the stored hash",
-        headline(described(&first, 1, &second)).ends_with(&follows(1)),
+        applies(described(&first, 1, &second)).ends_with(&follows(1)),
     );
     rows.holds(
         "a version 1,000 ahead that names the stored hash",
-        headline(described(&first, 1, &Doc::base().after(&first_text, 1001)))
-            .ends_with(&follows(1)),
+        applies(described(&first, 1, &Doc::base().after(&first_text, 1001))).ends_with(&follows(1)),
     );
     rows.holds(
         "the version and the previous of a stored delegated document",
-        headline(described_as(true, &second, 2, &second))
+        applies(described_as(true, &second, 2, &second))
             .ends_with("which replaces the stored delegated version 2, because it has that version and follows the same document."),
     );
     rows.holds(
         "the version and the previous of a stored owner document",
-        headline(described(&second, 2, &second)).ends_with(
+        applies(described(&second, 2, &second)).ends_with(
             "in full, because the stored version 2 is an owner document, which has this version and follows the same document but is not replaced by it, so there is nothing to compare it with.",
         ),
     );
@@ -1005,7 +1010,7 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     ] {
         rows.holds(
             name,
-            headline(described(stored, version, &next)).ends_with(&in_full(version)),
+            applies(described(stored, version, &next)).ends_with(&in_full(version)),
         );
     }
 
@@ -1014,7 +1019,7 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     rows.is(
         "an unrelated base: the reason",
         unrelated.description().reason(),
-        "apply grants for s1 in full",
+        "apply the access rules of server s1 in full, because the stored ones are not what these follow or replace",
     );
     rows.holds(
         "an unrelated base: everything is new",
@@ -1029,25 +1034,26 @@ fn a_document_is_described_against_the_base_that_it_follows_or_replaces_and_in_f
     rows.end();
 }
 
-/// 1 row of the descriptions: the document that was stored, the document that is signed, the reason and the pieces of the
-/// change sentence that they give, and the rows of the details.
+/// 1 row of the descriptions: the document that was stored, the document that is signed, the headlines and the pieces of
+/// the change sentence that they give, and the rows of the details.
 struct Row {
     name: &'static str,
     policy: String,
     stored: Doc,
     next: Doc,
-    reason: &'static str,
+    /// The headlines, in their order.
+    heads: Vec<String>,
     change: Vec<String>,
     details: Vec<(&'static str, String)>,
 }
 
-fn row(name: &'static str, stored: Doc, next: Doc, reason: &'static str) -> Row {
+fn row(name: &'static str, stored: Doc, next: Doc, heads: &[&str]) -> Row {
     Row {
         name,
         policy: describing_policy(),
         stored,
         next,
-        reason,
+        heads: heads.iter().map(|head| (*head).to_owned()).collect(),
         change: Vec::new(),
         details: Vec::new(),
     }
@@ -1106,7 +1112,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "admin keys",
             base.clone().with("admin_keys", strings(&[ADMIN_1, ADMIN_2])),
             base.clone(),
-            "apply grants for s1, changing the admin keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the admin keys"],
         )
         .says(&[
             "Compared with the stored version 1, this changes the admin keys (1 added).",
@@ -1116,7 +1122,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "a recovery key that is replaced by another admin key",
             base.clone().with("recovery_keys", strings(&[ADMIN_2])),
             base.clone().with("recovery_keys", strings(&[ADMIN_3])),
-            "apply grants for s1, changing the recovery keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the recovery keys"],
         )
         // The tie holds the document's recovery keys to the policy's, which designates `backup-1`, ADMIN_3.
         .under(edited(
@@ -1140,7 +1146,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "an admin key that comes in as a recovery key",
             base.clone().with("admin_keys", strings(&[ADMIN_1, ADMIN_2])),
             base.clone().with("recovery_keys", strings(&[ADMIN_3])),
-            "apply grants for s1, changing the recovery keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the recovery keys"],
         )
         .under(edited(
             &describing_policy(),
@@ -1155,7 +1161,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "a recovery key that goes out with its admin key",
             base.clone().with("recovery_keys", strings(&[ADMIN_3])),
             base.clone().with("admin_keys", strings(&[ADMIN_1, ADMIN_2])),
-            "apply grants for s1, changing the recovery keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the recovery keys"],
         )
         .under(edited(
             &describing_policy(),
@@ -1170,7 +1176,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "the admin threshold",
             base.clone().with("admin_threshold", "1"),
             base.clone(),
-            "apply grants for s1, changing the admin threshold",
+            &["Bring the access rules of server s1 up to your policy, which changes the admin threshold"],
         )
         .says(&["this changes the admin threshold (1 changed)."])
         .lists("admin threshold", "changed 1 to 2"),
@@ -1181,7 +1187,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
                 .with("admin_threshold", "1")
                 .with("recovery_keys", strings(&[ADMIN_3])),
             base.clone().with("recovery_keys", strings(&[ADMIN_3])),
-            "apply grants for s1, changing the admin threshold",
+            &["Bring the access rules of server s1 up to your policy, which changes the admin threshold"],
         )
         .under(edited(
             &describing_policy(),
@@ -1195,7 +1201,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "the routine CA key",
             base.clone().with("routine_ca", quoted(&generated_key(12))),
             base.clone(),
-            "apply grants for s1, changing the routine CA",
+            &["Bring the access rules of server s1 up to your policy, which changes the routine CA"],
         )
         .says(&[
             "this changes the routine CA (1 changed).",
@@ -1205,14 +1211,14 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "the routine CA's operator",
             base.clone().without("routine_ca_operator"),
             base.clone(),
-            "apply grants for s1, changing the routine CA",
+            &["Bring the access rules of server s1 up to your policy, which changes the routine CA"],
         )
         .lists("routine CA operator", "changed from the vendor to the customer"),
         row(
             "read keys",
             base.clone().without("read_keys"),
             base.clone(),
-            "apply grants for s1, changing the read keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the read keys"],
         )
         .says(&[
             "this changes the read keys (1 added).",
@@ -1222,28 +1228,28 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "break-glass keys",
             base.clone().without("break_glass"),
             base.clone(),
-            "apply grants for s1, changing the break-glass keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the break-glass keys"],
         )
         .says(&[&format!(" It adds break-glass key {}.", fp(BREAK_GLASS))]),
         row(
             "the coordinator's keys",
             base.clone().with("routine_sync_hours", "12"),
             base.clone(),
-            "apply grants for s1, changing the coordinator's keys",
+            &["Bring the access rules of server s1 up to your policy, which changes the coordinator's keys"],
         )
         .lists("sync hours", "changed 12 to 24"),
         row(
             "the expiry",
             base.clone().with("expires", "1999999000"),
             base.clone(),
-            "apply grants for s1, changing the expiry",
+            &["Bring the access rules of server s1 up to your policy, which changes the expiry"],
         )
         .lists("expiry", "changed 2033-05-18 03:16:40 UTC to 2033-05-18 03:33:20 UTC"),
         row(
             "confirm_by, shown as a time, beside an expiry change so that the description has a change",
             base.clone().with("expires", "1999999000"),
             base.clone().with("confirm_by", "1999999000"),
-            "apply grants for s1, changing the expiry",
+            &["Bring the access rules of server s1 up to your policy, which changes the expiry"],
         )
         .lists("confirm by", "2033-05-18 03:16:40 UTC"),
         row(
@@ -1251,7 +1257,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             base.clone(),
             base.clone()
                 .with("accounts", r#"{"root":{"admin_principals":["root@s1"]}}"#),
-            "apply grants for s1, changing root access",
+            &["Let root@s1 with an admin key's certificate log in to root on s1, which no grant of your policy gives"],
         )
         .says(&[
             "this changes root access (1 added) and the accounts (1 added).",
@@ -1262,7 +1268,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "ways into root that a role and a bounded line give",
             base.clone(),
             root_accounts(),
-            "apply grants for s1, changing root access",
+            &["Bring the access rules of server s1 up to your policy, which changes the roles", "Let ops@s1 with the routine CA's certificate and ops@s1 with the routine CA's certificate (from any address, with any command) log in to ops on s1, which no grant of your policy gives", "Let root@s1 with the routine CA's certificate (from 192.0.2.0/24, with a forced command) log in to root on s1, which no grant of your policy gives"],
         )
         .says(&[
             "root access (3 added)",
@@ -1274,7 +1280,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "the root account",
             base.clone(),
             base.clone().with("root_account", quoted("adm")).with("break_glass_account", quoted("owner")),
-            "apply grants for s1, changing root access",
+            &["Bring the access rules of server s1 up to your policy, which changes the root and break-glass accounts"],
         )
         .lists("root account", "added adm")
         .lists("break-glass account", "added owner")
@@ -1283,7 +1289,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "an approver",
             base.clone(),
             base.clone().with("delegations", ci.clone()),
-            "apply grants for s1, changing the approvers",
+            &["Bring the access rules of server s1 up to your policy, which changes the approvers"],
         )
         .says(&[
             "this changes the approvers (1 added).",
@@ -1296,7 +1302,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
                 .with("delegations", ci)
                 .with("read_keys", strings(&[READ_KEY, &generated_key(18)])),
             base.clone(),
-            "apply grants for s1, changing the approvers",
+            &["Bring the access rules of server s1 up to your policy, which changes the approvers and the read keys"],
         )
         .says(&[
             "this changes the approvers (1 removed) and the read keys (1 removed).",
@@ -1310,7 +1316,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "a host certificate",
             base.clone(),
             base.clone().with("host_cert", quoted(&cert)),
-            "apply grants for s1, changing the host certificate",
+            &[&format!("Vouch for the host key of server s1 ({cert_key})")],
         )
         .says(&[&format!(" It adds host certificate key {cert_key}.")])
         .lists("host certificate", &format!("certifies the key {cert_key} ")),
@@ -1318,7 +1324,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "a host certificate that the host keeps",
             base.clone(),
             base.clone().with("host_cert_keep", "true"),
-            "apply grants for s1, changing the host certificate",
+            &["Let server s1 keep serving the host certificate it has"],
         )
         .lists("host certificate", "the host keeps serving the certificate it has")
         .lists("host certificate kept", "added the host keeps serving the certificate it has"),
@@ -1326,7 +1332,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "an agent",
             base.clone(),
             base.clone().with("agents", format!(r#"{{"agent-m":{{"keys":[{}]}}}}"#, quoted(&agent_m))),
-            "apply grants for s1, changing the agents",
+            &["Bring the access rules of server s1 up to your policy, which changes the agents"],
         )
         .says(&[
             "this changes the agents (1 added).",
@@ -1336,28 +1342,37 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             "a role",
             reached_ops.clone(),
             reached_ops.with("roles", format!("{{{OPS_ROLE}}}")),
-            "apply grants for s1, changing root access",
+            &["Bring the access rules of server s1 up to your policy, which changes the roles"],
         )
         .lists("role", r#"added ops: account ops, groups none, sudo "/usr/bin/id" with no arguments, sudo as none"#),
         row(
             "a role that does not reach root",
             logs_account.clone(),
             logs_account.with("roles", format!(r#"{{"logs":{LOGS_OF_S1}}}"#)),
-            "apply grants for s1, changing the roles",
+            &["Bring the access rules of server s1 up to your policy, which changes the roles"],
         )
         .says(&["this changes the roles (1 added)."]),
+        // The policy gives logs on s1 only as a bounded line, because agent-m's grant forces a command and agent-m has a
+        // `from`, so a routine principal for it is the document's own.
         row(
-            "an account",
+            "an account with a login that the policy gives another way",
             base.clone(),
             base.clone().with("accounts", r#"{"logs":{"routine_principals":["logs@s1"]}}"#),
-            "apply grants for s1, changing the accounts",
+            &["Let logs@s1 with the routine CA's certificate log in to logs on s1, which no grant of your policy gives"],
+        )
+        .says(&["this changes the accounts (1 added)."]),
+        row(
+            "an account with a login that the policy gives",
+            base.clone(),
+            base.clone().with("accounts", r#"{"deploy":{"admin_principals":["deploy@s1"]}}"#),
+            &["Let deploy@s1 with an admin key's certificate log in to deploy on s1, which your policy gives and the stored access rules lacked"],
         )
         .says(&["this changes the accounts (1 added)."]),
         row(
             "nothing",
             base.clone(),
             base.clone(),
-            "apply grants for s1, changing nothing",
+            &["This changes nothing that anyone can do"],
         )
         .says(&["Nothing differs from the stored version 1."]),
     ];
@@ -1367,7 +1382,7 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
         policy,
         stored,
         next,
-        reason,
+        heads,
         change,
         details,
     } in rows
@@ -1380,9 +1395,9 @@ fn each_kind_of_change_is_named_against_the_stored_grants_document() {
             }
         };
         wrong.is(
-            &format!("{name}: the reason"),
-            decoded.description().reason(),
-            reason,
+            &format!("{name}: the headlines"),
+            decoded.description().headlines(),
+            heads.iter().map(String::as_str).collect(),
         );
         for piece in &change {
             wrong.holds(
@@ -1414,11 +1429,6 @@ fn the_change_sentence_lists_the_kinds_of_change_strongest_first() {
     let decoded = against(&stored, &next).expect("described");
 
     let mut rows = Rows::default();
-    rows.is(
-        "the reason names the strongest kind",
-        decoded.description().reason(),
-        "apply grants for s1, changing the admin keys",
-    );
     rows.holds(
         "the clauses are in the order of the kinds",
         change_of(&decoded).starts_with("Compared with the stored version 1, this changes the admin keys (1 added), root access (3 added), the approvers (1 added), the routine CA (1 changed), the host certificate (1 added), the roles (1 added) and the accounts (2 added)."),
@@ -1479,14 +1489,18 @@ fn a_grants_document_with_no_stored_one_is_described_in_full_and_its_head_is_giv
         let decoded = run(&text, Some(&policy), &store, FRESH).expect(name);
         let description = decoded.description();
         rows.is(
-            &format!("{name}: the reason"),
-            description.reason(),
-            "apply grants for s1 in full",
+            &format!("{name}: the headlines"),
+            description.headlines(),
+            vec![
+                "Apply the access rules of server s1 in full, because none for it are stored here",
+                "Let ops@s1 with the routine CA's certificate and ops@s1 with the routine CA's certificate (from any address, with any command) log in to ops on s1, which no grant of your policy gives",
+                "Let root@s1 with the routine CA's certificate (from 192.0.2.0/24, with a forced command) log in to root on s1, which no grant of your policy gives",
+            ],
         );
         rows.is(
-            &format!("{name}: the headline"),
-            description.headlines()[0],
-            "This applies version 1 of the grants for server s1, in full, because no grants document for this server is stored here to compare it with.",
+            &format!("{name}: what it applies"),
+            detail(&decoded, "what this applies"),
+            vec!["This applies version 1 of the access rules for server s1, in full, because no access rules for this server are stored here to compare them with."],
         );
         let change = change_of(&decoded);
         rows.holds(
@@ -1525,29 +1539,4 @@ fn a_grants_document_with_no_stored_one_is_described_in_full_and_its_head_is_giv
         );
     }
     rows.end();
-}
-
-#[test]
-fn the_reason_holds_the_longest_server_name_and_the_longest_kind() {
-    let long = format!("{}.bc", "a".repeat(61));
-    assert_eq!(long.len(), 64);
-    let policy_text = policy_text().replacen(
-        r#""hosts":{"s1":{"#,
-        &format!(r#""hosts":{{"{long}":{{"#),
-        1,
-    );
-    assert!(policy_text.contains(&long), "the policy names the server");
-    let stored = Doc::base()
-        .server(&long)
-        .with("routine_sync_hours", "12")
-        .text();
-    let next = Doc::base().server(&long).after(&stored, 2).text();
-    let store = Store::Holds(long.clone(), bundle_head(&stored, 1));
-    let decoded = run(&next, Some(&policy_head(&policy_text)), &store, FRESH).expect("described");
-    let reason = decoded.description().reason();
-    assert_eq!(
-        reason,
-        format!("apply grants for {long}, changing the coordinator's keys")
-    );
-    assert!(reason.len() <= REASON_LIMIT);
 }

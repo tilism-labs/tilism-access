@@ -71,6 +71,8 @@ func errOtherFlow(flow agentdoc.Flow) error {
 
 var errNotThisFlow = errors.New("the invite is of another flow than the one this call approves")
 
+var errNoPins = errors.New("join: a device invite's code needs the pin store that keeps the way that it crossed")
+
 var errWantNames = errors.New("a Want names exactly 1 of an agent and a label, and this one names none or both")
 
 var errTokenKind = errors.New("this invite is of the other kind than the token asked for")
@@ -460,7 +462,7 @@ func (j *Joined) ExpectDevice(device string, nonce []byte, head string, pins *Pi
 		return nil, err
 	}
 	if pins == nil {
-		return nil, errors.New("join: a device invite's code needs the pin store that keeps the way that it crossed")
+		return nil, errNoPins
 	}
 	code, err := agentdoc.DeviceInviteCode(j.tenant, j.inviteID, device, j.key, nonce, head)
 	if err != nil {

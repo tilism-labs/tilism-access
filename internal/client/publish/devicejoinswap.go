@@ -3,7 +3,6 @@ package publish
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
@@ -35,6 +34,8 @@ func (r deviceJoinRun) swap(ctx context.Context, key keys.Key, rec join.DeviceJo
 	if err != nil {
 		return err
 	}
+	// The scan holds the approver's secret, which is used only for the proof.
+	defer clear(scan)
 	code, secret, err := r.start.token.ReadSwap(scan, rec.Approver)
 	var refused *agentdoc.PayloadError
 	switch {
@@ -83,16 +84,8 @@ func (r deviceJoinRun) swapAnswer(key keys.Key, rec join.DeviceJoinRecord, found
 	return r.walkedTo(doc, line)
 }
 
-// scanned is the bytes that the app's camera read, from stdin or from PATH, read unchanged. PATH is opened by
-// [localstate.OpenPrivateFile], which refuses a link and any file but a private regular file of this user's.
+// scanned is the bytes that the app's camera read, from stdin or from PATH, read unchanged through
+// [localstate.ReadOwnerInput], the 1 opener of an owner's input.
 func (r deviceJoinRun) scanned() ([]byte, error) {
-	if r.in.DeviceJoin.ScanStdin {
-		return join.ReadScanInput(r.p.Admin.In)
-	}
-	f, err := localstate.OpenPrivateFile(r.in.DeviceJoin.ScanFile)
-	if err != nil {
-		return nil, fmt.Errorf("the scan can't be read, so no proof was sent: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return join.ReadScanInput(f)
+	return localstate.ReadOwnerInput(r.p.Admin.In, r.in.DeviceJoin.ScanStdin, r.in.DeviceJoin.ScanFile, "the scan", "no proof was sent", join.ReadScanInput)
 }

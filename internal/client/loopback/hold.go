@@ -16,8 +16,8 @@ type Work func(ctx context.Context, first *Request) (Answer, error)
 
 // Hold waits for the first request of l, runs work on it, holds each repeat open meanwhile, and answers the first and its
 // repeats with work's answer. A second request that is no repeat, or the end of ctx, cancels work's ctx, waits for work,
-// answers every request [Ended], and returns [ErrSecondRequest] or ctx's cause. A zero answer from work is [Ended], so no
-// request is left unanswered.
+// answers every request [Ended], and returns [ErrSecondRequest] or ctx's cause. A work that has returned by then wins
+// over it, and a zero answer is [Ended], so no request is left unanswered.
 func Hold(ctx context.Context, l *Listener, work Work) (*Request, Answer, error) {
 	var first *Request
 	select {
@@ -27,10 +27,6 @@ func Hold(ctx context.Context, l *Listener, work Work) (*Request, Answer, error)
 	}
 	wctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	type result struct {
-		a   Answer
-		err error
-	}
 	done := make(chan result, 1)
 	go func() {
 		a, err := work(wctx, first)
@@ -49,22 +45,49 @@ func Hold(ctx context.Context, l *Listener, work Work) (*Request, Answer, error)
 		return first, Ended, cause
 	}
 	for {
-		select {
-		case r := <-done:
+		r, returned, req := next(done, l.requests, ctx.Done())
+		second := req != nil && !req.Repeats(first)
+		switch {
+		case returned && second:
+			req.Answer(Ended)
+		case req != nil:
+			held = append(held, req)
+		}
+		switch {
+		case returned:
 			if r.a == (Answer{}) {
 				r.a = Ended
 			}
 			answerAll(r.a)
 			return first, r.a, r.err
-		case next := <-l.requests:
-			if next.Repeats(first) {
-				held = append(held, next)
-				continue
-			}
-			held = append(held, next)
+		case second:
 			return end(ErrSecondRequest)
-		case <-ctx.Done():
+		case req == nil:
 			return end(context.Cause(ctx))
 		}
+	}
+}
+
+type result struct {
+	a   Answer
+	err error
+}
+
+// next is what [Hold] meets next: work's result, a request, or the end of ctx. A ready result comes back beside a request
+// or the end and wins, because select picks at random and a sign-up that recorded its account must never be told a second
+// browser stopped it.
+func next(done <-chan result, requests <-chan *Request, ended <-chan struct{}) (result, bool, *Request) {
+	var req *Request
+	select {
+	case r := <-done:
+		return r, true, nil
+	case req = <-requests:
+	case <-ended:
+	}
+	select {
+	case r := <-done:
+		return r, true, req
+	default:
+		return result{}, false, req
 	}
 }

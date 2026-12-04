@@ -268,7 +268,7 @@ do {
         subcommand: .sign(messageStdin: true), role: .admin, ownKey: ownKey, policy: policyHead, baselineOrigin: .followed, tenant: nil, anchor: nil, heldTenants: [], sealPub: nil, secondVerifier: nil,
         bundles: EmptyStore(), certificateRecord: [], now: corpusClock, stdin: grantsStdin
     )
-    expect(decoded.description().reason == "apply grants for s1 in full", "reason is \(decoded.description().reason)")
+    expect(decoded.description().reason == "apply the access rules of server s1 in full, because none for it are stored here", "reason is \(decoded.description().reason)")
     expect(decoded.toSign().first?.namespace() == "tlmaccess-grants", "the signature is in the grants namespace")
     let signed = decoded.bundleHeads().first
     expect(signed?.server == "s1", "the bundle head is for the server of the document")

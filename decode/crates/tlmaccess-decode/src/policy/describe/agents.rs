@@ -180,7 +180,7 @@ fn name_widening(report: &mut Report, delta: &Delta<'_, String, Agent>) {
 /// "The agent object"), so removing it widens, and a list widens when it has an item that `old` lacks. Each address
 /// and prefix has 1 spelling, so the items compare as text. A list that trades a prefix for a host inside it counts as
 /// wider, which says more than the change does and never less.
-fn from_widens(old: Option<&str>, new: Option<&str>) -> bool {
+pub(super) fn from_widens(old: Option<&str>, new: Option<&str>) -> bool {
     match (old, new) {
         (None, _) => false,
         (Some(_), None) => true,

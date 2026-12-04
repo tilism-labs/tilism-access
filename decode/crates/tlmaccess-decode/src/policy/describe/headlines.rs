@@ -8,11 +8,12 @@
 //! as and an added key is what the new document will hold it as. A headline of a field that `policydoc.md`'s "How many
 //! signatures a change needs" holds to the head's threshold never folds ([`held_to_threshold`]).
 
+use super::access;
 use super::keys::by_identity;
 use super::need::held_to_threshold;
-use super::report::{Kind, Report, nothing};
+use super::report::nothing;
 use crate::KeyLine;
-use crate::change::{ChangeKind, Delta, Shown, identity_view, recovery_delta};
+use crate::change::{Delta, Shown, identity_view, recovery_delta};
 use crate::document::ADMIN_KINDS;
 use crate::headline::{Class, Headline, KeyName, Line, Name};
 use crate::policy::{AdminKey, Doc, ReadKey, Service, Services};
@@ -41,22 +42,15 @@ pub(crate) mod field {
 }
 
 /// The headlines of `new` against `stored`, the policy that it is described against, or against the document with
-/// nothing in it when none is stored, as signer.md judges a document with no earlier version. `report` is the same
-/// comparison's rows. The `tenant`, `version` and `previous` get none, because they place the document in its chain.
-///
-/// The access fields (the agents, the roles, the grants, the hosts and the delegations) are told by the kind of their
-/// change alone, which names no value, so that a policy whose only change is to them never opens as one that changes
-/// nothing.
+/// nothing in it when none is stored, as signer.md judges a document with no earlier version. The `tenant`, `version`
+/// and `previous` get none, because they place the document in its chain. The access fields (the agents, the
+/// delegations, the grants, the hosts and the roles) are [`access`]'s.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] for a name of either document outside its grammar, which their reader refused already, so
 /// it is a bug of the caller.
-pub(super) fn headlines(
-    stored: Option<&Doc>,
-    new: &Doc,
-    report: &Report,
-) -> Result<Vec<Headline>, Refusal> {
+pub(super) fn headlines(stored: Option<&Doc>, new: &Doc) -> Result<Vec<Headline>, Refusal> {
     let nothing = nothing();
     let old = stored.unwrap_or(&nothing);
     let mut lines = Lines {
@@ -81,7 +75,9 @@ pub(super) fn headlines(
     lines.sync_hours();
     lines.services();
     lines.sync_keys();
-    lines.access(report);
+    for change in access::changes(old, new)? {
+        lines.push(change.field, change.subject, change.class, change.line);
+    }
     Ok(lines.out)
 }
 
@@ -766,23 +762,6 @@ impl Lines<'_> {
             self.push(field::SYNC_KEYS, Line::fingerprint(key), Some(class), line);
         }
     }
-
-    /// The access fields, 1 headline for each kind of their change in the report, in the words that the change
-    /// sentence calls the kind.
-    fn access(&mut self, report: &Report) {
-        for kind in report.changed_kinds() {
-            let field = match kind {
-                Kind::OwnerGrants | Kind::Grants => field::GRANTS,
-                Kind::Agents => field::AGENTS,
-                Kind::Roles => field::ROLES,
-                Kind::Hosts => field::HOSTS,
-                Kind::Delegations => field::DELEGATIONS,
-                _ => continue,
-            };
-            let line = Line::join([Line::fixed("Change "), Line::fixed(kind.noun())]);
-            self.push(field, Line::fixed(kind.noun()), None, line);
-        }
-    }
 }
 
 /// The admin keys and the read keys that come in, or that go out, with those of 1 device apart. A recovery key is the
@@ -817,7 +796,7 @@ impl<'d> Devices<'d> {
 
 /// `line` with `keys`, the fingerprints that the owner compares, in parentheses at its end (signer.md, "Approval
 /// headlines", item 2 of the open values).
-fn opened(line: Line, keys: Vec<Line>) -> Line {
+pub(super) fn opened(line: Line, keys: Vec<Line>) -> Line {
     Line::join([
         line,
         Line::fixed(" ("),
@@ -898,8 +877,7 @@ mod tests {
     }
 
     fn of(old: &Doc, new: &Doc) -> Vec<Headline> {
-        let (report, _) = Report::between(Some(old), new);
-        headlines(Some(old), new, &report).expect("a head of checked names")
+        headlines(Some(old), new).expect("a head of checked names")
     }
 
     #[test]

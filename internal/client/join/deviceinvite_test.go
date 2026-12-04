@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -352,17 +354,62 @@ func TestExpectRefusesTheOtherFlowsJoin(t *testing.T) {
 	for _, row := range []struct {
 		name   string
 		expect func() (*Expected, error)
+		want   error
 	}{
-		{"Expect on a device join", func() (*Expected, error) { return deviceJoined.Expect("mac", deviceNonce) }},
+		{"Expect on a device join", func() (*Expected, error) { return deviceJoined.Expect("mac", deviceNonce) }, errNotThisFlow},
 		{"ExpectDevice on an agent join", func() (*Expected, error) {
 			return agentJoined.ExpectDevice("mac", deviceNonce, h.Hash(), openPins(t, t.TempDir(), frozen))
-		}},
+		}, errNotThisFlow},
+		{"ExpectDevice with no pin store", func() (*Expected, error) {
+			return deviceJoined.ExpectDevice("mac", deviceNonce, h.Hash(), nil)
+		}, errNoPins},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if e, err := row.expect(); !errors.Is(err, errNotThisFlow) || e != nil {
-				t.Errorf("got %v and %v, want %v", e, err, errNotThisFlow)
+			if e, err := row.expect(); !errors.Is(err, row.want) || e != nil {
+				t.Errorf("got %v and %v, want %v", e, err, row.want)
 			}
 		})
+	}
+}
+
+func TestAWayMarkInNoSpellingOfARunIsRefusedByEveryWay(t *testing.T) {
+	secret := strings.Repeat("ab", agentdoc.SwapSecretSize)
+	for _, row := range []struct{ name, mark string }{
+		{"text with no line end", "text"},
+		{"a swap with upper-case hex", "swap " + strings.ToUpper(secret) + "\n"},
+		{"a swap of 1 byte short", "swap " + secret[2:] + "\n"},
+		{"a swap with no line end", "swap " + secret},
+		{"a word that no run writes", "compare\n"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			joined := workedDeviceJoined(t)
+			pins := pinned(t, t.TempDir(), joined.inviteID, pinEnd)
+			if err := os.WriteFile(filepath.Join(pins.dir, wayName(joined.inviteID)), []byte(row.mark), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e, err := joined.ExpectDevice("laptop", deviceNonce, workedHead, pins)
+			if err != nil {
+				t.Fatal(err)
+			}
+			way, err := pins.Way(joined.inviteID)
+			refused(t, "Way", err)
+			if way != WayNone {
+				t.Errorf("Way = %v, want WayNone", way)
+			}
+			_, err = e.ShowText()
+			refused(t, "ShowText", err)
+			_, err = e.ShowSwap(rand.Reader)
+			refused(t, "ShowSwap", err)
+			_, err = e.MatchProof(make([]byte, 32), frozen.Add(time.Minute))
+			refused(t, "MatchProof", err)
+		})
+	}
+}
+
+func refused(t *testing.T, what string, err error) {
+	t.Helper()
+	if err == nil || errors.Is(err, ErrWayClosed) {
+		t.Errorf("%s = %v, want the refusal of a mark that no run wrote", what, err)
 	}
 }
 

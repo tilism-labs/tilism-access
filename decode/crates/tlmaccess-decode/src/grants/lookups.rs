@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::document::{Delegation, Doc};
+use super::document::{Delegation, Doc, Role};
 use crate::names::{BSD_ROOT_ACCOUNT, ROOT_ACCOUNT};
 
 pub(super) struct Lookups<'a> {
@@ -64,17 +64,34 @@ impl<'a> Delegate<'a> {
 ///
 /// `toor` is in the set because the definition lists it, but no rule can ask about it: `toor` is reserved, and every
 /// place that asks has refused a reserved name before it asks.
-pub(super) struct Reach<'a>(HashSet<&'a str>);
+pub(crate) struct Reach<'a>(HashSet<&'a str>);
 
 impl<'a> Reach<'a> {
     fn of(doc: &'a Doc) -> Self {
+        Self::over(
+            doc.roles.members().map(|(_, role)| role),
+            [
+                doc.root_account.as_deref(),
+                doc.break_glass_account.as_deref(),
+            ]
+            .into_iter()
+            .flatten(),
+        )
+    }
+
+    /// The accounts that reach root among `roles` with `named` as the root account and the break-glass account, which is
+    /// what a server's grants document holds of them, so that a policy judges a server by the roles and the accounts
+    /// that it compiles there (bundle.md, "Accounts that reach root").
+    pub(crate) fn over(
+        roles: impl Iterator<Item = &'a Role>,
+        named: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         let mut reached: HashSet<&str> = HashSet::from([ROOT_ACCOUNT, BSD_ROOT_ACCOUNT]);
-        reached.extend(doc.root_account.as_deref());
-        reached.extend(doc.break_glass_account.as_deref());
+        reached.extend(named);
         let mut walk: Vec<&str> = reached.iter().copied().collect();
         // The accounts of the roles that run commands as a user, by that user.
         let mut runners: HashMap<&str, Vec<&str>> = HashMap::new();
-        for (_, role) in doc.roles.members() {
+        for role in roles {
             let account = role.account.as_str();
             if !role.sudo.is_empty() && reached.insert(account) {
                 walk.push(account);
@@ -95,7 +112,7 @@ impl<'a> Reach<'a> {
         Self(reached)
     }
 
-    pub(super) fn contains(&self, account: &str) -> bool {
+    pub(crate) fn contains(&self, account: &str) -> bool {
         self.0.contains(account)
     }
 }

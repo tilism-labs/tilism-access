@@ -169,7 +169,7 @@ func TestClosureRefusesWhatSigninMdRefuses(t *testing.T) {
 		}, ErrMalformed},
 		{"a lifetime of 301 seconds", parsed(func(c *ClosureClaims) { c.Exp = c.Iat + 301 }), ErrMalformed},
 		{"a document of 2,049 bytes", func(*testing.T) error {
-			_, err := ParseClosure(bytes.Repeat([]byte{' '}, maxClosureDoc+1))
+			_, err := ParseClosure(bytes.Repeat([]byte{' '}, MaxClosure+1))
 			return err
 		}, canon.ErrLimit},
 		{"a closure of both forms", parsed(func(c *ClosureClaims) { c.Anchor = anchor.Anchor }), ErrMalformed},

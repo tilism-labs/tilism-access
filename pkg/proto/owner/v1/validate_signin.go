@@ -11,19 +11,15 @@ import (
 )
 
 const (
-	maxJoinRequestDoc  = 2 << 10
-	maxJoinRequests    = 16
-	proofBytes         = 32
-	maxJoinBlocks      = 64
-	maxSignInMethods   = 64
-	maxMethodChanges   = 100
-	maxMethodChangeDoc = 2 << 10
-	maxClosureDoc      = 2 << 10
-	maxPasskeyLabel    = 64
+	maxJoinRequests  = 16
+	proofBytes       = 32
+	maxJoinBlocks    = 64
+	maxSignInMethods = 64
+	maxMethodChanges = 100
 )
 
 func (x *CreateJoinRequestRequest) Validate() error {
-	return commonv1.ValidateSigned(x.GetRequest(), maxJoinRequestDoc)
+	return commonv1.ValidateSigned(x.GetRequest(), agentdoc.MaxJoinRequest)
 }
 
 // Validate refuses what [CheckUpload] refuses for the request's state, and a state that is not a known value.
@@ -60,7 +56,7 @@ func (x *StoredJoinRequest) Validate() error {
 	if x == nil {
 		return errors.New("request: payload is empty")
 	}
-	if err := commonv1.ValidateSigned(x.GetRequest(), maxJoinRequestDoc); err != nil {
+	if err := commonv1.ValidateSigned(x.GetRequest(), agentdoc.MaxJoinRequest); err != nil {
 		return fmt.Errorf("request: %w", err)
 	}
 	if err := CheckEnum("state", int32(x.GetState()), JoinRequestState_name); err != nil {
@@ -184,8 +180,8 @@ func checkDisplay(method string, email, login, label *string) error {
 	switch {
 	case (label != nil) != (method == names.MethodPasskey):
 		return errors.New("passkey_label is set exactly for a passkey")
-	case label != nil && !names.Text(*label, 1, maxPasskeyLabel):
-		return fmt.Errorf("passkey_label is not 1 to %d bytes of printable ASCII", maxPasskeyLabel)
+	case label != nil && !names.ValidPasskeyLabel(*label):
+		return fmt.Errorf("passkey_label is not 1 to %d bytes of printable ASCII", names.MaxPasskeyLabel)
 	}
 	return nil
 }
@@ -360,7 +356,7 @@ func checkRemoveAttributes(method string, subject, credential, keyHash *string) 
 }
 
 func (x *ApplyMethodChangeRequest) Validate() error {
-	return commonv1.ValidateSigned(x.GetChange(), maxMethodChangeDoc)
+	return commonv1.ValidateSigned(x.GetChange(), readauth.MaxMethodChange)
 }
 
 func (x *ApplyMethodChangeResponse) Validate() error { return CheckVerdict(x.GetVerdict(), x.Refusal) }
@@ -381,7 +377,7 @@ func (x *ListMethodChangesResponse) Validate() error {
 }
 
 func (x *AppliedMethodChange) Validate() error {
-	if err := commonv1.ValidateSigned(x.GetChange(), maxMethodChangeDoc); err != nil {
+	if err := commonv1.ValidateSigned(x.GetChange(), readauth.MaxMethodChange); err != nil {
 		return fmt.Errorf("change: %w", err)
 	}
 	return CheckTime("applied_at", x.GetAppliedAt())
@@ -442,7 +438,7 @@ func (x *PostClosureRequest) Validate() error { return checkClosure(x.GetClosure
 // checkClosure refuses a closure entry that fails the entry check with the closure's cap, or that holds no signature,
 // which no check of a closure could pass.
 func checkClosure(closure *commonv1.Entry) error {
-	if err := commonv1.ValidateEntry(closure, maxClosureDoc); err != nil {
+	if err := commonv1.ValidateEntry(closure, readauth.MaxClosure); err != nil {
 		return fmt.Errorf("closure: %w", err)
 	}
 	if len(closure.GetSigs()) == 0 {

@@ -92,13 +92,9 @@ const (
 	maxThreshold = 15
 	// maxRecoveryKeys mirrors bundle.MaxRecoveryKeys, the most recovery keys that a policy may hold.
 	maxRecoveryKeys = 4
-	// maxAnchorReadKeys mirrors the 4 of policydoc.CheckAnchorReadKeys, the most read keys that an anchor may hold.
-	maxAnchorReadKeys = 4
 
 	// codeBytes is the size of a sign-up code before its base64, which is 43 characters.
-	codeBytes   = 32
-	minVerifier = 43
-	maxVerifier = 128
+	codeBytes = 32
 
 	hostJoinSidBytes    = 16
 	hostJoinPointBytes  = 32 // Ya and Yb
@@ -1082,9 +1078,10 @@ func checkRequestRef(id string) error {
 	return nil
 }
 
-// Validate refuses a malformed code, verifier, key or signature, counts outside their limits, 2 recovery keys of 1 identity, and a
-// recovery key that is no admin key but has an admin key's identity, because the first document holds no 2 keys of 1 identity. It does
-// not check the anchor's own rules or a signature, which the coordinator does after this.
+// Validate refuses a malformed code, verifier, key or signature, counts outside their limits, 2 recovery keys of 1
+// identity, a recovery key that is no admin key but has an admin key's identity, and a recovery key that has a read key's
+// identity, because the first document holds no 2 keys of 1 identity. It does not check the anchor's own rules or a
+// signature, which the coordinator does after this.
 func (x *SignUpRequest) Validate() error {
 	if err := checkCode(x.GetCode()); err != nil {
 		return err
@@ -1099,14 +1096,15 @@ func (x *SignUpRequest) Validate() error {
 	if t := x.GetThreshold(); t < 1 || t > maxThreshold {
 		return fmt.Errorf("threshold %d is outside 1 to %d", t, maxThreshold)
 	}
-	if _, err := parseKeys("read_keys", x.GetReadKeys(), maxAnchorReadKeys); err != nil {
+	read, err := parseKeys("read_keys", x.GetReadKeys(), policydoc.MaxAnchorReadKeys)
+	if err != nil {
 		return err
 	}
 	recovery, err := parseKeys("recovery_keys", x.GetRecoveryKeys(), maxRecoveryKeys)
 	if err != nil {
 		return err
 	}
-	if err := CheckRecoveryIdentities(admin, recovery); err != nil {
+	if err := policydoc.CheckRecoveryIdentities(admin, read, recovery); err != nil {
 		return err
 	}
 	if n := len(x.GetSigs()); n != len(admin) {
@@ -1131,19 +1129,10 @@ func checkCode(code string) error {
 }
 
 func checkVerifier(v string) error {
-	if len(v) < minVerifier || len(v) > maxVerifier {
-		return fmt.Errorf("code_verifier is %d characters, want %d to %d", len(v), minVerifier, maxVerifier)
-	}
-	for i := range len(v) {
-		if c := v[i]; !isUnreserved(c) {
-			return fmt.Errorf("code_verifier has a character that is not a letter, a digit or - . _ ~ at %d", i)
-		}
+	if !readauth.ValidVerifier(v) {
+		return fmt.Errorf("code_verifier is %d characters, and a verifier is %d to %d letters, digits and - . _ ~", len(v), readauth.MinVerifier, readauth.MaxVerifier)
 	}
 	return nil
-}
-
-func isUnreserved(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
 }
 
 func parseKeys(what string, lines []string, max int) ([]ssh.PublicKey, error) {
@@ -1159,12 +1148,6 @@ func parseKeys(what string, lines []string, max int) ([]ssh.PublicKey, error) {
 		keys[i] = k
 	}
 	return keys, nil
-}
-
-// CheckRecoveryIdentities is the rule of the recovery_keys of a [SignUpRequest]. Its owner is
-// [policydoc.CheckRecoveryIdentities].
-func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
-	return policydoc.CheckRecoveryIdentities(admin, recovery)
 }
 
 func (x *SignUpResponse) Validate() error {

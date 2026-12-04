@@ -20,13 +20,13 @@ import (
 const ClosureNamespace = "tlmaccess-closure"
 
 const (
-	maxClosureDoc    = 2 << 10
+	MaxClosure       = 2 << 10
 	maxClosureAnchor = bundle.MaxAdminKeys
 )
 
 // closureLimits are the caps for a revocation record, with the closure's own 2,048 bytes. The decoder checks the size
 // before it reads a byte.
-var closureLimits = canon.Limits{MaxBytes: maxClosureDoc, MaxDepth: 6, MaxKey: 64, MaxString: bundle.MaxString, MaxEntries: 1000, MaxValues: 20_000, MaxHeld: 4 << 20}
+var closureLimits = canon.Limits{MaxBytes: MaxClosure, MaxDepth: 6, MaxKey: 64, MaxString: bundle.MaxString, MaxEntries: 1000, MaxValues: 20_000, MaxHeld: 4 << 20}
 
 // ClosureClaims is the closure object, in the order RFC 8785 writes the names. It holds exactly 1 of 2 forms: the head
 // form, Head and Version, for a tenant with a policy head, and the anchor form, Anchor, for a tenant with none.

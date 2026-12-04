@@ -25,17 +25,17 @@ const ANY_COMMAND: &str = "any command";
 
 /// The names of a delegation's fields. A row of the details says that a delegation "differs in" a field, and the change
 /// sentence says that it widens one, so the owner finds the 1 from the other by the same words.
-mod label {
-    pub(super) const KEYS: &str = "keys";
-    pub(super) const QUORUM: &str = "quorum";
-    pub(super) const EXPIRES: &str = "expires";
-    pub(super) const HOST: &str = "held by host";
-    pub(super) const HOSTS: &str = "hosts";
-    pub(super) const KINDS: &str = "kinds";
-    pub(super) const ACCOUNTS: &str = "accounts";
-    pub(super) const AGENTS: &str = "agents";
-    pub(super) const COMMANDS: &str = "commands";
-    pub(super) const LONGEST_CERTIFICATE: &str = "longest certificate";
+pub(super) mod label {
+    pub(in crate::policy::describe) const KEYS: &str = "keys";
+    pub(in crate::policy::describe) const QUORUM: &str = "quorum";
+    pub(in crate::policy::describe) const EXPIRES: &str = "expires";
+    pub(in crate::policy::describe) const HOST: &str = "held by host";
+    pub(in crate::policy::describe) const HOSTS: &str = "hosts";
+    pub(in crate::policy::describe) const KINDS: &str = "kinds";
+    pub(in crate::policy::describe) const ACCOUNTS: &str = "accounts";
+    pub(in crate::policy::describe) const AGENTS: &str = "agents";
+    pub(in crate::policy::describe) const COMMANDS: &str = "commands";
+    pub(in crate::policy::describe) const LONGEST_CERTIFICATE: &str = "longest certificate";
 }
 
 /// The keys that hosts hold as their delegates, each by its host and its identity, so that a key that moves to another
@@ -328,7 +328,7 @@ impl Delegation {
     ///
     /// The keys and the host are not compared: a key that comes in is named by [`name_incoming_keys`], and a host that
     /// is dropped is named with the key that it held.
-    fn widened(&self, doc: &Doc, old: &Self, old_doc: &Doc) -> Vec<&'static str> {
+    pub(super) fn widened(&self, doc: &Doc, old: &Self, old_doc: &Doc) -> Vec<&'static str> {
         let Self {
             keys: _,
             quorum,

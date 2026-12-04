@@ -273,6 +273,22 @@ var (
 	errScanFileRelative   = usageError("--scan-file takes an absolute path. Run tilism help init for the forms")
 )
 
+// errRepeatedSignUpFlag is a sign-up flag given twice, which would otherwise keep the last value with no word.
+var errRepeatedSignUpFlag = usageError("--service, --pin and --console each come once. Run tilism help init for the forms")
+
+func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
+	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
+	if err != nil {
+		return i, err
+	}
+	dst := f.signUpFlags().flag(name)
+	if *dst != "" {
+		return i, errRepeatedSignUpFlag
+	}
+	*dst = value
+	return i, nil
+}
+
 // deviceFlag reads --device-token-file, --scan-file or --wait-s at args[i] and returns the index of the last word that it
 // used. Its refusals repeat no value.
 func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
@@ -400,7 +416,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 				fl.appFlags().ConfirmDrops = v
 			}
 		case name == "service" || name == "pin" || name == "console":
-			if *fl.signUpFlags().flag(name), i, err = flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms")); err != nil {
+			if i, err = fl.signUpFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
 			}
 		case name == "scan-stdin" && !hasValue:

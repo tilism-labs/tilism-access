@@ -495,8 +495,8 @@ func (s state) pairFollows(b baseline, policy []byte) error {
 	return nil
 }
 
-// follows holds n to b as both the pair and a walk of the chain do: of b's tenant, the version after b's, and naming
-// b's hash as `previous`.
+// follows holds n to b: of b's tenant, the version after b's, and naming b's hash as `previous`. It is written again
+// beside policydoc's followsHead on purpose, so a mistake in the production rule shows as a disagreement with it.
 func follows(b baseline, n policydoc.Doc) error {
 	switch {
 	case n.Tenant != b.doc.Tenant:

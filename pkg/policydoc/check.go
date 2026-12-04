@@ -433,14 +433,18 @@ func CheckAnchor(a Anchor) error {
 	return nil
 }
 
-// CheckRecoveryIdentities refuses 2 recovery keys of 1 identity ([sshsig.SecretID]) and a recovery key that is not an
-// admin key but has an admin key's identity, so a key keeps 1 role. A nil key panics.
-func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
+// CheckRecoveryIdentities refuses 2 recovery keys of 1 identity ([sshsig.SecretID]), a recovery key that is not an admin
+// key but has an admin key's identity, and one with a read key's identity, so a key keeps 1 role. A nil key panics.
+func CheckRecoveryIdentities(admin, read, recovery []ssh.PublicKey) error {
 	adminEncodings := map[string]bool{}
 	adminSecrets := map[string]bool{}
 	for _, k := range admin {
 		adminEncodings[string(k.Marshal())] = true
 		adminSecrets[sshsig.SecretID(k)] = true
+	}
+	readSecrets := map[string]bool{}
+	for _, k := range read {
+		readSecrets[sshsig.SecretID(k)] = true
 	}
 	seen := map[string]bool{}
 	for i, k := range recovery {
@@ -449,14 +453,19 @@ func CheckRecoveryIdentities(admin, recovery []ssh.PublicKey) error {
 			return fmt.Errorf("recovery_keys %d has the identity of an earlier recovery key", i)
 		}
 		seen[id] = true
-		if !adminEncodings[string(k.Marshal())] && adminSecrets[id] {
+		switch {
+		case !adminEncodings[string(k.Marshal())] && adminSecrets[id]:
 			return fmt.Errorf("recovery_keys %d is no admin key and has the identity of 1", i)
+		case readSecrets[id]:
+			return fmt.Errorf("recovery_keys %d has the identity of a read key", i)
 		}
 	}
 	return nil
 }
 
-const maxAnchorReadKeys = 4
+// MaxAnchorReadKeys is the most read keys that an anchor holds. The sign-up's claims and its wire check read it here, so
+// that the 3 agree on a legal anchor.
+const MaxAnchorReadKeys = 4
 
 // CheckAnchorReadKeys refuses read keys that a coordinator may not hold in a tenant's anchor, after running
 // [CheckAnchor] and returning its error. More than 4 lines is [ErrLimit]. A line that is no key line, is not ssh-ed25519
@@ -465,8 +474,8 @@ func CheckAnchorReadKeys(a Anchor, lines []string) error {
 	if err := CheckAnchor(a); err != nil {
 		return err
 	}
-	if len(lines) > maxAnchorReadKeys {
-		return refuse(ErrLimit, "%d read keys, over the %d that an anchor may hold", len(lines), maxAnchorReadKeys)
+	if len(lines) > MaxAnchorReadKeys {
+		return refuse(ErrLimit, "%d read keys, over the %d that an anchor may hold", len(lines), MaxAnchorReadKeys)
 	}
 	taken := map[string]string{}
 	for _, line := range a.Keys {

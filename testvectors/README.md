@@ -13,7 +13,9 @@ rows, the chain and the signed heads of `spec/auditlog.md`, and the `hostcert` f
 before and after a signing helper adds its `host_cert` (`spec/signer.md`, "`sign-host-certs`", step 8), and the `hostjoin`
 family, which holds the full run and the refusals of the PAKE of `spec/hostjoin.md`, its code reader and its account check,
 beside the draft's own vectors for that PAKE, and the `closure` family, which holds account closure documents and the
-verdict of their check (`spec/signin.md`, "Checking a closure"). User certificates, KRLs and `authorized_keys` lines join with the first code that
+verdict of their check (`spec/signin.md`, "Checking a closure"), and the `revocation` family, which holds scenarios of
+signed grants documents, records and sync proofs that a host takes in order, with its set, its digest and its verdict on
+each proof after each step (`spec/revocation.md`, "The records digest"). User certificates, KRLs and `authorized_keys` lines join with the first code that
 reads or renders them.
 
 ## Layout
@@ -49,6 +51,8 @@ reads or renders them.
   "The hostcert family" below gives its fields.
 - `closure/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `closure/msg/` and
   `closure/stored/`. "The closure family" below gives its fields.
+- `revocation/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in
+  `revocation/<id>/`. "The revocation family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
@@ -104,6 +108,75 @@ another tenant is refused.
 
 `pkg/auditlog`'s `corpus_test.go` runs each row case through `Chain` and each head case through `VerifyHead`, and holds
 the accept cases to the spec's examples. The coordinator's tests hold its writer and hasher to the same bytes.
+
+## The revocation family
+
+A case of `revocation` is a scenario. A host of 1 server takes signed grants documents, records and sync proofs in
+order, and after each step the case gives what the host holds: its active entries, its records digest and, after a
+proof, its verdict (`spec/revocation.md`, "The records digest", and `spec/syncproof.md`, "What a host checks"). It holds
+rules that need state, which a case of 1 message can't, with 1 case for each threat that a set of records answers. The
+generator builds every document, record and proof in Go and signs it with keys from `keys/`, as the document families'
+cases are signed. Nothing in a case is random, so a rerun repeats the family byte for byte. There is no `openssh` map,
+because a verdict on a signature is the sshsig family's.
+
+An entry has these fields. Every path is relative to the family directory and is in `<id>/`, and every name is
+lower-case words joined by `-`.
+
+- `id` is the case id, and `threat` is the threat that it answers: `stale`, `withheld`, `replay` or `rotation`.
+- `host` is the server that the scenario's host runs as, a server name (`spec/bundle.md`, "Grammars"). `aud` is the
+  audience that the host writes for its tenant and its coordination service, which check 1 of "What a host checks"
+  compares with a proof's `aud` byte for byte.
+- `documents` maps a name to a grants document: `msg`, the path of its canonical bytes, and `sigs`, the paths of its
+  armored signatures in `tlmaccess-grants`.
+- `records` maps a name to a record: `msg`, `namespace`, which is 1 of the namespaces of `spec/revocation.md`, "Roles,
+  namespaces and signers", and `sigs`, the paths of its signatures in that namespace.
+- `proofs` maps a name to a sync proof: `msg`, and `sigs` with 1 signature in `tlmaccess-sync` by a sync key of the
+  case's documents.
+- `steps` is the scenario, a list of objects in the order that the host takes them. Each has an `op` and a `want`.
+
+The `op` of a step is 1 of these 6, and a step has the fields that its `op` names and no others.
+
+1. `apply`, with `document`, a name of `documents`. The host takes the document as its applied grants document and
+   judges its held records again, as "Judging a refused record again" says for a newly applied document. A scenario
+   tests no chain check, which the bundle family and the host's own tests hold, so the step applies the document
+   without one.
+2. `receive`, with `records`, a list of names of `records`. The host takes each in turn by the steps of "What a host
+   verifies, in order". A case sends a held ID again only with the bytes and signatures of the held copy, so the held
+   copy stays ("Copies of 1 record", rule 3).
+3. `mark`, with `mark`, in Unix seconds. The host's time mark becomes `mark`. The marks of a case ascend, because a
+   host's mark never falls.
+4. `report`, with `nonce`, 64 lower-case hexadecimal digits. The host sends an applied-state report with that nonce,
+   so its last 2 report nonces are those of its last 2 `report` steps.
+5. `proof`, with `proof`, a name of `proofs`, and `now`, in Unix seconds. The host checks the proof with its clock at
+   `now`.
+6. `fresh-host`, with no other field. A host of the same server that holds nothing, with the first host's time mark,
+   applies the document of the last `apply` and takes every record of the `receive` steps before this one, in their
+   order. The steps after this one are that host's.
+
+A `want` has these fields.
+
+- `active` is the host's active entries ("What the active entries take away"), each as `id`, the record ID ("The record
+  ID"), and `index`, the entry's place in the record's `add` from 0, in ascending order of `id` and then of `index`.
+- `digest` and `count` are the host's records digest and the number of IDs that it covers.
+- `verdict` is set exactly on a `proof` step. It is `sync` when the proof counts as a sync, and `refuse` otherwise, and a
+  refusal also has `check`, the number of the first check of "What a host checks" that the proof fails.
+
+The 4 cases are these.
+
+- `stale-old-nonce` (`stale`): the host sends 3 reports, and a proof that answers the first is refused by check 2,
+  because a proof answers 1 of the last 2 report nonces.
+- `withheld-host-loses` (`withheld`): the coordinator's set is R1 and R2 and the host holds R1, so a proof whose
+  `records` is the digest of both is refused by check 5.
+- `replay-retired` (`replay`): R1 revokes a serial, an owner record retires R1, and R1's bytes come again. R1 is the same
+  ID, so the retire ends it again, and a record that holds R1's entry with another `ts` is a new record, whose entry is active (`spec/revocation.md`,
+  "The record ID").
+- `rotate-narrowing` (`rotation`): R is signed by narrowing key N1, a document rotates the narrowing key to N2, and the
+  owner's tool carries R's entries into R2, an owner record that an admin key of both documents signs (`spec/revocation.md`,
+  "What the owner's tool does", step 6), because a coordinator never signs a narrowing copy of a dropped key's entries. Under the new document R stays active and leaves the digest, R2 is in it, and a
+  fresh host holds only R2 (`spec/revocation.md`, "Removing a key that signs records").
+
+A host's tests run each step through their own verification, admission, digest and proof check, and fail on the first
+`want` that differs.
 
 ## The escapes vectors
 

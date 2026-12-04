@@ -39,6 +39,8 @@ var signerAnswers = []string{
 	"refusing to follow",
 	"refusing to sign this join",
 	"refusing to read a token",
+	"bad read-join-confirm framing",
+	"refusing to read a confirmation",
 	"denied by the owner",
 }
 

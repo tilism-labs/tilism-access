@@ -39,10 +39,10 @@ const REACH_ROOT: [&str; 21] = [
 ];
 
 /// Where a role is defined: for every server, or for 1 server that replaces it.
-type Place<'a> = Option<&'a str>;
+pub(super) type Place<'a> = Option<&'a str>;
 
 /// Every role definition of the document, the global roles and the roles of each host.
-fn definitions(doc: &Doc) -> impl Iterator<Item = (&str, Place<'_>, &Role)> {
+pub(super) fn definitions(doc: &Doc) -> impl Iterator<Item = (&str, Place<'_>, &Role)> {
     let global = doc.roles.members().map(|(name, role)| (name, None, role));
     let hosts = doc.hosts.members().flat_map(|(host, entry)| {
         entry

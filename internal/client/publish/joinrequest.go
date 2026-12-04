@@ -261,7 +261,7 @@ func (r *RequestApproval) takeCode(ctx context.Context, args RequestArgs, pins *
 	if args.CodeStdin && args.askCode != nil {
 		args.askCode()
 	}
-	typed, err := ownerInput(r.a.p.Admin.In, args.CodeStdin, args.CodeFile, "the code that was typed", localstate.ReadCodeInput)
+	typed, err := localstate.ReadOwnerInput(r.a.p.Admin.In, args.CodeStdin, args.CodeFile, "the code that was typed", "nothing was approved", localstate.ReadCodeInput)
 	defer clear(typed)
 	if err != nil {
 		return RequestResult{}, err

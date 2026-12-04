@@ -32,7 +32,7 @@ mod delegations;
 mod describe;
 mod document;
 mod fault;
-mod lookups;
+pub(crate) mod lookups;
 mod places;
 mod read;
 mod roles;

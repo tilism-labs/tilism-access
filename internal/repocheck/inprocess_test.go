@@ -222,6 +222,8 @@ const (
 	cliEntry      = "the command line's own entry (main or TilismRun), which a call does not enter"
 )
 
+// Every loc of these reasons is a file and the function in it that refuses, never a line, which any edit above it would
+// move.
 func refusedAt(loc string) string { return "refused under InProcess at " + loc }
 
 func refusedInEveryMode(loc string) string { return "refused in every mode at " + loc }
@@ -258,10 +260,9 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/daemon/daemon.go OpenVerifier os/exec.LookPath",
 		"internal/daemon/daemon.go OpenVerifier path/filepath.Abs",
 	},
-	// init runs in a call only as `init owner --label LABEL [--json]` or `init --device-token-file FILE ... --json`, which
-	// parseInit holds it to before any setup runs. Only init's other forms reach these, and the commands that a call does not
-	// run.
-	refusedAt("internal/client/machine/init.go:482") + ", init's 2 forms in a call": {
+	// init runs in a call only as `init owner --label LABEL [--json]` or `init --device-token-file FILE ... --json`, which parseInit holds it
+	// to before any setup runs. Only init's other forms reach these, and the commands that a call does not run.
+	refusedAt("internal/client/machine/init.go callFormRefusal") + ", init's 2 forms in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
@@ -270,36 +271,36 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/keys/recoverkey.go Admin.AppRecoveryKey path/filepath.Abs",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
-	appCheckAt("internal/client/publish/later.go:430") + ", or not reached through daemon.OpenVerifier": {
+	refusedAt("internal/client/cmdtab/signincmds.go Call.signinInTerminal") + " and " + refusedAt("internal/client/machine/init.go callFormRefusal") + ", and " + notReached: {
+		"internal/client/loopback/browser.go OpenBrowser os/exec.CommandContext",
+	},
+	appCheckAt("internal/client/publish/later.go Publisher.verifier") + ", or not reached through daemon.OpenVerifier": {
 		"pkg/sshsig/openssh.go keygen.check os/exec.CommandContext",
 	},
-	refusedInEveryMode("internal/client/keys/readkey.go:269") + ", for a state with a read key and no store": {
+	refusedInEveryMode("internal/client/keys/readkey.go Admin.readKeyStore") + ", for a state with a read key and no store": {
 		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 	},
 	execTransport: {"internal/signer/transport.go execTransport.run os/exec.CommandContext"},
-	refusedAt("internal/client/cmdtab/cmdtab.go:264") + ", after the skip of Stored under InProcess at cmd/tilism/main.go:42": {
+	refusedAt("internal/client/cmdtab/cmdtab.go Table.callRefusal") + ", after the skip of Stored under InProcess in cmd/tilism/main.go run": {
 		"internal/client/localstate/paths.go Resolve path/filepath.Abs",
 	},
-	appCheckAt("internal/client/publish/later.go:430"): {
+	appCheckAt("internal/client/publish/later.go Publisher.verifier"): {
 		"internal/client/publish/later.go Publisher.verifier os/exec.LookPath",
 		"internal/client/publish/later.go Publisher.verifier path/filepath.Abs",
 	},
-	refusedAt("internal/client/readagent/start.go:317"): {"internal/client/readagent/start.go launch os/exec.CommandContext"},
-	refusedAt("internal/client/cmdtab/signincmds.go:123") + " and " + refusedAt("internal/client/machine/init.go:482") + "; console is not InCall": {
-		"internal/client/loopback/browser.go OpenBrowser os/exec.CommandContext",
-	},
-	refusedAt("internal/client/secretstore/systemdcreds.go:114"): {
+	refusedAt("internal/client/readagent/start.go StartAt"): {"internal/client/readagent/start.go launch os/exec.CommandContext"},
+	refusedAt("internal/client/secretstore/systemdcreds.go systemdCreds.run"): {
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os/exec.CommandContext",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os.Environ",
 	},
-	refusedAt("internal/signer/file.go:103") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go:454"): {
+	refusedAt("internal/signer/file.go ReadPassphrase") + ", or through machine.ReadSecret " + refusedAt("internal/client/machine/init.go callFormRefusal"): {
 		"internal/signer/file.go PromptPassphrase os.Stdin", "internal/signer/file.go PromptPassphrase os.Stderr",
 	},
-	refusedAt("internal/signer/file.go:103"): {
+	refusedAt("internal/signer/file.go ReadPassphrase"): {
 		"internal/signer/file.go runAskpass os/exec.CommandContext", "internal/signer/file.go runAskpass os.Environ",
 		"internal/client/keys/passphrasestore.go Admin.startReadAgent os.Executable",
 	},
-	refusedAt("internal/signer/signer.go:99"): {
+	refusedAt("internal/signer/signer.go LoadAsking"): {
 		"internal/signer/file.go askPassphrase os.Stdin", "internal/signer/file.go askPassphrase os.Getenv",
 		"internal/signer/sk.go skSigner.runAdd os/exec.CommandContext", "internal/signer/sk.go skSigner.runAdd os.Stdin",
 		"internal/signer/sk.go skSigner.runAdd os.Environ", "internal/signer/sk.go skSigner.runAdd os.Getenv",

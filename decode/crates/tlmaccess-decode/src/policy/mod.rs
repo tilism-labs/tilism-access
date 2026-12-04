@@ -51,6 +51,7 @@ pub use document::{
 pub use schema::FIELDS;
 
 pub(crate) use describe::describe;
+pub(crate) use logins::Signed;
 pub(crate) use roles::RootNames;
 pub(crate) use stored::Stored;
 pub use stored::{Account, account_of, servers_of, tenant_of};

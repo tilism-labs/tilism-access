@@ -512,7 +512,7 @@ fn kinds() -> Vec<Row> {
                 "account deploy, no longer covers s2".to_owned(),
             )],
         )
-        .heads(&["Change the grants".to_owned(), "Change which servers the owner's grants cover".to_owned()]),
+        .heads(&["Take your access as deploy on s2, every server enrolled later".to_owned()]),
         row(
             "an owner grant covers a server that only the new policy has",
             vec![swap(
@@ -523,7 +523,7 @@ fn kinds() -> Vec<Row> {
             QUORUM,
             vec![("owner grants", "covers the new servers s3".to_owned())],
         )
-        .heads(&["Change which servers the owner's grants cover".to_owned(), "Change the hosts".to_owned()]),
+        .heads(&["Add server s3, answering to 192.0.2.12, tagged web, which gives agent-m access as logs and you access as deploy, and which delegation ops may sign for".to_owned()]),
         row(
             "an owner grant gains a server that both policies have",
             vec![],
@@ -532,7 +532,7 @@ fn kinds() -> Vec<Row> {
             vec![("owner grants", "account deploy, now covers s2".to_owned())],
         )
         .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_S1)])
-        .heads(&["Change the grants".to_owned(), "Change which servers the owner's grants cover".to_owned()]),
+        .heads(&["Give you access to s2, every server enrolled later as deploy, which reaches root on s2".to_owned()]),
         row(
             "an owner grant on a tag covers a new server that only the new policy tags",
             vec![
@@ -547,7 +547,7 @@ fn kinds() -> Vec<Row> {
             vec![("owner grants", "covers the new servers s3".to_owned())],
         )
         .against(vec![swap(OWNER_GRANT, OWNER_GRANT_ON_WEB)])
-        .heads(&["Change which servers the owner's grants cover".to_owned(), "Change the hosts".to_owned()]),
+        .heads(&["Add server s3, answering to 192.0.2.12, tagged web, which gives agent-m access as logs and you access as deploy, and which delegation ops may sign for".to_owned()]),
         row(
             "the routine CA's key is replaced",
             vec![swap(ROUTINE_CA, &replaced(41, "k5"))],
@@ -566,7 +566,10 @@ fn kinds() -> Vec<Row> {
                 "changed from the customer to the vendor".to_owned(),
             )],
         )
-        .heads(&["Change the grants".to_owned(), "Let the vendor run the routine CA".to_owned()]),
+        .heads(&[
+            "Take 1 of agent-m's grants as root on s2, which leaves other access as root there".to_owned(),
+            "Let the vendor run the routine CA".to_owned(),
+        ]),
         row(
             "the CA host is renamed",
             vec![swap(
@@ -615,7 +618,7 @@ fn kinds() -> Vec<Row> {
                 format!("added agent-o: key {}", fingerprint(&generated_key(43))),
             )],
         )
-        .heads(&["Change the agents".to_owned()]),
+        .heads(&[format!("Add agent agent-o, signing in from any address (key {})", fingerprint(&generated_key(43)))]),
         row(
             "an agent's key is replaced",
             vec![swap(AGENT_N, &replaced(44, "k11"))],
@@ -623,7 +626,7 @@ fn kinds() -> Vec<Row> {
             ONE,
             vec![("agent", "agent-n is now key".to_owned())],
         )
-        .heads(&["Change the agents".to_owned()]),
+        .heads(&[format!("Replace agent agent-n's key (key {})", fingerprint(&generated_key(44)))]),
         row(
             "a role gets a sudo command",
             vec![swap(
@@ -638,7 +641,7 @@ fn kinds() -> Vec<Row> {
                     .to_owned(),
             )],
         )
-        .heads(&["Change the roles".to_owned()]),
+        .heads(&["Give role deploy sudo /bin/sh, which reaches root on s1, s2".to_owned()]),
         row(
             "a grant has another lifetime and moves from a tag to a server",
             vec![swap(
@@ -659,7 +662,11 @@ fn kinds() -> Vec<Row> {
                 ("grant", r#"command "/usr/bin/journalctl""#.to_owned()),
             ],
         )
-        .heads(&["Change the grants".to_owned()]),
+        .heads(&[
+            "Give agent-m access to s1 as logs, up to 15 minutes a login, with a forced command, with no approval, without an envelope"
+                .to_owned(),
+            "Take agent-m's access as logs on s2".to_owned(),
+        ]),
         row(
             "a host has another port",
             vec![swap(r#""port":2222"#, r#""port":2223"#)],
@@ -670,7 +677,10 @@ fn kinds() -> Vec<Row> {
                 ("host", "differs in port".to_owned()),
             ],
         )
-        .heads(&["Change the hosts".to_owned()]),
+        .heads(&[
+            "Reach server s1 as aaraj@s1.example.test on port 2223, with root logging in directly, checking its host key strictly, running commands through sudo"
+                .to_owned(),
+        ]),
         row(
             "a delegation has another quorum and reaches every server",
             vec![
@@ -689,7 +699,22 @@ fn kinds() -> Vec<Row> {
                 ),
             ],
         )
-        .heads(&["Change the delegations".to_owned()]),
+        .heads(&[
+            "Let delegation ops sign certificates for every server of the tenant, as deploy, for agent-m, with 1 forced command, up to 1 hour a certificate, until 2030-03-17 17:46:40 UTC, with a quorum of 1 of 2 keys"
+                .to_owned(),
+        ]),
+        // A scope with no `agents` allows every agent of the document, so the headline says so.
+        row(
+            "a delegation's scope no longer names its agents",
+            vec![swap(r#""agents":["agent-m"],"#, "")],
+            "the delegations",
+            ONE,
+            vec![("delegation", "differs in agents".to_owned())],
+        )
+        .heads(&[
+            "Let delegation ops sign certificates for s1, s2, as deploy, for any agent, with 1 forced command, up to 1 hour a certificate, until 2030-03-17 17:46:40 UTC, with a quorum of 2 of 2 keys"
+                .to_owned(),
+        ]),
         row(
             "a service has another URL",
             vec![swap(

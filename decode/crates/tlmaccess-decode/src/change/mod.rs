@@ -333,11 +333,6 @@ impl<K: ChangeKind> Report<K> {
         self.changes().next().is_none()
     }
 
-    /// The strongest kind that changed.
-    pub(crate) fn strongest(&self) -> Option<K> {
-        self.changes().next().map(|row| row.kind)
-    }
-
     /// Every kind that changed, strongest first.
     pub(crate) fn changed_kinds(&self) -> BTreeSet<K> {
         self.changes().map(|row| row.kind).collect()

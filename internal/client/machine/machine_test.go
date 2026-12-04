@@ -120,6 +120,7 @@ func TestInit(t *testing.T) {
 		{name: "the drop of an account takes no replacement of the recovery keys", args: append(slices.Clone(dropFlags), "--replace-recovery-keys"), err: errDropAccountForm},
 		{name: "the sign-up runs the owner setup", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C"}, calls: []Mode{Owner}},
 		{name: "the sign-up takes no token", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C", "--token-file", "F"}, err: ErrUsage, errSays: "--service, --pin and --console set up an owner alone"},
+		{name: "a sign-up flag comes once", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C", "--pin", "Q"}, err: ErrUsage, errSays: "--service, --pin and --console each come once"},
 		{name: "the replacement of the recovery keys runs the owner setup", args: append([]string{"owner", "--json", "--replace-recovery-keys"}, appKeyFlags...), calls: []Mode{Owner}},
 		{name: "the replacement of the recovery keys needs the key flags", args: []string{"owner", "--json", "--replace-recovery-keys"}, err: ErrUsage, errSays: "--replace-recovery-keys goes with"},
 		{name: "the app's key flags are refused by an owner that is done", args: append([]string{"owner"}, appKeyFlags...), stored: Stored{Owner: Done}, err: ErrUsage},

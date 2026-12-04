@@ -11,6 +11,7 @@ const (
 	maxGitHubLogin     = 39
 	maxGitHubID        = 20
 	maxCredentialBytes = 1023
+	MaxPasskeyLabel    = 64
 )
 
 const (
@@ -72,6 +73,10 @@ func ValidCredentialID(s string) bool {
 	b, err := e.DecodeString(s)
 	return err == nil && len(b) >= 1 && e.EncodeToString(b) == s
 }
+
+// ValidPasskeyLabel reports whether s is the name that a coordinator gives a passkey: 1 to [MaxPasskeyLabel] bytes of
+// printable ASCII.
+func ValidPasskeyLabel(s string) bool { return Text(s, 1, MaxPasskeyLabel) }
 
 // githubID reports whether s is 1 to 20 decimal digits with no leading zero, which is the grammar's own bound and not
 // that of a 64-bit integer.

@@ -223,16 +223,12 @@ pub(crate) fn registers(parts: &Parts<'_>) -> Result<Option<Line>, Refusal> {
 
 /// The change of the policy against the baseline, what the key list confirms, and what each bundle changes against its
 /// base, which the owner reads and the details view does not repeat. A first publish has no baseline, so its key list
-/// names every key, with the recovery keys apart.
+/// names every key, with the recovery keys apart. The tenant is the policy's open value when nothing holds it
+/// ([`TenantHold`](crate::show::TenantHold), through [`change_with`]), so the batch names it no second time.
 pub(crate) fn change(parts: &Parts<'_>) -> Text {
     match parts.baseline {
         Some(baseline) => change_with(parts, [confirmed_keys(baseline, parts.policy())]),
-        None => change_with(
-            parts,
-            [tenant_sentence(&parts.policy().tenant)]
-                .into_iter()
-                .chain(listed_apart(parts.policy(), |_| None)),
-        ),
+        None => change_with(parts, listed_apart(parts.policy(), |_| None)),
     }
 }
 
@@ -252,27 +248,24 @@ fn records(parts: &Parts<'_>) -> Vec<Text> {
         .collect()
 }
 
-/// The policy's change, then `keys`, the sentences that name its keys, then what each bundle changes against its base.
+/// The policy's change and the values that its own approval keeps open, such as a moved console's 2 origins, then
+/// `keys`, the sentences that name its keys, then what each bundle changes against its base.
 fn change_with(parts: &Parts<'_>, keys: impl IntoIterator<Item = Text>) -> Text {
-    let policy = parts.pair.described.sentence.clone();
-    let bundles = parts.bundles.iter().filter_map(|bundle| {
-        bundle.description.change_text().map(|change| {
-            Text::join([
-                Text::fixed("Grants for server "),
-                escape(&bundle.grants.doc().server),
-                Text::fixed(": "),
-                change.clone(),
-            ])
-        })
+    let described = &parts.pair.described;
+    let policy = described
+        .sentence
+        .clone()
+        .into_iter()
+        .chain(described.description.change_text().cloned());
+    let bundles = parts.bundles.iter().map(|bundle| {
+        Text::join([
+            Text::fixed("Grants for server "),
+            escape(&bundle.grants.doc().server),
+            Text::fixed(": "),
+            bundle.sentence.clone(),
+        ])
     });
-    joined(
-        " ",
-        policy
-            .into_iter()
-            .chain(keys)
-            .chain(bundles)
-            .chain(records(parts)),
-    )
+    joined(" ", policy.chain(keys).chain(bundles).chain(records(parts)))
 }
 
 /// Builds the description of the pair of a recovery publish (signer.md, "`sign-recovery-publish`", step 4), in the order
@@ -434,13 +427,7 @@ pub(crate) fn details(parts: &Parts<'_>) -> Vec<Detail> {
     details.extend(key_list_rows(&parts.pair.key_list));
     for bundle in parts.bundles {
         let owner = Text::join([escape(&bundle.grants.doc().server), Text::fixed(" grants")]);
-        details.extend(
-            bundle
-                .description
-                .details()
-                .iter()
-                .map(|detail| detail.prefixed(&owner)),
-        );
+        details.extend(bundle.rows.iter().map(|detail| detail.prefixed(&owner)));
     }
     for registered in parts.host_keys {
         let host = || escape(&registered.host);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/tilism-labs/tilism-access/internal/client/handoff"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
@@ -88,8 +87,8 @@ func (c *Call) signinBeginArgs() (string, error) {
 	return c.Args[0], nil
 }
 
-// signinFinishCode reads the code of a finish from stdin or from the private file at the absolute PATH
-// ([localstate.OpenPrivateFile]) and holds it to the challenge grammar. No error holds a byte of what was read.
+// signinFinishCode reads the code of a finish from stdin or from the private file at the absolute PATH, which
+// [localstate.ReadOwnerInput] opens, and holds it to the challenge grammar. No error holds a byte of what was read.
 func (c *Call) signinFinishCode(inCall bool) (string, error) {
 	stdin, file := c.Has(signinCodeFlags.Stdin), c.Has(signinCodeFlags.File)
 	switch {
@@ -101,36 +100,21 @@ func (c *Call) signinFinishCode(inCall bool) (string, error) {
 	if err := signinCodeFlags.Check(stdin, file, inCall); err != nil {
 		return "", err
 	}
-	var line []byte
-	var err error
-	switch {
-	case stdin:
-		line, err = localstate.ReadCodeInput(c.Stdin)
-	case file:
-		line, err = c.signinCodeFile()
-	default:
+	if !stdin && !file {
 		return "", fmt.Errorf("signin add --finish --json takes the code with --%s outside a call into the app and --%s in one", signinCodeFlags.Stdin, signinCodeFlags.File)
 	}
+	path, err := c.absolutePath(signinCodeFlags.File)
 	if err != nil {
-		return "", fmt.Errorf("the code can't be read: %w", err)
+		return "", err
+	}
+	line, err := localstate.ReadOwnerInput(c.Stdin, stdin, path, "the code", "the sign-in was not finished", localstate.ReadCodeInput)
+	if err != nil {
+		return "", err
 	}
 	if !readauth.ValidChallenge(string(line)) {
 		return "", errors.New("the code is not 43 characters of unpadded URL-safe base64, so it is no code of a sign-in")
 	}
 	return string(line), nil
-}
-
-func (c *Call) signinCodeFile() ([]byte, error) {
-	path, err := c.absolutePath(signinCodeFlags.File)
-	if err != nil {
-		return nil, err
-	}
-	f, err := localstate.OpenPrivateFile(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return localstate.ReadCodeInput(io.LimitReader(f, 4096))
 }
 
 func signinRemoveJSON(ctx context.Context, c *Call, forms signinForms) error {

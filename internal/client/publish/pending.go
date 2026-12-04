@@ -133,7 +133,9 @@ func (a *Approval) listInvites(ctx context.Context, out *Pending) error {
 			if didNotRun(ctx, err) {
 				return fmt.Errorf("an invite could not be checked, so nothing was listed: %w", err)
 			}
-			out.Refused = append(out.Refused, PendingRefused{Of: ofInvite, N: i + 1, Why: refusalWhy(err)})
+			// An invite that does not verify, another tenant's included, is invalid, because tenant is given to a
+			// request alone.
+			out.Refused = append(out.Refused, PendingRefused{Of: ofInvite, N: i + 1, Why: whyInvalid})
 			continue
 		}
 		inv, _ := verified.DeviceInvite()

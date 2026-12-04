@@ -35,9 +35,8 @@ const (
 // nothing, because the pinned join may still be approved here.
 var ErrPinned = errors.New("this device pinned another join of the invite, and it reveals for and approves only that one")
 
-// Pins is the approver's store of the joins that it pinned and of the codes that differed. Every file is made by
-// create-if-absent, so 2 approvers on 1 device take distinct tries without a lock, and a pin is kept after its invite ended
-// so a clock that steps back cannot let a run pin another join.
+// Pins is the approver's store of the joins that it pinned and of the codes that differed. Every file is made by create-if-absent, so 2 approvers on 1
+// device take distinct tries without a lock, and a pin is kept after its invite ended so a clock that steps back cannot let a run pin another join.
 type Pins struct{ dir string }
 
 // OpenPins opens the pin store of the owner state directory owner and makes its directory 0700 when it is missing. It

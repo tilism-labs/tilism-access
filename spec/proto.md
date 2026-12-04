@@ -1201,7 +1201,7 @@ A coordinator MUST send exactly 1 result for each record of the request, and a c
 | Field | JSON name | Type | Number | Presence | Meaning |
 |---|---|---|---|---|---|
 | `after` | `after` | `optional string` | 1 | Explicit presence. Absent means the first page. Present and empty is refused. | The `next` of the previous page, an opaque cursor of 1 to 128 printable ASCII characters. |
-| `server` | `server` | `optional string` | 2 | Explicit presence. Absent means every server. Present and empty is refused. | A host name that limits the page to the records of 1 server. |
+| `server` | `server` | `optional string` | 2 | Explicit presence. Absent means every server. Present and empty is refused. | A host name that limits the page to the records of 1 server, which are those of scope `tenant` and of scope `server:` followed by that name. |
 
 ### The `ListRecordsResponse` message
 

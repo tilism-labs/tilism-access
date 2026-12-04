@@ -2,10 +2,10 @@
 
 use super::host_cert::kept;
 use super::report::Report;
-use crate::change::{Action, ChangeKind, operator_name};
+use crate::change::{Action, operator_name};
 use crate::description::{Description, Detail};
 use crate::grants::Doc;
-use crate::headline::{Line, Name};
+use crate::headline::{Line, Name, Ordered};
 use crate::refusal::Refusal;
 use crate::show::{account_name, key, number, sentence_list};
 use crate::text::{Text, escape};
@@ -61,53 +61,62 @@ pub(super) struct Facts<'a> {
     pub(super) hash: String,
     pub(super) against: Against<'a>,
     pub(super) report: &'a Report,
+    /// The headlines in signer.md's order, and which of them the OS prompt's reason names.
+    pub(super) headlines: Ordered,
+}
+
+/// The description of a grants document, with the parts of it that a publish batch reads.
+pub(super) struct Told {
+    pub(super) description: Description,
+    /// The change sentence ([`change`]), which the description holds in its details.
+    pub(super) sentence: Text,
+    /// The rows of the document and its comparison, without the rows that the description adds before them.
+    pub(super) rows: Vec<Detail>,
 }
 
 /// Builds the description of a grants document.
 ///
-/// The reason holds the server and the strongest kind of change. A server name has at most 64 characters, and the longest
-/// noun of a kind has 26, so it stays inside [`crate::REASON_LIMIT`] whatever the document says. The headline says where
-/// the document stands against the stored one. The change sentence leads with the strongest kind of change, then the
-/// others in order, names the recovery keys that come in and go out with the signature that they need, says that a
-/// change of the threshold needs that signature too when the base has a recovery key, names the other keys that come in
-/// and go out and flags the ways into root that come in. With no base it says instead that everything
-/// is new, and counts and names the keys and the ways into root. The details hold what the document is and then every
-/// row of the comparison.
+/// It opens with the headlines (`headlines`), and the reason names the first that widens ([`Ordered::reason`]). A
+/// grants document holds no open value of its own: the fingerprint of a host key that it vouches for is beside its
+/// headline, and the keys that it copies are the policy's, whose own approval shows them. The details start with the change sentence
+/// ([`change`]) and where the document stands against the stored one ([`applies`]), and then hold what the document is
+/// and every row of the comparison.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
-pub(super) fn description(facts: &Facts<'_>) -> Result<Description, Refusal> {
-    Description::new(
-        reason(facts),
+pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
+    let sentence = change(facts);
+    let rows = details(facts);
+    let told = [
+        Detail::labelled("what changed", sentence.clone()),
+        Detail::labelled("what this applies", applies(facts)?.text()),
+    ]
+    .into_iter()
+    .chain(rows.iter().cloned())
+    .collect();
+    let description = Description::new(
+        facts.headlines.reason(),
         Text::fixed("Grants"),
-        vec![headline(facts)?],
-        Some(change(facts)),
-        details(facts),
-    )
+        facts.headlines.lines().to_vec(),
+        None,
+        told,
+    )?;
+    Ok(Told {
+        description,
+        sentence,
+        rows,
+    })
 }
 
-fn reason(facts: &Facts<'_>) -> Text {
-    let ending = match (facts.against, facts.report.strongest()) {
-        (Against::InFull(_), _) => Text::fixed(" in full"),
-        (Against::Compared { .. }, None) => Text::fixed(", changing nothing"),
-        (Against::Compared { .. }, Some(kind)) => {
-            Text::join([Text::fixed(", changing "), Text::fixed(kind.noun())])
-        }
-    };
-    Text::join([
-        Text::fixed("apply grants for "),
-        escape(&facts.doc.server),
-        ending,
-    ])
-}
-
-fn headline(facts: &Facts<'_>) -> Result<Line, Refusal> {
+/// What the document is and where it stands against the stored one, in the owner's words for a server's grants
+/// document, which are its access rules.
+fn applies(facts: &Facts<'_>) -> Result<Line, Refusal> {
     let doc = facts.doc;
     Ok(Line::join([
         Line::fixed("This applies version "),
         Line::number(doc.version),
-        Line::fixed(" of the grants for server "),
+        Line::fixed(" of the access rules for server "),
         Line::name(&Name::server(&doc.server)?),
         position(facts.against),
     ]))
@@ -117,7 +126,7 @@ fn headline(facts: &Facts<'_>) -> Result<Line, Refusal> {
 fn position(against: Against<'_>) -> Line {
     match against {
         Against::InFull(NoBase::Unstored) => Line::fixed(
-            ", in full, because no grants document for this server is stored here to compare it with.",
+            ", in full, because no access rules for this server are stored here to compare them with.",
         ),
         Against::InFull(NoBase::Unrelated { stored }) => Line::join([
             Line::fixed(", in full, because the stored version "),
@@ -152,8 +161,8 @@ fn position(against: Against<'_>) -> Line {
     }
 }
 
-/// The change sentence. The owner reads this and not the details, which the prompt collapses, so the keys that come in
-/// and the ways into root are named here, whether or not the document has a base.
+/// The change sentence, which names the keys that come in and the ways into root, whether or not the document has a
+/// base. A publish batch shows it as the bundle's change.
 fn change(facts: &Facts<'_>) -> Text {
     let report = facts.report;
     match facts.against {

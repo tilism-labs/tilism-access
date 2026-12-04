@@ -8,8 +8,9 @@ import (
 
 const svcPkg = "github.com/tilism-labs/tilism-access/pkg/svc"
 
-// serviceFences keep the client's Service in 1 owner. Only the pin of a join token, a device token, an account or a sign-up's --pin takes its root from the handshake
-// ([svc.FromToken]), and any other CA pin keeps the root of a signed document or a file that a root wrote.
+// serviceFences keep the client's Service in 1 owner. Only the pin of a join token, a device token, an account or a
+// sign-up's --pin takes its root from the handshake ([svc.FromToken]), and any other CA pin keeps the root of a signed
+// document or a file that a root wrote.
 var serviceFences = fenceTable{
 	"svc.FromToken": {pkg: svcPkg, sites: map[string]string{
 		"internal/client/keys/account.go AccountOf":          "reads the pin of an account's words, which may be a CA pin",

@@ -24,6 +24,7 @@
 //! is held to the rule of a first document, and a later version is said to be set by a version that this device has not
 //! seen.
 
+mod access;
 mod agents;
 mod delegations;
 mod explain;
@@ -149,7 +150,7 @@ pub(crate) fn describe_against(
     let need = against.as_ref().map(|against| against.need);
     let signed = PolicyHead::of_signed(doc.version, message);
     let stored = stored.map(Stored::doc);
-    let lines = headlines(stored, doc, &report)?;
+    let lines = headlines(stored, doc)?;
     let told = description(&Facts {
         doc,
         hash: hash_text(signed.hash()),

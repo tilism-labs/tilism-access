@@ -5,8 +5,116 @@ use std::collections::BTreeSet;
 
 use super::document::{Doc, GrantKind};
 use super::targets::Target;
+use crate::document::CERT_KIND;
+use crate::names::{ROOT_ACCOUNT, ROUTINE};
+
+/// What signs a certificate for 1 login that the owner's compile puts in a server's grants document (bundle.md, "The
+/// account object"), and the bounded line's terms when it is one. Every such login's principal is `<account>@<server>`,
+/// so the account and the server name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Signed<'a> {
+    /// An admin principal, which an owner grant and an approval grant give.
+    Admin,
+    /// A routine principal, which a routine grant gives when it forces no command and its agent has no `from`.
+    Routine,
+    /// A bounded line under `ca`, the routine CA's or a delegation's ID.
+    Bounded {
+        ca: &'a str,
+        command: Option<&'a str>,
+        from: Option<&'a str>,
+    },
+}
 
 impl Doc {
+    /// The logins that the owner's compile of this policy gives on `server`, as (account, [`Signed`]) pairs, by the
+    /// grants that cover it and by the delegations that may sign certificates there, so that a describer can tell a
+    /// login of a grants document that the policy gives from one that it does not (signer.md, "Approval headlines"). A
+    /// login as `root` on a server whose `root_account` bars it is left out, so a document that holds one reads as
+    /// giving more than the policy, and a `server` that the document does not have gives none.
+    pub(crate) fn compiled_logins(&self, server: &str) -> BTreeSet<(&str, Signed<'_>)> {
+        let Some(host) = self.hosts.get(server) else {
+            return BTreeSet::new();
+        };
+        let mut logins = BTreeSet::new();
+        for grant in self
+            .grants
+            .iter()
+            .filter(|grant| Target::of(&grant.on).covers(server, host))
+        {
+            match grant.kind() {
+                GrantKind::Owner | GrantKind::Approval => {
+                    logins.insert((grant.as_name.as_str(), Signed::Admin));
+                }
+                GrantKind::Routine => {
+                    let Some(role) = self.role_on(host, &grant.as_name) else {
+                        continue;
+                    };
+                    let from = self
+                        .agents
+                        .get(&grant.who)
+                        .and_then(|agent| agent.from.as_deref());
+                    let command = grant.command.as_deref();
+                    let signed = if command.is_none() && from.is_none() {
+                        Signed::Routine
+                    } else {
+                        Signed::Bounded {
+                            ca: ROUTINE,
+                            command,
+                            from,
+                        }
+                    };
+                    logins.insert((role.account.as_str(), signed));
+                }
+                GrantKind::Envelope => {
+                    for command in &grant.commands {
+                        logins.insert((
+                            ROOT_ACCOUNT,
+                            Signed::Bounded {
+                                ca: ROUTINE,
+                                command: Some(command),
+                                from: None,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        for (id, delegation) in self.delegations.members() {
+            let scope = &delegation.scope;
+            let signs_here = scope.kinds.iter().any(|kind| kind == CERT_KIND)
+                && scope
+                    .hosts
+                    .iter()
+                    .any(|on| Target::of(on).covers(server, host));
+            if !signs_here {
+                continue;
+            }
+            let commands: Vec<Option<&str>> = if scope.commands.is_empty() {
+                vec![None]
+            } else {
+                scope
+                    .commands
+                    .iter()
+                    .map(|command| Some(command.as_str()))
+                    .collect()
+            };
+            for account in &scope.accounts {
+                for command in &commands {
+                    logins.insert((
+                        account.as_str(),
+                        Signed::Bounded {
+                            ca: id,
+                            command: *command,
+                            from: None,
+                        },
+                    ));
+                }
+            }
+        }
+        logins.retain(|(account, _)| !host.bars_login_as(account));
+        logins
+    }
+
     /// The owner's logins as (account, server) pairs: for each grant of the owner, its `as` on every server that its
     /// `on` covers. A server with a `root_account` gives no login as `root`, because root cannot log in there, and the
     /// owner's root access on it is the login as the `root_account`, which a grant with that account as its `as` gives.

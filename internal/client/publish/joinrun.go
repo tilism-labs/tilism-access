@@ -263,15 +263,7 @@ func (o *joinOwner) EnrolVersion(ctx context.Context, head policydoc.Doc, server
 
 // typedCode is the line that the owner typed, from stdin or from the private file at CodeFile. No error repeats a byte of it.
 func (j *joinRun) typedCode() ([]byte, error) {
-	if j.args.CodeStdin {
-		return localstate.ReadCodeInput(j.p.Admin.In)
-	}
-	f, err := localstate.OpenPrivateFile(j.args.CodeFile)
-	if err != nil {
-		return nil, fmt.Errorf("the code that was typed can't be read: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return localstate.ReadCodeInput(f)
+	return localstate.ReadOwnerInput(j.p.Admin.In, j.args.CodeStdin, j.args.CodeFile, "the code that was typed", "nothing was sent", localstate.ReadCodeInput)
 }
 
 // readCode is the typed code and its handle, the code's public first group, which is all of the code that a result holds.

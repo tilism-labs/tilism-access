@@ -906,31 +906,13 @@ func (r *deviceRun) typedCode() ([]byte, error) {
 	if r.args.CodeStdin && r.args.askCode != nil {
 		r.args.askCode()
 	}
-	return r.input(r.args.CodeStdin, r.args.CodeFile, "the code that was typed", localstate.ReadCodeInput)
+	return localstate.ReadOwnerInput(r.p.Admin.In, r.args.CodeStdin, r.args.CodeFile, "the code that was typed", "nothing was approved", localstate.ReadCodeInput)
 }
 
 // scanned is the bytes that the app's camera read, from stdin or from PATH, read unchanged by [join.ReadScanInput], the 1
 // reader of a scan.
 func (r *deviceRun) scanned() ([]byte, error) {
-	return r.input(r.args.ScanStdin, r.args.ScanFile, "the scan", join.ReadScanInput)
-}
-
-// input is what read takes from stdin when fromStdin is set, and otherwise from path, which [localstate.OpenPrivateFile] opens
-// and refuses unless it is a private regular file of this user's. No error repeats a byte of what was read.
-func (r *deviceRun) input(fromStdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
-	return ownerInput(r.p.Admin.In, fromStdin, path, what, read)
-}
-
-func ownerInput(stdin io.Reader, fromStdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
-	if fromStdin {
-		return read(stdin)
-	}
-	f, err := localstate.OpenPrivateFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s can't be read, so nothing was approved: %w", what, err)
-	}
-	defer func() { _ = f.Close() }()
-	return read(f)
+	return localstate.ReadOwnerInput(r.p.Admin.In, r.args.ScanStdin, r.args.ScanFile, "the scan", "nothing was approved", join.ReadScanInput)
 }
 
 func (r *deviceRun) waitsForCode(s codeStep, found string) (DeviceResult, error) {

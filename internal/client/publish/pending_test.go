@@ -105,6 +105,33 @@ func TestDevicePendingListsWhatAnAppMayActOn(t *testing.T) {
 				w.co.joinRequests = &ownerv1.ListJoinRequestsResponse{Requests: []*ownerv1.StoredJoinRequest{stored}}
 				return Pending{Refused: []PendingRefused{{Of: ofRequest, N: 1, Why: whyInvalid}}}
 			}},
+		{name: "a request of another tenant",
+			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
+				stored, _ := w.signedJoinRequest(t, head, func(r *agentdoc.JoinRequest) { r.Tenant = otherTenant }, nil)
+				w.co.joinRequests = &ownerv1.ListJoinRequestsResponse{Requests: []*ownerv1.StoredJoinRequest{stored}}
+				return Pending{Refused: []PendingRefused{{Of: ofRequest, N: 1, Why: whyTenant}}}
+			}},
+		{name: "an invite of another tenant is invalid, because tenant is a request's word",
+			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
+				d := w.holdDeviceInvite(t, head, "", "")
+				inv, err := agentdoc.DecodeDeviceInvite(d.doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				inv.Tenant = otherTenant
+				doc, err := canon.Encode(inv)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sig, err := sshsig.Sign(w.read, agentdoc.NamespaceDeviceInvite, doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.inv.mu.Lock()
+				w.inv.stored[d.id].Invite = &commonv1.Signed{Payload: doc, Sig: sig}
+				w.inv.mu.Unlock()
+				return Pending{Refused: []PendingRefused{{Of: ofInvite, N: 1, Why: whyInvalid}}}
+			}},
 		{name: "a request that names this version with another hash",
 			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
 				stored, req := w.signedJoinRequest(t, head, func(r *agentdoc.JoinRequest) { r.Head = otherHead }, nil)

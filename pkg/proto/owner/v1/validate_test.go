@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"errors"
 	"reflect"
 	"slices"
 	"strconv"
@@ -312,15 +311,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 	syncKeys, recordEntries := tagMax(t, policydoc.Doc{}, "SyncKeys"), tagMax(t, bundle.Revocation{}, "Add")
 	adminKeys := tagMax(t, policydoc.Doc{}, "AdminKeys")
 	k := edLines(t, 24)
-	// The rows at 4 and 5 read keys hold the mirror maxAnchorReadKeys of validate.go to the cap of policydoc, which has no
-	// exported constant to name.
-	anchor := policydoc.Anchor{Keys: k[:2], Threshold: 1}
-	if err := policydoc.CheckAnchorReadKeys(anchor, k[2:6]); err != nil {
-		t.Fatalf("policydoc refuses 4 read keys, which the rows below take for the most: %v", err)
-	}
-	if err := policydoc.CheckAnchorReadKeys(anchor, k[2:7]); !errors.Is(err, policydoc.ErrLimit) {
-		t.Fatalf("policydoc takes 5 read keys, which the rows below take for 1 over the most: %v", err)
-	}
 	signUp := func(edit ...func(*ownerv1.SignUpRequest)) *ownerv1.SignUpRequest { return signUpOf(k, edit...) }
 	register := func(token int, env ownerv1.ApnsEnvironment, ts uint64) *ownerv1.RegisterNotificationsRequest {
 		return &ownerv1.RegisterNotificationsRequest{ApnsToken: make([]byte, token), Environment: env, Ts: ts}
@@ -668,7 +658,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"sign-up verifier of 129 characters", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 129) }), "code_verifier is 129"},
 		{"sign-up verifier of every unreserved punctuation mark", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("-._~", 11) }), ""},
 		{"sign-up verifier that RFC 7636 gives as its example, with upper case and digits", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" }), ""},
-		{"sign-up verifier with a character outside the unreserved set", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 42) + "+" }), "not a letter"},
+		{"sign-up verifier with a character outside the unreserved set", signUp(func(r *ownerv1.SignUpRequest) { r.CodeVerifier = strings.Repeat("v", 42) + "+" }), "code_verifier is 43 characters"},
 
 		{"sign-up with no admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.AdminKeys, r.Sigs = nil, nil }), "0 admin_keys"},
 		{"sign-up with the most admin keys", signUp(withAdminKeys(k, adminKeys)), ""},
@@ -692,6 +682,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"sign-up with 1 recovery key twice", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{k[6], k[6]} }), "identity of an earlier"},
 		{"sign-up with a recovery key and its FIDO twin", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{k[6], fidoTwin(t, k[6])} }), "identity of an earlier"},
 		{"sign-up with a recovery key that is the FIDO twin of an admin key", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = []string{fidoTwin(t, k[0])} }), "is no admin key"},
+		{"sign-up with a recovery key that is a read key", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = r.ReadKeys[:1] }), "identity of a read key"},
 
 		{"sign-up with fewer signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = r.Sigs[:1] }), "1 sigs for 2"},
 		{"sign-up with more signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = repeat([]byte{1}, 3) }), "3 sigs for 2"},

@@ -32,6 +32,7 @@ mod accounts;
 mod agents;
 mod approvers;
 mod explain;
+mod headlines;
 mod host_cert;
 mod keys;
 mod report;
@@ -41,18 +42,21 @@ mod stored;
 mod tie;
 
 use self::explain::{Against, Facts, NoBase, description};
+use self::headlines::{Under, headlines};
 use self::report::Report;
 use self::stored::Stored;
 use super::{Fault, Grants, NAMESPACE};
 use crate::decoded::Decoded;
-use crate::description::Description;
+use crate::description::{Description, Detail};
 use crate::document::{Fault as DocumentFault, decoded};
 use crate::head::BundleHead;
+use crate::headline::order;
 use crate::names::hash_text;
 use crate::policy::{Doc as PolicyDoc, Stored as StoredPolicy};
 use crate::refusal::{BundleChainFault, Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
+use crate::text::Text;
 
 /// Describes the grants document of `request`, against its base when the context's store holds one for its server, and
 /// in full otherwise.
@@ -108,6 +112,12 @@ fn read(namespace: &str, message: &[u8]) -> Result<Grants, Refusal> {
 pub(crate) struct Described {
     pub(crate) grants: Grants,
     pub(crate) description: Description,
+    /// The change sentence of the comparison, which the description holds in its details, and which the publish
+    /// batches read as the bundle's change.
+    pub(crate) sentence: Text,
+    /// The rows of the document and its comparison, without the rows that the description adds before them, which the
+    /// publish batches read as the bundle's details.
+    pub(crate) rows: Vec<Detail>,
     /// The head that the app stores for the document's server once it is signed.
     pub(crate) head: BundleHead,
     /// Whether the description shows the document in full, because the app holds no base that it follows or replaces.
@@ -151,16 +161,30 @@ pub(crate) fn describe_under(
 
     let report = Report::between(against.base(), doc);
     let signed = BundleHead::of_signed(doc.version, message);
-    let description = description(&Facts {
+    // A request that carries the policy holds its baseline apart, so the document's own description judges it as a
+    // first policy's compile, and a publish batch, which reads that description only for its change, judges its
+    // bundles' headlines under its own baseline.
+    let under = match tied {
+        TiedPolicy::Stored => Under::Head(policy),
+        TiedPolicy::Request => Under::Change {
+            next: policy,
+            baseline: None,
+        },
+    };
+    let lines = headlines(doc, against, &report, under)?;
+    let told = description(&Facts {
         doc,
         hash: hash_text(signed.hash()),
         against,
         report: &report,
+        headlines: order(Vec::new(), vec![lines], Vec::new()),
     })?;
     let in_full = matches!(against, Against::InFull(_));
     Ok(Described {
         grants: next,
-        description,
+        description: told.description,
+        sentence: told.sentence,
+        rows: told.rows,
         head: signed,
         in_full,
     })

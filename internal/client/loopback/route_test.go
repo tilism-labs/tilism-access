@@ -34,3 +34,29 @@ func TestAChallengeHasOneSpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestTheHandOffsRouteReadsOnlyKnownKeysOnceAndAnIdentityInItsProvidersGrammar(t *testing.T) {
+	const state = chal
+	base := "code=" + chal + "&state=" + state
+	tests := []struct {
+		name  string
+		query string
+		ok    bool
+	}{
+		{"a GitHub login", base + "&provider=github&identity=%40ada", true},
+		{"a passkey's label, which is no email", base + "&provider=passkey&identity=Ada%27s+iPad", true},
+		{"a GitHub login with an escape byte", base + "&provider=github&identity=%40bad%1b", false},
+		{"a Google identity with no @", base + "&provider=google&identity=ada.example.com", false},
+		{"a passkey's label with a bell byte", base + "&provider=passkey&identity=Ada%07", false},
+		{"Apple's email", base + "&provider=apple&identity=ada%40example.com", true},
+		{"a provider that is none, with no identity", base + "&provider=yahoo", false},
+		{"a key that the route has not", base + "&provider=google&next=%2F", false},
+		{"an identity twice", base + "&provider=github&identity=%40ada&identity=%40eve", false},
+	}
+	read := HandoffRoute(state).Read
+	for _, tt := range tests {
+		if _, ok := read(tt.query); ok != tt.ok {
+			t.Errorf("%s: Read(%q) = %v, want %v", tt.name, tt.query, ok, tt.ok)
+		}
+	}
+}

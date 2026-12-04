@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -20,9 +21,8 @@ const SignUpNamespace = "tlmaccess-signup"
 
 const (
 	maxSignUpAudience = 187
-	maxSignUpReadKeys = 4
-	minVerifier       = 43
-	maxVerifier       = 128
+	MinVerifier       = 43
+	MaxVerifier       = 128
 	verifierBytes     = 32
 )
 
@@ -73,7 +73,8 @@ func SignUpPayload(aud, codeHash string, admin, read, recovery []string, thresho
 	if err != nil {
 		return nil, err
 	}
-	if _, err := keyLines("read_keys", read, maxSignUpReadKeys); err != nil {
+	readKeys, err := keyLines("read_keys", read, policydoc.MaxAnchorReadKeys)
+	if err != nil {
 		return nil, err
 	}
 	recoveryKeys, err := keyLines("recovery_keys", recovery, bundle.MaxRecoveryKeys)
@@ -83,7 +84,7 @@ func SignUpPayload(aud, codeHash string, admin, read, recovery []string, thresho
 	if err := policydoc.CheckAnchorReadKeys(policydoc.Anchor{Keys: admin, Threshold: threshold}, read); err != nil {
 		return nil, fmt.Errorf("%w: the anchor: %w", ErrMalformed, err)
 	}
-	if err := policydoc.CheckRecoveryIdentities(adminKeys, recoveryKeys); err != nil {
+	if err := policydoc.CheckRecoveryIdentities(adminKeys, readKeys, recoveryKeys); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	return encode(&signUpClaims{AdminKeys: admin, Aud: aud, CodeHash: codeHash, ReadKeys: read, RecoveryKeys: recovery, Threshold: int64(threshold)})
@@ -127,12 +128,17 @@ func newVerifierFrom(r io.Reader) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// ValidVerifier reports whether v is a PKCE verifier: 43 to 128 letters, digits, "-", ".", "_" and "~". It is the 1
+// grammar that the device's [S256] and the coordinator's wire check both hold.
+func ValidVerifier(v string) bool {
+	return len(v) >= MinVerifier && len(v) <= MaxVerifier && allOf(v, unreserved)
+}
+
 // S256 is the PKCE challenge of verifier: the unpadded URL-safe base64 of the SHA-256 of the verifier's ASCII bytes. It
-// wraps [ErrMalformed] for a verifier that is not 43 to 128 letters, digits, "-", ".", "_" and "~", and the refusal
-// holds no part of it.
+// wraps [ErrMalformed] for a verifier that [ValidVerifier] refuses, and the refusal holds no part of it.
 func S256(verifier string) (string, error) {
-	if len(verifier) < minVerifier || len(verifier) > maxVerifier || !allOf(verifier, unreserved) {
-		return "", fmt.Errorf("%w: a PKCE verifier is %d to %d letters, digits and - . _ ~", ErrMalformed, minVerifier, maxVerifier)
+	if !ValidVerifier(verifier) {
+		return "", fmt.Errorf("%w: a PKCE verifier is %d to %d letters, digits and - . _ ~", ErrMalformed, MinVerifier, MaxVerifier)
 	}
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
@@ -168,3 +174,19 @@ func ValidEmail(s string) bool { return names.ValidEmail(s) }
 // ValidGitHubLogin reports whether s is a GitHub login: 1 to 39 ASCII letters, digits and hyphens. Its 1 owner is
 // internal/names, as [ValidEmail]'s is.
 func ValidGitHubLogin(s string) bool { return names.ValidGitHubLogin(s) }
+
+// ValidIdentityDisplay reports whether s is how a sign-in identity of method is shown to its owner; an unknown method has
+// no display. Each grammar is printable ASCII, so a display that passes writes no control byte to a terminal.
+func ValidIdentityDisplay(method, s string) bool {
+	switch method {
+	case names.MethodGitHub:
+		login, ok := strings.CutPrefix(s, "@")
+		return ok && names.ValidGitHubLogin(login)
+	case names.MethodPasskey:
+		return names.ValidPasskeyLabel(s)
+	case names.MethodApple, names.MethodGoogle:
+		return names.ValidEmail(s)
+	default:
+		return false
+	}
+}

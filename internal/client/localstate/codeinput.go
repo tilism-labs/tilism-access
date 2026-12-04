@@ -65,3 +65,17 @@ func ReadCodeInput(r io.Reader) ([]byte, error) {
 	}
 	return bytes.TrimSuffix(line, []byte{'\r'}), nil
 }
+
+// ReadOwnerInput applies read to stdin when fromStdin is set, and otherwise to path opened by [OpenPrivateFile], which
+// refuses a link and any file but a private regular file of this user's. No error repeats a byte of what was read.
+func ReadOwnerInput(stdin io.Reader, fromStdin bool, path, what, undone string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
+	if fromStdin {
+		return read(stdin)
+	}
+	f, err := OpenPrivateFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s can't be read, so %s: %w", what, undone, err)
+	}
+	defer func() { _ = f.Close() }()
+	return read(f)
+}

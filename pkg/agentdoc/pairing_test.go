@@ -96,6 +96,13 @@ func TestInviteCodeIsTheFormulaOfPairingMd(t *testing.T) {
 	upper := func() (string, error) {
 		return InviteCode(strings.ToUpper(tenant), id, "laptop", agent, nonceOf(0x11))
 	}
+	head := "sha256:" + strings.Repeat("ab", 32)
+	proof := func(flow Flow, device string, answerNonce []byte, head string) func() (string, error) {
+		return func() (string, error) {
+			_, err := SwapProof([SwapSecretSize]byte{}, flow, tenant, id, device, agent, nonceOf(0x11), answerNonce, head)
+			return "", err
+		}
+	}
 	for _, row := range []struct {
 		name string
 		code func() (string, error)
@@ -117,6 +124,19 @@ func TestInviteCodeIsTheFormulaOfPairingMd(t *testing.T) {
 		{"no key", laptop("laptop", nil, nonceOf(0x11)), "", bundle.ErrInvalid},
 		{"a device invite's head of 31 bytes", func() (string, error) {
 			return DeviceInviteCode(tenant, id, "laptop", agent, nonceOf(0x11), "sha256:"+strings.Repeat("ab", 31))
+		}, "", bundle.ErrInvalid},
+		{"a device in device-signin's proof", proof(FlowDeviceSignin, "laptop", nonceOf(0x22), head), "", bundle.ErrInvalid},
+		{"an answer nonce in a device invite's proof", proof(FlowDeviceInvite, "laptop", nonceOf(0x22), head), "", bundle.ErrInvalid},
+		{"the proof of agent-invite, which has no role swap", proof(FlowAgentInvite, "laptop", nil, ""), "", bundle.ErrInvalid},
+		{"an answer nonce of 31 bytes in device-signin", func() (string, error) {
+			return SigninCode(tenant, id, agent, nonceOf(0x11), nonceOf(0x22)[1:], head)
+		}, "", bundle.ErrInvalid},
+		{"a head in agent-invite", func() (string, error) {
+			_, err := checkCodeArgs(FlowAgentInvite, tenant, id, "laptop", agent, nonceOf(0x11), nil, head)
+			return "", err
+		}, "", bundle.ErrInvalid},
+		{"a payload whose code is 7 characters", func() (string, error) {
+			return Payload(FlowDeviceInvite, id, "laptop", KindCode, "4143E0P", nil)
 		}, "", bundle.ErrInvalid},
 	} {
 		t.Run(row.name, func(t *testing.T) {

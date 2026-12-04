@@ -175,7 +175,7 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 		name     string
 		answers  string
 		keys     func(*world) []Key
-		prepare  func(t *testing.T, w *world)
+		prepare  func(t *testing.T, w *world, service *svc.Service)
 		identity string
 		answer   func(t *testing.T) func(int, *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error)
 		drop     func(n int) bool
@@ -190,7 +190,7 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 			wantText: "Your coordination service says that you signed in as a@example.com at Google.", wantOpens: 1, wantTenant: true, wantMode: machine.Done},
 		{name: "a key file signs up and the provider alone is shown with no identity", answers: "y", keys: func(w *world) []Key {
 			return append([]Key{softKeyOf(w)}, recoveryKeysOf(w)...)
-		}, prepare: func(t *testing.T, w *world) {
+		}, prepare: func(t *testing.T, w *world, _ *svc.Service) {
 			handle, err := handleFile(false)
 			if err != nil {
 				t.Fatal(err)
@@ -198,13 +198,28 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 			writeFile(t, softKeyOf(w).Signer.Path, string(handle))
 		}, answer: tenantOf, wantText: "Your coordination service says that you signed in with Google.", wantOpens: 1, wantTenant: true, wantMode: machine.Done},
 		{name: "the owner's no makes nothing", answers: "n", keys: func(*world) []Key { return nil }, answer: tenantOf, wantErr: errSignUpNotConfirmed},
-		{name: "a device of another service is refused before the browser", answers: "y", prepare: func(t *testing.T, w *world) {
+		{name: "a device of another service is refused before the browser", answers: "y", prepare: func(t *testing.T, w *world, _ *svc.Service) {
 			w.setState(t, func(s *State) {
 				s.Tenant, s.CoordinatorURL, s.CoordinatorPin = signUpTenant, "https://other.example.com", "sha256:"+strings.Repeat("00", 32)
 			})
 		}, answer: tenantOf, wantErr: errAccountSet, wantTenant: true, wantMode: machine.Started},
+		{name: "a published device of this service is refused before the browser", answers: "y", prepare: func(t *testing.T, w *world, service *svc.Service) {
+			w.setState(t, func(s *State) {
+				s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.ConsoleURL = signUpTenant, service.URL(), service.Pin().String(), signUpConsole
+				// The head is this device's own first publish, because any other is a recovery that stopped part way,
+				// which OwnerSetup refuses first.
+				s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1}
+			})
+		}, answer: tenantOf, wantErr: errAccountSet, wantTenant: true, wantMode: machine.Started},
+		{name: "a device of this service with another console is refused before the browser", answers: "y", prepare: func(t *testing.T, w *world, service *svc.Service) {
+			w.setState(t, func(s *State) {
+				s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.ConsoleURL = signUpTenant, service.URL(), service.Pin().String(), "https://other-console.example.com"
+			})
+		}, answer: tenantOf, wantErr: errConsoleSet, wantTenant: true, wantMode: machine.Started},
 		{name: "a lost answer signs in again, never resends, and records the tenant once", answers: "y\ny", answer: tenantOf,
 			drop: func(n int) bool { return n == 1 }, wantOpens: 2, wantTenant: true, wantMode: machine.Done},
+		{name: "every answer lost stops after the last sign-in that a run starts", answers: "y\ny\ny\ny", answer: tenantOf,
+			drop: func(int) bool { return true }, wantErr: errSignUpTries, wantOpens: maxSignIns, wantMode: machine.Started},
 		{name: "a creation time records nothing", answers: "y", answer: func(*testing.T) func(int, *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
 			return func(int, *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
 				return &ownerv1.SignUpResponse{ExistingCreatedAt: uint64(created.Unix())}, nil //nolint:gosec // G115: a time in 2026
@@ -231,10 +246,10 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 				}
 			}
 			made := keys(t)
-			if tt.prepare != nil {
-				tt.prepare(t, w)
-			}
 			f := newSignUpFake(t, tt.answer(t))
+			if tt.prepare != nil {
+				tt.prepare(t, w, f.service)
+			}
 			if tt.drop != nil {
 				f.drop = tt.drop
 			}

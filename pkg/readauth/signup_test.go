@@ -106,6 +106,9 @@ func TestSignUpPayloadRefusesWhatAReaderWouldRefuse(t *testing.T) {
 		{"a threshold of 0", func(s *signUp) { s.threshold = 0 }},
 		{"a threshold above the admin keys", func(s *signUp) { s.threshold = 3 }},
 		{"a code hash in upper-case hex", func(s *signUp) { s.codeHash = s.codeHash[:7] + strings.ToUpper(s.codeHash[7:]) }},
+		{"a recovery key that is also the read key", func(s *signUp) { s.recovery = s.read }},
+		{"an aud with no pin", func(s *signUp) { s.aud = strings.Fields(s.aud)[0] }},
+		{"a read key line that is no key", func(s *signUp) { s.read = []string{"ssh-ed25519 junk"} }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := validSignUp(t)
@@ -179,8 +182,10 @@ func TestS256IsTheChallengeOfSigninMdsVerifier(t *testing.T) {
 	if err != nil || got != "6oZqdX5MOLq_qBJ8vppAnT4fk6AP8UiP9zX8-Rev_9A" {
 		t.Errorf("S256 = %q, %v; want signin.md's challenge", got, err)
 	}
-	if _, err := S256(strings.Repeat("v", minVerifier-1)); !errors.Is(err, ErrMalformed) {
-		t.Errorf("a verifier of 42 characters: err = %v, want ErrMalformed", err)
+	for _, v := range []string{strings.Repeat("v", MinVerifier-1), strings.Repeat("v", MinVerifier-1) + "+"} {
+		if _, err := S256(v); !errors.Is(err, ErrMalformed) {
+			t.Errorf("the verifier %q: err = %v, want ErrMalformed", v, err)
+		}
 	}
 }
 
@@ -191,7 +196,7 @@ func TestNewVerifierDrawsAFreshVerifierAndFailsWithItsRandomSource(t *testing.T)
 		t.Fatalf("2 verifiers %q and %q, errors %v and %v; want 2 that differ", a, b, errA, errB)
 	}
 	for _, v := range []string{a, b} {
-		if _, err := S256(v); err != nil || len(v) != minVerifier || !ValidChallenge(v) {
+		if _, err := S256(v); err != nil || len(v) != MinVerifier || !ValidChallenge(v) {
 			t.Errorf("verifier %q is not 43 characters of the URL-safe alphabet: %v", v, err)
 		}
 	}

@@ -5,13 +5,17 @@ use std::collections::BTreeMap;
 
 use super::report::{Action, Kind, Report};
 use crate::change::Delta;
+use crate::policy::document::GrantKind;
 use crate::policy::{Doc, Grant};
 use crate::show::{fields, flag, forced_command, forced_commands, number, target};
 use crate::text::{Text, escape};
 
+/// The longest certificate of a routine grant that writes no `ttl_s` (policydoc.md, "The grant object").
+pub(super) const ROUTINE_TTL_S: u64 = 3600;
+
 /// Every field of a grant, which orders and compares the grants of a document.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Content<'a> {
+pub(super) struct Content<'a> {
     who: &'a str,
     as_name: &'a str,
     on: &'a str,
@@ -75,6 +79,28 @@ impl<'a> Content<'a> {
             parts.push(("commands", forced_commands(self.commands)));
         }
         fields(parts)
+    }
+}
+
+impl<'a> Content<'a> {
+    /// `grant` with each default written out, as policydoc.md's "Grants that give the same access" compares 2 grants:
+    /// an absent `ttl_s` of a routine grant is the 3,600 that it means. The rows compare the grants as written, and the
+    /// headlines by what they give, so that rewriting a default never reads as access that comes and goes.
+    pub(super) fn effective(grant: &'a Grant) -> Self {
+        let mut content = Self::of(grant);
+        if grant.kind() == GrantKind::Routine {
+            content.ttl_s.get_or_insert(ROUTINE_TTL_S);
+        }
+        content
+    }
+
+    /// The grant's terms, which are every field but `on`, so that 2 grants with the same terms give the same access on
+    /// every server that both cover.
+    pub(super) fn terms(&self) -> Self {
+        Self {
+            on: "",
+            ..self.clone()
+        }
     }
 }
 

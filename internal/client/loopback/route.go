@@ -40,14 +40,16 @@ func ConsoleRoute(state string) Route {
 	}}
 }
 
+// providers are the providers that a hand-off names. Whether a coordination service adds Apple's sign-in is decided at
+// the start of an add, not here, so a callback that names apple is read like any other.
 var providers = map[string]bool{"apple": true, "github": true, "google": true, "passkey": true}
 
 var handoffKeys = map[string]bool{"code": true, "provider": true, "state": true, "identity": false}
 
 // HandoffRoute is the route of the hand-off's redirect to the CLI: a GET of /callback whose query holds `code`,
 // `provider` and `state` once each, `identity` at most once, and no other key. The state must equal state byte for
-// byte, the code be in the challenge grammar, the provider one of [providers], and the identity "@" and a GitHub login
-// for github and an email otherwise.
+// byte, the code be in the challenge grammar, the provider one of [providers], and the identity in the provider's
+// display grammar, which [readauth.ValidIdentityDisplay] owns.
 func HandoffRoute(state string) Route {
 	return Route{Path: "/callback", Read: func(query string) (Fields, bool) {
 		v, err := url.ParseQuery(query)
@@ -66,21 +68,11 @@ func HandoffRoute(state string) Route {
 		}
 		f := Fields{Value: v.Get("code"), Provider: v.Get("provider"), Identity: v.Get("identity")}
 		if !sameState(v.Get("state"), state) || !readauth.ValidChallenge(f.Value) || !providers[f.Provider] ||
-			(v.Has("identity") && !validIdentity(f.Provider, f.Identity)) {
+			(v.Has("identity") && !readauth.ValidIdentityDisplay(f.Provider, f.Identity)) {
 			return Fields{}, false
 		}
 		return f, true
 	}}
-}
-
-// validIdentity reports whether identity is the display of an identity of provider: "@" and a GitHub login for github, and
-// an email for every other provider.
-func validIdentity(provider, identity string) bool {
-	if provider == "github" {
-		login, ok := strings.CutPrefix(identity, "@")
-		return ok && readauth.ValidGitHubLogin(login)
-	}
-	return readauth.ValidEmail(identity)
 }
 
 // NewState is a run's state: 32 bytes from the system's random source, written in the challenge grammar. It fails only
