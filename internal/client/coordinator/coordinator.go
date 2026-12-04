@@ -359,6 +359,7 @@ type tokenClient struct {
 	aud    string
 	header string
 	sign   Signer // nil for a call that carries no token and names no tenant ([callTokenless])
+	handle string
 
 	// witness reads each OwnerService error answer's body for [callOn], which the Connect client's own error can't tell from a
 	// code that it filled in from the HTTP status. Another service's answers are left unread.
@@ -372,7 +373,10 @@ func (c *tokenClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("coordinator: %w", err)
 	}
 	req = req.Clone(req.Context())
-	if c.sign != nil {
+	switch {
+	case c.handle != "":
+		req.Header.Set(HandleHeader, c.handle)
+	case c.sign != nil:
 		token, err := c.sign(c.aud, req.URL.Path, body)
 		if err != nil {
 			return nil, err

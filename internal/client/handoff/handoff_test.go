@@ -219,6 +219,8 @@ func TestURLChecksTheConsoleAndWritesTheFixedQuery(t *testing.T) {
 	add.Purpose, add.Tenant, add.Run = PurposeAdd, addTenant, "r1"
 	noTenant := add
 	noTenant.Tenant = ""
+	join := signUp
+	join.Purpose = PurposeJoin
 	tests := []struct {
 		name    string
 		console string
@@ -228,6 +230,7 @@ func TestURLChecksTheConsoleAndWritesTheFixedQuery(t *testing.T) {
 		{"a sign-up", console, signUp, console + "/signin/app?client=cli&purpose=signup&code_challenge=" + chal + "&port=50123&state=" + chal},
 		{"an add names its tenant and then its run, last", console, add, console + "/signin/app?client=cli&purpose=add&code_challenge=" + chal + "&port=50123&state=" + chal + "&tenant=" + addTenant + "&run=r1"},
 		{"an add that names no tenant", console, noTenant, ""},
+		{"a sign-in join, which runs only in the app", console, join, ""},
 		{"a console origin with a path", console + "/signin", signUp, ""},
 		{"a console origin over http", "http://console.example.com", signUp, ""},
 		{"a console origin with a port above 65535", console + ":65536", signUp, ""},

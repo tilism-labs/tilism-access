@@ -315,9 +315,9 @@ func (a Admin) heldReadKey(ctx context.Context, s State, cfg signer.Config, what
 	return &ReadKey{signer: appTokens(g.WithBaseline(gate.Baseline{Published: s.Published})), now: a.Now}, nil
 }
 
-// BackupTokens is the [ReadKey] of a device that has no state.json yet, whose tokens the backup key k signs through its gate.
-// It is for the recovery, which reads the coordination service before it has a state, and k is a key that [Admin.RecoveryKey]
-// has checked.
+// BackupTokens is the [ReadKey] whose tokens the admin key k signs through its gate, for a device whose read key no policy
+// holds yet. Its callers are the recovery, with a backup key that [Admin.RecoveryKey] has checked, and a sign-in join's later
+// runs, under the admin key of the begin's owner state.
 func (a Admin) BackupTokens(ctx context.Context, k Key) (*ReadKey, error) {
 	return a.adminTokensOf(ctx, k)
 }

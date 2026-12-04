@@ -80,6 +80,11 @@ func (t DeviceToken) InviteHash() [sha256.Size]byte { return t.inviteHash }
 // owner carries it by hand, so the coordination service never chooses it.
 func (t DeviceToken) Anchor() (version uint64, hash string) { return t.version, t.hash }
 
+// JoinAnchor is where the new device's walk of the owner's chain starts: the token's VERSION and HASH, and its TENANT.
+func (t DeviceToken) JoinAnchor() Anchor {
+	return Anchor{Version: t.version, Hash: t.hash, Tenant: t.acct.Tenant}
+}
+
 // AnchorCheck is the 32 lower-case hexadecimal digits that the inviting device shows beside TENANT and VERSION while the
 // invite waits, computed from the token's own INVITE_HASH and HASH and checked against nothing else. It fails only for a
 // zero DeviceToken.

@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	// verifyTimeout bounds one ssh-keygen run, on top of any deadline the caller's context carries. A verification
-	// reads a few kilobytes, so a run that takes this long is stuck.
-	verifyTimeout = 10 * time.Second
+	// verifyTimeout bounds one ssh-keygen run, on top of any deadline the caller's context carries. It is 30 seconds
+	// and not less, because a timeout that fires on a slow run on a loaded host refuses an object that would have
+	// verified.
+	verifyTimeout = 30 * time.Second
 	// waitDelay bounds how long a run waits for ssh-keygen's output after the timeout has killed it, so that a
 	// wrapper whose child keeps the pipes open cannot hold the caller past the timeout.
 	waitDelay = time.Second

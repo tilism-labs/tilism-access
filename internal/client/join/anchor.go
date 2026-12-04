@@ -62,11 +62,19 @@ func anchorOf(doc policydoc.Doc, version uint64, hash string) policydoc.Anchor {
 	return anchor
 }
 
-// OffChain reports whether err, a refusal of the new device's walk from the anchor of tok, shows that the device is off the
+// Anchor is where a new device's walk of the owner's chain starts: the version and hash of a policy, and the tenant whose
+// chain it is.
+type Anchor struct {
+	Version uint64
+	Hash    string
+	Tenant  string
+}
+
+// OffChain reports whether err, a refusal of the new device's walk from the anchor a, shows that the device is off the
 // owner's chain. That is only when served carries the anchor's hash and fails a check of its bytes alone, so that a
 // coordinator can't turn a fault of its own into a revoke of an honest key.
-func OffChain(err error, served policydoc.Signed, tok DeviceToken) (forkAt uint64, ok bool) {
-	version, hash := tok.Anchor()
+func OffChain(err error, served policydoc.Signed, a Anchor) (forkAt uint64, ok bool) {
+	version, hash := a.Version, a.Hash
 	if err == nil || policydoc.Hash(served.Doc) != hash {
 		return 0, false
 	}
@@ -75,7 +83,7 @@ func OffChain(err error, served policydoc.Signed, tok DeviceToken) (forkAt uint6
 		return 0, false
 	}
 	doc := draft.DraftDoc()
-	if doc.Tenant == tok.Account().Tenant && doc.Version == version && policydoc.CheckAnchor(anchorOf(doc, version, hash)) == nil {
+	if doc.Tenant == a.Tenant && doc.Version == version && policydoc.CheckAnchor(anchorOf(doc, version, hash)) == nil {
 		return 0, false
 	}
 	return version, true

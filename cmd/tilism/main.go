@@ -36,6 +36,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	m.Recover = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.Recover
 	m.RecoverApp = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.RecoverApp
 	m.DeviceJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.JoinDevice
+	m.SigninJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.SigninJoin
 	m.Setups[machine.Agent] = agentdir.Setup{Admin: admin}.Run
 	m.IsAgentToken = agentdir.IsAgentToken
 	m.IsDeviceToken = isDeviceToken

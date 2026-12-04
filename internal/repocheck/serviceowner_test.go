@@ -13,11 +13,12 @@ const svcPkg = "github.com/tilism-labs/tilism-access/pkg/svc"
 // document or a file that a root wrote.
 var serviceFences = fenceTable{
 	"svc.FromToken": {pkg: svcPkg, sites: map[string]string{
-		"internal/client/keys/account.go AccountOf":          "reads the pin of an account's words, which may be a CA pin",
-		"internal/client/keys/account.go Account.Service":    "the 1 owner of the client's Service",
-		"internal/client/keys/signup.go Admin.confirmSignUp": "the service that init owner --service and --pin name, before any account exists for Account.Service to read",
-		"internal/host/cmd/join.go join":                     "holds root's --pin of a server join to svc's grammar; a ca-sha256 pin's root is the coordinator's handshake (policydoc.md, \"Checking a pin\")",
-		"internal/host/syncd/join.go joinRelay.client":       "dials the coordinator that root's message 1 names; a ca-sha256 pin's root is that coordinator's handshake (policydoc.md, \"Checking a pin\")",
+		"internal/client/keys/account.go AccountOf":               "reads the pin of an account's words, which may be a CA pin",
+		"internal/client/keys/account.go Account.Service":         "the 1 owner of the client's Service",
+		"internal/client/keys/signup.go Admin.confirmSignUp":      "the service that init owner --service and --pin name, before any account exists for Account.Service to read",
+		"internal/client/publish/joinsignin.go signinJoinService": "the service that a sign-in join's begin was confirmed at, before any account exists on the device for Account.Service to read",
+		"internal/host/cmd/join.go join":                          "holds root's --pin of a server join to svc's grammar; a ca-sha256 pin's root is the coordinator's handshake (policydoc.md, \"Checking a pin\")",
+		"internal/host/syncd/join.go joinRelay.client":            "dials the coordinator that root's message 1 names; a ca-sha256 pin's root is that coordinator's handshake (policydoc.md, \"Checking a pin\")",
 	}},
 	"svc.New": {pkg: svcPkg, under: "internal/client/", sites: map[string]string{
 		"internal/client/coordinator/agenttest/agenttest.go New": "a fake coordinator, whose pin is its test certificate's leaf pin",

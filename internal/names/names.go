@@ -82,6 +82,15 @@ func ValidTenant(s string) bool {
 	return true
 }
 
+// AccountName is how a run shows an account: the first 8 lower-case hexadecimal digits of its tenant ID. It is "" for a
+// tenant that [ValidTenant] refuses, so that no other string is ever shown as an account.
+func AccountName(tenant string) string {
+	if !ValidTenant(tenant) {
+		return ""
+	}
+	return tenant[:8]
+}
+
 // ValidAccount is the grammar of an account, group, role or agent name: [a-z_][a-z0-9_-]{0,31}.
 func ValidAccount(s string) bool {
 	if s == "" || len(s) > 32 || (s[0] != '_' && (s[0] < 'a' || s[0] > 'z')) {

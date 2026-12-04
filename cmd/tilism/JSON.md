@@ -4067,6 +4067,155 @@ added. Invite agent-m again." `cancelled`: "The invite was cancelled, and nothin
 expired, and nothing was added. Invite agent-m again." `approve-elsewhere`, with `approver` in place of
 phone: "agent-m shows the code for phone. Approve it on phone with tilism agent approve agent-m."
 
+## `tilism init --join-signin (--begin --label LABEL --confirm-url U --confirm-pin P --console ORIGIN [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] | --finish (--app-code-stdin | --app-code-file PATH) | --finish --confirm-tenant T | --finish [--code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH]) --json`
+
+These are the forms with which the Tilism Access app joins this device to the owner's account by a sign-in
+(spec/pairing.md, "Device sign-in", and the sign-in design, section 8). Only the app runs them, in a call from the iPhone
+app or in a child process of the Mac app, because the app holds the browser session of the sign-in, and the terminal joins
+a device by invite alone (`tilism device add` on another device). The begin runs before the browser opens. The finish runs
+in 2 calls: the first with the code that the sign-in's completion brought the app, and the second, `--confirm-tenant T`,
+once the owner has said yes to the account that the first found. Every finish after that takes no code of the sign-in and
+no tenant, and goes on with the join request that the second sent, until the join ends.
+
+The begin takes the coordination service that the owner confirmed on the app's screen, `--confirm-url U` and
+`--confirm-pin P`, with no `--confirm-tenant`, because the sign-in names the tenant, the console's origin, `--console
+ORIGIN`, which the hand-off's address names, and the new device's label, `--label LABEL`, an account name, because a
+sign-in join has no invite to name the device. It takes no recovery flag, because the account already has its recovery
+keys. The keys are made and pinned as in `init --device-token-file`: outside a call `--signer-cmd`, `--read-signer-cmd`
+and `--pub` give the admin key's helper, the read key's helper and the admin key's public line, and in a call those 3 are
+refused and the app's signer holds both keys. The begin refuses an owner state that is published, that sets up a new
+account, or that holds a device invite's join with no end.
+
+The begin then draws a PKCE verifier, keeps it with the service, the console and the label in the private file
+`signin-join-verifier.json` of the owner state, which only the finish reads and which a later begin replaces, so that only
+the newest begin's code can redeem, and prints the hand-off's address for the app's client: `client=iphone` in a call and
+`client=mac` outside one, with `purpose=join` and the verifier's S256 challenge. The verifier is in no output. The app
+opens `url` in its own browser session, and passes nothing else from the document to it.
+
+```json
+{"v":1,"url":"https://console.example.com/signin/app?client=mac&purpose=join&code_challenge=…"}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | integer | The document's version, 1. |
+| `url` | string | The console's hand-off page for a sign-in join, which the app opens. |
+
+A begin that is refused prints no document, exits 2 for a flag that its form refuses and 1 otherwise, and writes its reason
+as 1 `tilism:` line on stderr.
+
+The finish's first call takes the code by the code flag of its setting, `--app-code-stdin` outside a call and
+`--app-code-file PATH` in one, as `signin add --finish` takes it, and nothing else, because the begin's file holds the
+service. It removes the begin's file before it sends anything, so its verifier is used once, and redeems the code with
+`RedeemJoinCode`. It keeps the one-use handle that the service answers, with its tenant, the end of its 60 seconds by this
+device's clock and the head that the service named, in the private file `signin-join-handle` of the owner state, which a
+new redeem replaces. The handle is in no output. It prints the account that the service found and exits 3 at the stop
+`confirm-account`:
+
+```json
+{"v":1,"account":{"verified":false,"tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","name":"0b9c7a0e","created_at":"2023-11-14T22:13:20Z","admin_labels":["\"laptop\"","\"phone\""]},"stop":"confirm-account"}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | integer | The document's version, 1. |
+| `account` | object or null | The account that the service found, null at the stop `expired`. Every field is the coordination service's word, which `verified` false marks, as the server add's `offer` is marked before its code matches. |
+| `account.tenant` | string | The tenant ID in full, which the app passes back as `--confirm-tenant T` once the owner says yes. |
+| `account.name` | string | The account's name, the first 8 hexadecimal digits of its tenant ID, which the app shows (spec/signer.md, "Approval headlines"). |
+| `account.created_at` | string | When the account was made, in UTC to the second. |
+| `account.admin_labels` | list of strings | The labels of the account's admin keys, Go-quoted by rule 4, because the service writes them. |
+| `stop` | string | `confirm-account` or `expired`. |
+
+The handle lives 60 seconds from the redeem at the coordination service, so the app shows the account as soon as the first
+call answers. Its words at `confirm-account`: "This joins your Tilism Access account `name`, made `created_at`, whose
+devices are `admin_labels`. If you didn't make this account, your sign-in is compromised: don't join it, and secure that
+sign-in with its provider." At `expired`, which a code that the service no longer takes and a finish with no begin's file
+both stop at, stderr holds "Start the sign-in again", and the app runs the begin again.
+
+The finish's second call, `--confirm-tenant T`, is the owner's yes, with T the `account.tenant` of the first call's
+document. A T other than the tenant that the first call kept is refused as `state end-account --confirm-tenant` refuses one:
+exit 2, nothing on stdout, nothing sent, and the handle file stays, so an app whose view is stale can't join another
+account. Otherwise the call removes the handle file before it sends anything, so the handle is sent once, and stops at
+`expired` when there is none or its 60 seconds have passed by this device's clock. It then makes the join request of this
+device's keys at the head that the first call named (spec/pairing.md, "The join request"), with the admin key's kind, the
+state's read key, and the seal key of the signer's `seal-pub`, or the state's for a signer that answers `unknown command`.
+The admin key signs it in `tlmaccess-join-request`, which is the signer's window in the app. The call records the request,
+its signature and its N in the owner state's `signin-join.json` before it sends, and sends it with `CreateJoinRequest`
+under the handle in the `Tlmaccess-Handle` header and no token. It prints `{"v":1,"account":null,"stop":S}` and exits 3,
+with S 1 of these:
+
+- `request-sent`: the service holds the request, and the owner approves it on another of their devices.
+- `already-open`: the service answered `already_exists`, and nothing else was sent. stderr says "tilism: an earlier request to
+  join from this sign-in is still open, so nothing was sent. A Reject on one of your devices, or 600 seconds after that
+  request was made, ends it".
+- `expired`: as above.
+
+A request that the service refuses ends the run at exit 1 with the refusal on stderr. A send that fails before the service
+answers ends the run at exit 1 too, with stderr saying that the request may not have reached the service and to run
+`tilism init --join-signin --finish --json`, whose read below finds the request when the service holds it.
+
+Every later finish is `--finish --json` with at most 1 input of the owner's: the confirmation code that the owner typed,
+`--code-stdin` outside a call and `--code-file PATH` in one, or the bytes that the camera read, unchanged, `--scan-stdin`
+outside a call and `--scan-file PATH` in one. Each picks up from `signin-join.json` by spec/pairing.md's "The new device's
+steps", steps 2 to 7. It reads the request with `GetJoinRequest` under a token of the request's own key, which is also how a
+run whose `CreateJoinRequest` answer was lost finds the request that the service holds. It takes the first answer that it
+reads, reveals N with `RevealJoinRequest` once, and never once the request's `ts` plus 600 seconds has passed by this
+device's clock, and then takes the input or shows the code. A scan of 8 fields is the approver's role-swap QR code, whose
+proof the run sends with `ProveJoinRequest` when the code in it is this device's own, and every other scan is read as the
+confirmation's payload. The confirmation crosses only by typing or by the scan (spec/pairing.md, "How a code crosses"), so
+the form has no `--compare`, `--swap` or `--approve`: each is exit 2 before anything is read, as is a run given 2 inputs or
+the input flag of the other setting. Only a confirmation that matches takes the head that the request committed to as this
+device's first baseline, and from there the run walks the owner's chain to a head that holds this device and ends as
+`init --device-token-file` ends at step 7: the key list's signature, which the record keeps, the head's `policy.yaml`, the
+key list's send and the pins of the head's hosts. A sign-in join hands the signer no anchor, so its signer follows nothing.
+Each run prints 1 document:
+
+```json
+{"v":1,"label":"desktop","code":"7K2M-9QXD","payload":"…","input_result":null,"payload_reason":null,"retry":null,"stop":"show-code"}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | integer | The document's version, 1. |
+| `label` | string | The new device's label, which the begin took. |
+| `code` | string or null | The code that this device shows, set only at `show-code`. |
+| `payload` | string or null | The code's scan payload of 7 fields, which the app draws as a QR code beside `code`, set exactly when `code` is. |
+| `input_result` | string or null | What the run found of the input that it was given, and null for a run given none. |
+| `payload_reason` | string or null | The reason of a refused payload, in the words of `device add`'s rule 5, set only beside `payload-refused`. |
+| `retry` | string or null | At `waiting-follow`, the word of the walk's refusal, `service` or `cannot-verify`, as rule 8 of `init --device-token-file` spells them. |
+| `stop` | string | 1 of the stops below. |
+
+`input_result` is, for the role swap's scan, `proof-sent` (the service stored the proof), `proof-refused` (the service holds
+another proof, or the request no longer waits for one), `differs` (the code in it is not this device's, so no proof was sent)
+or `payload-refused`, and for the confirmation `typo`, `confirm-differs` or `payload-refused`. After each but a match the run
+shows the code again, and the owner tries again until the run ends, because this device keeps no count. Each has 1 `tilism:`
+line on stderr in the owner's words, except `proof-sent`. A confirmation that differs says "that is not the confirmation code
+that your other device shows. Check it on that device and enter it again", and a role-swap code that differs says to reject
+the request on the other device and sign in again.
+
+The stops, each at exit 3 but `joined`:
+
+- `waiting-answer`: no device of the owner's has answered the request yet. The app runs the finish again.
+- `show-code`: the app shows `code` with `payload` as a QR code beside it, offers the camera for the approver's QR code and a
+  field for the confirmation code, and hands the next finish what the owner gave. Its words: "Enter or scan this code only
+  in the Tilism Access app or the CLI on a device that you already use, never in a browser. If the other device shows a QR
+  code, scan the code on the other device with this one."
+- `waiting-publish`: the confirmation matched, and the coordination service serves no head that holds this device yet, as
+  while the other device waits for co-signers. The app runs the finish again.
+- `waiting-follow`: the confirmation matched, and the walk of the chain was refused in a way that a rerun can retry, whose
+  reason is on stderr.
+- `joined`, at exit 0: this device took its first baseline, holds the head that holds it, and is an owner device.
+- `second-answer`, `run-ended`, `off-chain` and `refused`: the join ended with no baseline, by a second answer from the
+  coordination service, by the 600 seconds passing with no matching confirmation, by a chain that the committed head is not
+  on, or by a key list that the service refuses every time. The record keeps the end, and every later finish prints it
+  again. stderr says why, and then "This device took no policy from this join. Its key may already be in your policy,
+  because your other device publishes it when the codes match: run tilism key revoke LABEL on another of your devices to
+  remove it", with LABEL the device's label.
+- `expired`: this device holds no request, or the coordination service holds none of this device's key, and stderr says to
+  start the sign-in again.
+
+No document, line or log holds the handle, N, the role swap's secret, the proof or the confirmation code.
+
 ## `tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`
 
 This is the inviting device's side of a device invite (spec/pairing.md, "The device invite"), for a program that runs it, such

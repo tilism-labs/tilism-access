@@ -1,6 +1,6 @@
-// Package handoff runs the CLI's side of the coordinator's sign-in hand-off for a sign-up or an add. It opens the browser
-// at the console's hand-off page with a PKCE challenge and takes the one-use code back by a loopback redirect, never by
-// paste.
+// Package handoff runs the CLI's side of the coordinator's sign-in hand-off for a sign-up, a sign-in join or an add. It
+// opens the browser at the console's hand-off page with a PKCE challenge and takes the one-use code back by a loopback
+// redirect, never by paste.
 package handoff
 
 import (
@@ -24,6 +24,7 @@ const DefaultWait = 600 * time.Second
 const (
 	PurposeSignUp = "signup"
 	PurposeAdd    = "add"
+	PurposeJoin   = "join"
 )
 
 // The pages that the browser's code request gets once its caller's use has returned. Neither holds the state, the code,
@@ -146,12 +147,16 @@ func address(in Input, client, loopback string) string {
 	return u
 }
 
-// check is [checkQuery] and an opener, each refusal with [ErrInput].
+// check is [checkQuery] and an opener, and refuses a join because the CLI joins a device by invite and never by
+// sign-in, each refusal with [ErrInput].
 func check(in Input) error {
 	if err := checkQuery(in); err != nil {
 		return err
 	}
-	if in.Open == nil {
+	switch {
+	case in.Purpose == PurposeJoin:
+		return fmt.Errorf("%w: the CLI joins a device by invite, and a sign-in join runs only in the app", ErrInput)
+	case in.Open == nil:
 		return fmt.Errorf("%w: there is no way to open the browser", ErrInput)
 	}
 	return nil
@@ -165,12 +170,12 @@ func checkQuery(in Input) error {
 	switch {
 	case policydoc.ValidConsoleURL(in.Console) != nil:
 		return fmt.Errorf("%w: the Console's address is not an https origin", ErrInput)
-	case in.Purpose != PurposeSignUp && !add:
-		return fmt.Errorf("%w: it is for neither a sign-up nor an add", ErrInput)
+	case in.Purpose != PurposeSignUp && in.Purpose != PurposeJoin && !add:
+		return fmt.Errorf("%w: it is for none of a sign-up, a join and an add", ErrInput)
 	case add != (in.Run != ""):
-		return fmt.Errorf("%w: an add names its run, and a sign-up names none", ErrInput)
+		return fmt.Errorf("%w: an add names its run, and a sign-up or a join names none", ErrInput)
 	case add != (in.Tenant != "") || add && !names.ValidTenant(in.Tenant):
-		return fmt.Errorf("%w: an add names the tenant that started it, and a sign-up names none", ErrInput)
+		return fmt.Errorf("%w: an add names the tenant that started it, and a sign-up or a join names none", ErrInput)
 	case !readauth.ValidChallenge(in.Challenge):
 		return fmt.Errorf("%w: the PKCE challenge is not an S256 challenge", ErrInput)
 	}

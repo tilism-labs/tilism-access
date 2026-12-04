@@ -61,7 +61,32 @@ type SetupInput struct {
 	// an account token, and nil for every other run.
 	SignUp *SignUpFlags
 	Net    SignUpNet
+	// SigninJoin is the sign-in join's begin in a call or child process of the app (`init --join-signin --begin`), which runs
+	// in place of the owner setup, and nil for every other run.
+	SigninJoin *SigninJoinFlags
 }
+
+// SigninJoinFlags are the flags of the sign-in join's forms that no other form takes: --begin and the console's origin, or
+// --finish and the code flag of its setting. A later finish may hand the run 1 input of the owner's: the confirmation code
+// that the owner typed, or the bytes that the camera read.
+type SigninJoinFlags struct {
+	Begin, Finish bool
+	Console       string
+	AppCodeStdin  bool
+	AppCodeFile   string
+	CodeStdin     bool
+	CodeFile      string
+	ScanStdin     bool
+	ScanFile      string
+}
+
+func (f SigninJoinFlags) Input() bool {
+	return f.CodeStdin || f.CodeFile != "" || f.ScanStdin || f.ScanFile != ""
+}
+
+var SigninJoinCodeFlags = localstate.CodeFlags{Stdin: "app-code-stdin", File: "app-code-file"}
+
+var SigninJoinConfirmFlags = localstate.CodeFlags{Stdin: "code-stdin", File: "code-file"}
 
 // SignUpFlags are the 3 values of the sign-up form, as typed: the coordination service's URL and pin, and the console's
 // origin, which the owner confirms before any key is made. The parser holds them only to being given.
@@ -164,6 +189,7 @@ type Machine struct {
 	Recover    Setup
 	RecoverApp Setup
 	DeviceJoin Setup
+	SigninJoin Setup
 
 	State, AgentDir string
 	In              io.Reader
@@ -272,7 +298,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 	}
 	forToken := tokenMode(asked, fl.tok)
-	stopsAtDone := fl.device == nil && !fl.appRecover() && !fl.dropAccount
+	stopsAtDone := fl.device == nil && fl.signin == nil && !fl.appRecover() && !fl.dropAccount
 	return m.changing(func(l *localstate.ModeLock, p localstate.Paths, stored Stored) error {
 		if stopsAtDone && stored[forToken] == Done {
 			return doneTokenRefusal(forToken)
@@ -282,7 +308,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 			return ErrOwnerDone
 		}
 		for _, mode := range asked {
-			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device, DropAccount: fl.dropAccount, SignUp: fl.signUp, Net: m.SignUpNet}
+			input := SetupInput{Lock: l, Paths: p, Args: args, Owner: fl.key, Confirmed: fl.confirm, JSON: fl.json, Recover: fl.recover, RecoverKey: fl.recoverKey, RecoverApp: fl.app, DeviceJoin: fl.device, DropAccount: fl.dropAccount, SignUp: fl.signUp, Net: m.SignUpNet, SigninJoin: fl.signin}
 			if mode == forToken {
 				input.Token, input.TokenStdin, input.TokenPrompt = m.tokenReader(fl.tok, mode), fl.tok.stdin(), fl.tok.prompt
 			}
@@ -319,11 +345,13 @@ func removeThenRun(mode Mode) string {
 
 // setupOf gives `--recover` the setup [Machine.Recover], or [Machine.RecoverApp] for the app's form, so that it never
 // reaches the key step of the owner setup that makes a new account's keys. The device-token form's is
-// [Machine.DeviceJoin] for the same reason.
+// [Machine.DeviceJoin] and the sign-in join's is [Machine.SigninJoin], for the same reason.
 func (m Machine) setupOf(mode Mode, fl initFlags) Setup {
 	switch {
 	case fl.device != nil:
 		return m.DeviceJoin
+	case fl.signin != nil:
+		return m.SigninJoin
 	case fl.appRecover():
 		return m.RecoverApp
 	case fl.recover:

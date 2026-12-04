@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,10 +108,12 @@ func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
 			if tt.hang {
 				release := make(chan struct{})
 				t.Cleanup(func() { close(release) })
-				r.host.OnCommand(func(string) { <-release })
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
-				defer cancel()
+				deadline := newDeadlineOnDemand(ctx)
+				r.host.OnCommand(func(string) {
+					deadline.startAfter(200 * time.Millisecond)
+					<-release
+				})
+				ctx = deadline
 			}
 			installed, err := CAInstalled(ctx, s, "web1")
 			switch {
@@ -124,6 +127,34 @@ func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
 			}
 		})
 	}
+}
+
+// deadlineOnDemand is a context whose deadline starts when [deadlineOnDemand.startAfter] is called and then ends with
+// context.DeadlineExceeded, so that [ownerssh.Run] takes its production deadline path. A context.WithCancel ends with
+// context.Canceled, which that path does not take.
+type deadlineOnDemand struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newDeadlineOnDemand(parent context.Context) *deadlineOnDemand {
+	return &deadlineOnDemand{Context: context.WithoutCancel(parent), done: make(chan struct{})}
+}
+
+func (c *deadlineOnDemand) Done() <-chan struct{} { return c.done }
+
+func (c *deadlineOnDemand) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *deadlineOnDemand) startAfter(d time.Duration) {
+	c.once.Do(func() { time.AfterFunc(d, func() { close(c.done) }) })
 }
 
 const caMainPath = "../../../cmd/tlmaccess-ca/main.go"

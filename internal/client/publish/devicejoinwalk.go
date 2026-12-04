@@ -7,6 +7,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
@@ -29,8 +30,9 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 	for {
 		w := walk.once(ctx)
 		if w.holds {
-			if w = r.followSigner(ctx, walk, w); w.holds {
-				return r.joined(ctx, key, rec, walk, w)
+			b := r.baseline(key, rec)
+			if w = b.followSigner(ctx, walk, w); w.holds {
+				return b.joined(ctx, walk, w)
 			}
 		}
 		if w.offChain {
@@ -89,7 +91,11 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 	if err != nil {
 		return deviceWalk{}, err
 	}
-	s, err := loadState(r.in.Paths.Owner)
+	return r.p.newDeviceWalk(ctx, r.in.Paths, device, r.start.token.JoinAnchor())
+}
+
+func (p Publisher) newDeviceWalk(ctx context.Context, paths localstate.Paths, device policy.Device, anchor join.Anchor) (deviceWalk, error) {
+	s, err := loadState(paths.Owner)
 	if err != nil {
 		return deviceWalk{}, err
 	}
@@ -97,17 +103,17 @@ func (r deviceJoinRun) walker(ctx context.Context, rec join.DeviceJoinRecord) (d
 	if err != nil {
 		return deviceWalk{}, causedBy(stopState, err)
 	}
-	v, err := r.p.verifier(ctx, r.in.Paths)
+	v, err := p.verifier(ctx, paths)
 	if err != nil {
 		return deviceWalk{}, err
 	}
-	tokens, err := r.p.Admin.OpenReadKey(ctx, r.in.Paths.Owner, s)
+	tokens, err := p.Admin.OpenReadKey(ctx, paths.Owner, s)
 	if err != nil {
 		// A locked read key is [LockedOut], which exits 77 with no document, so no id of it is ever read.
 		return deviceWalk{}, causedBy(stopSigner, err)
 	}
 	return deviceWalk{
-		v: v, fetch: fetcher(service, s.Tenant, tokens.Read), device: device, tok: r.start.token, now: r.p.Admin.Now,
+		v: v, fetch: fetcher(service, s.Tenant, tokens.Read), device: device, anchor: anchor, now: p.Admin.Now,
 		service: service, call: tokens.Call,
 	}, nil
 }
@@ -126,7 +132,7 @@ type deviceWalk struct {
 	v       sigdoc.Verifier
 	fetch   policydoc.Fetch
 	device  policy.Device
-	tok     join.DeviceToken
+	anchor  join.Anchor
 	now     func() time.Time
 	service *svc.Service
 	call    coordinator.Signer
@@ -144,24 +150,24 @@ type walked struct {
 	atOnce   bool
 }
 
-// once walks from the token's anchor to the newest head that the service serves, and no key that the anchor or a fetched
-// version names is trusted short of that head. Each walk starts from a store that holds only the anchor, because a walk that
-// failed leaves its store at the last version that verified.
+// once walks from the anchor to the newest head that the service serves, and no key that the anchor or a fetched version
+// names is trusted short of that head. Each walk starts from a store that holds only the anchor, because a walk that failed
+// leaves its store at the last version that verified.
 func (w deviceWalk) once(ctx context.Context) walked {
-	version, hash := w.tok.Anchor()
+	version, hash := w.anchor.Version, w.anchor.Hash
 	kept := newKeptFetch(w.fetch, version)
 	anchor, _, err := join.AnchorAt(ctx, kept.get, version, hash)
 	var head policydoc.Parsed
 	store := &memoryStore{saved: policydoc.Saved{Anchor: anchor}}
 	if err == nil {
-		head, err = join.FollowFrom(ctx, w.v, kept.get, store, anchor, w.tok.Account().Tenant, w.now())
+		head, err = join.FollowFrom(ctx, w.v, kept.get, store, anchor, w.anchor.Tenant, w.now())
 	}
 	if err != nil {
 		var served policydoc.Signed
 		if kept.kept != nil {
 			served = *kept.kept
 		}
-		forkAt, off := join.OffChain(err, served, w.tok)
+		forkAt, off := join.OffChain(err, served, w.anchor)
 		retry, _ := followRetry(err)
 		return walked{offChain: off, forkAt: forkAt, forkBy: forkByAnchor, err: err, retry: retry}
 	}

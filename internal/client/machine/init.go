@@ -60,7 +60,7 @@ func (m Machine) Init(ctx context.Context, args []string) error {
 		return err
 	}
 	switch {
-	case fl.device != nil:
+	case fl.device != nil, fl.signin != nil:
 		return m.add(ctx, args, []Mode{Owner}, fl)
 	case len(modes) > 0:
 		return m.add(ctx, args, modes, fl)
@@ -238,8 +238,8 @@ func countGiven(values ...string) int {
 	return n
 }
 
-// app and device are pointers so that initFlags stays comparable, which [callFormRefusal], [deviceFormRefusal] and
-// [dropFormRefusal] rely on to refuse any flag that they do not know.
+// app, device and signin are pointers so that initFlags stays comparable, which [callFormRefusal], [deviceFormRefusal],
+// [signinJoinFormRefusal] and [dropFormRefusal] rely on to refuse any flag that they do not know.
 type initFlags struct {
 	tok         tokenSource
 	key         OwnerKey
@@ -251,6 +251,124 @@ type initFlags struct {
 	device      *DeviceJoinFlags
 	dropAccount bool
 	signUp      *SignUpFlags
+	signin      *SigninJoinFlags
+}
+
+func (f *initFlags) signinFlags() *SigninJoinFlags {
+	if f.signin == nil {
+		f.signin = &SigninJoinFlags{}
+	}
+	return f.signin
+}
+
+var errSigninJoinForm = usageError("--join-signin runs as --begin --label LABEL --confirm-url U --confirm-pin P --console ORIGIN --json, with" +
+	" --signer-cmd, --read-signer-cmd and --pub outside a call, as --finish with --app-code-stdin outside a call or --app-code-file PATH" +
+	" in one and --json, as --finish --confirm-tenant T --json, or as --finish --json with at most 1 of --code-stdin or --scan-stdin" +
+	" outside a call and --code-file PATH or --scan-file PATH in one. Run tilism help init for the forms")
+
+// signinJoinFormRefusal is the rule for the sign-in join's forms, which only the app runs, each with --json. The begin takes
+// no --confirm-tenant, because the sign-in names the tenant, and no recovery flag, and the finish takes either the code flag
+// of its setting ([SigninJoinCodeFlags]) or --confirm-tenant and nothing else. Its messages repeat no value.
+func signinJoinFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
+	f := *fl.signin
+	if len(modes) > 0 || !fl.json || f.Begin == f.Finish {
+		return errSigninJoinForm
+	}
+	if f.Finish {
+		return signinJoinFinishRefusal(fl, inCall)
+	}
+	keys := OwnerKey{SignerCmd: fl.key.SignerCmd, ReadSignerCmd: fl.key.ReadSignerCmd, Pub: fl.key.Pub}
+	begin := initFlags{key: OwnerKey{SignerCmd: keys.SignerCmd, ReadSignerCmd: keys.ReadSignerCmd, Pub: keys.Pub, Label: fl.key.Label},
+		confirm: ConfirmedAccount{URL: fl.confirm.URL, Pin: fl.confirm.Pin}, json: fl.json,
+		signin: &SigninJoinFlags{Begin: true, Console: f.Console}}
+	switch {
+	case !flagsEqual(fl, begin):
+		return errSigninJoinForm
+	case !names.ValidAccount(fl.key.Label):
+		return usageError("--label names the new device by a label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tilism help init for the forms")
+	case fl.confirm.URL == "" || fl.confirm.Pin == "" || f.Console == "":
+		return usageError("--begin needs --confirm-url, --confirm-pin and --console together. Run tilism help init for the forms")
+	case inCall && keys.set() > 0, !inCall && keys.set() < 3:
+		return errSigninJoinForm
+	}
+	return nil
+}
+
+func signinJoinFinishRefusal(fl initFlags, inCall bool) error {
+	f := *fl.signin
+	code := f.AppCodeStdin || f.AppCodeFile != ""
+	if !code && fl.confirm.Tenant == "" {
+		return signinJoinInputRefusal(fl, inCall)
+	}
+	finish := initFlags{json: true, signin: &SigninJoinFlags{Finish: true, AppCodeStdin: f.AppCodeStdin, AppCodeFile: f.AppCodeFile}}
+	if !code {
+		finish.confirm.Tenant = fl.confirm.Tenant
+	}
+	switch {
+	case !flagsEqual(fl, finish) || code == (fl.confirm.Tenant != ""):
+		return errSigninJoinForm
+	case f.AppCodeStdin && f.AppCodeFile != "":
+		return usageError("--finish takes 1 of --app-code-stdin and --app-code-file. Run tilism help init for the forms")
+	}
+	if err := SigninJoinCodeFlags.Check(f.AppCodeStdin, f.AppCodeFile != "", inCall); err != nil {
+		return usageError(err.Error())
+	}
+	return nil
+}
+
+// signinJoinInputRefusal is the rule for a finish after the request was sent, which takes at most 1 input: the typed
+// confirmation by its code flag ([SigninJoinConfirmFlags]) or a scan ([ScanSettingRefusal]). The confirmation crosses only
+// by typing or by the scan, so flags of compare and confirm or of the role swap's Approve are refused as unknown flags.
+func signinJoinInputRefusal(fl initFlags, inCall bool) error {
+	f := *fl.signin
+	given := 0
+	for _, set := range []bool{f.CodeStdin, f.CodeFile != "", f.ScanStdin, f.ScanFile != ""} {
+		if set {
+			given++
+		}
+	}
+	later := initFlags{json: true, signin: &SigninJoinFlags{Finish: true, CodeStdin: f.CodeStdin, CodeFile: f.CodeFile, ScanStdin: f.ScanStdin, ScanFile: f.ScanFile}}
+	switch {
+	case !flagsEqual(fl, later):
+		return errSigninJoinForm
+	case given > 1:
+		return usageError("--finish takes 1 input at a time: --code-stdin, --code-file, --scan-stdin or --scan-file. Run tilism help init for the forms")
+	}
+	if err := SigninJoinConfirmFlags.Check(f.CodeStdin, f.CodeFile != "", inCall); err != nil {
+		return usageError(err.Error())
+	}
+	if err := ScanSettingRefusal(f.ScanStdin, f.ScanFile, inCall); err != nil {
+		return usageError(err.Error())
+	}
+	return nil
+}
+
+func flagsEqual(a, b initFlags) bool {
+	as, bs := *a.signin, *b.signin
+	a.signin, b.signin = nil, nil
+	return a == b && as == bs
+}
+
+func (f *initFlags) takeSigninConsole() error {
+	if f.signUp == nil {
+		return nil
+	}
+	if f.signUp.Service != "" || f.signUp.Pin != "" {
+		return errSigninJoinForm
+	}
+	f.signin.Console, f.signUp = f.signUp.Console, nil
+	return nil
+}
+
+func (f *initFlags) takeSigninScan() error {
+	if f.device == nil {
+		return nil
+	}
+	if f.device.File != "" || f.device.WaitS != 0 {
+		return errSigninJoinForm
+	}
+	f.signin.ScanStdin, f.signin.ScanFile, f.device = f.device.ScanStdin, f.device.ScanFile, nil
+	return nil
 }
 
 func (f *initFlags) signUpFlags() *SignUpFlags {
@@ -419,6 +537,30 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			if i, err = fl.signUpFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
 			}
+		case name == "join-signin" && !hasValue:
+			fl.signinFlags()
+		case name == "begin" && !hasValue:
+			fl.signinFlags().Begin = true
+		case name == "finish" && !hasValue:
+			fl.signinFlags().Finish = true
+		case name == "app-code-stdin" && !hasValue:
+			fl.signinFlags().AppCodeStdin = true
+		case name == "app-code-file":
+			if fl.signinFlags().AppCodeFile, i, err = flagValue(args, i, value, hasValue, usageError("--app-code-file needs a value. Run tilism help init for the forms")); err != nil {
+				return nil, initFlags{}, err
+			}
+			if !filepath.IsAbs(fl.signin.AppCodeFile) {
+				return nil, initFlags{}, usageError("--app-code-file takes an absolute path. Run tilism help init for the forms")
+			}
+		case name == "code-stdin" && !hasValue:
+			fl.signinFlags().CodeStdin = true
+		case name == "code-file":
+			if fl.signinFlags().CodeFile, i, err = flagValue(args, i, value, hasValue, usageError("--code-file needs a value. Run tilism help init for the forms")); err != nil {
+				return nil, initFlags{}, err
+			}
+			if !filepath.IsAbs(fl.signin.CodeFile) {
+				return nil, initFlags{}, usageError("--code-file takes an absolute path. Run tilism help init for the forms")
+			}
 		case name == "scan-stdin" && !hasValue:
 			fl.deviceFlags().ScanStdin = true
 		case name == "device-token-file" || name == "wait-s" || name == "scan-file":
@@ -442,6 +584,15 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	}
 	refusals := []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl), appOnlyRefusal(fl)}
 	switch {
+	case fl.signin != nil:
+		if err := fl.takeSigninConsole(); err != nil {
+			return nil, initFlags{}, err
+		}
+		if err := fl.takeSigninScan(); err != nil {
+			return nil, initFlags{}, err
+		}
+		refusals = []error{signinJoinFormRefusal(modes, fl, inCall)}
+		fl.key.App = inCall
 	case inCall:
 		refusals = []error{callFormRefusal(modes, fl)}
 		fl.key.App = true

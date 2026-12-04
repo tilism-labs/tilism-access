@@ -73,6 +73,19 @@ const DeviceJoinFile = "device-join.json"
 // newest run can finish.
 const SigninAddRunFile = "signin-add-run.json"
 
+// SigninJoinVerifierFile is the private file that holds a sign-in join's PKCE verifier and the confirmed service between
+// `tilism init --join-signin --begin` and its `--finish`. The finish removes it before it redeems the code, so a verifier is
+// used once and only the newest begin's code can redeem.
+const SigninJoinVerifierFile = "signin-join-verifier.json"
+
+// SigninJoinHandleFile is the private file that holds the sign-in handle of a redeemed join code between the finish's redeem
+// and its owner's yes. A new redeem replaces it, and the yes removes it before it sends, so the handle is spent once and is in
+// no output.
+const SigninJoinHandleFile = "signin-join-handle"
+
+// SigninJoinFile is the record of this device's join request of a sign-in join, which every later run of the join reads.
+const SigninJoinFile = "signin-join.json"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

@@ -72,10 +72,17 @@ var remoteFailures = map[connect.Code]machine.SignUpFailure{
 // only in the token.
 func callTokenless[C, Q, R any](ctx context.Context, s *svc.Service, newClient func(*connect.Client) C,
 	method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
+	return callUnder(ctx, s, "", newClient, method, req)
+}
+
+// callUnder is [callTokenless] with handle in [HandleHeader], or none when it is "". It is the 1 path of a call that
+// carries no token, so a handle never travels beside one.
+func callUnder[C, Q, R any](ctx context.Context, s *svc.Service, handle string, newClient func(*connect.Client) C,
+	method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
 	hc, err := dial.Client(s)
 	if err != nil {
 		return nil, fmt.Errorf("coordinator: %w", err)
 	}
-	tc := &tokenClient{next: hc}
+	tc := &tokenClient{next: hc, handle: handle}
 	return send(ctx, wire.NewClient(tc, s.URL()), tc, newClient, method, req)
 }
