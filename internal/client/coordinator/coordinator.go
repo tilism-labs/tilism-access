@@ -133,12 +133,16 @@ func PostRecords(ctx context.Context, s *svc.Service, tenant string, sign Signer
 	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.PostRecords, &ownerv1.OwnerServicePostRecordsRequest{Entries: entries})
 }
 
-// ListRecords returns the page of the service's stored records that follows the cursor after, the first page when it is
-// empty, read under a read token from sign.
-func ListRecords(ctx context.Context, s *svc.Service, tenant string, sign Signer, after string) (*ownerv1.ListRecordsResponse, error) {
+// ListRecords returns the page of the service's stored records that follows the cursor after, the first page when it is empty.
+// A server that is not empty limits the page to the records of that server, those of scope `tenant` and of its own scope, and
+// "" lists the whole tenant's.
+func ListRecords(ctx context.Context, s *svc.Service, tenant string, sign Signer, server, after string) (*ownerv1.ListRecordsResponse, error) {
 	req := &ownerv1.ListRecordsRequest{}
 	if after != "" {
 		req.After = &after
+	}
+	if server != "" {
+		req.Server = &server
 	}
 	return call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.ListRecords, req)
 }

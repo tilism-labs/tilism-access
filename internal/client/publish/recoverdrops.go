@@ -717,7 +717,9 @@ func (r revocation) readKept(ctx context.Context) (servedKept, error) {
 	trusted, _ := policydoc.RecordKeys(r.head.Doc(), bundle.NamespaceRevokeOwner)
 	out := servedKept{revs: map[string]bundle.Revocation{}}
 	kept := r.s.KeptIDs()
-	for e, err := range listedEntries(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
+	seen := newTenantPass(r.owner)
+	defer r.keepSeen(ctx, seen)
+	for e, err := range seen.entries(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
 		if err != nil {
 			return servedKept{}, err
 		}

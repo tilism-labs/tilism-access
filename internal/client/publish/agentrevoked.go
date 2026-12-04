@@ -54,7 +54,9 @@ func (a *Approval) refuseRevokedName(ctx context.Context) error {
 func (a *Approval) recordsNaming(ctx context.Context) ([]bundle.Stored, error) {
 	var naming, retiring []*commonv1.Entry
 	named := map[string]bool{}
-	for page, err := range recordPages(ctx, a.sess.service, a.sess.tenant, a.sess.read, a.p.listCap()) {
+	seen := newTenantPass(a.paths.Owner)
+	defer a.p.keepSeen(ctx, a.paths.Owner, a.sess.tenant, a.v, a.head.Doc(), seen)
+	for page, err := range seen.pages(ctx, a.sess.service, a.sess.tenant, a.sess.read, a.p.listCap()) {
 		if err != nil {
 			return nil, err
 		}

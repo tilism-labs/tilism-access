@@ -60,7 +60,7 @@ func admin(label string, s ssh.Signer, kind string) policydoc.AdminKey {
 }
 
 func device(label string, s ssh.Signer) policydoc.AdminKey {
-	return admin(label, s, signer.StorageSoftware)
+	return admin(label, s, signer.StorageSE)
 }
 
 func newVerifier(t *testing.T) *sshsig.OpenSSHVerifier {

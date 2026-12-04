@@ -38,6 +38,7 @@ func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 		atOne   bool
 		serve   bool
 		root    bool
+		kept    bool
 	}{
 		{name: "a record that the dropped key alone signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			return []*commonv1.Entry{dw.record(t, "agent", "", dw.k)}
@@ -45,7 +46,7 @@ func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 		{name: "a record that a key of the head also signed", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			dw.record(t, "agent", "", dw.k, dw.read)
 			return nil
-		}, says: "was also signed by a read key of the policy, so no retire is offered for it"},
+		}, says: "was also signed by a read key of the policy, so no retire is offered for it", kept: true},
 		{name: "a signature of the dropped key over other bytes, which the key did not make for this record", list: func(t *testing.T, dw *dropWorld) []*commonv1.Entry {
 			forged := dw.record(t, "agent", "", dw.k)
 			dw.co.listed = dw.co.listed[:len(dw.co.listed)-1]
@@ -148,6 +149,9 @@ func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
 			}
 			if got := dw.retiredIDs(t); !slices.Equal(got, idsOf(want...)) {
 				t.Errorf("the retires name %v, want %v", got, idsOf(want...))
+			}
+			if tc.kept && !keptHolds(t, dw.paths.Owner, dw.co.listed[len(dw.co.listed)-1]) {
+				t.Error("the record that the review's pass listed is not in the kept set")
 			}
 			told := dw.out.String()
 			if asked := strings.Contains(told, "Retire all"); asked != (len(want) > 0 || tc.shownOn != nil) || !strings.Contains(told, tc.says) {

@@ -36,12 +36,12 @@ func SayDropped(w io.Writer, command, what string, err error) bool {
 	return Dropped(err)
 }
 
-// storedFiles are the stored state that [Snapshot.Keep] holds to what the snapshot read: the files of the owner state directory
-// that a read saves into or whose change it reports.
+// storedFiles are the stored state that [Snapshot.Keep] holds to what the snapshot read: the files of the owner state
+// directory that a read saves into or whose change it reports.
 func storedFiles() []string {
 	return []string{
 		localstate.StateFile, localstate.FollowerFile, localstate.OwedRetiresFile, localstate.OwnerChangesFile, hosts.File,
-		localstate.PendingPublishFile,
+		localstate.PendingPublishFile, localstate.KeptFile,
 	}
 }
 

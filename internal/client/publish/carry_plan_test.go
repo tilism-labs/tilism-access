@@ -283,6 +283,9 @@ func TestTheCarryPassFilterGivesThePlanOfTheWholeList(t *testing.T) {
 	if len(c.records) != 4 {
 		t.Errorf("the pass kept %d of the %d records, want the 4 that the plan reads", len(c.records), len(all))
 	}
+	if !keptHolds(t, w.paths.Owner, named) {
+		t.Error("the record that only the carry's pass listed is not in the kept set")
+	}
 }
 
 func TestTheCarryPassKeepsTheTargetOfARetireWhereverItSorts(t *testing.T) {

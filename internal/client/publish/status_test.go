@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,11 +15,14 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/held"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
@@ -47,6 +51,108 @@ func (f *coordinatorFake) reportsUnderAnotherKey(t *testing.T, host string) {
 	}
 	f.hostKeys = map[string]*commonv1.Signed{host: doc}
 	f.reportKeys[host], _ = ed25519Signer(t)
+}
+
+func (w *world) lists(recs ...*commonv1.Entry) {
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	w.co.listed = recs
+}
+
+func (w *world) holds(t *testing.T, host string, recs ...*commonv1.Entry) bundle.Set {
+	t.Helper()
+	w.co.mu.Lock()
+	chain := w.co.chains[host]
+	w.co.mu.Unlock()
+	if len(chain) == 0 {
+		t.Fatalf("the service holds no access rules of %s", host)
+	}
+	draft, err := bundle.ParseDraft(bundle.KindGrants, chain[len(chain)-1].GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := draft.DraftGrants()
+	sts := make([]bundle.Stored, 0, len(recs))
+	for _, e := range recs {
+		ns, _ := namespaceOf(e)
+		obj := e.GetObject()
+		sts = append(sts, bundle.Stored{ID: bundle.RecordID(obj), Namespace: ns, Signers: []ssh.PublicKey{w.read.PublicKey(), w.phone.PublicKey()}, Load: func() ([]byte, error) { return obj, nil }})
+	}
+	set, err := bundle.DigestOf(g, storedSeq(sts), w.admin.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, n := set.Digest(), uint64(set.Len()) //nolint:gosec // G115: a count is not negative
+	w.co.reportsAs(host, func(r *hostreport.AppliedReport) { r.Records, r.RecordsCount = digest, n })
+	return set
+}
+
+func (w *world) statusOf(t *testing.T, hosts ...string) {
+	t.Helper()
+	if _, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: hosts}); err != nil {
+		t.Fatalf("the earlier status: %v", err)
+	}
+}
+
+func (w *world) revokesAgent(t *testing.T, stopsEarly bool) []*commonv1.Entry {
+	t.Helper()
+	if _, err := w.publishFile(t, serversChanged+withAnAgent(t)); err != nil {
+		t.Fatal(err)
+	}
+	w.co.endless.Store(stopsEarly)
+	w.admin.In = strings.NewReader("y\n")
+	err := w.publisher().RevokeAgent(t.Context(), "bot")
+	w.co.endless.Store(false)
+	if err != nil {
+		t.Fatalf("RevokeAgent: %v", err)
+	}
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	w.co.listed = append(w.co.listed, w.co.posted...)
+	return slices.Clone(w.co.posted)
+}
+
+func (w *world) hidesFromTenant(e *commonv1.Entry) {
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	w.co.hides = map[string][]string{"": {bundle.RecordID(e.GetObject())}}
+}
+
+func keptHolds(t *testing.T, owner string, e *commonv1.Entry) bool {
+	t.Helper()
+	set, err := kept.Load(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok := set.Get(bundle.RecordID(e.GetObject()))
+	return ok
+}
+
+func (w *world) fillsKept(t *testing.T) {
+	t.Helper()
+	set, err := kept.Load(w.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := set.Len(); i < kept.MaxRecords; i++ {
+		if !set.Put(kept.Record{ID: bundle.RecordID(fmt.Appendf(nil, "web7's record %d", i)), Scope: names.ScopeServerPrefix + "web7"}) {
+			t.Fatalf("the kept set refused its record %d, under its bound of %d", i, kept.MaxRecords)
+		}
+	}
+	if err := kept.Save(w.paths.Owner, set); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func foreignCopy(t *testing.T, e *commonv1.Entry) *commonv1.Entry {
+	t.Helper()
+	ns, _ := namespaceOf(e)
+	stranger, _ := ed25519Signer(t)
+	sig, err := sshsig.Sign(stranger, ns, e.GetObject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &commonv1.Entry{Object: e.GetObject(), Sigs: [][]byte{sig}}
 }
 
 func (f *coordinatorFake) ListActivity(ctx context.Context, req *ownerv1.ListActivityRequest) (*ownerv1.ListActivityResponse, error) {
@@ -154,13 +260,13 @@ func TestStatusLines(t *testing.T) {
 		}, applied: "version 1", expected: "2", looks: []string{"not reporting since", "below the expected version 2"}},
 		{name: "a host that runs a document above the version that the service serves", state: StateAhead, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash, r.Version = other, 9 })
-		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}},
+		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}, info: []string{"does not give the access rules that its report names", "not caught up"}},
 		{name: "a host that runs another document at the expected version", state: StateOtherDocument, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash = other })
-		}, applied: "version 1", expected: "1", looks: []string{"another document at version 1"}},
+		}, applied: "version 1", expected: "1", looks: []string{"another document at version 1"}, info: []string{"does not give the access rules that its report names", "not caught up"}},
 		{name: "a host that applied nothing", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash, r.Version = "", 0 })
-		}, applied: "nothing", expected: "1", looks: []string{"has applied no access rules"}},
+		}, applied: "nothing", expected: "1", looks: []string{"has applied no access rules"}, info: []string{"applied no access rules to count them by", "not caught up"}},
 		{name: "a host that reverted the document that it refused", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
@@ -189,7 +295,7 @@ func TestStatusLines(t *testing.T) {
 			w.co.reportsAs("web1", func(r *hostreport.AppliedReport) {
 				r.Hash, r.Version, r.Rejected = other, 9, hostreport.Rejection{Hash: bundle.RecordID([]byte("a refused document")), Version: 10}
 			})
-		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}, absent: "you removed"},
+		}, applied: "version 9", expected: "1", looks: []string{"above the version 1 that the service serves"}, absent: "you removed", info: []string{"does not give the access rules that its report names", "not caught up"}},
 		{name: "a refusing host whose applied document the service serves under another key's signature", state: StateBehind, prepare: func(t *testing.T, w *world) {
 			refusesLoginRemoval(t, w, refused)
 			entry, hash := w.co.chainAt(t, "web1", 1)
@@ -243,6 +349,119 @@ func TestStatusLines(t *testing.T) {
 			w.co.reportSays.Store(&says)
 		}, applied: "unknown", looks: []string{"could not be read", `\\x1b[31m`}},
 		{name: "a host that the head does not name", hosts: []string{"web9"}, applied: "unknown", expected: "unknown", looks: []string{"not a server of the policy (version 2)"}},
+		{name: "a record that flickers out of 1 list while the host still holds it", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r1, r2 := agentRecord(t, "", w.read), agentRecord(t, "", w.read)
+			w.lists(r1, r2)
+			w.holds(t, "web1", r1, r2)
+			w.statusOf(t, "web1")
+			w.lists(r1)
+		}, looks: []string{"withholds the record"}},
+		{name: "a record of the tenant that another server's list showed and this server's list lacks", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.co.mu.Lock()
+			w.co.hides = map[string][]string{"web1": {bundle.RecordID(r.GetObject())}}
+			w.co.mu.Unlock()
+			w.statusOf(t, "web2")
+		}, looks: []string{"withholds the record"}, info: []string{"not caught up"}},
+		{name: "a retired record that a later list drops after a run that passed without it", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			target := agentRecord(t, "", w.read)
+			retire := ownerRecordOf(t, []string{bundle.RecordID(target.GetObject())}, w.phone)
+			w.lists(target, retire)
+			if set := w.holds(t, "web1", target, retire); !slices.Contains(slices.Collect(set.Retired()), bundle.RecordID(target.GetObject())) {
+				t.Fatal("the retire does not act on its target, so the host's digest holds it")
+			}
+			w.statusOf(t, "web1")
+			w.lists(retire)
+		}, looks: []string{"withholds the record"}},
+		{name: "a list that can't be read 405 s after the host fell behind", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.lists(agentRecord(t, "", w.read))
+			w.statusOf(t, "web1")
+			w.later(behindShown)
+			w.co.listFails.Store(true)
+		}, looks: []string{"stayed behind the records that you have seen for 6m"}, info: []string{"can't be checked"}},
+		{name: "a host that stays behind for 405 s while it moves to the next access rules", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.lists(agentRecord(t, "", w.read))
+			w.statusOf(t, "web1")
+			w.later(behindShown)
+			if _, err := w.publishFile(t, serversChanged); err != nil {
+				t.Fatal(err)
+			}
+		}, applied: "version 2", expected: "2", looks: []string{"stayed behind"}},
+		{name: "a record that the list shows when the kept set is at its bound, 405 s after the host fell behind", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.fillsKept(t)
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.statusOf(t, "web1")
+			set, err := kept.Load(w.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, has := set.Get(bundle.RecordID(r.GetObject())); has || set.Len() != kept.MaxRecords {
+				t.Fatalf("the kept set holds %d records and the listed one is kept %v, want %d and not the listed one", set.Len(), has, kept.MaxRecords)
+			}
+			w.later(behindShown)
+		}, looks: []string{"stayed behind"}, info: []string{"can't be checked, because the records that you have seen are more than this device keeps"}},
+		{name: "a list of 1 agent record past the agent role's safety net room", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			_, records, _ := bundle.SafetyNetRoom("agent")
+			flood := make([]*commonv1.Entry, records+1)
+			for i := range flood {
+				flood[i] = agentRecord(t, "", w.read)
+			}
+			w.lists(flood...)
+		}, info: []string{"fill a room of its revocations", "not caught up"}},
+		{name: "a record that the host has not caught up with yet", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			w.lists(agentRecord(t, "", w.read))
+		}, info: []string{"not caught up"}},
+		{name: "a record that a later list shows signed only by a key that no document holds", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.lists(foreignCopy(t, r))
+		}, looks: []string{"withholds the record"}},
+		{name: "a record that this device posted and the service took and lists for no server", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			if err := held.KeepRecord(w.paths.Owner, agentRecord(t, "", w.read)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.publishFile(t, serversChanged); err != nil || len(w.co.posted) != 1 {
+				t.Fatalf("the publish that posts the held record = %v with %d posted, want 1 posted", err, len(w.co.posted))
+			}
+		}, applied: "version 2", expected: "2", looks: []string{"withholds the record"}},
+		{name: "a record that only the tenant's whole list showed and the server's list lacks", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.co.mu.Lock()
+			w.co.hides = map[string][]string{"web1": {bundle.RecordID(r.GetObject())}}
+			w.co.mu.Unlock()
+			w.revokesAgent(t, false)
+		}, looks: []string{"withholds the record"}, info: []string{"not caught up"}},
+		{name: "a kept record that a complete pass of the tenant's whole list lacks, at the server's next report", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.hidesFromTenant(r)
+			w.holds(t, "web1", append(w.revokesAgent(t, false), r)...)
+		}, looks: []string{"withholds the record"}},
+		{name: "a kept record that a pass of the tenant's whole list lacks and that ended early", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.hidesFromTenant(r)
+			w.holds(t, "web1", append(w.revokesAgent(t, true), r)...)
+		}},
+		{name: "a record that this device posted after a complete pass of the tenant's whole list", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			w.holds(t, "web1", w.revokesAgent(t, false)...)
+		}},
+		{name: "a list that can't be read", state: StateCurrent, prepare: func(t *testing.T, w *world) { w.co.listFails.Store(true) },
+			info: []string{"can't be checked, because the coordination service's list", "not caught up"}},
+		{name: "a kept set that can't be read", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.KeptFile), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, info: []string{"can't be checked, because the records that this device has seen can't be read"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

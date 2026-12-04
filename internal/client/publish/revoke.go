@@ -213,8 +213,12 @@ func (r revocation) revokeAgent(ctx context.Context, name string) error {
 	}
 	why := r.whyOffline()
 	if !r.offline {
+		// The count's pass feeds the kept set after the record is sent, because the feed checks the signatures of every listed
+		// record, and a revocation does not wait for that.
+		seen := newTenantPass(r.owner)
+		defer r.keepSeen(ctx, seen)
 		var done bool
-		if why, done, err = r.tryAgentRecord(ctx, name, rev, now); done || err != nil {
+		if why, done, err = r.tryAgentRecord(ctx, name, rev, now, seen); done || err != nil {
 			return err
 		}
 	}
@@ -229,12 +233,12 @@ func (r revocation) revokeAgent(ctx context.Context, name string) error {
 
 // tryAgentRecord signs and sends the agent record of rev unless [revocation.whyOwnerRecord] gives a reason to send it as an
 // owner record, and returns that reason. A cap refusal is a reason too, because a cap never blocks a revocation.
-func (r revocation) tryAgentRecord(ctx context.Context, name string, rev bundle.Revocation, now time.Time) (why string, done bool, err error) {
+func (r revocation) tryAgentRecord(ctx context.Context, name string, rev bundle.Revocation, now time.Time, seen *tenantPass) (why string, done bool, err error) {
 	rec, err := r.signed(ctx, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, rev, r.read.SignAgentRecord)
 	if err != nil {
 		return "", false, err
 	}
-	if why, err = r.whyOwnerRecord(ctx, rec.parsed, now); err != nil || why != "" {
+	if why, err = r.whyOwnerRecord(ctx, rec.parsed, now, seen); err != nil || why != "" {
 		return why, false, err
 	}
 	if err := r.send(ctx, rec, name, "an agent record"); !errors.Is(err, errCapRefused) {
@@ -303,8 +307,8 @@ func (r revocation) whyOffline() string {
 // whyOwnerRecord is the reason that the revocation goes as an owner record without an agent record being tried, and ""
 // when one is to be tried. A cap never blocks a revocation, so a full agent role and a count that can't be made give the
 // same cue; only the owner's interrupt is an error.
-func (r revocation) whyOwnerRecord(ctx context.Context, rec bundle.Parsed, now time.Time) (string, error) {
-	full, err := r.agentRoleFull(ctx, rec, now)
+func (r revocation) whyOwnerRecord(ctx context.Context, rec bundle.Parsed, now time.Time, seen *tenantPass) (string, error) {
+	full, err := r.agentRoleFull(ctx, rec, now, seen)
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()

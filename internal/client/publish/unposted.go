@@ -8,6 +8,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/held"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
@@ -31,8 +32,8 @@ type recordVerdict struct {
 }
 
 // postEntries sends entries, at most [recordsPerCall] records of 1 tenant, in 1 call and settles each record that got a
-// verdict ([held.Settle]), whatever the verdict, because a refusal is one that posting again would repeat. A call that
-// fails, or that answers another number of results than records, settles nothing, so every record is sent again next run.
+// verdict ([held.Settle]), because a refusal would repeat. A call that fails or answers another number of results settles
+// nothing. Each record that the service took is kept for status ([kept.Posted]), and a keep that fails never fails the post.
 func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant string, call coordinator.Signer, owner string, entries []*commonv1.Entry) ([]recordVerdict, error) {
 	resp, err := coordinator.PostRecords(ctx, service, tenant, call, entries)
 	if err != nil {
@@ -47,12 +48,21 @@ func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant
 		return nil, fmt.Errorf("the coordination service answered %d results to %d %s, so nothing is known about them", len(results), len(entries), noun)
 	}
 	verdicts := make([]recordVerdict, len(entries))
+	var took []*commonv1.Entry
 	for i, e := range entries {
 		id := bundle.RecordID(e.GetObject())
 		verdicts[i] = recordVerdict{id: id, refused: results[i].GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refusal: results[i].GetRefusal()}
 		if err := held.Settle(owner, id); err != nil {
 			say(p.Admin.Err, "this device could not mark the record %s as posted, so tilism publish posts it again: %v\n", id, err)
 		}
+		if v := results[i].GetVerdict(); v == ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED || v == ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE {
+			took = append(took, e)
+		}
+	}
+	// A record that the service took joins the records that status judges each host by, so that a service that takes it and
+	// withholds it from a host shows on this device.
+	if err := kept.Posted(owner, tenant, took); err != nil {
+		say(p.Admin.Err, "this device could not add the records that it posted to the ones that tilism status checks each server by: %v\n", err)
 	}
 	return verdicts, nil
 }

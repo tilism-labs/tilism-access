@@ -267,8 +267,9 @@ func TestCheckAcceptsOptingInToAQuorumWithOneKeyOfTheHead(t *testing.T) {
 }
 
 func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
-	laptop, phone := AdminKey{Key: keyN(1), Label: "laptop", Kind: "se"}, AdminKey{Key: keyN(2), Label: "phone", Kind: "software"}
+	laptop, phone := AdminKey{Key: keyN(1), Label: "laptop", Kind: "se"}, AdminKey{Key: keyN(2), Label: "phone", Kind: "device"}
 	backup := AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"}
+	keyFile := AdminKey{Key: keyN(4), Label: "desktop", Kind: KindSoftware}
 	r1, r2 := AdminKey{Key: keyN(5), Label: "recovery-1", Kind: KindRecovery}, AdminKey{Key: keyN(6), Label: "recovery-2", Kind: KindRecovery}
 	head := func(threshold uint64, admins ...AdminKey) func([]ssh.PublicKey) error {
 		d := baseDoc()
@@ -295,6 +296,8 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 		{"a head at threshold 2 that a device and its FIDO twin sign", head(2, laptop, phone, r1),
 			[]ssh.PublicKey{signerN(1).PublicKey(), fidoTwinOf(t, signerN(1).PublicKey())}, ErrQuorum, 1},
 		{"a head at threshold 2 with 1 device and 2 recovery keys, before anyone signs", head(2, laptop, r1, r2), nil, ErrCannotClose, 0},
+		{"a head at threshold 1 that only a key of kind software signs", head(1, laptop, keyFile), by(4), ErrQuorum, 1},
+		{"a head at threshold 2 with 1 device and 1 key of kind software, which both sign", head(2, laptop, keyFile), by(1, 4), ErrCannotClose, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			err := row.need(row.signers)
@@ -316,7 +319,7 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 	}
 }
 
-func TestNamespaceKeysAreTheAdminKeysAndClosureKeysLeaveOutRecoveryKeys(t *testing.T) {
+func TestNamespaceKeysAreTheAdminKeysAndClosureKeysLeaveOutRecoveryKeysAndKeyFiles(t *testing.T) {
 	notAKey := baseDoc()
 	notAKey.AdminKeys = NewList(
 		AdminKey{Key: "not a key", Label: "laptop", Kind: "se"},
@@ -334,7 +337,7 @@ func TestNamespaceKeysAreTheAdminKeysAndClosureKeysLeaveOutRecoveryKeys(t *testi
 		{"the admin keys, and no other key of the document", NamespaceKeys, baseDoc(), []int{1, 2, 3}},
 		{"an admin line that is no key", NamespaceKeys, notAKey, []int{2, 3}},
 		{"the admin keys of a head with a recovery key, which keep it", NamespaceKeys, withRecovery, []int{1, 2, 3, 20}},
-		{"a closure's keys, which leave out the recovery key", ClosureKeys, withRecovery, []int{1, 2, 3}},
+		{"a closure's keys, which leave out the recovery key and the key of kind software", ClosureKeys, withRecovery, []int{1, 3}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var want []string

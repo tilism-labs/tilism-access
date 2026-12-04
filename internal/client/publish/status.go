@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -218,15 +219,15 @@ type statusRead struct {
 	keyDocs   map[string]*hosts.KeptKeyDoc
 	headHash  string
 	expired   string
+	records   *recordsCheck // the records digest check, which [Publisher.Status] sets before the reports
 	parsed    policydoc.Parsed
 	anchor    policydoc.Anchor
 	dismissed []keys.Dismissal
 	walked    *keys.RemovalWalk
 }
 
-// Status reads what each server of the head applied, from the host's own signed report. Each HOST is checked before any read,
-// every service call runs with no lock held on a snapshot of the state, and results are written only if no stored file moved
-// since. Expected comes from the head alone, so a withheld document or old report never reads clean.
+// Status reads what each server of the head applied, from the host's own signed report. Each HOST is checked before any read, every service call runs with no lock held on a
+// snapshot of the state, and results are written only if no stored file moved since. Expected comes from the head alone, so a withheld document or old report never reads clean.
 func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	asked, err := statusHosts(ask.Hosts)
 	if err != nil {
@@ -259,6 +260,7 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
+	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.read, p.listCap(), now)
 	st.SignIns, st.SignInsUnlisted = signInsOf(ctx, f.service, f.tenant, f.read)
 	st.SignIn = signInListOf(ctx, f.service, f.tenant, f.read, f.head)
 	st.SignOuts, st.SignOutsListed = signOutsOf(ctx, f.service, f.tenant, f.read)
@@ -287,12 +289,15 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	return st, nil
 }
 
+// statusLocal holds the kept set as nil when it can't be read ([kept.Load]), so that no host's check of its records runs and
+// nothing is written over it.
 type statusLocal struct {
 	noHead  bool
 	service *svc.Service
 	read    coordinator.Signer
 	notes   []string
 	store   hosts.Hosts
+	kept    *kept.Set
 }
 
 // readStatusLocal is step 2 of [Publisher.Status], under the snapshot's hold: it fills what st takes from the state alone and
@@ -335,6 +340,9 @@ func (p Publisher) readStatusLocal(ctx context.Context, paths localstate.Paths, 
 	}
 	if local.store, err = hosts.Load(paths.Owner); err != nil {
 		return statusLocal{}, err
+	}
+	if set, err := kept.Load(paths.Owner); err == nil {
+		local.kept = set
 	}
 	return local, nil
 }
@@ -432,14 +440,14 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) (line 
 	} else {
 		line.look(StateWaiting, want.look)
 	}
-	report, doc, err := enrol.ReadReport(ctx, enrol.KeyDocRead{
-		Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: kept, Now: now,
-	})
+	read := enrol.KeyDocRead{Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: kept, Now: now}
+	report, doc, err := enrol.ReadReport(ctx, read)
 	if err != nil {
 		if errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrNoReport) {
 			line.Reported = neverReported
 		}
 		line.look(unreadLook(err))
+		f.records.missed(name)
 		return line, nil
 	}
 	keep = f.keepOf(name, recorded, kept, doc)
@@ -457,11 +465,17 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) (line 
 		line.look(StateClockAhead, "its clock is ahead: its newest report is dated "+at.Format(time.RFC3339))
 	}
 	// A stale report may be one that the service replays, so what it runs is not compared with what the owner removed.
-	var withheld []enrol.Finding
+	var withheld, notes []enrol.Finding
 	if served, ok := f.served[name]; ok && !errors.Is(fresh, enrol.ErrStale) {
 		withheld = f.reader.withheld(ctx, name, served, report)
 	}
-	line = line.withReport(report, want, record.Pin, withheld)
+	if fresh == nil {
+		looks, info := f.records.judge(ctx, f, name, read, report)
+		withheld, notes = append(withheld, looks...), info
+	} else {
+		f.records.missed(name)
+	}
+	line = line.withReport(report, want, record.Pin, withheld, notes)
 	if line.State == "" {
 		line.State = StateCurrent
 	}
@@ -486,6 +500,9 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 // keepAfterReads pins no host, even one whose grants document carries a certificate: a pin is a plain known_hosts line that
 // nothing drops, so a certificate that a stolen admin key signed before its revoke would outlive the revoke as a pin.
 func (p Publisher) keepAfterReads(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
+	if err := f.records.keep(paths.Owner, hostNames(f.head)); err != nil {
+		return err
+	}
 	changed := checked != nil && checked.apply(s)
 	kept, err := keepGuarded(paths, s, f, keeps)
 	if err != nil {
@@ -579,9 +596,9 @@ func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []key
 // newerKeyDoc is the 1 owner of the floor comparison, so that a host key document's floor never falls.
 func newerKeyDoc(kept, next *hosts.KeptKeyDoc) bool { return kept == nil || next.Floor > kept.Floor }
 
-func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation, pin hosts.Pin, withheld []enrol.Finding) ServerLine {
+func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation, pin hosts.Pin, withheld, notes []enrol.Finding) ServerLine {
 	looks, info := enrol.FindingSet(report)
-	looks = append(looks, withheld...)
+	looks, info = append(looks, withheld...), append(info, notes...)
 	for _, f := range looks {
 		l.Look = append(l.Look, f.Line())
 	}

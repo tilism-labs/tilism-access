@@ -34,6 +34,10 @@ const FollowerFile = "head.json"
 // tilism would refuse the whole state.
 const OwedRetiresFile = "owed-retires.json"
 
+// KeptFile is the kept set in the owner state directory: the records that this device has seen listed or posted, which `tilism
+// status` judges each host by. It is a file of its own for the reason that [OwedRetiresFile] is.
+const KeptFile = "kept-records.json"
+
 // ApprovalJournalFile is the owner's journal of the certificates that `approve` signed. It keeps a request from getting a 2nd
 // certificate, and holds a signed certificate until the coordination service has it.
 const ApprovalJournalFile = "approvals.journal"

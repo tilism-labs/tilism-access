@@ -192,12 +192,18 @@ func adminsChange(head, next Doc) bool {
 // role, and no claim about its storage.
 const KindRecovery = "recovery"
 
+// KindSoftware is the kind of an admin key that the owner's tool recorded as a key in a file. Like every kind but
+// recovery, it is the signer's own report, so it may only take trust away, as [ClosureKeys] does.
+const KindSoftware = "software"
+
 // RecoveryKeys are the key lines of d's admin keys of kind recovery, in the order of the document. A document with none
 // gives an empty list, which an absent `recovery_keys` equals.
-func (d Doc) RecoveryKeys() []string {
+func (d Doc) RecoveryKeys() []string { return d.keysOfKind(KindRecovery) }
+
+func (d Doc) keysOfKind(kind string) []string {
 	var lines []string
 	for _, k := range d.AdminKeys.All() {
-		if k.Kind == KindRecovery {
+		if k.Kind == kind {
 			lines = append(lines, k.Key)
 		}
 	}
@@ -240,8 +246,8 @@ func Shortfall(head, next Doc, signers []ssh.PublicKey) error {
 
 // ShortError is the refusal of [Shortfall], an [ErrQuorum] that names the count that the signers fail, so that a caller can
 // say which key must sign without reading the message. Count is 1, 2 or 3: too few admin keys of the head, no recovery key
-// of the head, or too few of the document's own admin keys. For a closure ([ClosureShortfall]) it is 1: too few admin keys
-// that are not recovery keys.
+// of the head, or too few of the document's own admin keys. For a closure ([ClosureShortfall]) it is 1: too few closing
+// keys signed.
 type ShortError struct {
 	Count  int
 	detail string
@@ -254,15 +260,20 @@ func short(count int, format string, args ...any) error {
 	return &ShortError{Count: count, detail: fmt.Sprintf(format, args...)}
 }
 
-// ClosureKeys returns the keys trusted to sign a closure of head: head's admin keys that are not recovery keys, by
-// identity, in the order of the document. A closure needs only device approval, so a recovery key's signature is
-// [sshsig.ErrUntrustedKey] under these keys, while [NamespaceKeys] keeps it.
+// ClosureKeys returns the keys trusted to sign a closure of head: its admin keys of a kind other than recovery and
+// [KindSoftware], by identity, in the order of the document. A closure needs a device's approval behind its platform's
+// prompt, so a signature by a recovery key or a key file is [sshsig.ErrUntrustedKey] under these keys, while
+// [NamespaceKeys] keeps both.
 func ClosureKeys(head Doc) []ssh.PublicKey { return lineKeys(closureLines(head)) }
 
-func closureLines(head Doc) []string { return outside(adminLines(head), head.RecoveryKeys()) }
+// closureLines are the key lines of [ClosureKeys]. A key is left out by identity when any of its entries is a recovery
+// key or a key file, so that no second spelling of it counts.
+func closureLines(head Doc) []string {
+	return outside(adminLines(head), append(head.RecoveryKeys(), head.keysOfKind(KindSoftware)...))
+}
 
 // ClosureShortfall is the need of a closure of head: at least head's admin_threshold of the keys of [ClosureKeys],
-// counted by identity, and no recovery key counts or is needed. A head whose admin keys outside the recovery keys
+// counted by identity, and no recovery key and no key of kind software counts or is needed. A head whose closing keys
 // number fewer than its threshold is an [ErrCannotClose] whatever signers holds, nil included, and signers that fall
 // short are a [*ShortError] of count 1. A caller tells them apart with errors.Is on [ErrQuorum] and [ErrCannotClose].
 func ClosureShortfall(head Doc, signers []ssh.PublicKey) error {
@@ -273,17 +284,17 @@ func ClosureShortfall(head Doc, signers []ssh.PublicKey) error {
 // [signedBy]. Whether the need can be met at all is decided first, so that a line that is no key can stand for none.
 func closureShortfall(trusted []string, threshold int, signers []ssh.PublicKey) error {
 	if have := signedBy(lineKeys(trusted), trusted); threshold < 1 || have < threshold {
-		return fmt.Errorf("%w: %d admin keys are not recovery keys, and the threshold is %d", ErrCannotClose, have, threshold)
+		return fmt.Errorf("%w: %d admin keys are closing keys, which are neither recovery keys nor key files, and the threshold is %d", ErrCannotClose, have, threshold)
 	}
 	if got := signedBy(signers, trusted); got < threshold {
-		return short(1, "%d admin keys that are not recovery keys signed, and closing needs %d", got, threshold)
+		return short(1, "%d closing keys signed, and closing needs %d", got, threshold)
 	}
 	return nil
 }
 
-func outside(lines, recovery []string) []string {
+func outside(lines, left []string) []string {
 	ids := map[string]bool{}
-	for _, l := range recovery {
+	for _, l := range left {
 		ids[secretID(l)] = true
 	}
 	var kept []string

@@ -1122,7 +1122,21 @@ func TestDropsBuiltAgainCarryNothingThatAPostedCarriedRecordKeeps(t *testing.T) 
 	}
 	co.listed = append(co.listed, co.posted[i])
 	a.old.phonePublishes(t, expiresUp)
+	once := a.recoveryKeySigns(t, bundle.Revocation{Scope: names.ScopeTenant, TS: 3, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
+	co.listed = append(co.listed, once)
+	calls := 0
+	unlist := func() {
+		if calls++; calls == 2 {
+			co.mu.Lock()
+			co.listed = slices.DeleteFunc(co.listed, func(e *commonv1.Entry) bool { return e == once })
+			co.mu.Unlock()
+		}
+	}
+	co.onList.Store(&unlist)
 	doc := a.dropsWait(t)
+	if !keptHolds(t, a.paths.Owner, once) {
+		t.Error("the record that only the test of the kept IDs listed is not in the kept set")
+	}
 	d, _ := a.recordedDrops(t)
 	if want := "It keeps 1 revocation of phone's admin key, 0 lapse."; d.Carried != 0 || !slices.Contains(a.state(t).KeptIDs(), signed.Records[0]) || len(doc.Drops.Lines) == 0 || doc.Drops.Lines[len(doc.Drops.Lines)-1] != want {
 		t.Errorf("the new drops carry %d records, the state keeps %v and the lines are %q, want no carried record, %s kept and %q last",

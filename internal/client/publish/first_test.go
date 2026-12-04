@@ -8,9 +8,11 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +39,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator/waittest"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -62,6 +65,11 @@ const (
 	tenant      = "123e4567-e89b-42d3-a456-426614174000"
 	otherTenant = "223e4567-e89b-42d3-a456-426614174000"
 )
+
+var noRecords = func() string {
+	sum := sha256.Sum256(make([]byte, 8))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}()
 
 const testLockWait = time.Second
 
@@ -126,6 +134,7 @@ type coordinatorFake struct {
 	order          []string
 	page           int
 	listedIDs      map[*commonv1.Entry]string
+	hides          map[string][]string
 	approved       []*ownerv1.AccessRequest
 	timeouts       []string
 	chains         map[string][]*commonv1.Entry
@@ -433,9 +442,21 @@ func (f *coordinatorFake) PostRecords(_ context.Context, req *ownerv1.OwnerServi
 	return resp, nil
 }
 
-// ListRecords serves f.listed in ascending ID order, in pages, with the index of the page's first entry as the cursor, which
-// does not ascend as text. While f.endless is set every page has a next, and while f.repeats is set each page ends in the cursor
-// that it was given.
+func listedScope(e *commonv1.Entry) string {
+	ns, ok := namespaceOf(e)
+	if !ok {
+		return ""
+	}
+	k, err := bundle.KeptOf(bundle.Stored{ID: bundle.RecordID(e.GetObject()), Namespace: ns, Load: func() ([]byte, error) { return e.GetObject(), nil }})
+	if err != nil {
+		return ""
+	}
+	return k.Rev.Scope
+}
+
+// ListRecords serves f.listed in ascending ID order, in pages, with the index of the page's first entry as the cursor, which does not
+// ascend as text. A request that names a server gets the records of that server's scopes, less those that f.hides leaves out. While
+// f.endless is set every page has a next, and while f.repeats is set each page ends in the cursor that it was given.
 func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListRecordsRequest) (*ownerv1.ListRecordsResponse, error) {
 	if hook := f.onList.Load(); hook != nil {
 		(*hook)()
@@ -461,6 +482,9 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 		}
 	}
 	listed := slices.SortedFunc(slices.Values(f.listed), func(a, b *commonv1.Entry) int { return strings.Compare(f.listedIDs[a], f.listedIDs[b]) })
+	listed = slices.DeleteFunc(listed, func(e *commonv1.Entry) bool {
+		return (req.Server != nil && !kept.ScopeHolds(listedScope(e), req.GetServer())) || slices.Contains(f.hides[req.GetServer()], f.listedIDs[e])
+	})
 	from, _ := strconv.Atoi(strings.TrimPrefix(req.GetAfter(), "at"))
 	from = min(from, len(listed))
 	to := len(listed)
@@ -718,7 +742,7 @@ func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostR
 	at := uint64(f.now().Unix()) //nolint:gosec // G115: the clock is positive
 	report := hostreport.AppliedReport{
 		Build: "1.0.0", FetcherKey: lineOf(key.PublicKey()), Host: host,
-		Nonce: strings.Repeat("0123456789abcdef", 4), Records: "sha256:" + strings.Repeat("0", 64), TimeMark: at, TS: at,
+		Nonce: strings.Repeat("0123456789abcdef", 4), Records: noRecords, TimeMark: at, TS: at,
 	}
 	if len(chain) > 0 {
 		head := chain[len(chain)-1]

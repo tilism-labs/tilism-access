@@ -200,12 +200,18 @@ func TestACountThatVerifiesPastItsDeadlineStopsAndSendsTheOwnerRecord(t *testing
 			advance := w.runningClock()
 			counted := &agentVerifications{Verifier: w.verifier}
 			counted.each = func() { advance(tc.cost(counted.n.Load())) }
+			var atPost atomic.Int32
+			answer := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
+				atPost.Store(counted.n.Load())
+				return &ownerv1.OwnerServicePostRecordsResponse{Results: []*ownerv1.RecordResult{{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED}}}, nil
+			}
+			w.co.answerRecords.Store(&answer)
 			p := w.publisher()
 			p.Verifier = counted
 			if err := p.RevokeAgent(t.Context(), botName); err != nil {
 				t.Fatalf("RevokeAgent: %v", err)
 			}
-			if got := counted.n.Load(); got != tc.verified {
+			if got := atPost.Load(); got != tc.verified {
 				t.Errorf("%d signatures in the agent namespace were checked, want %d: the device's own and the listed records before the deadline", got, tc.verified)
 			}
 			if len(w.co.posted) != 1 || w.postedNamespace(t, 0) != bundle.NamespaceRevokeOwner || !strings.Contains(w.out.String(), "took longer than") {

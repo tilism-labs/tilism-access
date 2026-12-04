@@ -91,7 +91,7 @@ func (p Publisher) carryOf(ctx context.Context, paths localstate.Paths, service 
 }
 
 // plannedCarry is [Publisher.carryOf] before the offer, with no keep, which its caller sets, so a caller that drops the
-// whole carry packs none of it.
+// whole carry packs none of it. The pass feeds the kept set before the carry is planned ([Publisher.keepSeen]).
 func (p Publisher) plannedCarry(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, head policydoc.Parsed, c compiled) (*carry, error) {
 	change := policydoc.CarryFor(head.Doc(), c.doc)
 	if len(change.Dropped) == 0 {
@@ -102,10 +102,12 @@ func (p Publisher) plannedCarry(ctx context.Context, paths localstate.Paths, ser
 		return nil, fmt.Errorf("nothing was signed, because the signatures of the records could not be checked: %w", err)
 	}
 	pass := newCarryPass(v, change)
+	seen := newTenantPass(paths.Owner)
 	list := func(ctx context.Context) iter.Seq2[*commonv1.Entry, error] {
-		return listedEntries(ctx, service, s.Tenant, read, p.listCap())
+		return seen.entries(ctx, service, s.Tenant, read, p.listCap())
 	}
 	listErr := pass.run(ctx, list)
+	p.keepSeen(ctx, paths.Owner, s.Tenant, v, head.Doc(), seen)
 	pastHostTotal := errors.Is(listErr, errListPastHostTotal)
 	if listErr != nil && !pastHostTotal {
 		return nil, fmt.Errorf("nothing was signed, because %w", listErr)

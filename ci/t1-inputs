@@ -36,6 +36,7 @@ internal/client/hostjoin/
 internal/client/hosts/
 internal/client/join/
 internal/client/jsondoc/
+internal/client/kept/
 internal/client/keys/
 internal/client/local/
 internal/client/localstate/

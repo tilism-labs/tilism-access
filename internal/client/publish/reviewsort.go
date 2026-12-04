@@ -48,7 +48,8 @@ type reviewed struct {
 	earlier bool
 }
 
-// examine is the review for owed, which writes, signs and posts nothing.
+// examine is the review for owed, which writes, signs and posts nothing. The pass feeds the kept set before the sort
+// ([Publisher.keepSeen]).
 func (r revocation) examine(ctx context.Context, paths localstate.Paths, owed owedRetires, in reviewInput) (*review, error) {
 	rv := &review{r: r, doc: r.head.Doc(), now: r.p.Admin.Now(), owed: owed, retired: map[string]map[string]bool{}}
 	for _, o := range owed.Owed {
@@ -62,11 +63,14 @@ func (r revocation) examine(ctx context.Context, paths localstate.Paths, owed ow
 		return nil, err
 	}
 	rv.pass = newReviewPass(r.verifier, rv.doc, rv.drops)
+	seen := newTenantPass(r.owner)
 	list := func(ctx context.Context) iter.Seq2[*commonv1.Entry, error] {
-		return listedEntries(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap())
+		return seen.entries(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap())
 	}
-	if err := rv.pass.run(ctx, list); err != nil {
-		return nil, fmt.Errorf("%w, so nothing was retired", err)
+	passErr := rv.pass.run(ctx, list)
+	r.keepSeen(ctx, seen)
+	if passErr != nil {
+		return nil, fmt.Errorf("%w, so nothing was retired", passErr)
 	}
 	rv.skipped, rv.skipWhy = rv.pass.skipped, rv.pass.skipWhy
 	var err error

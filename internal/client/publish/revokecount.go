@@ -41,12 +41,12 @@ const (
 // that the count could not be made. The caller sends an owner record on either, because a cap never blocks a revocation. The
 // count runs under its own [countLife] deadline, so [revocation.whyOwnerRecord] can tell a lapsed count from the owner's
 // interrupt.
-func (r revocation) agentRoleFull(ctx context.Context, rec bundle.Parsed, now time.Time) (bool, error) {
+func (r revocation) agentRoleFull(ctx context.Context, rec bundle.Parsed, now time.Time, seen *tenantPass) (bool, error) {
 	life := cmp.Or(r.p.countLifeOverride, countLife)
 	deadline := now.Add(life)
 	ctx, cancel := context.WithTimeout(ctx, life)
 	defer cancel()
-	held, overflow, err := r.listedAgentRecords(ctx, deadline)
+	held, overflow, err := r.listedAgentRecords(ctx, deadline, seen)
 	if err != nil || overflow {
 		return overflow, err
 	}
@@ -74,8 +74,8 @@ func (r revocation) lapsed(ctx context.Context, deadline time.Time) bool {
 
 // listedAgentRecords is the listed agent records that count against the agent role's cap. A list past [maxListedBytes] or
 // a count past its deadline is an error, so the service can't hold the revocation back by what it lists.
-func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time) (held []bundle.Record, overflow bool, err error) {
-	entries, overflow, err := r.listedAgentEntries(ctx, deadline)
+func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time, seen *tenantPass) (held []bundle.Record, overflow bool, err error) {
+	entries, overflow, err := r.listedAgentEntries(ctx, deadline, seen)
 	if err != nil || overflow {
 		return nil, overflow, err
 	}
@@ -92,9 +92,9 @@ func (r revocation) listedAgentRecords(ctx context.Context, deadline time.Time) 
 
 // listedAgentEntries is the entries of the list that are in the agent namespace by their signature's own word, which is read
 // unverified. The entries of other roles count toward no room and toward none of [maxListedBytes].
-func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) (agent []*commonv1.Entry, overflow bool, err error) {
+func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time, seen *tenantPass) (agent []*commonv1.Entry, overflow bool, err error) {
 	listed := 0
-	for page, err := range recordPages(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
+	for page, err := range seen.pages(ctx, r.service, r.s.Tenant, r.read.Read, r.p.listCap()) {
 		if err != nil {
 			return nil, false, err
 		}
@@ -118,17 +118,17 @@ func (r revocation) listedAgentEntries(ctx context.Context, deadline time.Time) 
 }
 
 // recordPages is the pages of the tenant's record list, 1 at a time, and the 1 owner of the limits held on the service. Record
-// IDs must ascend across the whole list and an empty page may not have a next, which refuses a record listed twice and bounds
-// the pages; each error ends the sequence.
+// IDs must ascend across the whole list and an empty page may not have a next, which refuses a record listed twice and bounds the
+// pages; each error ends the sequence.
 //
 // A list past maxRecords records or [bundle.MaxHostBytes] bytes is [errListPastHostTotal], which a caller tells apart because a
 // flood of records can fill a tenant's list with no coordinator broken.
-func recordPages(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, maxRecords int) iter.Seq2[[]*commonv1.Entry, error] {
+func recordPages(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, server string, maxRecords int) iter.Seq2[[]*commonv1.Entry, error] {
 	return func(yield func([]*commonv1.Entry, error) bool) {
 		var after, lastID string
 		records, size := 0, 0
 		for {
-			resp, err := coordinator.ListRecords(ctx, service, tenant, read, after)
+			resp, err := coordinator.ListRecords(ctx, service, tenant, read, server, after)
 			if err != nil {
 				yield(nil, fmt.Errorf("the records that the coordination service holds could not be listed: %w", err))
 				return
@@ -167,10 +167,14 @@ func (p Publisher) listCap() int {
 	return cmp.Or(p.listCapOverride, bundle.MaxHostRecords)
 }
 
-// listedEntries is the entries of [recordPages], 1 page held at a time, each held to 1 namespace ([sameNamespace]).
-func listedEntries(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, maxRecords int) iter.Seq2[*commonv1.Entry, error] {
+func listedEntries(ctx context.Context, service *svc.Service, tenant string, read coordinator.Signer, server string, maxRecords int) iter.Seq2[*commonv1.Entry, error] {
+	return pageEntries(recordPages(ctx, service, tenant, read, server, maxRecords))
+}
+
+// pageEntries is the entries of pages, each held to 1 namespace ([sameNamespace]).
+func pageEntries(pages iter.Seq2[[]*commonv1.Entry, error]) iter.Seq2[*commonv1.Entry, error] {
 	return func(yield func(*commonv1.Entry, error) bool) {
-		for page, err := range recordPages(ctx, service, tenant, read, maxRecords) {
+		for page, err := range pages {
 			if err != nil {
 				yield(nil, err)
 				return

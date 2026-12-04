@@ -34,8 +34,9 @@ func TestAgentAddRefusesANameThatARoutineIDEntryRevokesWhileTheEntryIsInForce(t 
 		name    string
 		prepare func(w *inviteWorld)
 		want    string
+		kept    bool
 	}{
-		{name: "an ID entry in force", prepare: func(*inviteWorld) {}, want: inviteAgent + " was revoked, and a revoked agent's name can't be used again while its revocation lasts, because its certificates would be refused. Add the agent under another name"},
+		{name: "an ID entry in force", prepare: func(*inviteWorld) {}, want: inviteAgent + " was revoked, and a revoked agent's name can't be used again while its revocation lasts, because its certificates would be refused. Add the agent under another name", kept: true},
 		{name: "a list that can't be read", prepare: func(w *inviteWorld) { w.co.listFails.Store(true) }, want: "could not be listed"},
 		{name: "an ID entry that has ended", prepare: func(w *inviteWorld) {
 			w.clock.advance((policydoc.UnprovenCertEnd + 8*24*3600) * time.Second)
@@ -49,6 +50,9 @@ func TestAgentAddRefusesANameThatARoutineIDEntryRevokesWhileTheEntryIsInForce(t 
 			signed := w.signatures(t)
 			run, err := w.invite(t, "")
 			_, creates, _ := w.inv.snapshot()
+			if tc.kept && !keptHolds(t, w.paths.Owner, w.co.listed[len(w.co.listed)-1]) {
+				t.Error("the record that the run's pass listed is not in the kept set")
+			}
 			if tc.want == "" {
 				if err != nil || len(creates) != 1 {
 					t.Fatalf("InviteAgent = %v with %d CreateInvite calls, want the invite made\n%s", err, len(creates), w.out)

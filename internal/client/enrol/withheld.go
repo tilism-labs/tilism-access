@@ -43,6 +43,29 @@ func WithheldUnknown(report hostreport.AppliedReport, why string, cause error) F
 	return own(line + ". " + fixAndPublish)
 }
 
+// RecordWithheld is the finding of a host whose records the coordination service lists without the record id, which this device
+// has seen and no mark of the host has spent. The caller holds id to the record ID grammar, since it is the only word of the
+// service in the sentence.
+func RecordWithheld(id string) Finding {
+	return own("the coordination service withholds the record " + id + " from it, which this device has seen listed or posted and no mark has spent")
+}
+
+// StayedBehind is the finding of a host whose digest has not matched the records that this device has seen for span, such as
+// "7m". It is no finding of misconduct, because an honest burst of records gives it too.
+func StayedBehind(span string) Finding {
+	return own("it has stayed behind the records that you have seen for " + span + ". A burst of new records can cause this, so it does not show that the coordination service withholds one")
+}
+
+// NotCaughtUp is the information of a host whose digest has not matched the records that this device has seen for less than 405
+// seconds, which a sync round or 2 explains.
+func NotCaughtUp() Finding {
+	return own("it has not caught up with the records that you have seen yet")
+}
+
+// RecordsCantRun is the information of a host whose records this device could not check, and why. It is never a finding of
+// its own, because a list or a report that could not be read says nothing of what was withheld.
+func RecordsCantRun(why string) Finding { return own("its records can't be checked, because " + why) }
+
 func stillRuns(report hostreport.AppliedReport) string {
 	if _, reverted := Reverted(report); reverted {
 		return fmt.Sprintf("still runs version %d", report.Version)
