@@ -23,6 +23,7 @@ internal/citier/
 internal/client/agentdir/
 internal/client/approve/
 internal/client/changes/
+internal/client/closure/
 internal/client/cmdtab/
 internal/client/console/
 internal/client/coordinator/

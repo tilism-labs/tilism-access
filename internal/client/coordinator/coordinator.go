@@ -228,8 +228,8 @@ func call[Q, R any](ctx context.Context, s *svc.Service, tenant, header string, 
 
 // callOn is the 1 path of every service's call: sign gets the bytes of req as they go on the wire, and the call is held to
 // [readauth.Life] so it ends before its token can expire. An OwnerService error whose body is a `permission_denied` that
-// names `Removed` is [Removed], but not one whose code the client filled in from the HTTP status, nor another service's
-// answer.
+// names `Removed` is [Removed] and an `unauthenticated` one is [NotKnown]. One whose code the client filled in from the HTTP
+// status is neither, nor is another service's answer.
 func callOn[C, Q, R any](ctx context.Context, s *svc.Service, tenant, header string, sign Signer,
 	newClient func(*connect.Client) C, method func(C, context.Context, *Q) (*R, error), req *Q) (*R, error) {
 	cc, tc, err := newConnectClient(s, tenant, header, sign)
@@ -252,6 +252,8 @@ func send[C, Q, R any](ctx context.Context, cc *connect.Client, tc *tokenClient,
 		return resp, capRefusal{quoteRemote(err)}
 	case tc.witness.removed.Load() && connect.CodeOf(err) == connect.CodePermissionDenied:
 		return resp, removal{quoteRemote(err)}
+	case tc.witness.unauthenticated.Load() && connect.CodeOf(err) == connect.CodeUnauthenticated:
+		return resp, notKnown{quoteRemote(err)}
 	}
 	return resp, quoteRemote(err)
 }

@@ -44,7 +44,7 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 		return c.statusJSON(ctx, paths, ownerShown, statusRecoveryOf(paths, stored), readOwner)
 	}
 	if ownerShown {
-		if owner, err = c.readOwner(ctx, readOwner); err != nil {
+		if owner, err = c.readOwner(ctx, paths, readOwner); err != nil {
 			return err
 		}
 	}
@@ -69,9 +69,9 @@ func statusWith(ctx context.Context, c *Call, readOwner func(context.Context, *C
 	return nil
 }
 
-// readOwner turns a HOST that is no host name into a usage error, and a call that the service refused as a removed device's into
-// [coordinator.ErrRemoved], so that both forms say the same line.
-func (c *Call) readOwner(ctx context.Context, readOwner func(context.Context, *Call) (publish.Status, error)) (publish.Status, error) {
+// readOwner returns a HOST that is no host name as a usage error, a call refused as a removed device's as
+// [coordinator.ErrRemoved], and one refused as `unauthenticated` as [notKnownEnd], so that both forms say the same line.
+func (c *Call) readOwner(ctx context.Context, paths localstate.Paths, readOwner func(context.Context, *Call) (publish.Status, error)) (publish.Status, error) {
 	owner, err := readOwner(ctx, c)
 	var usage *publish.UsageError
 	switch {
@@ -79,8 +79,21 @@ func (c *Call) readOwner(ctx context.Context, readOwner func(context.Context, *C
 		return publish.Status{}, &ExitError{ExitUsage, err}
 	case coordinator.Removed(err):
 		return publish.Status{}, coordinator.ErrRemoved
+	case coordinator.NotKnown(err):
+		return publish.Status{}, notKnownEnd(paths)
 	}
 	return owner, err
+}
+
+// notKnownEnd is [coordinator.ErrNotKnown] with the owner's way to remove the account from this device on their own yes. The
+// device can't tell a closure from a faulty or hostile service, or from a token that its clock made wrong, so it erases
+// nothing by itself.
+func notKnownEnd(paths localstate.Paths) error {
+	s, err := keys.Load(paths.Owner)
+	if err != nil {
+		return fmt.Errorf("%w Nothing was erased: %w", coordinator.ErrNotKnown, err)
+	}
+	return fmt.Errorf("%w If you closed it, remove it from this device with tilism state end-account --confirm-tenant %s. If you didn't, check that this device's clock is right. Nothing was erased.", coordinator.ErrNotKnown, s.Tenant) //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
 }
 
 func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {

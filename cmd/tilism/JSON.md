@@ -2007,15 +2007,22 @@ The rules, each of which holds for version 2:
     then it reads this document again. An item at R false has no way on in the app, so the app may show it only in a
     details view, with "Tilism Access keeps this old setup because it holds a key that your account may still use." The
     command's `tilism:` line names the files that keep it, which the owner can move out in Terminal.
-17. `stop` is null, and is `removed` at 1 end: the coordination service refused this device's read token in its own error
-    body, as `permission_denied` that names `Removed`, which is its answer to a device that another device removed
-    (spec/proto.md, "Who may call OwnerService"). That is the last document of this section: `set_up` true, `account` as
-    rule 13 says, `policy` null and every other key empty or null, exit 1, and the line "This device was removed from your
-    account. Join it again with a new invite if it's yours." after `tilism: ` on stderr, and the terminal form of `status`
-    ends with that line alone. The device can't check the claim, because it can't read the head, so it erases nothing, and
-    a reader that takes the stop says the line and not that the service can't be reached. An `unauthenticated` refusal, a
-    403 from a proxy or a gateway, whose body has no `code` of its own, and every other failure end as rule 9 says. A
-    device that has stored no head ends as rule 13 says, whatever the service answers.
+17. `stop` is null, and is `removed` or `not-known` at 2 ends. It is `removed` when the coordination service refused this
+    device's read token in its own error body, as `permission_denied` that names `Removed`, which is its answer to a device
+    that another device removed (spec/proto.md, "Who may call OwnerService"). That is the last document of this section:
+    `set_up` true, `account` as rule 13 says, `policy` null and every other key empty or null, exit 1, and the line "This
+    device was removed from your account. Join it again with a new invite if it's yours." after `tilism: ` on stderr, and
+    the terminal form of `status` ends with that line alone. It is `not-known` when the service refused the read token in
+    its own error body as `unauthenticated`, which is what it answers every device of an account that it no longer holds,
+    after a closure or a delete (spec/signin.md, "What the owner's devices do"). That document, the one before the last, is
+    the same with `stop` `not-known`, and the line is "The coordination service no longer knows this device's account. If
+    you closed it, remove it from this device with tilism state end-account --confirm-tenant T. If you didn't, check that
+    this device's clock is right. Nothing was erased.", with the tenant of the owner state for T. The device can't check
+    either claim, because it can't read the head, and it can't tell a closure from a service that is faulty or hostile, so
+    it erases nothing, and a reader that takes the stop says the line and not that the service can't be reached. The owner
+    state stays as it was until the owner runs `tilism state end-account`. An `unauthenticated` or a 403 from a proxy or a
+    gateway, whose body has no `code` of its own, and every other failure end as rule 9 says. A device that has stored no
+    head ends as rule 13 says, whatever the service answers.
 18. From the build of the sign-in rows (v0.2.1), the document has 1 more key, `sign_ins`, added within version 2 as rule
     11's keys were, because it is a new key and no key, type or meaning before it changes, and the `json` examples gain
     it in that build. It lists the provider and passkey sign-ins that opened console sessions of the account, newest
@@ -2142,6 +2149,25 @@ The document of a device whose owner mode a recovery started, while the recovery
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": [], "retired": [], "sign_ins": null,
   "sign_in": null, "console": null, "sign_outs": null, "stop": null
+}
+```
+
+The document of a device whose coordination service no longer knows its account, which is exit 1 (rule 17):
+
+```json
+{
+  "v": 2,
+  "set_up": true,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "service": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "checked_at": "2027-01-15T08:00:00Z",
+  "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
+  "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
+  "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
+  "sign_outs": {"listed": false, "entries": []}, "stop": "not-known"
 }
 ```
 
@@ -2315,6 +2341,110 @@ coordination service and the account's other devices are not told.
     Secret Service on Linux, and every file.
 13. An ended directory is never a retired one. Status never lists it in `retired`, and `tilism state remove-retired`
     refuses it as a DIR that breaks its path rule (its item 2), because this command is its 1 deleter.
+
+## `tilism account close --confirm-tenant T --json [--confirm-head HASH]`
+
+This closes the account whose owner state this device holds, from access-coordinator#399, for the Tilism Access app's
+control and for the terminal. The coordination service then deletes everything that it holds for the account at once
+(spec/signin.md, "The account closure document"), and once it answers that the account is gone, this device ends the
+account on itself as `tilism state end-account` does. The `--json` form is a 2-step contract, as `key revoke --json` is:
+a run without `--confirm-head` is the preview, which signs nothing, and a run with `--confirm-head HASH`, where HASH is
+the `head.hash` that the preview printed, is the owner's yes. The terminal's form, `tilism account close
+--confirm-tenant T`, shows the same facts and asks once, with no as the default. A call into the app runs the `--json`
+form alone, and it takes no app code.
+
+```json
+{
+  "v": 1,
+  "tenant": "123e4567-e89b-42d3-a456-426614174000",
+  "head": {"version": 7, "hash": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"},
+  "created_at": "2026-11-02T09:30:00Z",
+  "methods": [{"kind": "google", "name": "owner@example.test"}],
+  "servers": 3,
+  "agents": 1,
+  "devices": 2,
+  "need": {"threshold": 1, "signed_by": ["mac"], "met": true},
+  "signs": "mac",
+  "signed": ["mac"],
+  "deleted": true,
+  "ended": {"v": 1, "tenant": "123e4567-e89b-42d3-a456-426614174000", "ended": true, "removed": ["/home/me/.config/tilism/owner-ended-20261126T020000Z"], "kept": [], "agent_joined": false, "failed": []},
+  "stop": null
+}
+```
+
+1. Exit 0 prints the document of a preview, of a run that signed and left the closure short of its need, of a run that
+   signed nothing because the closure needs no signature that this device can give, and of a closed account. Exit 1 is a
+   stop, which prints the document with `stop` set and 1 `tilism:` line on stderr. An end before the head was followed,
+   which is a device whose key that signs is a key file (rule 6), an account that has published no policy, a lapsed head,
+   a coordination service that can't be reached or a read key that can't be opened, is exit 1 with nothing on stdout and
+   only the `tilism:` line. Exit 75 is as for
+   `pending --json`, and exit 77 is a locked read key, each before anything was read.
+2. Exit 2 prints nothing on stdout and 1 `tilism:` line on stderr. It is a form that breaks its rule: no
+   `--confirm-tenant`, an argument, a `--confirm-head` that is not `sha256:` and 64 lower-case hex digits, a
+   `--confirm-head` without `--json`, and the terminal's form in a call into the app. It is also a T that is not the
+   owner state's tenant, which is refused before anything is read from the coordination service, and a HASH that is not
+   the hash of the head that the run followed, because the head moved under the owner's yes, which is refused before
+   anything is signed. The app then runs the preview again.
+3. The run follows the verified head, as every command that signs does. An account that has published no policy can't
+   close, because a closure names the head that it closes, so that run says to publish the account's first policy
+   first.
+4. In the document, `v` is 1 and `tenant` is T. `head` is the version and the hash of the verified head that the closure
+   names. `created_at` (RFC 3339, UTC) and `methods` are the coordination service's word, from its list of sign-in
+   methods, which nothing signs. Each method has its `kind` and the `name` that the owner knows it by, which is the
+   email, the GitHub login or the passkey's label. `created_at` is null and `methods` is `[]` when the run stopped before
+   it read them. `servers`, `agents` and `devices` count what the verified head holds: its servers, its agents and its
+   read keys, which are 1 for each owner device. `need` is what closing needs: `threshold` is the head's
+   `admin_threshold`, `signed_by` is the labels of the head's admin keys whose signatures the closure holds, this run's
+   included once it signed, and `met` is whether they meet the need. `signs` is the label of this device's key that the
+   yes signs with, or null when the closure needs no signature that this device can give, which is when its key is a
+   recovery key or has signed already. `signed` is the labels that this run signed with. `deleted` is true when the
+   coordination service answered that the account is gone and the signatures that the run posted meet the need. `ended`
+   is null until the run ends the account on this device, and then it is exactly the document of `tilism state
+   end-account --json` (its section, rule 5), with its 7 keys `v`, `tenant`, `ended`, `removed`, `kept`, `agent_joined`
+   and `failed` and no other. Every key is always present, and a list with nothing in it is `[]`.
+5. `stop` is null or 1 of the words below, and a reader shows a word that it doesn't know as `other`. The account is
+   closed on this device only when `deleted` is true, `ended` is set and `stop` is null, and a reader acts on nothing
+   else. A preview, a run that leaves the need short and a run that signs nothing are not stops, and the app reads
+   `signed` and `need`. Of the words, `head-moved` to `refused` are the only ones that map a refusal of the coordination
+   service, so a refusal that is new is `refused`.
+   - `too-few-devices`: the head's admin keys that are not recovery keys number fewer than its threshold, so no set of
+     signers meets the need, and nothing was asked or signed. The line says to add a device first.
+   - `candidate-refused`: the coordination service holds a candidate closure that fails its check against the verified
+     head or a signature under the head's keys. The run builds none over it, because the service holds at most 1 live
+     candidate, which lapses within 300 seconds.
+   - `methods-unread`: the list of sign-in methods could not be read, so the owner can't be shown which identities become
+     free, and nothing was signed.
+   - `declined`: the owner's no, at the terminal's question, the signer's window or the helper's approval. Nothing was
+     posted.
+   - `head-moved`: the coordination service refused the closure as `Head`, because the head that it names is not the
+     stored one. The app shows the preview again, and its rerun builds on the new head.
+   - `expired`: the refusal `Expired`, or the closure's 300 seconds passed before its post or its resend.
+   - `clock-off`: the refusal `NotYetValid`, which is this device's clock ahead of the service's.
+   - `service`: the post and its 1 resend got no verdict. The closure may have landed, and nothing was erased.
+   - `refused`: any other refusal of the coordination service, a reason that this Tilism Access doesn't know included. It
+     repeats until something changes, and the app shows the line.
+   - `not-known`: the resend was answered `unauthenticated`, or the service answered `deleted` to signatures that don't
+     meet the need. This device can't tell a closure from a service that is faulty or hostile, so nothing was erased, and
+     the line names `tilism state end-account --confirm-tenant T` for an owner who did close the account.
+   - `end-failed`: the account is gone, and ending it on this device failed part way. `deleted` is true, `ended.failed`
+     names each path that a rerun takes up, and the way on is `tilism state end-account --confirm-tenant T`.
+   - `other`: any other end after the head was followed.
+6. Every closure signature takes a fresh user approval (spec/signin.md, "Signing a closure"), and a passphrase typed in
+   a terminal is none (spec/signer.md, "Rules"). So a device whose key that signs is a key file is refused before
+   anything is read or signed, with the line that closing needs the Tilism Access app or a security key, and only a
+   security key, by its touch, or a signer helper whose platform draws the prompt signs a closure. The run signs only
+   through the signing gate of that key, and only when the key is 1 of the head's admin keys that are not recovery keys
+   and the closure lacks its signature. The key is opened after the owner's yes. Its signature is kept only when it
+   verifies under the head's keys as that key's. The same key signs the post's call token, so a security key takes 2
+   touches, the closure's and the token's, and 1 more for the token of rule 7's resend. The run says on stderr what each
+   touch is for before it, as the other commands that sign do.
+7. A post that gets no answer is sent once more with the same bytes while the closure's `exp` is ahead, and the
+   coordination service answers that repeat of a closure that applied with `deleted`, from the row that it keeps. This
+   device keeps no closure after the run, so a rerun builds a new one or fetches the candidate, and after a closure whose
+   answer was lost twice, every read of the coordination service is `unauthenticated`, which `tilism status --json`
+   reports. Before it erases anything, the run checks that the signatures that it posted meet the need under its own
+   verified head, because `tilism state end-account` retires this device's keys. It then lets go of its locks and ends
+   the account as that command does, which takes its own.
 
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 

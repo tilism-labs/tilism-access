@@ -147,6 +147,13 @@ func Commands() Table {
 			Flags:   []Flag{{Name: "confirm-tenant", Kind: String, Value: "T", Help: "the tenant of the account to end, which must be the owner state's, or empty (--confirm-tenant=) for a state that holds no account"}},
 			Output:  "state end-account --json (cmd/tilism/JSON.md)",
 			Example: "tilism state end-account --confirm-tenant 123e4567-e89b-42d3-a456-426614174000 --json", InCall: true, Handler: stateEndAccountHandler},
+		{Name: "account close", Sets: Owner, Args: "--confirm-tenant T [--json [--confirm-head HASH]]", Summary: "close your account at the coordination service, which deletes everything that it holds for it, and then remove the account from this device",
+			Flags: []Flag{
+				{Name: "confirm-tenant", Kind: String, Value: "T", Help: "the tenant of the account to close, which must be the owner state's"},
+				{Name: "confirm-head", Kind: String, Value: "HASH", Help: "with --json, sign the closure of the head whose hash the preview printed, which is your yes"},
+			},
+			Output:  "account close --json (cmd/tilism/JSON.md)",
+			Example: "tilism account close --confirm-tenant 123e4567-e89b-42d3-a456-426614174000", InCall: true, Handler: accountCloseHandler},
 		{Name: "cert revoke", Sets: Owner, Args: "SERIAL", Summary: "revoke a certificate by serial, under every CA of the policy that can sign one",
 			Example: "tilism cert revoke 1201", Handler: certRevokeHandler},
 		{Name: "ca host", Sets: Owner, Args: "SERVER", Summary: "make a server that host add added the CA that signs your agents' certificates, with the key that it reports, in 1 approval",

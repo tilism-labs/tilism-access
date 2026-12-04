@@ -24,6 +24,10 @@ const statusVersion = 2
 // stopRemoved is the `stop` of a device that the service refused because the head no longer holds its read key.
 const stopRemoved = "removed"
 
+// stopNotKnown is the `stop` of a device whose read the service refused as `unauthenticated` in its own error body, which it
+// answers every device of a tenant that it no longer holds.
+const stopNotKnown = "not-known"
+
 // statusDoc is the document that `status --json` prints. Its lists are never nil, so that an empty one is `[]`.
 type statusDoc struct {
 	V          int            `json:"v"`
@@ -234,11 +238,13 @@ func (c *Call) statusJSON(ctx context.Context, paths localstate.Paths, setUp boo
 		doc.Recovery = recovery
 		return jsondoc.Write(c.Stdout, doc)
 	}
-	status, err := c.readOwner(ctx, readOwner)
-	if coordinator.Removed(err) {
-		return c.removedStatus(paths)
-	}
-	if err != nil {
+	status, err := c.readOwner(ctx, paths, readOwner)
+	switch {
+	case coordinator.Removed(err):
+		return c.stoppedStatus(paths, stopRemoved, coordinator.ErrRemoved)
+	case coordinator.NotKnown(err):
+		return c.stoppedStatus(paths, stopNotKnown, err)
+	case err != nil:
 		return err
 	}
 	if err := jsondoc.Write(c.Stdout, newStatusDoc(status)); err != nil {
@@ -253,10 +259,10 @@ func (c *Call) statusJSON(ctx context.Context, paths localstate.Paths, setUp boo
 	return nil
 }
 
-// removedStatus ends `status --json` for a device that the service refused as removed: the document of a complete setup with
-// nothing judged, then [coordinator.ErrRemoved], which is exit 1. The device can't check the claim, because it can't read the
-// head, so it erases nothing.
-func (c *Call) removedStatus(paths localstate.Paths) error {
+// stoppedStatus ends `status --json` for a device that the service refused as removed or no longer knows: the document of a
+// complete setup with nothing judged and that stop, then end, which is exit 1. The device can't check either claim, because it
+// can't read the head, so it erases nothing.
+func (c *Call) stoppedStatus(paths localstate.Paths, stop string, end error) error {
 	s, err := keys.Load(paths.Owner)
 	if err != nil {
 		return err
@@ -265,14 +271,13 @@ func (c *Call) removedStatus(paths localstate.Paths) error {
 	if err != nil {
 		return err
 	}
-	stop := stopRemoved
 	doc := emptyStatusDoc(c.adminFor().Now())
 	doc.setAccount(acct)
 	doc.Stop = &stop
 	if err := jsondoc.Write(c.Stdout, doc); err != nil {
 		return err
 	}
-	return coordinator.ErrRemoved
+	return end
 }
 
 // emptyStatusDoc is the document of a machine that is not set up, with every list empty and not nil.

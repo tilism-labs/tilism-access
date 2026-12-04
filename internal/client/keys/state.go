@@ -332,6 +332,13 @@ func (s State) SignerLabel() string {
 	return ""
 }
 
+// SignsWithKeyFile reports whether the key that signs for this device is a key file, which tilism signs with itself
+// once its passphrase is typed, so no platform prompt or touch approves its signature.
+func (s State) SignsWithKeyFile() bool {
+	i := s.signerIndex()
+	return i >= 0 && s.Keys[i].Signer.Kind == signer.KindFile
+}
+
 // SignerKey is the public key that state.json records for the key that signs for this device, which is the CA key of each
 // host certificate that a publish signs. It is errNoSigner when none can sign.
 func (s State) SignerKey() (ssh.PublicKey, error) {

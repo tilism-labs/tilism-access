@@ -116,3 +116,23 @@ func TestRemovedWitnessKeepsTheBodyWholeAndClosesItOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestNotKnownIsOnlyAnErrorBodyWhoseOwnCodeIsUnauthenticated(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		notKnown    bool
+	}{
+		{"the service's unauthenticated", "application/json", `{"code":"unauthenticated","message":"unknown tenant"}`, true},
+		{"a proxy's 401 page", "text/plain", "401 Unauthorized", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ListRequests(t.Context(), startAnswering(t, http.StatusUnauthorized, tc.contentType, tc.body), removedTestTenant, removedTestSign, nil)
+			if !Unauthenticated(err) || NotKnown(err) != tc.notKnown {
+				t.Errorf("ListRequests = %v, which NotKnown reports as %t, want an unauthenticated that it reports as %t", err, NotKnown(err), tc.notKnown)
+			}
+		})
+	}
+}

@@ -59,9 +59,12 @@ func stateEndAccountHandler(ctx context.Context, c *Call) error {
 		}
 		return err
 	}
-	doc := endAccountDoc{V: endAccountVersion, Tenant: tenant, Ended: report.Ended, Removed: nonNil(report.Removed),
+	return errors.Join(jsondoc.Write(c.Stdout, newEndAccountDoc(tenant, report)), err)
+}
+
+func newEndAccountDoc(tenant string, report *publish.EndReport) endAccountDoc {
+	return endAccountDoc{V: endAccountVersion, Tenant: tenant, Ended: report.Ended, Removed: nonNil(report.Removed),
 		Kept: nonNil(report.Kept), AgentJoined: report.AgentJoined, Failed: nonNil(report.Failed)}
-	return errors.Join(jsondoc.Write(c.Stdout, doc), err)
 }
 
 // endAccountLines names each directory removed, each kept with why, and the agent kept with why, so that nothing that the run
