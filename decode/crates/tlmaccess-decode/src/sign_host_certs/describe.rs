@@ -74,7 +74,7 @@ fn headlines(
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
     let mut lines = vec![Line::joined(" ", sentences)];
-    lines.extend(order(Vec::new(), documents, Vec::new()));
+    lines.extend(order(Vec::new(), documents, Vec::new()).into_lines());
     Ok(lines)
 }
 

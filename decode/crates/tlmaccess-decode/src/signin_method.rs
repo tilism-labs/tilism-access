@@ -12,7 +12,7 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
-use crate::headline::{Class, Headline, Line, order, reason_from};
+use crate::headline::{Class, Headline, Line, order};
 use crate::names::{
     Audience, check_audience, check_credential_id, check_email, check_github_login, check_hash,
     check_hex16, check_subject,
@@ -21,7 +21,7 @@ use crate::readauth::{TimeWords, Window, audience_details};
 use crate::readauth_audience::hold;
 use crate::refusal::Refusal;
 use crate::request::Context;
-use crate::show::{joined, tenant_sentence};
+use crate::show::joined;
 use crate::sshsig::Request;
 use crate::text::{Text, escape};
 
@@ -493,7 +493,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     let document = Document::read(NAMESPACE, request.message, &LIMITS, &FIELDS)?;
     let claims = Claims::of(&document)?;
     let checked = claims.check(context).map_err(|why| document.refuse(why))?;
-    hold(context, &document, checked.audience.tenant)?;
+    let tenant = hold(context, &document, checked.audience.tenant)?;
 
     let (class, subject, line) = checked.change.headline();
     let headline = Headline::new(
@@ -504,10 +504,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         Line::fixed(line),
     );
     let headlines = order(Vec::new(), vec![vec![headline]], Vec::new());
-    let mut values = Vec::new();
-    if context.policy.is_none() && context.tenant().is_none() {
-        values.push(tenant_sentence(checked.audience.tenant));
-    }
+    let mut values: Vec<Text> = tenant.open(checked.audience.tenant).into_iter().collect();
     let method = checked.change.method();
     values.extend(method.map_or_default(Method::open_values));
     let mut rows = method.map_or_default(Method::details);
@@ -515,9 +512,9 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     rows.extend(audience_details(checked.audience));
     rows.extend(checked.window.details());
     let description = Description::new(
-        reason_from(&headlines),
+        headlines.reason(),
         Text::fixed("Sign-in method change"),
-        headlines,
+        headlines.into_lines(),
         (!values.is_empty()).then(|| joined(" ", values)),
         rows,
     )?;

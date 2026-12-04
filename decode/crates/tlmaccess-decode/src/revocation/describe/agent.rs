@@ -31,21 +31,17 @@ pub(super) fn describe(
     };
     let agents = judge(record, authority).map_err(refuse(Role::Agent))?;
     let mut details = record_details(record);
-    details.extend(
-        record
-            .add
-            .iter()
-            .zip(&agents)
-            .enumerate()
-            .map(|(position, (added, agent))| {
-                let text = Text::join([
-                    entry::named(added, Some(authority.doc())),
-                    Text::fixed(", for the agent "),
-                    escape(agent),
-                ]);
-                Detail::new(Text::join([Text::fixed("add "), number(position)]), text)
-            }),
-    );
+    for (position, (added, agent)) in record.add.iter().zip(&agents).enumerate() {
+        let text = Text::join([
+            entry::named(added, Some(authority.doc()))?,
+            Text::fixed(", for the agent "),
+            escape(agent),
+        ]);
+        details.push(Detail::new(
+            Text::join([Text::fixed("add "), number(position)]),
+            text,
+        ));
+    }
     let named = distinct(&agents);
     let kinds = record
         .add

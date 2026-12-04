@@ -918,8 +918,12 @@ func (r *deviceRun) scanned() ([]byte, error) {
 // input is what read takes from stdin when fromStdin is set, and otherwise from path, which [localstate.OpenPrivateFile] opens
 // and refuses unless it is a private regular file of this user's. No error repeats a byte of what was read.
 func (r *deviceRun) input(fromStdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
+	return ownerInput(r.p.Admin.In, fromStdin, path, what, read)
+}
+
+func ownerInput(stdin io.Reader, fromStdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
 	if fromStdin {
-		return read(r.p.Admin.In)
+		return read(stdin)
 	}
 	f, err := localstate.OpenPrivateFile(path)
 	if err != nil {
@@ -1253,11 +1257,18 @@ func (r *Approval) publishDeviceFor(ctx context.Context, m join.Matched, rec pub
 	if m.Flow() != agentdoc.FlowDeviceInvite || m.InviteID() != r.id {
 		return DevicePublished{}, errNotThisMatch
 	}
-	if err := checkLife(r.p.Life); err != nil {
+	return r.p.publishMatched(ctx, m, r.head, rec)
+}
+
+// publishMatched is the 1 publish of a device that a code matched, for both device flows, adding m's device to head under the
+// owner lock with rec. Each caller must first hold m to its own run: [Approval.publishDeviceFor] to its invite and
+// [RequestApproval.PublishDevice] to its join request.
+func (p Publisher) publishMatched(ctx context.Context, m join.Matched, head policydoc.Parsed, rec publishRecord) (DevicePublished, error) {
+	if err := checkLife(p.Life); err != nil {
 		return DevicePublished{}, err
 	}
-	d, p := deviceOf(m), r.p
-	p.onlyHead = r.head.Hash()
+	d := deviceOf(m)
+	p.onlyHead = head.Hash()
 	var published DevicePublished
 	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		var err error

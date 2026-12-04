@@ -137,7 +137,8 @@ pub(crate) fn describe_against(
     stored: Option<&Stored<'_>>,
 ) -> Result<Described, Refusal> {
     let doc = next.doc();
-    let step = follow(stored, doc, context)?;
+    let followed = follow(stored, doc, context)?;
+    let step = followed.step;
 
     let (report, agent_keys) = Report::between(stored.map(Stored::doc), doc);
     let against = stored.zip(step).map(|(stored, standing)| Against {
@@ -153,6 +154,7 @@ pub(crate) fn describe_against(
         doc,
         hash: hash_text(signed.hash()),
         stored,
+        tenant: followed.tenant,
         against,
         report: &report,
         headlines: order(Vec::new(), vec![lines], Vec::new()),

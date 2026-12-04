@@ -98,6 +98,31 @@ impl Headline {
     }
 }
 
+/// The headlines of an approval in signer.md's order, and which of them the OS prompt's reason names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ordered {
+    lines: Vec<Line>,
+    /// The place in `lines` of the first headline that widens power, or 0 when none does. The Touch ID dialog shows
+    /// only the reason, so a reason taken by field order could name a rename while the same signature adds a key.
+    lead: usize,
+}
+
+impl Ordered {
+    /// The OS prompt's reason: [`reason_from`] with the first widening headline in the place of the first headline.
+    pub(crate) fn reason(&self) -> Text {
+        reason_of(self.lines.get(self.lead), self.lines.len())
+    }
+
+    /// The headlines, in order.
+    pub(crate) fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    pub(crate) fn into_lines(self) -> Vec<Line> {
+        self.lines
+    }
+}
+
 /// The headlines of an approval in signer.md's order: `item1`, the lines of a change that drops a key that signs records,
 /// as `revocation.md` fixes them; then each document's headlines in the order of the request's chunks, each document's
 /// sorted by [`Headline::by_place`]; then each followed version's, from the lowest; then the fold. Of the narrowing
@@ -105,11 +130,14 @@ impl Headline {
 /// the first 4 by field and subject stay where they stand and the rest become "and N more narrowing changes". `item1`
 /// never folds, because `revocation.md` shows each of its lines. An approval with no headline at all opens with
 /// [`NOTHING`].
+///
+/// The reason's headline is the first of the documents' and the followed versions' that widens power, in that order,
+/// and the approval's first line when none does. A line of `item1` holds no class, so it leads only then.
 pub(crate) fn order(
     item1: Vec<Line>,
     documents: Vec<Vec<Headline>>,
     followed: Vec<Vec<Headline>>,
-) -> Vec<Line> {
+) -> Ordered {
     let headlines: Vec<Headline> = documents
         .into_iter()
         .chain(followed)
@@ -131,14 +159,18 @@ pub(crate) fn order(
     };
     let folded: HashSet<usize> = hidden.into_iter().map(|(at, _)| at).collect();
     let more = folded.len();
+    let kept: Vec<Headline> = headlines
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !folded.contains(at))
+        .map(|(_, headline)| headline)
+        .collect();
+    let lead = kept
+        .iter()
+        .position(|headline| headline.class == Class::Widens)
+        .map_or(0, |at| item1.len() + at);
     let mut lines = item1;
-    lines.extend(
-        headlines
-            .into_iter()
-            .enumerate()
-            .filter(|(at, _)| !folded.contains(at))
-            .map(|(_, headline)| headline.line),
-    );
+    lines.extend(kept.into_iter().map(|headline| headline.line));
     if more > 0 {
         lines.push(Line::join([
             Line::fixed("and "),
@@ -149,19 +181,22 @@ pub(crate) fn order(
     if lines.is_empty() {
         lines.push(Line::fixed(NOTHING));
     }
-    lines
+    Ordered { lines, lead }
 }
 
 /// The OS prompt's reason, the phrase after "Tilism Access is trying to": the first headline with its first letter
 /// lowered and a final period dropped, when that is a phrase that the prompt takes (a lowercase start, no final period,
 /// at most [`REASON_LIMIT`] characters), and otherwise "approve 1 change" or "approve N changes" by the number of
-/// headlines. So a reason never refuses a description whose headlines are good.
+/// headlines. So a reason never refuses a description whose headlines are good. It is the reason of a fixed form, whose
+/// headlines carry no class, and headlines that [`order`] built take theirs from [`Ordered::reason`].
 pub(crate) fn reason_from(headlines: &[Line]) -> Text {
-    headlines
-        .first()
-        .and_then(|first| as_reason(first.as_str()))
+    reason_of(headlines.first(), headlines.len())
+}
+
+/// The reason named by `lead`, 1 of `count` headlines, or the count form.
+fn reason_of(lead: Option<&Line>, count: usize) -> Text {
+    lead.and_then(|lead| as_reason(lead.as_str()))
         .unwrap_or_else(|| {
-            let count = headlines.len();
             let noun = if count == 1 { " change" } else { " changes" };
             Text::join([
                 Text::fixed("approve "),
@@ -236,7 +271,7 @@ mod tests {
             ("5 narrowings", vec![five], &["a", "b", "c", "d", "e"]),
         ];
         for (name, documents, want) in rows {
-            let got = order(Vec::new(), documents, Vec::new());
+            let got = order(Vec::new(), documents, Vec::new()).into_lines();
             assert_eq!(sorted(&got), want, "{name}");
             let folds = want.contains(&FOLD);
             assert_eq!(got.last().map(Line::as_str) == Some(FOLD), folds, "{name}");
@@ -250,7 +285,7 @@ mod tests {
             .map(|subject| headline("grants", subject, None))
             .collect();
         assert!(unjudged.iter().all(|line| line.class() == Class::Widens));
-        let got = order(Vec::new(), vec![unjudged], Vec::new());
+        let got = order(Vec::new(), vec![unjudged], Vec::new()).into_lines();
         assert_eq!(lines(&got), ["a", "b", "c", "d", "e"]);
     }
 
@@ -262,9 +297,54 @@ mod tests {
             headline("hosts", "a", Some(Class::Neutral)),
         ];
         let followed = vec![headline("agents", "y", Some(Class::Widens))];
-        let got = order(vec![Line::fixed("dropped")], vec![document], vec![followed]);
+        let got = order(vec![Line::fixed("dropped")], vec![document], vec![followed]).into_lines();
         assert_eq!(lines(&got), ["dropped", "z", "a", "b", "y"]);
-        assert_eq!(lines(&order(Vec::new(), Vec::new(), Vec::new())), [NOTHING]);
+        assert_eq!(
+            lines(order(Vec::new(), Vec::new(), Vec::new()).lines()),
+            [NOTHING]
+        );
+    }
+
+    /// The Touch ID dialog shows only the reason, so it names the widest change and never the first by field order.
+    #[test]
+    fn the_reason_names_the_first_widening_headline_and_the_first_line_when_none_widens() {
+        let line = |field, words: &'static str, class| {
+            Headline::new(
+                field,
+                Line::fixed("laptop"),
+                0,
+                Some(class),
+                Line::fixed(words),
+            )
+        };
+        let rename = line(
+            "admin_keys",
+            "Rename laptop's admin key to desk",
+            Class::Neutral,
+        );
+        let rows = [
+            (
+                "a rename and an emergency key",
+                vec![
+                    rename.clone(),
+                    line(
+                        "break_glass",
+                        "Add emergency key SHA256:x for every server",
+                        Class::Widens,
+                    ),
+                ],
+                "add emergency key SHA256:x for every server",
+            ),
+            (
+                "a rename and a narrowing",
+                vec![rename, line("hosts", "Remove host s1", Class::Narrows)],
+                "rename laptop's admin key to desk",
+            ),
+        ];
+        for (name, document, want) in rows {
+            let got = order(Vec::new(), vec![document], Vec::new());
+            assert_eq!(got.reason().as_str(), want, "{name}");
+        }
     }
 
     #[test]

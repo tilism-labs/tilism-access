@@ -45,13 +45,24 @@ var deviceAddFlags = slices.Concat(
 
 var deviceApproveFlags = slices.Concat(
 	[]Flag{{Name: "invite-id", Kind: String, Value: "ID", Help: "act only on the invite ID, the id of the invite of a document that this command printed or of an invite that device pending listed, which the app passes on every run"}},
+	[]Flag{{Name: "request-id", Kind: String, Value: "ID", Help: "approve the join request ID of a new device that signed in, the request_id that device pending listed, in place of an invite"}},
 	deviceRunFlags,
-	[]Flag{{Name: "cancel", Kind: Bool, Help: "cancel the open invite for LABEL, or with --invite-id the invite ID only"}},
+	[]Flag{
+		{Name: "cancel", Kind: Bool, Help: "cancel the open invite for LABEL, or with --invite-id the invite ID only"},
+		{Name: "reject", Kind: Bool, Help: "with --request-id, the owner's Reject, which cancels the join request at once"},
+		{Name: "not-me", Kind: Bool, Help: "with --request-id, the owner's \"I didn't do this\", which rejects the join request and blocks the sign-in that made it"},
+	},
+)
+
+// The invite's other flags are refused with --request-id, because a join request's run takes the typed code alone.
+var (
+	requestFlags     = []string{"request-id", "wait-s", "code-stdin", "code-file", "reject", "not-me"}
+	requestOnlyFlags = []string{"request-id", "reject", "not-me"}
 )
 
 // deviceActFlags are the flags of `device add` and `device approve` that each say what the run does next, of which a run takes
 // at most 1.
-var deviceActFlags = []string{"continue", "code-stdin", "code-file", "scan-stdin", "scan-file", "compare", "swap", "approve", "cancel"}
+var deviceActFlags = []string{"continue", "code-stdin", "code-file", "scan-stdin", "scan-file", "compare", "swap", "approve", "cancel", "reject", "not-me"}
 
 func deviceAddHandler(ctx context.Context, c *Call) error {
 	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}
@@ -63,10 +74,64 @@ func deviceAddHandler(ctx context.Context, c *Call) error {
 
 func deviceApproveHandler(ctx context.Context, c *Call) error {
 	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}
-	if !c.Has("json") {
+	switch {
+	case !c.Has("json"):
 		return deviceInTerminal(ctx, c, "device approve", deviceApproveFlags, p.ApproveDeviceInTerminal)
+	case c.Has("request-id"):
+		return requestApproveJSONWith(ctx, c, p.ApproveJoinRequest)
 	}
 	return deviceApproveJSONWith(ctx, c, p.ApproveDevice)
+}
+
+type requestRunner func(context.Context, publish.RequestArgs) (publish.RequestResult, error)
+
+// requestApproveJSONWith is `tilism device approve LABEL --request-id ID --json` over run. It holds the flags to their rules
+// ([Call.requestArgs]) before anything is opened and prints the document in 1 write after the run, so that an error leaves
+// stdout empty.
+func requestApproveJSONWith(ctx context.Context, c *Call, run requestRunner) error {
+	args, err := c.requestArgs(ctx)
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	res, err := run(ctx, args)
+	if err != nil {
+		return err
+	}
+	if err := jsondoc.Write(c.Stdout, newRequestDoc(res)); err != nil {
+		return err
+	}
+	return requestExit(res)
+}
+
+func (c *Call) requestArgs(ctx context.Context) (publish.RequestArgs, error) {
+	label, err := c.deviceLabel("device approve")
+	if err != nil {
+		return publish.RequestArgs{}, err
+	}
+	for _, f := range deviceApproveFlags {
+		switch {
+		case c.Repeated(f.Name):
+			return publish.RequestArgs{}, fmt.Errorf("--%s comes at most once", f.Name)
+		case c.Has(f.Name) && !slices.Contains(requestFlags, f.Name):
+			return publish.RequestArgs{}, fmt.Errorf("--%s is for an invite, and a join request's run takes only --%s", f.Name, strings.Join(requestFlags, ", --"))
+		}
+	}
+	ids := c.Values("request-id")
+	if len(ids) != 1 || !names.ValidHex16(ids[0]) {
+		return publish.RequestArgs{}, errors.New("--request-id takes the request_id of a request that device pending listed, 32 lower-case hexadecimal digits")
+	}
+	wait, err := c.waitS()
+	if err != nil {
+		return publish.RequestArgs{}, err
+	}
+	if err := c.checkAct("device approve", signer.InProcess(ctx)); err != nil {
+		return publish.RequestArgs{}, err
+	}
+	codeFile, err := c.absolutePath("code-file")
+	if err != nil {
+		return publish.RequestArgs{}, err
+	}
+	return publish.RequestArgs{Label: label, RequestID: ids[0], Wait: wait, CodeStdin: c.Has("code-stdin"), CodeFile: codeFile, Reject: c.Has("reject"), NotMe: c.Has("not-me")}, nil
 }
 
 // deviceInTerminal is the terminal form of command, with no --json and none of flags, run with each wait at --wait-s's
@@ -129,6 +194,11 @@ func (c *Call) deviceApproveArgs(ctx context.Context) (publish.DeviceArgs, error
 	args, err := c.deviceArgs(ctx, "device approve", deviceApproveFlags)
 	if err != nil {
 		return publish.DeviceArgs{}, err
+	}
+	for _, name := range requestOnlyFlags {
+		if c.Has(name) {
+			return publish.DeviceArgs{}, fmt.Errorf("--%s comes only with --request-id, for a join request", name)
+		}
 	}
 	if v := c.Values("invite-id"); len(v) > 0 {
 		if !names.ValidHex16(v[0]) {

@@ -92,3 +92,22 @@ func TestVerifyJoinRequestReadsARequestByTheStepsOfPairingMd(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckRevealHoldsTheRevealToTheRequestsCommit(t *testing.T) {
+	r := baseJoinRequest(t)
+	for _, row := range []struct {
+		name  string
+		nonce []byte
+		want  error
+	}{
+		{"the N of pairing.md's sign-in join", nonceOf(0x44), nil},
+		{"another N", nonceOf(0x45), ErrCommit},
+		{"an N of 31 bytes", nonceOf(0x44)[:NonceSize-1], ErrCommit},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if err := r.CheckReveal(row.nonce); !errors.Is(err, row.want) || (row.want == nil) != (err == nil) {
+				t.Errorf("CheckReveal = %v, want %v", err, row.want)
+			}
+		})
+	}
+}

@@ -51,6 +51,11 @@ const OwnerChangesFile = "owner-changes.json"
 // a key directory, because a pin is no key material.
 const InvitePinsDir = "invite-pins"
 
+// JoinRequestPinsDir is the directory of the approver's pins of the join requests that it answered, apart from
+// [InvitePinsDir] because a request_id is chosen by the new device and has the form of an invite_id, so 1 directory would
+// let a joiner name its request after an invite whose pin this device keeps.
+const JoinRequestPinsDir = "join-request-pins"
+
 // DeviceInvitesDir is the directory of the records of a device invite and of its approvals, beside [InvitePinsDir], which
 // keeps the pin and the count of the same invites. It is not in a key directory, because a record holds no key material.
 const DeviceInvitesDir = "device-invites"

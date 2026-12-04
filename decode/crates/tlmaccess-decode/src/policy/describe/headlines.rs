@@ -469,8 +469,15 @@ impl Lines<'_> {
                 Line::join([Line::fixed("Run the routine CA on "), at(&now.name)?]),
                 vec![relay(&now.relay_key)],
             ),
-            (Some(was), Some(now)) if !now.differing(was).is_empty() => opened(
+            (Some(was), Some(now)) if now.name != was.name => opened(
                 Line::join([Line::fixed("Move the routine CA to "), at(&now.name)?]),
+                vec![relay(&now.relay_key)],
+            ),
+            (Some(was), Some(now)) if !now.differing(was).is_empty() => opened(
+                Line::join([
+                    Line::fixed("Replace the relay key of the routine CA on "),
+                    at(&now.name)?,
+                ]),
                 vec![relay(&now.relay_key)],
             ),
             (Some(was), None) => Line::join([
@@ -924,6 +931,23 @@ mod tests {
     }
 
     #[test]
+    fn a_ca_host_that_keeps_its_name_and_gets_another_relay_key_reads_as_a_replaced_key_and_not_a_move()
+     {
+        let old = head();
+        let mut new = head();
+        if let Some(host) = new.ca_host.as_mut() {
+            host.relay_key = KeyLine::parse(LAPTOP).expect("a key line");
+        }
+        let lines = order(Vec::new(), vec![of(&old, &new)], Vec::new()).into_lines();
+        let lines: Vec<&str> = lines.iter().map(Line::as_str).collect();
+        let want = format!(
+            "Replace the relay key of the routine CA on ca.example.test (relay key {})",
+            KeyLine::parse(LAPTOP).expect("a key line").fingerprint()
+        );
+        assert_eq!(lines, [want.as_str()]);
+    }
+
+    #[test]
     fn a_removal_that_the_threshold_holds_never_folds_behind_narrowings_that_sort_before_it() {
         let old = head();
         let mut new = head();
@@ -940,7 +964,7 @@ mod tests {
                 )
             })
             .collect();
-        let lines = order(Vec::new(), vec![earlier, of(&old, &new)], Vec::new());
+        let lines = order(Vec::new(), vec![earlier, of(&old, &new)], Vec::new()).into_lines();
         let lines: Vec<&str> = lines.iter().map(Line::as_str).collect();
         assert!(lines.contains(&"Remove phone's admin key"), "{lines:?}");
     }

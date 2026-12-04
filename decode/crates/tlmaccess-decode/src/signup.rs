@@ -14,7 +14,7 @@ use crate::document::{
     Claimed, Document, MAX_KEYS, MAX_RECOVERY_KEYS, READ_KEY_TYPES, decoded, require_type,
     threshold_fits,
 };
-use crate::headline::{Class, Headline, Line, order, reason_from};
+use crate::headline::{Class, Headline, Line, order};
 use crate::key_line::KeyLine;
 use crate::names::{SignupAudience, check_hash, check_signup_audience};
 use crate::refusal::Refusal;
@@ -72,6 +72,7 @@ const ONE_SECRET_WHY: &str = "2 of the admin keys and read keys are 1 key, and a
 const RECOVERY_TWICE_WHY: &str = "2 of the recovery keys are 1 key";
 const RECOVERY_TWIN_WHY: &str =
     "a recovery key shares an admin key's identity and is not that admin key";
+const RECOVERY_READ_WHY: &str = "a recovery key shares a read key's identity, and a key has 1 role";
 const NOT_ADMIN_WHY: &str = "this key is not an admin key of the account that the sign-up makes";
 
 /// The role that an array of the claims gives its keys, as a sentence starts it and as a row of the details names it.
@@ -138,7 +139,8 @@ impl<'a> Claims<'a> {
 
     /// The anchor's rules of its keys, each by its owner as the policy reader calls it: no 2 admin or read keys of 1
     /// identity and read keys of the read key types (policydoc.md rules 2 and 3), and no 2 recovery keys of 1 identity,
-    /// none outside `admin_keys` sharing an admin key's identity (signin.md, "The sign-up claims object").
+    /// none outside `admin_keys` sharing an admin key's or a read key's identity (signin.md, "The sign-up claims
+    /// object").
     fn check_keys(&self) -> Result<(), &'static str> {
         let mut claimed = Claimed::default();
         for key in &self.admin_keys {
@@ -165,6 +167,15 @@ impl<'a> Claims<'a> {
                 .any(|admin| admin.identity() == key.identity() && admin.wire() != key.wire());
             if twin {
                 return Err(RECOVERY_TWIN_WHY);
+            }
+            // A read key is no admin key, so this recovery key stands outside `admin_keys`, and the first document would
+            // hold 1 key in 2 places, which its key list refuses (policydoc.md, "The rules of the key list").
+            if self
+                .read_keys
+                .iter()
+                .any(|read| read.identity() == key.identity())
+            {
+                return Err(RECOVERY_READ_WHY);
             }
         }
         Ok(())
@@ -231,9 +242,9 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         }),
     );
     let description = Description::new(
-        reason_from(&headlines),
+        headlines.reason(),
         Text::fixed("Sign-up"),
-        headlines,
+        headlines.into_lines(),
         Some(open),
         details(&claims, admins),
     )?;

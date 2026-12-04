@@ -149,8 +149,10 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	}
 }
 
+const deviceApproveHeading = "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID | --request-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel | --reject | --not-me]`"
+
 func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`")
+	examples := jsondoctest.Examples(t, deviceApproveHeading)
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7,
@@ -163,8 +165,8 @@ func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 		{"a reveal of this device that waits for the code", publish.DeviceResult{Approver: "phone", TriesLeft: 3, Waiting: publish.DeviceWaitCode}},
 		{"a first reveal of another device", publish.DeviceResult{Approver: "laptop", End: publish.DeviceEndApproveElsewhere}},
 	}
-	if len(examples) != len(tests) {
-		t.Fatalf("the device approve --json section holds %d json examples, want %d", len(examples), len(tests))
+	if len(examples) != len(tests)+3 {
+		t.Fatalf("the device approve --json section holds %d json examples, want %d of an invite and 3 of a join request", len(examples), len(tests))
 	}
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

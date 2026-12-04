@@ -245,19 +245,20 @@ pub(crate) fn describe_call(context: &Context, request: &Request<'_>) -> Result<
 
 /// Describes the document of a token by signer.md's fixed form ("Approval headlines"), and signs the preimage of
 /// exactly that document. The procedure, the audience, the body hash and the times are text that the requester writes,
-/// so they are in the details and in no headline.
+/// so they are in the details and in no headline. The audience's tenant is open too when nothing held it, which is an
+/// admin key's token on a device with no stored policy and no enrolled tenant.
 fn describe(kind: &Kind, context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(kind.namespace, request.message, &kind.limits, kind.fields)?;
     let claims = Claims::of(&document, kind.has_body)?;
     let checked = claims.check(context).map_err(|why| document.refuse(why))?;
-    hold(context, &document, checked.audience.tenant)?;
+    let tenant = hold(context, &document, checked.audience.tenant)?;
 
     let headlines = vec![Line::fixed(kind.headline)];
     let description = Description::new(
         reason_from(&headlines),
         Text::fixed(kind.label),
         headlines,
-        None,
+        tenant.open(checked.audience.tenant),
         details(&claims, checked),
     )?;
     Ok(decoded(kind.namespace, request, description))

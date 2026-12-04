@@ -243,6 +243,32 @@ pub fn swap_proof(
     secret: &[u8; SWAP_SECRET_LEN],
     inputs: &Inputs<'_>,
 ) -> Result<Hashed, RunIdFault> {
+    let (input, mac) = swap_mac(secret, inputs)?;
+    let hash = mac.finalize().into_bytes().into();
+    Ok(Hashed { input, hash })
+}
+
+/// Whether `proof` is the role swap's proof of `secret` over `inputs` ([`swap_proof`]), compared in constant time, as
+/// Go's `VerifySwapProof` compares with `hmac.Equal`. A caller checks a proof through this and never by comparing
+/// [`Hashed::hash`] itself, whose time would tell an attacker how many leading bytes of a guess are right.
+///
+/// # Errors
+///
+/// [`RunIdFault`] for a `run_id` that is not 32 lower-case hexadecimal digits.
+pub fn verify_swap_proof(
+    proof: &[u8],
+    secret: &[u8; SWAP_SECRET_LEN],
+    inputs: &Inputs<'_>,
+) -> Result<bool, RunIdFault> {
+    let (_, mac) = swap_mac(secret, inputs)?;
+    Ok(mac.verify_slice(proof).is_ok())
+}
+
+/// The input of the role swap's proof and the HMAC keyed with `secret` that has read it.
+fn swap_mac(
+    secret: &[u8; SWAP_SECRET_LEN],
+    inputs: &Inputs<'_>,
+) -> Result<(Vec<u8>, Hmac<Sha256>), RunIdFault> {
     let run_id = run_id_bytes(inputs.flow, inputs.run_id)?;
     let input = framed("tlmaccess-sas-swap-v1", &code_fields(inputs, &run_id));
     // RFC 2104 pads a key shorter than the hash's block with zero bytes, so the secret padded to SHA-256's block is the
@@ -251,8 +277,7 @@ pub fn swap_proof(
     key[..SWAP_SECRET_LEN].copy_from_slice(secret);
     let mut mac = <Hmac<Sha256> as KeyInit>::new(&key);
     mac.update(&input);
-    let hash = mac.finalize().into_bytes().into();
-    Ok(Hashed { input, hash })
+    Ok((input, mac))
 }
 
 /// The hash of pairing.md's "The confirmation code", over N, the `commit_nonce`, and E, the `answer_nonce`. The flow is

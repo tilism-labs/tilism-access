@@ -522,7 +522,11 @@ fn head_of_tenant(tenant: &str) -> PolicyHead {
 
 /// What a row of the audience table wants of a token.
 enum Want {
+    /// Signs with the tenant held, so the approval holds no open value.
     Signs,
+    /// Signs with nothing to hold the tenant to, so the approval shows the audience's tenant open (signer.md, item 5
+    /// of the open values).
+    SignsOpen,
     /// The `Malformed` refusal of the token's own namespace, with this sentence.
     Why(&'static str),
     Refusal(Refusal),
@@ -539,12 +543,12 @@ enum Want {
 fn a_token_is_signed_only_for_the_tenant_of_the_stored_policy_or_of_the_device() {
     let rows = [
         (
-            "neither, the admin key: only the grammar holds, because the owner approves the token",
+            "neither, the admin key: only the grammar holds, and the owner approves the token with its tenant open",
             KeyRole::Admin,
             None,
             None,
             OTHER_TENANT,
-            Want::Signs,
+            Want::SignsOpen,
         ),
         (
             "neither, the read key: a device that knows no tenant signs nothing without a prompt",
@@ -641,9 +645,11 @@ fn a_token_is_signed_only_for_the_tenant_of_the_stored_policy_or_of_the_device()
                 &context,
                 &stdin::stdin(namespace, document.as_bytes()),
             )
-            .map(drop);
+            .map(|decoded| decoded.description().change().map(str::to_owned));
+            let open = format!("Your account's tenant is {}.", &OTHER_TENANT[..8]);
             let held = match &want {
-                Want::Signs => got == Ok(()),
+                Want::Signs => got == Ok(None),
+                Want::SignsOpen => got == Ok(Some(open)),
                 Want::Why(why) => got == Err(Refusal::Malformed { namespace, why }),
                 Want::Refusal(refusal) => got == Err(refusal.clone()),
                 Want::StoredName => {

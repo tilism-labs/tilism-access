@@ -11,6 +11,7 @@ use tlmaccess_decode::canonical::{Field, Object, Schema, read};
 use tlmaccess_decode::pairing::{
     self, Flow, Hashed, Inputs, Kind, PayloadRefusal, PayloadWant, SWAP_SECRET_LEN, Scanned, Typo,
     code, commitment, confirmation, payload, read_payload, read_typed, swap_proof,
+    verify_swap_proof,
 };
 
 const FAMILY: &str = "pairing";
@@ -232,7 +233,11 @@ fn run(case: &Object) -> Result<(), String> {
         "confirm" => confirmation(&inputs),
         _ => {
             let secret = given.secret()?.ok_or("a proof case gives no secret")?;
-            swap_proof(&secret, &inputs)
+            let proof = swap_proof(&secret, &inputs);
+            if let Ok(proof) = &proof {
+                verifies(proof.hash(), &secret, &inputs)?;
+            }
+            proof
         }
     };
     let hashed: Hashed = hashed.map_err(|err: pairing::RunIdFault| err.to_string())?;
@@ -256,6 +261,25 @@ fn run(case: &Object) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `proof` verifies through `verify_swap_proof`, and the same proof with its last bit flipped does not.
+fn verifies(
+    proof: &[u8; 32],
+    secret: &[u8; SWAP_SECRET_LEN],
+    inputs: &Inputs<'_>,
+) -> Result<(), String> {
+    let mut flipped = *proof;
+    flipped[31] ^= 1;
+    match (
+        verify_swap_proof(proof, secret, inputs),
+        verify_swap_proof(&flipped, secret, inputs),
+    ) {
+        (Ok(true), Ok(false)) => Ok(()),
+        got => Err(format!(
+            "verify_swap_proof gives {got:?} for the proof and for it with 1 bit flipped"
+        )),
+    }
 }
 
 fn hold_scan(

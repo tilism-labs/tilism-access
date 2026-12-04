@@ -457,9 +457,17 @@ pub(crate) const RETIRE_LEAD: &str = "A retire ends the record ";
 /// of its entries, with their keys named by `head`, the verified policy head when the describer holds one. It takes the
 /// target as held, because a describer of a record to sign refuses a retire whose target it lacks (revocation.md,
 /// "Describing a record"); a caller with no target decides for itself how to word that case.
-pub(crate) fn retire_sentence(id: &str, target: &Held, head: Option<&Doc>) -> Text {
+///
+/// # Errors
+///
+/// [`Refusal::Description`] when `head` holds a name of a key outside its grammar.
+pub(crate) fn retire_sentence(
+    id: &str,
+    target: &Held,
+    head: Option<&Doc>,
+) -> Result<Text, Refusal> {
     let record = &target.record;
-    Text::join([
+    Ok(Text::join([
         Text::fixed(RETIRE_LEAD),
         escape(id),
         Text::fixed(" of the role "),
@@ -467,9 +475,9 @@ pub(crate) fn retire_sentence(id: &str, target: &Held, head: Option<&Doc>) -> Te
         Text::fixed(", which applies on "),
         scope_text(&record.scope),
         Text::fixed(" and holds "),
-        holdings(record, head),
+        holdings(record, head)?,
         Text::fixed("."),
-    ])
+    ]))
 }
 
 /// Where a retire of a record of 1 scope ends a target of another: a retire acts on a host whose set holds its own
@@ -587,27 +595,31 @@ impl<'a> Ends<'a> {
     /// The sentence of each target, in the order of the retire's first naming: [`retire_sentence`], and for a target
     /// that a record of 1 server ends on fewer servers than the target applies on, a sentence that names where. That is
     /// a target of another server, which it ends nowhere, and a target of the tenant, which it ends on 1 server alone.
-    pub(crate) fn sentences(&self) -> Vec<Text> {
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] when the head holds a name of a key outside its grammar.
+    pub(crate) fn sentences(&self) -> Result<Vec<Text>, Refusal> {
         self.targets
             .iter()
             .map(|target| {
-                let sentence = retire_sentence(&target.id, target, self.head);
+                let sentence = retire_sentence(&target.id, target, self.head)?;
                 let reach = match (self.meets(target), &target.record.scope) {
                     (Meet::Nowhere, _) => Text::fixed("none of its entries"),
                     (Meet::Server(server), RevocationScope::Tenant) => Text::join([
                         Text::fixed("its entries only on "),
                         Reach::ended(&[server], false).text(),
                     ]),
-                    _ => return sentence,
+                    _ => return Ok(sentence),
                 };
-                Text::join([
+                Ok(Text::join([
                     sentence,
                     Text::fixed(" This record applies only on "),
                     scope_text(self.by),
                     Text::fixed(", so the retire ends "),
                     reach,
                     Text::fixed("."),
-                ])
+                ]))
             })
             .collect()
     }
@@ -657,17 +669,19 @@ impl<'a> Ends<'a> {
 /// What a record holds: its entries, or for a record with none, its retires, because a record of only `retire` is
 /// legal (revocation.md, "The revocation record object") and a sentence that named nothing would read as a record that
 /// holds nothing. The reader refuses a record with neither, so one with no entry holds at least 1 retire.
-fn holdings(record: &Record<HeldRole>, head: Option<&Doc>) -> Text {
+fn holdings(record: &Record<HeldRole>, head: Option<&Doc>) -> Result<Text, Refusal> {
     if !record.add.is_empty() {
-        return joined(
-            "; ",
-            record.add.iter().map(|entry| named_entry(entry, head)),
-        );
+        let entries = record
+            .add
+            .iter()
+            .map(|entry| named_entry(entry, head))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(joined("; ", entries));
     }
-    Text::join([
+    Ok(Text::join([
         Text::fixed("no entry, only "),
         counted(record.retire.len(), "retire", "retires"),
-    ])
+    ]))
 }
 
 #[cfg(test)]
@@ -942,13 +956,13 @@ mod tests {
                     r#"{{"add":[{{"key":"{KEY}"}}],"role":"{role}","scope":"{scope}","tenant":"{TENANT}","ts":1690000007}}"#
                 );
                 let held = Held::read(namespace, message.as_bytes(), Vec::new()).expect("a record");
-                let entry = named_entry(&held.record.add[0], None);
+                let entry = named_entry(&held.record.add[0], None).expect("a head-free name");
                 let id = &held.id;
                 let want = format!(
                     "A retire ends the record {id} of the role {role}, which applies on {words} and holds {}.",
                     entry.as_str()
                 );
-                let got = retire_sentence(id, &held, None);
+                let got = retire_sentence(id, &held, None).expect("a head-free sentence");
                 assert_eq!(got.as_str(), want, "{role} at {scope}");
             }
         }
@@ -983,7 +997,9 @@ mod tests {
                 held.id
             );
             assert_eq!(
-                retire_sentence(&held.id, &held, None).as_str(),
+                retire_sentence(&held.id, &held, None)
+                    .expect("a head-free sentence")
+                    .as_str(),
                 want,
                 "{name}"
             );

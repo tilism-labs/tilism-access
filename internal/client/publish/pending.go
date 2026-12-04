@@ -60,11 +60,17 @@ type PendingIdentity struct {
 // pendingIdentity is the identity of a listed request. A request with none is an error and never an anonymous request, because
 // the approver shows who made it.
 func pendingIdentity(stored *ownerv1.StoredJoinRequest) (PendingIdentity, error) {
-	id := stored.GetIdentity()
-	if id == nil {
+	if stored.GetIdentity() == nil {
 		return PendingIdentity{}, errors.New("the coordination service lists a join request with no sign-in identity, so nothing was listed")
 	}
-	return PendingIdentity{MethodID: id.GetMethodId(), Method: id.GetMethod(), Email: id.Email, Login: id.Login, PasskeyLabel: id.PasskeyLabel}, nil
+	return pendingIdentityOf(stored.GetIdentity()), nil
+}
+
+func pendingIdentityOf(id *ownerv1.JoinIdentity) PendingIdentity {
+	if id == nil {
+		return PendingIdentity{}
+	}
+	return PendingIdentity{MethodID: id.GetMethodId(), Method: id.GetMethod(), Email: id.Email, Login: id.Login, PasskeyLabel: id.PasskeyLabel}
 }
 
 // PendingRefused is a listed invite or join request that this device did not offer, which holds nothing that an app could
@@ -162,12 +168,16 @@ func (a *Approval) listRequests(ctx context.Context, out *Pending) error {
 		if err != nil {
 			return err
 		}
-		out.Requests = append(out.Requests, PendingRequest{
-			RequestID: req.RequestID, Label: req.Label, Kind: req.Kind, TS: time.Unix(int64(req.TS), 0), //nolint:gosec // G115: DecodeJoinRequest's grammar bounds ts
-			Version: req.Version, Head: req.Head, OwnHead: checkRequestHead(a.head, req) == nil, Identity: identity,
-		})
+		out.Requests = append(out.Requests, pendingRequestOf(req, a.head, identity))
 	}
 	return nil
+}
+
+func pendingRequestOf(req agentdoc.JoinRequest, head policydoc.Parsed, identity PendingIdentity) PendingRequest {
+	return PendingRequest{
+		RequestID: req.RequestID, Label: req.Label, Kind: req.Kind, TS: time.Unix(int64(req.TS), 0), //nolint:gosec // G115: DecodeJoinRequest's grammar bounds ts
+		Version: req.Version, Head: req.Head, OwnHead: checkRequestHead(head, req) == nil, Identity: identity,
+	}
 }
 
 // checkRequestHead requires the request's version and head to both be those of the head that this device follows, and returns

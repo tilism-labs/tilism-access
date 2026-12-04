@@ -112,6 +112,7 @@ func Commands() Table {
 			Example: "tilism device approve desktop --json", InCall: true, Handler: deviceApproveHandler},
 		{Name: "device pending", Sets: Owner, Summary: "list the open device invites and the join requests that wait for one of your devices to approve, which an app reads",
 			Output: "device pending --json (cmd/tilism/JSON.md)", Example: "tilism device pending --json", InCall: true, Handler: devicePendingHandler},
+		signinBlockEntry(), signinBlocksEntry(), signinUnblockEntry(),
 		{Name: "key list", Sets: Owner, Summary: "show this device's account and list its keys", Output: "key list --json (cmd/tilism/JSON.md)",
 			Example: "tilism key list --json", InCall: true, Handler: keyListHandler},
 		{Name: "key review", Sets: Owner, Summary: "show the records that a dropped key signed and that can still act on a server, and retire the ones you choose",

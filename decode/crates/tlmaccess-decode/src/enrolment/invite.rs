@@ -115,7 +115,7 @@ impl<'a> Invite<'a> {
             Line::time(self.expires),
         ]);
         let headline = Headline::new(field, Line::name(&name), 0, Some(Class::Widens), line);
-        order(Vec::new(), vec![vec![headline]], Vec::new())
+        order(Vec::new(), vec![vec![headline]], Vec::new()).into_lines()
     }
 
     pub(super) fn details(&self) -> [Detail; 5] {

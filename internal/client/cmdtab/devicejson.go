@@ -63,6 +63,51 @@ func newDeviceDoc(r publish.DeviceResult) deviceDoc {
 	return doc
 }
 
+const requestDocVersion = 1
+
+// requestDoc is the document of a join request's run. Every key is always present, and a key with no value is null. request
+// is `device pending`'s entry of the request, so the app shows the same facts in both.
+type requestDoc struct {
+	V          int               `json:"v"`
+	Label      string            `json:"label"`
+	Request    pendingRequestDoc `json:"request"`
+	CodeResult *string           `json:"code_result"`
+	TriesLeft  *int              `json:"tries_left"`
+	WaitingFor []string          `json:"waiting_for"`
+	End        *string           `json:"end"`
+	Confirm    *confirmDoc       `json:"confirm"`
+}
+
+// confirmDoc is the confirmation code that the approver shows once the owner's code matched, as text and as the payload of 7
+// fields of its QR code.
+type confirmDoc struct {
+	Code    string `json:"code"`
+	Payload string `json:"payload"`
+}
+
+// newRequestDoc sets tries_left only while the run waits for the code and at the end `mismatch`.
+func newRequestDoc(r publish.RequestResult) requestDoc {
+	doc := requestDoc{
+		V: requestDocVersion, Label: r.Label, Request: newPendingRequestDoc(r.Request), CodeResult: orNull(r.CodeResult),
+		WaitingFor: []string{}, End: orNull(r.End),
+	}
+	if r.Waiting != "" {
+		doc.WaitingFor = []string{r.Waiting}
+	}
+	if r.Waiting == publish.DeviceWaitCode || r.End == publish.DeviceEndMismatch {
+		doc.TriesLeft = &r.TriesLeft
+	}
+	if r.Confirm != nil {
+		doc.Confirm = &confirmDoc{Code: r.Confirm.Text, Payload: r.Confirm.Payload}
+	}
+	return doc
+}
+
+// requestExit is 0 for the end `joined` and 3 for every other document, with r.Refusal as the 1 line on stderr.
+func requestExit(r publish.RequestResult) error {
+	return deviceExit(publish.DeviceResult{End: r.End, Refusal: r.Refusal})
+}
+
 func orNull(s string) *string {
 	if s == "" {
 		return nil

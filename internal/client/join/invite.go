@@ -493,6 +493,8 @@ type Expected struct {
 	code    []byte
 	end     time.Time
 	matched Matched
+	// confirm is the confirmation code of device-signin, which [Expected.Confirm] shows only for a match.
+	confirm []byte
 	pins    *Pins
 	view    *runView
 }
@@ -661,6 +663,8 @@ func (e *Expected) Forget() {
 	if e != nil {
 		clear(e.code)
 		e.code = nil
+		clear(e.confirm)
+		e.confirm = nil
 		if e.view != nil {
 			clear(e.view.nonce)
 			e.view.nonce = nil

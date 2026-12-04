@@ -8,7 +8,7 @@ use crate::certificate_rules::{
 };
 use crate::decoded::{Decoded, ToSign};
 use crate::description::{Description, Detail};
-use crate::headline::{Class, Headline, KeyName, Line, Name, order, reason_from};
+use crate::headline::{Class, Headline, KeyName, Line, Name, order};
 use crate::names::check_address;
 use crate::policy::{Doc, Stored};
 use crate::refusal::{CertFault, Refusal};
@@ -94,9 +94,9 @@ pub(crate) fn describe(context: &Context, tbs: &[u8]) -> Result<Decoded, Refusal
         Vec::new(),
     );
     let description = Description::new(
-        reason_from(&headlines),
+        headlines.reason(),
         Text::fixed(kind.label()),
-        headlines,
+        headlines.into_lines(),
         None,
         details(&certificate),
     )?;

@@ -40,6 +40,26 @@ pub(crate) fn tenant_sentence(tenant: &str) -> Text {
     ])
 }
 
+/// Whether an approval held the tenant of what it signs to this device's tenant, which is the stored policy's or the
+/// enrolled tenant ID. signer.md has every approval either hold the tenant or show it open ("Approval headlines", the
+/// paragraph on `tenant`, `version` and `previous`), so each hold says which it did, and a describer opens the tenant
+/// through [`TenantHold::open`] alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum TenantHold {
+    Held,
+    Unheld,
+}
+
+impl TenantHold {
+    /// [`tenant_sentence`] of `tenant` when nothing held it, and `None` when the hold did. It comes first of the
+    /// approval's open values, because the tenant is item 5 of signer.md's list and no approval that can leave it unheld
+    /// holds an earlier item.
+    pub(crate) fn open(self, tenant: &str) -> Option<Text> {
+        (self == Self::Unheld).then(|| tenant_sentence(tenant))
+    }
+}
+
 /// `none`, which is how an empty list or an absent field reads.
 pub(crate) fn none() -> Text {
     Text::fixed("none")

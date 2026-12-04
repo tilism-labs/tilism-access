@@ -2179,9 +2179,10 @@ fn a_document_is_refused_unless_it_follows_the_stored_policy_and_is_fresh() {
 }
 
 /// A first policy becomes the head that picks the tenant of every token the read key signs, so it is for the tenant that
-/// the device is enrolled in when the device has one.
+/// the device is enrolled in when the device has one. With no enrolled tenant nothing holds it, so its tenant is open
+/// (signer.md, item 5 of the open values).
 #[test]
-fn a_first_policy_is_for_the_enrolled_tenant_when_the_device_has_one() {
+fn a_first_policy_is_for_the_enrolled_tenant_and_shows_its_tenant_open_when_nothing_holds_it() {
     const ENROLLED: &str = "01234567-89ab-cdef-0123-456789abcdef";
     let base = base();
     let own = edit(
@@ -2190,17 +2191,30 @@ fn a_first_policy_is_for_the_enrolled_tenant_when_the_device_has_one() {
         &format!(r#""tenant":"{ENROLLED}""#),
     );
     let cases = [
-        ("a policy of the enrolled tenant", own, Ok(())),
+        (
+            "a policy of the enrolled tenant",
+            Some(ENROLLED),
+            own,
+            Ok(None),
+        ),
+        (
+            "a policy on a device with no enrolled tenant",
+            None,
+            base.clone(),
+            Ok(Some("Your account's tenant is 0b1f4c9e.".to_owned())),
+        ),
         (
             "a policy of another tenant",
+            Some(ENROLLED),
             base,
             Err(Refusal::Chain(ChainFault::EnrolledTenant)),
         ),
     ];
     let failures: Vec<String> = cases
         .into_iter()
-        .filter_map(|(name, text, want)| {
-            let got = describe_enrolled(Some(ENROLLED), None, FRESH, &text).map(drop);
+        .filter_map(|(name, enrolled, text, want)| {
+            let got = describe_enrolled(enrolled, None, FRESH, &text)
+                .map(|decoded| decoded.description().change().map(str::to_owned));
             ensure(got == want, || {
                 format!("{name}: wanted {want:?}, got {got:?}")
             })

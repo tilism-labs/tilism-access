@@ -237,6 +237,16 @@ fn claims_that_break_a_rule_of_signin_md_or_of_the_anchor_are_refused_with_the_r
             "a recovery key shares an admin key's identity and is not that admin key",
         ),
         (
+            "a recovery key that is a read key",
+            device.clone(),
+            Claims {
+                recovery_keys: example().read_keys,
+                ..example()
+            }
+            .json(),
+            "a recovery key shares a read key's identity, and a key has 1 role",
+        ),
+        (
             "1 recovery key twice",
             device.clone(),
             Claims {

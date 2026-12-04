@@ -77,6 +77,30 @@ func (r JoinRequest) validate() error {
 // produce, and the error wraps [bundle.ErrKey].
 func (r JoinRequest) PublicKey() (ssh.PublicKey, error) { return names.KeyLine(r.Key) }
 
+// CheckReveal holds nonce, the new device's reveal N, to the request's commit. A nonce that is not [NonceSize] bytes, or
+// that misses the commit, is [ErrCommit].
+func (r JoinRequest) CheckReveal(nonce []byte) error {
+	if len(nonce) != NonceSize {
+		return refuse(ErrCommit, "the reveal is %d bytes, and a nonce is %d", len(nonce), NonceSize)
+	}
+	key, err := r.PublicKey()
+	if err != nil {
+		return err
+	}
+	extra, err := JoinCommitExtra(key, r.Head)
+	if err != nil {
+		return err
+	}
+	got, err := Commitment(FlowDeviceSignin, r.Tenant, r.RequestID, nonce, extra)
+	if err != nil {
+		return err
+	}
+	if got != r.Commit {
+		return refuse(ErrCommit, "the reveal does not meet the join request's commitment")
+	}
+	return nil
+}
+
 // VerifyJoinRequest checks payload's size, then its fields by [DecodeJoinRequest], then sig by the request's own key in
 // [NamespaceJoinRequest], and last that its tenant is tenant, refusing another with [bundle.ErrScope]. No field is
 // trusted before the signature: the request returned is decoded from the bytes that the signature covers.

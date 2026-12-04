@@ -24,7 +24,7 @@ use crate::policy::describe::need::Need;
 use crate::refusal::Refusal;
 use crate::revocation::authority::{Authority, Judged};
 use crate::revocation::document::{Entry, Record, Role, Shape};
-use crate::show::{counted, joined, number, sentence_list};
+use crate::show::{TenantHold, counted, joined, number, sentence_list};
 use crate::text::Text;
 
 /// How many entries the change sentence names, strongest first, besides the keys of CAs, which it always names. The
@@ -70,7 +70,7 @@ impl Row<'_> {
 /// with no target, so that no description leaves a retire unsaid.
 ///
 /// With no stored policy nothing is judged and the description says so, since the owner reads the record and approves
-/// it: its tenant is shown and not checked.
+/// it: its tenant is not checked, so it opens the change (signer.md, item 5 of the open values).
 pub(super) fn describe(
     record: &Record,
     authority: Option<&Authority<'_>>,
@@ -79,6 +79,7 @@ pub(super) fn describe(
     if !record.retire.is_empty() && targets.is_none_or(<[Held]>::is_empty) {
         return Err(Refusal::RevocationEndsUnseen);
     }
+    let tenant = hold(record, authority).map_err(refuse(Role::Owner))?;
     let rows = judge(record, authority).map_err(refuse(Role::Owner))?;
     let head = authority.map(Authority::doc);
     let ends = targets
@@ -89,16 +90,23 @@ pub(super) fn describe(
     let floor = is_floor(authority, ends.is_some());
     let mut details = record_details(record);
     details.extend(need.map(|need| Detail::labelled("signatures needed", signatures(need, floor))));
-    details.extend(rows.iter().enumerate().map(|(position, row)| {
-        let text = entry::text(row.entry, row.judged.as_ref(), head);
-        Detail::new(Text::join([Text::fixed("add "), number(position)]), text)
-    }));
+    for (position, row) in rows.iter().enumerate() {
+        let text = entry::text(row.entry, row.judged.as_ref(), head)?;
+        details.push(Detail::new(
+            Text::join([Text::fixed("add "), number(position)]),
+            text,
+        ));
+    }
     details.extend(ends.iter().flat_map(Ends::details));
+    let change = change(&rows, need, authority, floor, ends.as_ref())?;
     Description::new(
         reason(record, ends.as_ref()),
         Text::fixed("Revocation"),
         headlines(record, authority.is_some(), ends.as_ref())?,
-        Some(change(&rows, need, authority, floor, ends.as_ref())),
+        Some(joined(
+            " ",
+            tenant.open(&record.tenant).into_iter().chain([change]),
+        )),
         details,
     )
 }
@@ -139,12 +147,15 @@ fn headlines(record: &Record, stored: bool, ends: Option<&Ends<'_>>) -> Result<V
     Ok(lines)
 }
 
-/// Holds the record to the stored policy's tenant and judges each of its entries, or reads them as they are when there is
-/// no stored policy.
+/// Holds the record to the stored policy's tenant, or leaves it unheld when there is no stored policy.
+fn hold(record: &Record, authority: Option<&Authority<'_>>) -> Result<TenantHold, Fault> {
+    authority.map_or(Ok(TenantHold::Unheld), |authority| {
+        authority.check_tenant(record).map(|()| TenantHold::Held)
+    })
+}
+
+/// Judges each entry of the record, or reads them as they are when there is no stored policy.
 fn judge<'a>(record: &'a Record, authority: Option<&Authority<'a>>) -> Result<Vec<Row<'a>>, Fault> {
-    if let Some(authority) = authority {
-        authority.check_tenant(record)?;
-    }
     record
         .add
         .iter()
@@ -180,11 +191,16 @@ fn change(
     authority: Option<&Authority<'_>>,
     floor: bool,
     ends: Option<&Ends<'_>>,
-) -> Text {
-    let revoked = (!rows.is_empty()).then(|| revokes(rows, authority.map(Authority::doc)));
-    let retires = ends.into_iter().flat_map(Ends::sentences);
+) -> Result<Text, Refusal> {
+    let revoked = (!rows.is_empty())
+        .then(|| revokes(rows, authority.map(Authority::doc)))
+        .transpose()?;
+    let retires = ends.map(Ends::sentences).transpose()?.unwrap_or_default();
     let needed = needs(rows, need, authority, floor);
-    joined(" ", revoked.into_iter().chain(retires).chain([needed]))
+    Ok(joined(
+        " ",
+        revoked.into_iter().chain(retires).chain([needed]),
+    ))
 }
 
 /// The rows that the change sentence names, strongest first: every CA key, and the `NAMED` strongest of the other rows,
@@ -215,7 +231,7 @@ fn named_rows<'r, 'a>(rows: &'r [Row<'a>]) -> Vec<&'r Row<'a>> {
 /// What the entries revoke, counted by kind, and the strongest of them by name: those that touch admin access and the
 /// keys of CAs first, and then keys, principals, lines, IDs and serials. `rows` must not be empty, so a caller says
 /// nothing of a record that adds no entry, which only a record of a retire is.
-fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Text {
+fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Result<Text, Refusal> {
     let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
     for row in rows {
         *kinds.entry(Kind::of(&row.entry.shape)).or_default() += 1;
@@ -224,7 +240,7 @@ fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Text {
     let mut listed: Vec<Text> = named
         .iter()
         .map(|row| entry::text(row.entry, row.judged.as_ref(), head))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let more = rows.len().saturating_sub(named.len());
     if more > 0 {
         listed.push(Text::join([
@@ -233,7 +249,7 @@ fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Text {
             Text::fixed(" more, which the details list"),
         ]));
     }
-    Text::join([
+    Ok(Text::join([
         Text::fixed("It revokes "),
         sentence_list(
             kinds
@@ -244,7 +260,7 @@ fn revokes(rows: &[Row<'_>], head: Option<&Doc>) -> Text {
         Text::fixed(", the strongest first: "),
         joined("; ", listed),
         Text::fixed("."),
-    ])
+    ]))
 }
 
 /// Whether the record's need is a floor and not the whole of what its retires need. A retire acts at the price of its

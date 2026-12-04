@@ -109,6 +109,8 @@ type coordinatorFake struct {
 
 	joinRequests     *ownerv1.ListJoinRequestsResponse
 	joinRequestsFail error
+	joinRuns         *joinRequestFake
+	joinBlocks       *joinBlockFake
 
 	mu       sync.Mutex
 	head     *commonv1.Entry
@@ -262,9 +264,16 @@ func (f *coordinatorFake) answerWithStatusLine(w http.ResponseWriter, reason str
 
 // readSigners are the keys that may sign a read token: the anchor's admin and read keys while the tenant has no head, and
 // once it has one only those of that head, so a backup key that a thief removed is no longer trusted. The caller holds f.mu.
-func (f *coordinatorFake) readSigners() []ssh.PublicKey {
+func (f *coordinatorFake) readSigners() []ssh.PublicKey { return f.signers(true) }
+
+func (f *coordinatorFake) adminSigners() []ssh.PublicKey { return f.signers(false) }
+
+func (f *coordinatorFake) signers(withRead bool) []ssh.PublicKey {
 	if f.head == nil {
-		return append(slices.Clone(f.anchor), f.anchorRead...)
+		if withRead {
+			return append(slices.Clone(f.anchor), f.anchorRead...)
+		}
+		return slices.Clone(f.anchor)
 	}
 	draft, err := policydoc.ParseDraft(f.head.GetObject())
 	if err != nil {
@@ -275,8 +284,10 @@ func (f *coordinatorFake) readSigners() []ssh.PublicKey {
 	for _, k := range doc.AdminKeys.All() {
 		lines = append(lines, k.Key)
 	}
-	for _, k := range doc.ReadKeys.All() {
-		lines = append(lines, k.Key)
+	if withRead {
+		for _, k := range doc.ReadKeys.All() {
+			lines = append(lines, k.Key)
+		}
 	}
 	signers := []ssh.PublicKey{}
 	for _, line := range lines {
@@ -331,6 +342,9 @@ func (f *coordinatorFake) accepts(r *http.Request, body []byte) bool {
 	err = tok.Check(readauth.Expect{Tenant: r.Header.Get(coordinator.TenantHeader), Services: []*svc.Service{f.service}, Procedure: r.URL.Path, Now: f.now()})
 	f.mu.Lock()
 	signers := f.readSigners()
+	if r.URL.Path == ownerv1connect.OwnerServiceLiftJoinBlockProcedure {
+		signers = f.adminSigners()
+	}
 	f.mu.Unlock()
 	i := slices.IndexFunc(signers, func(k ssh.PublicKey) bool { return ssh.FingerprintSHA256(k) == tok.Claims().Key })
 	if err != nil || i < 0 {

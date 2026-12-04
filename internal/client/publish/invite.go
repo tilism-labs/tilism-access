@@ -871,22 +871,27 @@ func (r *Approval) Check(ctx context.Context, expected *join.Expected, typed []b
 // counts for nothing.
 func (r *Approval) Count(ctx context.Context, match func(now time.Time) (join.Matched, error)) (join.Matched, error) {
 	m, err := match(r.p.Admin.Now())
+	open := func() (*join.Pins, error) { return join.OpenPins(r.paths.Owner, r.p.Admin.Now()) }
+	return countInput(ctx, m, err, open, r.id, r.cancelAfter)
+}
+
+func countInput(ctx context.Context, m join.Matched, err error, open func() (*join.Pins, error), id string, cancel func(context.Context, error) error) (join.Matched, error) {
 	switch {
 	case errors.Is(err, join.ErrSwapFailed):
-		return join.Matched{}, r.cancelAfter(ctx, err)
+		return join.Matched{}, cancel(ctx, err)
 	case !errors.Is(err, join.ErrMismatch):
 		return m, err
 	}
-	pins, err := join.OpenPins(r.paths.Owner, r.p.Admin.Now())
+	pins, err := open()
 	if err != nil {
 		return join.Matched{}, fmt.Errorf("the code that differed could not be counted, so nothing was approved: %w", err)
 	}
-	n, err := pins.Miss(r.id)
+	n, err := pins.Miss(id)
 	switch {
 	case err != nil:
 		return join.Matched{}, fmt.Errorf("the code that differed could not be counted, so nothing was approved: %w", err)
 	case n >= join.MaxMisses:
-		return join.Matched{}, r.cancelAfter(ctx, join.ErrMismatch)
+		return join.Matched{}, cancel(ctx, join.ErrMismatch)
 	}
 	return join.Matched{}, &MismatchError{TriesLeft: join.MaxMisses - n}
 }

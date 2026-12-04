@@ -5,7 +5,7 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
-use crate::headline::{Class, Headline, Line, Name, order, reason_from};
+use crate::headline::{Class, Headline, Line, Name, order};
 use crate::key_line::KeyLine;
 use crate::names::{check_server_name, check_tenant_uuid};
 use crate::refusal::Refusal;
@@ -99,9 +99,9 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
     let headline = Headline::new("key", Line::name(&server), 0, Some(Class::Widens), line);
     let headlines = order(Vec::new(), vec![vec![headline]], Vec::new());
     let description = Description::new(
-        reason_from(&headlines),
+        headlines.reason(),
         Text::fixed("Host key"),
-        headlines,
+        headlines.into_lines(),
         None,
         vec![
             Detail::labelled("server", escape(&document.host)),

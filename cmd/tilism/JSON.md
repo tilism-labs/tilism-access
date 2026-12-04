@@ -4503,7 +4503,7 @@ The rules, each of which holds for version 1:
 9. It never holds the device token or a word of it other than its label, its tenant, its `INVITE_ID` and its version, a passphrase, a private key or a nonce E, and it holds the pairing code only in `code` after `--compare` and in `payload` after `--swap`, which are the 2 ways that pairing.md lets an approver show it ("The rules of every flow"). The code that the owner typed and the scan reach the run by stdin or PATH and are not echoed. The app keeps those, `code`, `payload` and the token out of every push and every log, and so logs no stdin, no PATH, no FILE and no document of a run.
 10. The examples in this section are real output, because a test of the CLI compares each to what `device add --json` prints, from the build of this form on (#764).
 
-## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`
+## `tilism device approve LABEL --json [--wait-s N] [--invite-id ID | --request-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel | --reject | --not-me]`
 
 This approves, on this device, the open device invite for LABEL, for a program that runs it, such as the Tilism Access app. Every
 owner device with an entry in the invite's seal can approve, the device that made the invite included (spec/pairing.md, "The
@@ -4617,9 +4617,88 @@ document has `end` set and runs the form again, with no `--invite-id`, only when
 That invite has its own `invite_id` and so no record, so it starts from nothing, and no end of an earlier invite for
 LABEL is printed for it, the `joined` of a device that `tilism key revoke LABEL` has since removed included.
 
+From the build of #908 on, `--request-id ID` approves a join request in place of an invite: a new owner device that signed
+in and asks the owner's devices to add it (spec/pairing.md, "Device sign-in"). ID is the `request_id` of an entry of
+`device pending --json`'s `requests`, in 32 lower-case hexadecimal digits, and an ID in another spelling is exit 2. LABEL is
+the device's name as the owner typed it. The run takes `--wait-s N`, `--code-stdin` or `--code-file PATH` by the rules of
+`device add`, and `--reject` and `--not-me`, which come only with `--request-id`. Every other flag of this form is exit 2
+beside `--request-id`, because a join request's code crosses only by typing in this build, and `--reject` or `--not-me`
+without `--request-id` is exit 2 too, as are the 2 of them together, since a run takes at most 1 act flag. The run goes by pairing.md's "The approver's steps", and each refusal below ends it with nothing on stdout and 1
+`tilism:` line on stderr, at exit 1.
+
+1. It follows its head under the owner lock, as step 3 does, and reads the request with `GetJoinRequest`. The request is
+   verified by pairing.md's "Verifying a join request" for this device's tenant, so another tenant's is refused with `Scope`
+   and a signature that fails with its reason. A request whose `label` is not LABEL is refused, and the line names the
+   request's label, because the owner typed the name of the device that they mean, and the device that a match publishes
+   then has that name. None of these keeps, answers or asks anything.
+2. It keeps the request's `request_id` with the SHA-256 of its bytes in `join-request-pins/`, beside `invite-pins/` and apart
+   from it, until 630 seconds after the request's `ts`. Other bytes under a kept `request_id` are refused with `Stale`.
+3. A `ts` more than 630 seconds behind this device's clock, or more than 30 ahead of it, is refused with `Window`.
+4. A request whose `version` and `head` are not those of the head that this device follows is refused with `Head`, and the
+   line says that this device sees another policy.
+5. A device that the head does not take, a 16th admin key, a label that an admin key holds or a key that the head holds
+   already, is refused with the head's own reason. A head that holds the request's device already, from an earlier run's
+   publish, skips this step, so that a rerun still shows the confirmation code.
+6. It draws its answer once, keeps it beside the pin, and posts it with `AnswerJoinRequest`. A request that holds the answer
+   of another device ends `approve-elsewhere`, with a `tilism:` line that says to approve it there.
+7. It waits up to N seconds for the new device's reveal with `GetJoinRequest`, and with none prints the document that waits
+   for `reveal`. A request that ended with no reveal ends `cancelled` or `expired`, and one that the service says is approved,
+   or in no state, with no reveal is refused, because no approval can come before a reveal. A reveal served with other bytes than the
+   kept ones, or one that does not meet the request's `commit`, cancels the request with `CancelJoinRequest` and the reason
+   `MISMATCH`, and is refused with `Stale` or `Commit`.
+8. It takes the code that the owner typed, as step 11 of `device add` takes a typed code, and counts every code that
+   differs in `join-request-pins/`, across runs. The 3rd cancels the request with `MISMATCH` and ends `mismatch`.
+9. On a match it publishes the device that the request carries, its admin key with the request's `key`, `label` and
+   `kind`, and its read key with its `read_key` and `seal_key`, as 1 unit, as step 12 of `device add` publishes a device,
+   and ends `joined` with the confirmation code.
+
+`--reject` is the owner's Reject. After step 1 it cancels the request at once with `CancelJoinRequest` and the reason
+`OWNER`, and ends `cancelled`, or `expired` when the service says that the request had ended. A request that the service
+says is approved already is exit 1, with a line that says how to revoke the device.
+
+`--not-me` is the owner's "I didn't do this", which the terminal asks as the 2nd question after a no. After step 1 it calls
+`BlockJoinIdentity` with the request's `request_id` and nothing else, under a call token of the read key, which the service
+answers by blocking the sign-in identity that made the request from the account, ending that identity's sessions and deleting its join
+codes, handles and join requests, the request of this run included. So the run cancels nothing of its own, keeps no pin, answers
+nothing and publishes nothing, and it ends `blocked`, with `confirm` null. A block only moves toward no, so a request that the service says is approved,
+or whose device this device's head holds already, is exit 1 with nothing blocked, and a line that says to run `tilism key revoke
+LABEL` and `tilism signin block --method ID`, with the request's `identity.method_id` for ID. A request that the service no
+longer holds is exit 1 with nothing blocked, and a line that names the same `tilism signin block`. The block is listed by
+`tilism signin blocks --json`, and `tilism signin unblock BLOCK_ID --json` lifts it.
+
+A run of `--request-id` prints a document of its own, `v` 1, in which every key is always present:
+
+- `label` is LABEL, an account name and so a plain JSON string.
+- `request` is an object, the entry of `device pending --json`'s `requests` for the request, with the same keys, types and
+  meanings (that section, rules 4 to 6): `request_id`, `label`, `kind`, `ts`, `version`, `head`, `own_head` and `identity`.
+  `identity` is the coordination service's word, and the app shows it as that beside the request.
+- `code_result` is a string or null, `typo` or `differs` for the code that this run read, as in `device add` (its rule 5).
+- `tries_left` is an integer or null, the codes that this device still takes for the request, set while `waiting_for` holds
+  `code` and on the end `mismatch`, where it is 0.
+- `waiting_for` is a list of at most 1 string: `reveal` while the new device has not revealed, which the app waits for by
+  calling again with no act flag, and `code` while the run waits for the owner's code. A reader treats a value that it
+  doesn't know as still waiting.
+- `end` is a string or null: `joined`, `mismatch`, `cancelled`, `expired` or `approve-elsewhere`, as `device add`'s rule 7
+  names them for an invite, with `joined` the only end of exit 0, and `blocked`, which only `--not-me` reaches, at exit 3. A
+  reader shows an end that it doesn't know as an end with no retry.
+- `confirm` is an object or null, set on the end `joined` alone, which only a match reaches. `confirm.code` is a string, the
+  confirmation code (spec/pairing.md, "The confirmation code") as a code is shown, 4 characters, a hyphen and 4 more.
+  `confirm.payload` is a string, the scan payload of 7 fields of the kind `confirm` that the app draws as a QR code beside
+  the text. The owner types the code, or the new device's camera reads the payload, on the new device. Neither is printed in
+  any other document or line, and the app shows them only on the screen of this approval.
+
+The exits are those of `device add`'s rule 8, and a run goes on from where it stopped when the app runs it again with the
+same LABEL and ID, because each step takes the result of the run before it: the pin, the kept answer and the count.
+
 In a terminal, the form is `tilism device approve LABEL`, with no `--json` and none of these flags, which waits for the join
 until it ends, asks `y/N` at the warning, says which device made the invite and when, and asks for the code on the
-terminal.
+terminal. From the build of #908 on, when exactly 1 live join request of the tenant verifies and has the `label` LABEL, it
+approves that request in place of an invite: it says the device's `kind`, when it signed, and the sign-in identity that
+made it, as the coordination service's word, asks `y/N` whether it is the owner's new device, of which a no is the Reject
+and is asked once more `y/N` whether it was not the owner who signed in, of which a yes is `--not-me` and ends at exit 0 with
+a line that says the sign-in is blocked, waits for the reveal, asks for the code, and on a match says the confirmation code for the owner to type on the new
+device. More than 1 such request is exit 1, with each one said and a line that says to reject the others in the Tilism
+Access app.
 
 The examples are the invite of `device add`'s examples, which `laptop` made, approved on `phone`. The document once `phone`
 has revealed first, and the app asks the owner for the code that `desktop` shows:
@@ -4643,6 +4722,53 @@ The document of the same invite on `phone` when `laptop` revealed first:
   "invite": {"id": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", "expires": "2023-11-14T22:28:20Z", "tenant": "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", "version": 7, "anchor_check": null, "invited_by": "laptop", "invited_at": "2023-11-14T22:13:20Z"},
   "approver": "laptop", "code_result": null, "tries_left": null, "waiting_for": [], "retry": null, "end": "approve-elsewhere",
   "ways": [], "code": null, "payload": null, "proof_result": null, "payload_reason": null
+}
+```
+
+The join request of `device pending`'s example from `phone`, approved with `--request-id`, once the new device revealed and
+the app asks the owner for the code:
+
+```json
+{
+  "v": 1,
+  "label": "phone",
+  "request": {
+    "request_id": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f", "label": "phone", "kind": "se", "ts": "2023-11-14T22:13:40Z",
+    "version": 7, "head": "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "own_head": true,
+    "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null}
+  },
+  "code_result": null, "tries_left": 3, "waiting_for": ["code"], "end": null, "confirm": null
+}
+```
+
+The same request once the code matched and the device is published:
+
+```json
+{
+  "v": 1,
+  "label": "phone",
+  "request": {
+    "request_id": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f", "label": "phone", "kind": "se", "ts": "2023-11-14T22:13:40Z",
+    "version": 7, "head": "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "own_head": true,
+    "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null}
+  },
+  "code_result": null, "tries_left": null, "waiting_for": [], "end": "joined",
+  "confirm": {"code": "1FVD-K9QF", "payload": "tlmaccess-pair:1:device-signin:2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f::confirm:1FVDK9QF"}
+}
+```
+
+The same request after `--not-me`, which exits 3:
+
+```json
+{
+  "v": 1,
+  "label": "phone",
+  "request": {
+    "request_id": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f", "label": "phone", "kind": "se", "ts": "2023-11-14T22:13:40Z",
+    "version": 7, "head": "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", "own_head": true,
+    "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null}
+  },
+  "code_result": null, "tries_left": null, "waiting_for": [], "end": "blocked", "confirm": null
 }
 ```
 
@@ -4702,6 +4828,123 @@ The rules, each of which holds for version 1:
 8. No key, nonce, commitment or seal key of a request appears here, and no code. `head` is the hash of a public policy, and the keys of rule 4 and rule 6 are all that a request shows.
 9. Exit 0 prints the document. A list that can't be read, a signature check that could not run and a request that the service lists with no identity are each an error and never an empty list. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The `json` examples in this section are real output, because a test of the CLI compares each to what `device pending --json` prints.
+
+## `tilism signin block --method ID --json`
+
+This is the owner's "I didn't do this" for a sign-in that is not a join request that waits: a sign-in whose request has aged
+out, or that made none, which the app shows as a row of the account's activity or of its sign-in methods. It blocks the sign-in
+identity that the method names from the account, for a program that runs it, such as the Tilism Access app, and it runs in a
+call into the app, because it reads nothing from stdin. For a sign-in that has a waiting join request the app runs `device
+approve LABEL --request-id ID --not-me --json`, which is the same act under the request's own ID.
+
+ID is the `method_id` of the row, 32 lower-case hexadecimal digits, which is the `identity.method_id` of `device pending`'s requests
+and of the sign-in rows that name a method. This command has no
+other form, so `--json` and `--method` are both required, and an ID in another spelling, a 2nd `--method`, a positional argument
+and a missing `--json` are each exit 2 with nothing on stdout, before any state is read. The command sends `BlockJoinIdentity`
+with that `method_id` and nothing else, under a call token of the read key, because a block only moves toward no. The service
+then blocks the identity from signing in to the account in any way, ends the identity's sessions, and deletes its join codes,
+handles and join requests. It writes the account's activity row `identity.blocked`, and this command writes none.
+
+The document, with every key always present:
+
+```json
+{
+  "v": 1,
+  "block": {
+    "block_id": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null},
+    "blocked_at": "2023-11-14T22:13:20Z"
+  }
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. `block` is the block that the coordination service holds for the identity, which for an identity that was blocked already is
+   the block that it held. `block_id` is the service's random ID of the block in 32 lower-case hexadecimal digits, which `signin
+   unblock` takes. `identity` is the sign-in identity that the block holds out, with the keys and the meanings of `device
+   pending`'s rule 6, and it is the service's word. `blocked_at` is when the service stored the block, in RFC 3339 and UTC.
+3. Exit 0 prints the document. A method that the service does not hold is exit 1 with 1 `tilism:` line that says that nothing was
+   blocked, and so is an account that holds the most blocks, 64, whose line says to lift one with `signin unblock`. Exit 2 prints
+   nothing on stdout, as above. Exit 75 and exit 77 print nothing on stdout and mean that nothing was done: another tilism command
+   holds the lock, or this device's read key is locked. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
+4. The `json` example in this section is real output, because a test of the CLI compares it to what `signin block --json` prints.
+
+## `tilism signin blocks --json`
+
+This lists the sign-in identities that are blocked from the account, newest first, for a program that shows them, such as the
+Tilism Access app's list of blocks, from which an owner lets a sign-in in again with `signin unblock`. It takes no
+argument and no other flag, has no terminal form, signs nothing, and reads under a read token. A flag that is missing or an
+argument that is given is exit 2 with nothing on stdout.
+
+```json
+{
+  "v": 1,
+  "blocks": [
+    {
+      "block_id": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+      "identity": {"method_id": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "method": "apple", "email": "ada@example.com", "login": null, "passkey_label": null},
+      "blocked_at": "2023-11-14T22:13:20Z"
+    },
+    {
+      "block_id": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+      "identity": {"method_id": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b", "method": "passkey", "email": null, "login": null, "passkey_label": "Ada's iPad"},
+      "blocked_at": "2023-11-13T08:00:00Z"
+    }
+  ]
+}
+```
+
+The document when nothing is blocked:
+
+```json
+{"v": 1, "blocks": []}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. `blocks` holds each block in the coordination service's order, which is newest first, at most 64, and is `[]` when there is none.
+   Each entry has the 3 keys of `signin block`'s rule 2 with the same types and meanings, and all of it is the service's word but
+   `block_id`.
+3. Exit 0 prints the document. A list that can't be read is an error and never an empty list. Exit 75 and exit 77 print nothing on
+   stdout and mean that nothing was done, as for `signin block`. Any other exit prints nothing on stdout and 1 `tilism:` line on
+   stderr.
+4. The `json` examples in this section are real output, because a test of the CLI compares each to what `signin blocks --json`
+   prints.
+
+## `tilism signin unblock BLOCK_ID --json`
+
+This lets a blocked sign-in identity sign in to the account again, for a program that runs it, such as the Tilism Access app, from its list of blocks.
+BLOCK_ID is the `block_id` of an entry of `signin blocks --json`, 32 lower-case hexadecimal digits, and it is
+the only argument: this command takes `--json` and no other flag, and an ID in another spelling, no ID, a 2nd argument and a
+missing `--json` are each exit 2 with nothing on stdout, before any state is read.
+
+A lift moves toward yes, so it is the one call of these 3 commands that no read key may sign. An admin key of this device's
+policy signs the call token for `LiftJoinBlock`, which is the key that signs for this device, and the owner approves it with that
+key's own touch or prompt. Before the key is asked, this command says on stderr what the touch is for, in 1 line that ends "which
+lets the sign-in that it holds out sign in to your account again", and the signer shows the call as its own window shows it. The
+service takes the lift only from an admin key of the account's head, and answers a token of a read key with `unauthenticated`.
+It writes the account's activity row `identity.unblocked`, and this command writes none.
+
+The document, which only a lift that the service took prints:
+
+```json
+{"v": 1, "block_id": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. `block_id` is BLOCK_ID, the block that the service deleted.
+3. Exit 0 prints the document. A lift that is refused is exit 1 with nothing on stdout and 1 `tilism:` line on stderr, and it is
+   never a document: a block that the service does not hold says that nothing was lifted, a token that the service refused says so
+   and that the clock should be right, and a key that the owner declined is an error too. A lift that the owner declined at the
+   key leaves the block as it was. Exit 2 prints nothing on stdout, as above. Exit 75 prints nothing on stdout and means that nothing
+   was done, as for `signin block`.
+4. The `json` example in this section is real output, because a test of the CLI compares it to what `signin unblock --json`
+   prints.
 
 ## `tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`
 `tilism host join --peek --json [--wait-s N] (--code-stdin | --code-file PATH)`

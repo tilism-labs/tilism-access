@@ -45,7 +45,16 @@ type Pins struct{ dir string }
 // pin. It removes the temporary files of every pin whose invite's expires plus 30 seconds is before now, and keeps the
 // pin and its count.
 func OpenPins(owner string, now time.Time) (*Pins, error) {
-	dir := filepath.Join(owner, localstate.InvitePinsDir)
+	return openPinsIn(filepath.Join(owner, localstate.InvitePinsDir), now)
+}
+
+// OpenRequestPins is [OpenPins] for the join requests of device-signin, in a directory of its own. A request_id is chosen by
+// the new device, so 1 directory would let a joiner name its request after an invite whose pin and count this device keeps.
+func OpenRequestPins(owner string, now time.Time) (*Pins, error) {
+	return openPinsIn(filepath.Join(owner, localstate.JoinRequestPinsDir), now)
+}
+
+func openPinsIn(dir string, now time.Time) (*Pins, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("join: the invite pins: %w", err)
 	}
@@ -270,6 +279,49 @@ func (p *Pins) readWay(id string) (Way, [agentdoc.SwapSecretSize]byte, error) {
 }
 
 func wayName(id string) string { return id + ".way" }
+
+// Answer is the answer nonce E of the pinned join request id. The first call draws E from rand and keeps it in
+// `<id>.answer` by create-if-absent, so the run of 1 request posts 1 E on this device; the caller clears E.
+func (p *Pins) Answer(id string, rand io.Reader) ([]byte, error) {
+	if err := ownerv1.CheckID(id); err != nil {
+		return nil, fmt.Errorf("join: the request pin: %w", err)
+	}
+	if _, err := os.Lstat(filepath.Join(p.dir, id)); err != nil {
+		return nil, fmt.Errorf("join: an answer is kept only with its request's pin: %w", err)
+	}
+	drawn := make([]byte, agentdoc.NonceSize)
+	defer clear(drawn)
+	if _, err := io.ReadFull(rand, drawn); err != nil {
+		return nil, fmt.Errorf("join: the answer could not be drawn: %w", err)
+	}
+	line := []byte(hex.EncodeToString(drawn) + "\n")
+	err := p.create(answerName(id), line)
+	clear(line)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	return p.keptAnswer(id)
+}
+
+func (p *Pins) keptAnswer(id string) ([]byte, error) {
+	raw, err := p.read(answerName(id))
+	defer clear(raw)
+	if err != nil {
+		return nil, err
+	}
+	hexAnswer, nl := bytes.CutSuffix(raw, []byte("\n"))
+	answer := make([]byte, agentdoc.NonceSize)
+	// The answer is checked as bytes, so that no copy of it is made that clear can't reach.
+	if nl && len(hexAnswer) == hex.EncodedLen(len(answer)) && !bytes.ContainsAny(hexAnswer, "ABCDEF") {
+		if _, err := hex.Decode(answer, hexAnswer); err == nil {
+			return answer, nil
+		}
+	}
+	clear(answer)
+	return nil, fmt.Errorf("join: the answer %s is not one that a run writes. Move it away", filepath.Join(p.dir, answerName(id)))
+}
+
+func answerName(id string) string { return id + ".answer" }
 
 // create makes the file name of the store with data, by create-if-absent. An error that [errors.Is] matches with [fs.ErrExist]
 // is a file there already.

@@ -66,15 +66,19 @@ func newDevicePendingDoc(p publish.Pending) devicePendingDoc {
 		})
 	}
 	for _, r := range p.Requests {
-		doc.Requests = append(doc.Requests, pendingRequestDoc{
-			RequestID: r.RequestID, Label: r.Label, Kind: r.Kind, TS: jsondoc.Time(r.TS), Version: r.Version, Head: r.Head,
-			OwnHead: r.OwnHead, Identity: newPendingIdentityDoc(r.Identity),
-		})
+		doc.Requests = append(doc.Requests, newPendingRequestDoc(r))
 	}
 	for _, r := range p.Refused {
 		doc.Refused = append(doc.Refused, pendingRefusedDoc{Of: r.Of, N: r.N, Why: r.Why})
 	}
 	return doc
+}
+
+func newPendingRequestDoc(r publish.PendingRequest) pendingRequestDoc {
+	return pendingRequestDoc{
+		RequestID: r.RequestID, Label: r.Label, Kind: r.Kind, TS: jsondoc.Time(r.TS), Version: r.Version, Head: r.Head,
+		OwnHead: r.OwnHead, Identity: newPendingIdentityDoc(r.Identity),
+	}
 }
 
 func newPendingIdentityDoc(id publish.PendingIdentity) pendingIdentityDoc {

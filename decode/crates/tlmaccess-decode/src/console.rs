@@ -131,7 +131,8 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         .as_ref()
         .ok_or_else(|| document.refuse(NO_POLICY_WHY))
         .and_then(Stored::open)?;
-    hold_to(context, Some(&stored), &document, audience.tenant)?;
+    // A console sign-in shows the tenant open whether or not it is held (signer.md, item 5 of the open values).
+    let _held = hold_to(context, Some(&stored), &document, audience.tenant)?;
     let console = stored
         .doc()
         .console_url()

@@ -10,7 +10,7 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
-use crate::headline::{Class, Headline, Line, Name, order, reason_from};
+use crate::headline::{Class, Headline, Line, Name, order};
 use crate::names::{check_account_name, check_hash, check_hex16, is_digest};
 use crate::refusal::Refusal;
 use crate::request::Context;
@@ -136,9 +136,9 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
     );
     let headlines = order(Vec::new(), vec![vec![headline]], Vec::new());
     let description = Description::new(
-        reason_from(&headlines),
+        headlines.reason(),
         Text::fixed("Join request"),
-        headlines,
+        headlines.into_lines(),
         context
             .anchor()
             .is_none()

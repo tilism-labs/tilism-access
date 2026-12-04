@@ -749,9 +749,11 @@ fn an_owner_record_with_no_stored_policy_is_described_with_its_tenant_and_nothin
         description.headlines()[0]
     );
     assert!(
-        description.change().is_some_and(|change| change.ends_with(
-            "No policy is stored on this Mac, so this cannot say how many admin keys the record needs, or whether it names an admin key or a break-glass key."
-        )),
+        description.change().is_some_and(|change| change
+            .starts_with(&format!("Your account's tenant is {ACCOUNT_NAME}. "))
+            && change.ends_with(
+                "No policy is stored on this Mac, so this cannot say how many admin keys the record needs, or whether it names an admin key or a break-glass key."
+            )),
         "{:?}",
         description.change()
     );

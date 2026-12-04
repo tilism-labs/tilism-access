@@ -5,10 +5,10 @@ use super::report::{Action, Kind, Report};
 use crate::change::operator_name;
 use crate::description::{Description, Detail};
 use crate::head::Step;
-use crate::headline::{Line, reason_from};
+use crate::headline::{Line, Ordered};
 use crate::policy::Doc;
 use crate::refusal::Refusal;
-use crate::show::{account_name, number, sentence_list};
+use crate::show::{TenantHold, account_name, joined, number, sentence_list};
 use crate::text::{Text, escape};
 use crate::utc::signed_moment;
 
@@ -30,11 +30,13 @@ pub(super) struct Facts<'a> {
     pub(super) hash: String,
     /// The stored policy, or `None` when none is stored.
     pub(super) stored: Option<&'a Doc>,
+    /// Whether `follow` held the document's tenant to the stored or the enrolled one.
+    pub(super) tenant: TenantHold,
     /// `None` when no policy is stored.
     pub(super) against: Option<Against>,
     pub(super) report: &'a Report,
     /// The headlines in signer.md's order.
-    pub(super) headlines: Vec<Line>,
+    pub(super) headlines: Ordered,
 }
 
 /// The description of a policy, and the change sentence and the rows of its comparison apart from it, which a publish
@@ -47,9 +49,10 @@ pub(super) struct Told {
 
 /// Builds the description of a policy.
 ///
-/// It opens with the headlines, and the reason is the first of them ([`reason_from`]). The open values are the console
-/// URLs of a move ([`open`]). The details start with the change sentence ([`change`]) and where the document stands
-/// against the stored policy ([`applies`]), and then hold what the document is and every row of the comparison.
+/// It opens with the headlines, and the reason is the first of them that widens power ([`Ordered::reason`]). The open
+/// values are the tenant when nothing held it and the console URLs of a move ([`open`]). The details start with the
+/// change sentence ([`change`]) and where the document stands against the stored policy ([`applies`]), and then hold
+/// what the document is and every row of the comparison.
 ///
 /// # Errors
 ///
@@ -64,9 +67,9 @@ pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
         .chain(rows.iter().cloned())
         .collect();
     let description = Description::new(
-        reason_from(&facts.headlines),
+        facts.headlines.reason(),
         Text::fixed("Policy"),
-        facts.headlines.clone(),
+        facts.headlines.lines().to_vec(),
         open(facts),
         told,
     )?;
@@ -77,9 +80,21 @@ pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
     })
 }
 
-/// The values of a policy's change that the owner compares, which are the old and the new `console_url` (signer.md,
-/// "Approval headlines", item 6 of the open values), or `None` when the console stays.
+/// The values of a policy that the owner compares (signer.md, "Approval headlines", items 5 and 6 of the open values):
+/// its tenant when nothing held it, and the old and the new `console_url` when the console changes. `None` when it holds
+/// neither.
 fn open(facts: &Facts<'_>) -> Option<Text> {
+    let values: Vec<Text> = facts
+        .tenant
+        .open(&facts.doc.tenant)
+        .into_iter()
+        .chain(console(facts))
+        .collect();
+    (!values.is_empty()).then(|| joined(" ", values))
+}
+
+/// The old and the new `console_url` of a change, or `None` when the console stays.
+fn console(facts: &Facts<'_>) -> Option<Text> {
     let (was, now) = (facts.stored?.console_url(), facts.doc.console_url());
     let sentence = match (was, now) {
         (Some(was), Some(now)) if was != now => Text::join([

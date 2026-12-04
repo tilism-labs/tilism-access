@@ -247,7 +247,7 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Result<Carried, Refusal> {
         }
         headlines.extend(regains.into_iter().flatten());
         if carries_nothing {
-            sums.add(record, &entries, &retires, endings, describer.head());
+            sums.add(record, &entries, &retires, endings, describer.head())?;
         }
     }
     if carries_nothing {
@@ -380,9 +380,10 @@ impl Sums {
         retires: &[Retire<'_, 'a>],
         endings: &Endings<'_>,
         head: &Doc,
-    ) {
-        let listing = listing_bytes(record, entries, retires, endings, head);
+    ) -> Result<(), Refusal> {
+        let listing = listing_bytes(record, entries, retires, endings, head)?;
         self.listings = self.listings.saturating_add(listing);
+        Ok(())
     }
 
     /// Adds the line that joins the lines of room records, counted 1 line at a time as [`Endings::room_line`] writes them.
@@ -934,7 +935,7 @@ impl<'r, 'a> Describer<'r, 'a> {
         for record in records {
             let entries = self.entries(record);
             let retires = self.retires(record);
-            listings.push(listing(record, &entries, &retires, endings, self.head()));
+            listings.push(listing(record, &entries, &retires, endings, self.head())?);
             details.push(detail(record, entries.len(), retires.len()));
         }
         Ok((listings, details))
@@ -1082,11 +1083,11 @@ fn listing<'a>(
     retires: &[Retire<'_, 'a>],
     endings: &Endings<'_>,
     head: &Doc,
-) -> Text {
+) -> Result<Text, Refusal> {
     let mut sentences = Vec::new();
     let push = |sentence| sentences.push(sentence);
-    for_each_sentence(record, entries, retires, endings, head, push);
-    joined(" ", sentences)
+    for_each_sentence(record, entries, retires, endings, head, push)?;
+    Ok(joined(" ", sentences))
 }
 
 /// The bytes of the listing of 1 record as the floor counts them. Each sentence is counted as it is written and then
@@ -1098,11 +1099,11 @@ fn listing_bytes<'a>(
     retires: &[Retire<'_, 'a>],
     endings: &Endings<'_>,
     head: &Doc,
-) -> usize {
+) -> Result<usize, Refusal> {
     let mut bytes: usize = 0;
     let add = |sentence: Text| bytes = bytes.saturating_add(sentence.as_str().len() + 1);
-    for_each_sentence(record, entries, retires, endings, head, add);
-    bytes
+    for_each_sentence(record, entries, retires, endings, head, add)?;
+    Ok(bytes)
 }
 
 /// Hands `each` the sentences of the listing of 1 record, in order: its ID, its case and what the case does, then each
@@ -1120,7 +1121,7 @@ fn for_each_sentence<'a>(
     endings: &Endings<'_>,
     head: &Doc,
     mut each: impl FnMut(Text),
-) {
+) -> Result<(), Refusal> {
     each(Text::join([
         Text::fixed("The dropped key's record "),
         escape(&record.held.id),
@@ -1129,7 +1130,7 @@ fn for_each_sentence<'a>(
     for (entry, item) in entries {
         each(Text::join([
             Text::fixed("An entry revokes "),
-            named_entry(entry, Some(head)),
+            named_entry(entry, Some(head))?,
             Text::fixed(". It"),
             status(item),
             Text::fixed("."),
@@ -1140,14 +1141,14 @@ fn for_each_sentence<'a>(
         // The carry lists a retire whose target the coordinator does not serve, and names it by its ID alone.
         let sentence = retire.target.map_or_else(
             || {
-                Text::join([
+                Ok(Text::join([
                     Text::fixed(RETIRE_LEAD),
                     escape(retire.id),
                     Text::fixed(", which the coordinator does not serve."),
-                ])
+                ]))
             },
             |target| retire_sentence(retire.id, target, Some(head)),
-        );
+        )?;
         each(Text::join([
             sentence,
             Text::fixed(" It"),
@@ -1178,6 +1179,7 @@ fn for_each_sentence<'a>(
             Text::fixed("."),
         ]));
     }
+    Ok(())
 }
 
 /// What each case that a listed record is in does to what lapses, as 1 line for each, in the order of revocation.md,

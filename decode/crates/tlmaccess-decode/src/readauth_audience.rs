@@ -11,6 +11,7 @@ use crate::document::Document;
 use crate::policy::Stored;
 use crate::refusal::Refusal;
 use crate::request::{Context, KeyRole};
+use crate::show::TenantHold;
 
 const UNKNOWN_TENANT: &str =
     "this device knows no tenant, so the read key signs no token that it cannot bind to one";
@@ -23,8 +24,9 @@ const DISAGREE: &str = "the tenant ID of this device is not the tenant of the st
 /// coordinator's tenant ID (README.md, "Terms"), and otherwise from the enrolled tenant ID of `context`. When it has
 /// both, they must be the same tenant. Both are tenant IDs already, because the policy reader refuses any other tenant
 /// and so does [`Context::with_tenant`]. With neither there is nothing to bind to. The read key then signs nothing,
-/// because it signs with no prompt. The admin key keeps the grammar that the caller has checked as the only hold,
-/// because the owner approves each of its tokens at a prompt that shows the tenant.
+/// because it signs with no prompt. The admin key keeps the grammar that the caller has checked as the only hold, and
+/// the answer is [`TenantHold::Unheld`], because the owner approves each of its tokens at a prompt, which must then
+/// show the tenant open. Otherwise it is [`TenantHold::Held`].
 ///
 /// # Errors
 ///
@@ -35,7 +37,7 @@ pub(crate) fn hold(
     context: &Context,
     document: &Document,
     aud_tenant: &str,
-) -> Result<(), Refusal> {
+) -> Result<TenantHold, Refusal> {
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
     hold_to(context, stored.as_ref(), document, aud_tenant)
 }
@@ -46,20 +48,20 @@ pub(crate) fn hold_to(
     stored: Option<&Stored<'_>>,
     document: &Document,
     aud_tenant: &str,
-) -> Result<(), Refusal> {
+) -> Result<TenantHold, Refusal> {
     let head = stored.map(|stored| stored.doc().tenant.as_str());
     let tenant = match (head, context.tenant()) {
         (None, None) if context.role == KeyRole::Read => {
             return Err(document.refuse(UNKNOWN_TENANT));
         }
-        (None, None) => return Ok(()),
+        (None, None) => return Ok(TenantHold::Unheld),
         (Some(head), Some(enrolled)) if head != enrolled => {
             return Err(document.refuse(DISAGREE));
         }
         (Some(tenant), _) | (None, Some(tenant)) => tenant,
     };
     if aud_tenant == tenant {
-        Ok(())
+        Ok(TenantHold::Held)
     } else {
         Err(document.refuse(OTHER_TENANT))
     }
