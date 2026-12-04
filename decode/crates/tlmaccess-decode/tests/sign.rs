@@ -290,7 +290,7 @@ const NAMESPACES: [(&str, bool, bool); 31] = [
     ("tlmaccess-console", true, false),
     ("tlmaccess-signin-method", true, false),
     ("tlmaccess-signup", true, false),
-    ("tlmaccess-closure", false, false),
+    ("tlmaccess-closure", true, false),
     ("tlmaccess-key-check", true, false),
     ("tlmaccess-audit-head", false, false),
     ("tlmaccess-release", false, false),

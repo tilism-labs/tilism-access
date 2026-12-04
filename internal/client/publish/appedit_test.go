@@ -296,7 +296,9 @@ func TestAnOwedPairHasItsRevocationPaidBeforeAnyRunSendsDropsOrCancelsIt(t *test
 		}, revokes: true},
 		{name: "a head that another device took the agent out of", keep: (*revokeWorld).keepOwedPair, before: func(t *testing.T, rw *revokeWorld) {
 			rw.phonePublishes(t, func(d *policydoc.Doc) {
-				d.Agents, d.Grants, d.Expires = entries[policydoc.Agent](t), policydoc.NewList[policydoc.Grant](), d.Expires+2
+				// The phone's expiry, 1 second below the head's, keeps its policy apart from the pair's, whose expiry never is, so no
+				// timing of the build makes the 2 policies 1 document.
+				d.Agents, d.Grants, d.Expires = entries[policydoc.Agent](t), policydoc.NewList[policydoc.Grant](), d.Expires-1
 			})
 		}, run: publishJSON},
 		{name: "a head that another device gave the agent another key in", keep: (*revokeWorld).keepOwedPair, before: func(t *testing.T, rw *revokeWorld) {

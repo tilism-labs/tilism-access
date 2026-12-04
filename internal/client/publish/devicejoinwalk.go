@@ -27,13 +27,11 @@ func (r deviceJoinRun) follow(ctx context.Context, key keys.Key, rec join.Device
 	if err != nil {
 		return err
 	}
+	b := r.baseline(key, rec)
 	for {
-		w := walk.once(ctx)
+		w := b.followSigner(ctx, walk, walk.once(ctx))
 		if w.holds {
-			b := r.baseline(key, rec)
-			if w = b.followSigner(ctx, walk, w); w.holds {
-				return b.joined(ctx, walk, w)
-			}
+			return b.joined(ctx, walk, w)
 		}
 		if w.offChain {
 			return r.offChain(key, rec, w.forkAt, w.forkBy)

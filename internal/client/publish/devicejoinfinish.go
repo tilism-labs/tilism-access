@@ -74,9 +74,13 @@ func (b *inviteBaseline) joined(ctx context.Context, s keys.State) error {
 	return b.r.p.markJoined(ctx, b.r.in, s, b.rec, b.r.start.show)
 }
 
-// followSigner brings the signer from what it held at step 3 to w's head, a verified head that holds the device's keys. The
-// signer's own baseline marks that it followed, so a rerun's follow from the head sends nothing.
+// followSigner sends the signer the chain only once a verified head holds the device's keys: a walk whose head does not hold
+// them, or that found no head, is returned as it is and sends nothing. The signer's own baseline marks that it followed, so the
+// follow is taken once.
 func (b newDeviceBaseline) followSigner(ctx context.Context, walk deviceWalk, w walked) walked {
+	if !w.holds {
+		return w
+	}
 	if err := b.admin.FollowFrom(signerChain(ctx, walk.v, walk.fetch, w.head, nil), b.held); err != nil {
 		return signerRefusal(err, walk.anchor.Version)
 	}

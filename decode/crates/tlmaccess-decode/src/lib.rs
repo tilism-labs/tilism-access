@@ -13,6 +13,7 @@ mod certificate;
 mod certificate_describe;
 mod certificate_rules;
 mod change;
+mod closure;
 mod console;
 mod decoded;
 mod description;
@@ -25,6 +26,7 @@ pub mod grants;
 mod head;
 mod headline;
 mod host_cert;
+mod join_confirm;
 mod key_check;
 mod key_line;
 mod key_wire;
@@ -56,7 +58,9 @@ mod utc;
 mod who_can_log_in;
 mod wire;
 
-pub use batch::{BATCH_LIMIT, FramingFault, MOVE_LIMIT, RECORD_LIMIT, RECOVERY_LIMIT};
+pub use batch::{
+    BATCH_LIMIT, FramingFault, JOIN_CONFIRM_LIMIT, MOVE_LIMIT, RECORD_LIMIT, RECOVERY_LIMIT,
+};
 pub use bundles::BundleStore;
 pub use decoded::{AgentKey, Decoded, ToSign};
 pub use description::{Description, Detail, REASON_LIMIT};
@@ -64,6 +68,9 @@ pub use device_token::{DeviceTokenError, DeviceTokenRecord, read_device_token};
 pub use forget_first_publish::ForgetFault;
 pub use head::{BundleHead, PolicyHead};
 pub use headline::{Class, Headline, KeyName, Line, Name};
+pub use join_confirm::{
+    ConfirmInput, ConfirmVerdict, JOIN_HEAD_HEADLINE, JoinHead, check_join_confirmation, join_head,
+};
 pub use key_line::{Curve, KeyFault, KeyIdentity, KeyLine, KeyType};
 pub use open_seal::{
     AgreementFailed, CannotRun, OPEN_SEAL_LIMIT, OpenSealRefusal, SealAgreement, SealReason,
@@ -71,8 +78,8 @@ pub use open_seal::{
 };
 pub use refusal::{
     BundleChainFault, BundleTieFault, CertFault, CertField, ChainFault, EntryFault, Field,
-    FrameFault, JoinFault, OwnKeyFault, PreimageFault, Refusal, StoredFault, TextFault, TiedEntry,
-    TiedField, TiedPolicy, Undescribed,
+    FrameFault, JoinConfirmFault, JoinFault, OwnKeyFault, PreimageFault, Refusal, StoredFault,
+    TextFault, TiedEntry, TiedField, TiedPolicy, Undescribed,
 };
 pub use request::{Context, KeyRole, Subcommand};
 pub use seal_key::SealKey;

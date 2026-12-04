@@ -714,6 +714,27 @@ do {
     expect(false, "a join token is not a DeviceTokenError.NotAToken: \(error)")
 }
 
+// The 2 calls of `read-join-confirm` cross with the core's own line as the 1 typed error. The helper's own key is
+// parsed before stdin is read, so a key that is no key line is refused by both, and the second judges no code. The
+// checks of the run are the core's, which crates/tlmaccess-decode/tests/join_confirm.rs drives.
+let notAKeyLine = "refusing to sign: the helper's own key is not a valid key line"
+do {
+    _ = try readJoinHead(ownKey: "not a key line", stdin: Data())
+    expect(false, "the first call of read-join-confirm took an own key that is no key line")
+} catch DecodeError.Refused(let line) {
+    expect(line == notAKeyLine, "the first call of read-join-confirm refuses an own key that is no key line with \(line)")
+} catch {
+    expect(false, "the first call of read-join-confirm is not a DecodeError.Refused: \(error)")
+}
+do {
+    _ = try checkJoinConfirmation(ownKey: "not a key line", stdin: Data(), input: .typed(line: "65E6-H7P0"))
+    expect(false, "the second call of read-join-confirm judged a code under an own key that is no key line")
+} catch DecodeError.Refused(let line) {
+    expect(line == notAKeyLine, "the second call of read-join-confirm refuses an own key that is no key line with \(line)")
+} catch {
+    expect(false, "the second call of read-join-confirm is not a DecodeError.Refused: \(error)")
+}
+
 if failures > 0 {
     print("\(failures) expectation(s) failed")
     exit(1)

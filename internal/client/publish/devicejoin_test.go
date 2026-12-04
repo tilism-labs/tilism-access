@@ -160,6 +160,7 @@ func (r *joinRig) writeRecord(t *testing.T, inviteID string, edits ...func(*join
 
 type joinApp struct {
 	follow, readToken helperAnswer
+	followServed      bool
 	sealPub           *helperAnswer
 	asked             []string
 }
@@ -179,7 +180,7 @@ func (a *joinApp) sign(argv []string, stdin []byte) (stdout, stderr []byte, stat
 	a.asked = append(a.asked, role+" "+args[0])
 	var scripted *helperAnswer
 	switch {
-	case role == "admin" && args[0] == "follow":
+	case role == "admin" && args[0] == "follow" && !a.followServed:
 		scripted = &a.follow
 	case role == "admin" && args[0] == "read-token":
 		scripted = &a.readToken

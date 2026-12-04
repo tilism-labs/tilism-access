@@ -23,9 +23,9 @@ pub(super) struct NewDevice<'a> {
 }
 
 impl<'a> NewDevice<'a> {
-    /// Reads `tenant`, `key`, `kind` and `read_key` of `document` and holds each to its rule, and `key` to the key of
-    /// `context`, because the new admin key signs the document and a signature by any other key is not the device's.
-    pub(super) fn read(document: &'a Document, context: &Context) -> Result<Self, Refusal> {
+    /// Reads `tenant`, `key`, `kind` and `read_key` of `document` and holds each to its rule, and `key` to `own_key` by
+    /// its encoding, because the new admin key signs the document and a signature by any other key is not the device's.
+    pub(super) fn read(document: &'a Document, own_key: &KeyLine) -> Result<Self, Refusal> {
         let tenant = document.name(
             "tenant",
             check_tenant_uuid,
@@ -36,7 +36,7 @@ impl<'a> NewDevice<'a> {
             "key",
             "the key is not exactly 1 public key in its 1 spelling, with no comment",
         )?;
-        if key.wire() != context.key.wire() {
+        if key.wire() != own_key.wire() {
             return Err(document.refuse(
                 "the key is not this device's admin key, which is the key that signs the join",
             ));

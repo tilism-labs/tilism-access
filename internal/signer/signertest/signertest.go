@@ -1,5 +1,5 @@
-// Package signertest is a reference implementation of the exec signer protocol with a fixed key, for tests that need a helper process. It is
-// not for production use, and the key is public. A subcommand it does not know gets exit status 2 and `unknown command`.
+// Package signertest is a reference implementation of the exec signer protocol with a fixed key, for tests that need a helper process. It is not for production use, and the key is
+// public. A subcommand it does not know gets exit status 2 and `unknown command`.
 package signertest
 
 import (
@@ -249,6 +249,8 @@ func Serve(args []string, in io.Reader, out, errw io.Writer) int {
 		return openSeal(fault, in, out, errw)
 	case readTokenCmd:
 		return readToken(fault, out, errw)
+	case readJoinConfirmCmd:
+		return readJoinConfirm(fault, in, out, errw)
 	case followCmd:
 		if fault != FaultSignOnly {
 			return follow(fault, in, out, errw)

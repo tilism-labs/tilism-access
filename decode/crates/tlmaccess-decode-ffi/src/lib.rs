@@ -654,8 +654,7 @@ pub fn decode(
         return Err(DecodeError::from(&core::Refusal::Clock));
     }
     hold_origin_beside_policy(policy.is_some(), baseline_origin.is_some())?;
-    let key =
-        core::KeyLine::parse(&own_key).map_err(|_| DecodeError::from(&core::Refusal::OwnKey))?;
+    let key = own_key_line(&own_key)?;
     let mut context = core::Context::new(role.into(), &key, now);
     if let Some(head) = policy {
         let head =
@@ -1559,6 +1558,139 @@ pub fn read_device_token(text: String) -> Result<DeviceTokenRecord, DeviceTokenE
     core::read_device_token(&text)
         .map(|record| DeviceTokenRecord::from(&record))
         .map_err(DeviceTokenError::from)
+}
+
+/// What step 4 of `read-join-confirm` shows the owner of the head that a sign-in join committed to (signer.md,
+/// "`read-join-confirm`"). It is the core's `JoinHead`.
+///
+/// `headline` opens the approval and `lines` are its sentences: the tenant, the version, and every key of the head by its
+/// label and fingerprint, with the recovery keys apart. `tenant`, `version` and `hash`, the head's SHA-256 of 32
+/// bytes, are the [`Anchor`] that the app holds once a code matches and the owner approves (steps 7 and 8).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JoinHead {
+    pub headline: String,
+    pub tenant: String,
+    pub version: u64,
+    pub hash: Vec<u8>,
+    pub lines: Vec<String>,
+}
+
+impl From<&core::JoinHead> for JoinHead {
+    fn from(head: &core::JoinHead) -> Self {
+        Self {
+            headline: core::JOIN_HEAD_HEADLINE.to_owned(),
+            tenant: head.tenant().to_owned(),
+            version: head.version(),
+            hash: head.hash().to_vec(),
+            lines: head
+                .lines()
+                .iter()
+                .map(|line| line.as_str().to_owned())
+                .collect(),
+        }
+    }
+}
+
+/// 1 input of the owner's for the confirmation code, unchanged (pairing.md, "What the owner's tool gives an app"):
+/// the line that the owner typed without its line ending, or the bytes that the camera's QR decoder returned.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ConfirmInput {
+    Typed { line: String },
+    Scanned { payload: Vec<u8> },
+}
+
+/// What 1 input did. It is the core's `ConfirmVerdict`, and each `message` is the core's fixed text.
+///
+/// After [`ConfirmVerdict::Typo`], [`ConfirmVerdict::PayloadRefused`] and [`ConfirmVerdict::Differs`] the app asks
+/// again at step 5, and after a scan that differs it reads no further scan until the owner asks for one. On
+/// [`ConfirmVerdict::Matches`] it takes the approval of step 7, holds the anchor of step 8 and answers `code`, the 8
+/// characters upper case with no hyphen (step 9).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ConfirmVerdict {
+    Typo { message: String },
+    PayloadRefused { message: String },
+    Differs,
+    Matches { code: String },
+}
+
+impl From<core::ConfirmVerdict> for ConfirmVerdict {
+    fn from(verdict: core::ConfirmVerdict) -> Self {
+        match verdict {
+            core::ConfirmVerdict::Typo(typo) => Self::Typo {
+                message: typo.to_string(),
+            },
+            core::ConfirmVerdict::Payload(refusal) => Self::PayloadRefused {
+                message: refusal.to_string(),
+            },
+            core::ConfirmVerdict::Differs => Self::Differs,
+            core::ConfirmVerdict::Matches(code) => Self::Matches {
+                code: code.as_str().to_owned(),
+            },
+        }
+    }
+}
+
+/// The first call of `read-join-confirm` (signer.md, "`read-join-confirm`", steps 1 to 4): it verifies the join request
+/// of `stdin`, its 5 chunks as `tilism` sent them, under `own_key`, the helper's key line, and N against its commitment
+/// and the head against its `head`, and gives what step 4 shows. It is the core's `join_head`, reads no code and stores
+/// nothing. Refusing a call while another of the calls that step 1 names is open, or while the app holds a baseline, is
+/// the app's, before it calls this.
+///
+/// # Errors
+///
+/// [`DecodeError::Refused`] with `bad read-join-confirm framing: ` and the fault for stdin that is not the 5 chunks, and
+/// with `refusing to read a confirmation: ` and the reason for a request, a commitment or a head that fails its check,
+/// and the core's line for an `own_key` that is not a key line.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and strings only as owned values"
+)]
+pub fn read_join_head(own_key: String, stdin: Vec<u8>) -> Result<JoinHead, DecodeError> {
+    let own_key = own_key_line(&own_key)?;
+    core::join_head(&own_key, &stdin)
+        .map(|head| JoinHead::from(&head))
+        .map_err(|refusal| DecodeError::from(&refusal))
+}
+
+/// The second call of `read-join-confirm` (steps 5 and 6): it verifies the same `stdin` under `own_key` again, as
+/// [`read_join_head`] does, so that no state of the first call crosses to it, and judges `input` against the run's
+/// confirmation code. It is the core's `check_join_confirmation`.
+///
+/// # Errors
+///
+/// The errors of [`read_join_head`], which judge no input.
+#[uniffi::export]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI lowers bytes and strings only as owned values"
+)]
+pub fn check_join_confirmation(
+    own_key: String,
+    stdin: Vec<u8>,
+    input: ConfirmInput,
+) -> Result<ConfirmVerdict, DecodeError> {
+    let own_key = own_key_line(&own_key)?;
+    let input = match &input {
+        ConfirmInput::Typed { line } => core::ConfirmInput::Typed(line.as_bytes()),
+        ConfirmInput::Scanned { payload } => core::ConfirmInput::Scanned(payload),
+    };
+    core::check_join_confirmation(&own_key, &stdin, input)
+        .map(ConfirmVerdict::from)
+        .map_err(|refusal| DecodeError::from(&refusal))
+}
+
+/// The most stdin of 1 call of [`read_join_head`] or [`check_join_confirmation`], 4,212,824 bytes, so the app reads it
+/// from here and stops at that many bytes plus 1.
+#[uniffi::export]
+#[must_use]
+pub fn join_confirm_stdin_limit() -> u64 {
+    core::JOIN_CONFIRM_LIMIT as u64
+}
+
+/// `own_key` as a key line, or the core's refusal of the helper's own key.
+fn own_key_line(own_key: &str) -> Result<core::KeyLine, DecodeError> {
+    core::KeyLine::parse(own_key).map_err(|_| DecodeError::from(&core::Refusal::OwnKey))
 }
 
 /// The core's `FollowOn`: the `sign-publish` that follows a `sign-host-certs` (signer.md, "`sign-host-certs`", step 8)

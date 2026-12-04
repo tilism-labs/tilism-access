@@ -184,6 +184,30 @@ pub(crate) fn need(head: &Doc, next: &Doc) -> Need {
     }
 }
 
+/// What a closure of `head` needs (signin.md, "What a closure needs"): `admin_threshold` signatures by admin keys of
+/// `head` that are not recovery keys, and nothing else, so `of` counts those keys alone and `recovery` is `false`. A
+/// key and its FIDO twin are 1 signer, and an admin key that shares its identity with a recovery key is a recovery
+/// key, as Go's `policydoc.ClosureKeys` leaves it out. This is the decoder's 1 count of closure signers, the twin of
+/// `policydoc.ClosureShortfall`.
+///
+/// `None` when the head can't close, because those keys number fewer than its threshold, so no set of signers meets
+/// the need and the coordinator refuses every closure of it with `CannotClose`.
+pub(crate) fn closure_need(head: &Doc) -> Option<Need> {
+    let mut closers: Vec<&KeyLine> = Vec::new();
+    for admin in &head.admin_keys {
+        let key = &admin.key;
+        let recovery = head
+            .recovery_keys()
+            .any(|recovery| same_identity(recovery, key));
+        let counted = closers.iter().any(|closer| same_identity(closer, key));
+        if !recovery && !counted {
+            closers.push(key);
+        }
+    }
+    let can_close = head.admin_threshold >= 1 && meets(closers.len(), head.admin_threshold);
+    can_close.then_some(Need::of_stored(head.admin_threshold, closers.len()))
+}
+
 /// The fields of a policy that [`held_to_threshold`] can hold, in canonical order.
 const HELD: [&str; 7] = [
     field::ADMIN_KEYS,

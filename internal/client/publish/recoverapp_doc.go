@@ -33,7 +33,9 @@ type recoverAppDoc struct {
 	CutRefused []droppedKeyDoc `json:"cut_refused"`
 	// Retired is the state directory that this recovery's swap retired, at exit 0 while it exists, and null at every other
 	// end.
-	Retired *recoverAppRetired `json:"retired"`
+	Retired        *recoverAppRetired `json:"retired"`
+	Methods        []recoverAppMethod `json:"methods"`
+	ConfirmMethods *string            `json:"confirm_methods"`
 	// Threshold is the head's admin_threshold at the `threshold` stop, and null at every other end. Stop is the id of the cause
 	// on exit 1 and at the `publish` wait, and null elsewhere.
 	Threshold  *uint64  `json:"threshold"`
@@ -142,6 +144,7 @@ func writeRecoverAppDoc(w io.Writer, doc recoverAppDoc) error {
 		doc.Drops = &drops
 	}
 	doc.CutRefused = listOrEmpty(doc.CutRefused)
+	doc.Methods = listOrEmpty(doc.Methods)
 	doc.WaitingFor = listOrEmpty(doc.WaitingFor)
 	return jsondoc.Write(w, doc)
 }

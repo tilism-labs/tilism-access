@@ -20,11 +20,11 @@ import (
 // none can never gain one. A fixed label lets a setup that stopped part way find the file that it made.
 var recoveryLabels = [...]string{"recovery-1", "recovery-2"}
 
-// recoveryNotice is what the owner sees of the passphrase of the recovery key files, once. The passphrase is the only thing
-// that protects a file off this device, so the notice says where the passphrase and the files each belong.
+// The passphrase is the only thing that protects a recovery key file off this device, so the notice says where it and the
+// files belong. A vault that a sign-in method opens would hand the passphrase to whoever took that method.
 const recoveryNotice = "Now your 2 recovery keys: software keys in 2 files, which can take over if you lose your owner key, and each can replace the other.\n" +
 	"The files are encrypted with this passphrase, shown once:\n\n  %s\n\n" +
-	"Save it in your password manager, not with the files. Without it the keys can't be used, and with it anyone who holds a file can use it.\n" +
+	"Save it in a password manager that none of your account's sign-in methods, such as your Google, GitHub or Apple account, can open, and not with the files. Without it the keys can't be used, and with it anyone who holds a file can use it.\n" +
 	"Keep the files themselves offline, in 2 different places.\n"
 
 // missingRecoveryKeys are the labels of [recoveryLabels] that s holds no recovery key under, in order. A key of another kind

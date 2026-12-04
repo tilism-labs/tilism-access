@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"strings"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
 	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
@@ -16,8 +17,11 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/client/signin"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/tty"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 func main() {
@@ -33,8 +37,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	m.SignUpNet = coordinator.SignUpNet(loopback.OpenBrowser)
 	admin := newAdmin(getenv, m.Terminal, stdin, stdout, stderr)
 	m.Setups[machine.Owner] = admin.OwnerSetup
-	m.Recover = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.Recover
-	m.RecoverApp = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.RecoverApp
+	m.Recover = recoveryPublisher(admin).Recover
+	m.RecoverApp = recoveryPublisher(admin).RecoverApp
 	m.DeviceJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.JoinDevice
 	m.SigninJoin = publish.Publisher{Admin: admin, Life: publish.DefaultLife}.SigninJoin
 	m.Setups[machine.Agent] = agentdir.Setup{Admin: admin}.Run
@@ -99,4 +103,22 @@ func passwdHome() (string, error) {
 func isTerminal(s any) bool {
 	f, ok := s.(*os.File)
 	return ok && tty.IsTerminal(f)
+}
+
+// recoveryPublisher is the Publisher of both forms of `init --recover`, with signin's remover of sign-in methods. A Publisher
+// with no remover stops every recovery that drops a method at `method-kept`, so this is the 1 place that builds one.
+func recoveryPublisher(admin keys.Admin) publish.Publisher {
+	return publish.Publisher{Admin: admin, Life: publish.DefaultLife, Methods: signinRemover{}}
+}
+
+// signinRemover is the recovery's [publish.MethodRemover]. It lives here because publish can't import signin, which
+// imports publish.
+type signinRemover struct{}
+
+func (signinRemover) BuildRemove(m *ownerv1.SignInMethod, aud string, now time.Time) (readauth.MethodChange, error) {
+	return signin.BuildRemove(m, aud, now)
+}
+
+func (signinRemover) Apply(ctx context.Context, s publish.MethodSender, doc, sig []byte) error {
+	return signin.Apply(ctx, s, doc, sig)
 }

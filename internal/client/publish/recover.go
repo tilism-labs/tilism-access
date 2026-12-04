@@ -106,7 +106,7 @@ func (p Publisher) Recover(ctx context.Context, in machine.SetupInput) error {
 			return p.unfinished(err)
 		}
 	}
-	return p.recovered(ctx, in, plan)
+	return p.recovered(ctx, in, plan, key)
 }
 
 // askAgain ends a recovery whose owner refused the confirmation of a key revoke, and clears the recorded choice of the lost
@@ -513,10 +513,9 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	say(w, "  5. Run tilism host remove NAME, reinstall Tilism Access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
 }
 
-// recovered ends a recovery in which every owed step returned nil: it retakes the locks that the run let go and marks the mode
-// done. The mode is marked first and the record of lost keys ends with it, so a mode that is not done never lacks the record; a
-// record that outlives a failed save is dropped by the next recovery ([forgetStaleRecord]).
-func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan recoveryPlan) error {
+// recovered ends a recovery in which every owed step returned nil: it retakes the locks that the run let go, drops the sign-in methods that the owner picks with recoveryKey
+// ([Publisher.dropMethods]), and marks the mode done. The mode is marked first and the record of lost keys ends with it, so a mode that is not done never lacks the record.
+func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan recoveryPlan, recoveryKey keys.Key) error {
 	ml, err := localstate.LockMode(in.Paths)
 	if err != nil {
 		return err
@@ -535,10 +534,14 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan re
 	if err != nil {
 		return err
 	}
+	if err := p.terminalDropMethods(ctx, in.Paths, &s, recoveryKey); err != nil {
+		return p.unfinished(err)
+	}
 	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
 		return err
 	}
 	s.ClearRecoveryLost()
+	s.LetGoMethods()
 	if err := keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, s)); err != nil {
 		return err
 	}

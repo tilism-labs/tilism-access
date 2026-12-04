@@ -151,6 +151,7 @@ type coordinatorFake struct {
 	admin       ssh.Signer
 	reportKeys  map[string]ssh.Signer
 	invites     *inviteFake
+	signIn      methodsFake
 }
 
 func startCoordinator(t *testing.T, anchor []ssh.PublicKey, readKey ssh.PublicKey, verifier *sshsig.OpenSSHVerifier) *coordinatorFake {

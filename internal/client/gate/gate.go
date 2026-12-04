@@ -250,6 +250,12 @@ func (g *Gate) FollowFrom(c signer.Chain, held signer.Held) error {
 // it needs no registration and no baseline.
 func (g *Gate) ReadToken() (string, error) { return signer.ReadToken(g.signer) }
 
+// ReadJoinConfirm is the confirmation code of a sign-in join that the helper behind the gate reads from the owner on its own
+// surface, after the owner read the keys of c's head. It signs nothing, so it needs no registration and no baseline.
+func (g *Gate) ReadJoinConfirm(c signer.JoinConfirm) (string, error) {
+	return signer.ReadJoinConfirm(g.signer, c)
+}
+
 // SealPub is the seal key that the helper behind the gate answers to `seal-pub`, with its errors. It signs nothing, so
 // it needs no registration and no baseline.
 func (g *Gate) SealPub() (string, error) { return signer.SealPub(g.signer) }

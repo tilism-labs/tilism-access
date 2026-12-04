@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -26,17 +27,20 @@ import (
 
 type appRecovery struct {
 	*recoveryWorld
-	app, read  *signerHelper
-	pubFile    string
-	label      string
-	lost       []string
-	confirm    string
-	dropCarry  bool
-	freshState bool
-	stateFlag  string
-	life       time.Duration
-	tune       func(*Publisher)
-	stdout     *bytes.Buffer
+	app, read      *signerHelper
+	pubFile        string
+	label          string
+	lost           []string
+	confirm        string
+	dropCarry      bool
+	freshState     bool
+	dropMethods    []string
+	keepMethods    bool
+	confirmMethods string
+	stateFlag      string
+	life           time.Duration
+	tune           func(*Publisher)
+	stdout         *bytes.Buffer
 }
 
 func withoutTheMac(d *policydoc.Doc) { withoutAdmin(d, "mac") }
@@ -110,6 +114,15 @@ func (a *appRecovery) runWithKey(t *testing.T, key string) error {
 	}
 	if a.freshState {
 		args = append(args, "--fresh-state")
+	}
+	for _, id := range a.dropMethods {
+		args = append(args, "--drop-method", id)
+	}
+	if a.keepMethods {
+		args = append(args, "--keep-methods")
+	}
+	if a.confirmMethods != "" {
+		args = append(args, "--confirm-methods", a.confirmMethods)
 	}
 	return m.Init(t.Context(), args)
 }
@@ -250,7 +263,7 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 		{name: "a read helper that answers the app's key", prepare: func(t *testing.T, a *appRecovery) { a.read.set(t, signertest.FaultEnv, "") },
 			says: "a key has 1 role"},
 		{name: "a key list of another tenant than --confirm-tenant", prepare: func(_ *testing.T, a *appRecovery) { a.account.Tenant = otherTenant },
-			is: policydoc.ErrChain, says: "is for tenant", declared: true},
+			is: join.ErrOtherTenant, says: "is for tenant", stop: stopOtherAccount, declared: true},
 		{name: "a head whose admin threshold is 2", edits: []func(*policydoc.Doc){func(d *policydoc.Doc) { d.AdminThreshold = 2 }},
 			is: errAppRecoverThreshold, left: []string{localstate.FollowerFile}, stop: stopThreshold, threshold: 2, declared: true},
 		{name: "the state of a recovery in the terminal", prepare: func(t *testing.T, a *appRecovery) {

@@ -13,10 +13,12 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 type recordWorld struct {
@@ -512,6 +514,7 @@ func TestLettingGoOfAPublishKeepsTheMarksBesideIt(t *testing.T) {
 			rec := &Recovery{Drops: &RecordedDrops{Version: 3}, Publish: &RecordedPublish{Version: 4}}
 			if tc.marks {
 				rec.CutRefused, rec.Refused, rec.Done = []RefusedCut{oldCut}, []string{"db1"}, true
+				rec.Methods = &RecordedMethods{Drop: []string{strings.Repeat("1", 32)}}
 			}
 			s := State{Recovery: rec}
 			tc.letGo(&s)
@@ -524,8 +527,8 @@ func TestLettingGoOfAPublishKeepsTheMarksBesideIt(t *testing.T) {
 			if s.Recovery.Publish != nil || (s.Recovery.Drops != nil) != tc.wantDrops {
 				t.Errorf("the publishes after the letting go are %+v, want the drops held = %t and no publish", s.Recovery, tc.wantDrops)
 			}
-			if !slices.Equal(s.Recovery.CutRefused, []RefusedCut{oldCut}) || !slices.Equal(s.Recovery.Refused, []string{"db1"}) || !s.Recovery.Done {
-				t.Errorf("the marks after the letting go are %+v, want the cut label, the server and Done", s.Recovery)
+			if !slices.Equal(s.Recovery.CutRefused, []RefusedCut{oldCut}) || !slices.Equal(s.Recovery.Refused, []string{"db1"}) || !s.Recovery.Done || s.Recovery.Methods == nil {
+				t.Errorf("the marks after the letting go are %+v, want the cut label, the server, Done and the choice of methods", s.Recovery)
 			}
 		})
 	}
@@ -641,5 +644,66 @@ func TestASweepThatCannotDeleteLeavesTheStateSavedAndSaysSo(t *testing.T) {
 	}
 	if got.Recovery == nil || got.Recovery.Publish != nil {
 		t.Errorf("Load = a recovery index of %+v, want the saved one, which no longer names the publish", got.Recovery)
+	}
+}
+
+func TestTheChoiceOfMethodsIsRecordedOnlyWithinItsRules(t *testing.T) {
+	t.Parallel()
+	google, other := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	remove := func(t *testing.T, op string) []byte {
+		t.Helper()
+		const aud = "123e4567-e89b-42d3-a456-426614174000 https://coordinator.example.com:8443 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+		c := readauth.MethodChange{Aud: aud, Change: strings.Repeat("a", 32), Op: op, Iat: 1_764_000_000, Exp: 1_764_000_300}
+		if op == readauth.OpRemove {
+			c.Provider, c.Subject = names.MethodGoogle, "109876543210"
+		}
+		doc, err := c.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	tests := []struct {
+		name  string
+		write func(t *testing.T, s *State) error
+		want  error
+	}{
+		{"an ID that is no method's", func(_ *testing.T, s *State) error { return s.RecordMethods([]string{"G" + google[1:]}) }, nil},
+		{"1 method picked twice", func(_ *testing.T, s *State) error { return s.RecordMethods([]string{google, google}) }, nil},
+		{"a second choice", func(t *testing.T, s *State) error {
+			if err := s.RecordMethods(nil); err != nil {
+				t.Fatal(err)
+			}
+			return s.RecordMethods([]string{google})
+		}, ErrMethodsChosen},
+		{"a removal of a method that the choice doesn't drop", func(t *testing.T, s *State) error {
+			if err := s.RecordMethods([]string{google}); err != nil {
+				t.Fatal(err)
+			}
+			return s.RecordRemoval(RecordedRemoval{Method: other, Doc: remove(t, readauth.OpRemove), Sig: []byte("sig")})
+		}, nil},
+		{"a removal that is no remove document", func(t *testing.T, s *State) error {
+			if err := s.RecordMethods([]string{google}); err != nil {
+				t.Fatal(err)
+			}
+			return s.RecordRemoval(RecordedRemoval{Method: google, Doc: remove(t, readauth.OpDisableProviders), Sig: []byte("sig")})
+		}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var s State
+			err := tc.write(t, &s)
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Errorf("the write = %v, want a refusal that wraps %v", err, tc.want)
+			}
+		})
+	}
+	var s State
+	if err := s.RecordMethods([]string{google}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRemoval(RecordedRemoval{Method: google, Doc: remove(t, readauth.OpRemove), Sig: []byte("sig")}); err != nil {
+		t.Errorf("the removal of the picked method = %v, want it recorded", err)
 	}
 }

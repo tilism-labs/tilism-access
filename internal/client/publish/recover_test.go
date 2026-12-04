@@ -98,7 +98,7 @@ func (r *recoveryWorld) recoverWith(t *testing.T, edit func(*machine.SetupInput)
 	if edit != nil {
 		edit(&in)
 	}
-	return Publisher{Admin: r.admin, Life: DefaultLife, Verifier: r.old.verifier}.Recover(t.Context(), in)
+	return Publisher{Admin: r.admin, Life: DefaultLife, Verifier: r.old.verifier, Methods: testRemover{}}.Recover(t.Context(), in)
 }
 
 func (r *recoveryWorld) recoverNow(t *testing.T) error { return r.recoverWith(t, nil) }
@@ -753,23 +753,29 @@ func (w *world) countAsks(t *testing.T) func() int {
 func TestARecoveryAsksForTheBackupPassphraseOncePerThingItSigns(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name  string
-		edit  func(*policydoc.Doc)
-		asked int
+		name    string
+		edit    func(*policydoc.Doc)
+		methods []*ownerv1.SignInMethod
+		asked   int
 	}{
-		{"a lost device", expiresUp, 4},
-		{"no lost device", staleReadKeys, 3},
+		{"a lost device", expiresUp, nil, 4},
+		{"no lost device", staleReadKeys, nil, 3},
+		{"no lost device and a sign-in method dropped", staleReadKeys, []*ownerv1.SignInMethod{googleMethod()}, 4},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRecovery(t, tc.edit)
+			r.old.co.serveMethods(tc.methods)
 			asked := r.old.countAsks(t)
 			if err := r.recoverAll(t); err != nil {
 				t.Fatalf("Recover: %v", err)
 			}
 			if got := asked(); got != tc.asked {
 				t.Errorf("the backup's passphrase was asked for %d times, want %d", got, tc.asked)
+			}
+			if left, _, _ := r.old.co.methodsNow(); len(left) != 0 || r.mode(t) != machine.Done {
+				t.Errorf("the service lists %d methods with the mode %v, want none and a done mode", len(left), r.mode(t))
 			}
 		})
 	}

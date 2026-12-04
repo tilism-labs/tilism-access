@@ -145,7 +145,7 @@ func (p Publisher) recoverAppOn(ctx context.Context, run appRecoverRun, resumed 
 	if err != nil {
 		return err
 	}
-	return p.recoverEngine(ctx, run, appFront{dev: dev, out: p.Admin.Out, app: run.own.Admin, acct: run.acct}, choice)
+	return p.recoverEngine(ctx, run, appFront{dev: dev, out: p.Admin.Out, app: run.own.Admin, acct: run.acct, answer: run.answer}, choice)
 }
 
 // recoverEngine is step 8 of a run, for both forms of the recovery, taken in passes that each follow the head and take the step
@@ -228,6 +228,13 @@ func (p Publisher) enginePass(ctx context.Context, run appRecoverRun, front reco
 		// only if that changes, and recoverPublish then signs nothing more.
 		return p.recoverPublish(ctx, run, c, &s, front.device(), sent)
 	case phaseRecoveryLanded, phaseDone:
+		// A Done mark has no choice of methods to finish, and a recovery marked done by a build before the drops of methods must
+		// not be asked again, so only a recovery that is not marked done drops them first.
+		if phase == phaseRecoveryLanded {
+			if err := p.landedMethodDrops(ctx, run, front, &s); err != nil {
+				return err
+			}
+		}
 		report, err := p.closeRecovery(ctx, run, c, &s)
 		if err != nil {
 			return err
@@ -237,11 +244,20 @@ func (p Publisher) enginePass(ctx context.Context, run appRecoverRun, front reco
 	return fmt.Errorf("the recovery is in phase %d, which this Tilism Access does not take", phase)
 }
 
+func (p Publisher) landedMethodDrops(ctx context.Context, run appRecoverRun, front recoveryFront, s *keys.State) error {
+	d, err := p.appMethodDrops(run, *s, front)
+	if err != nil {
+		return err
+	}
+	return p.dropMethods(ctx, d, s)
+}
+
 type appFront struct {
-	dev  deviceSigner
-	out  io.Writer
-	app  keys.Key
-	acct keys.Account
+	dev    deviceSigner
+	out    io.Writer
+	app    keys.Key
+	acct   keys.Account
+	answer machine.RecoverAppFlags
 }
 
 func (appFront) confirmDrops(context.Context, recoverAppDrops) (dropsAnswer, error) {

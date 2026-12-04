@@ -17,6 +17,8 @@ const recoverAppCall Mode = "recover-app"
 
 var dropsHash = "sha256:" + strings.Repeat("ab", 32)
 
+var methodA, methodB = strings.Repeat("a1", 16), strings.Repeat("b2", 16)
+
 var appRecoverFlags = [][]string{
 	{"--recover"}, {"--key", "VAL-KEY"}, {"--signer-cmd", "VAL-SIGNER"}, {"--read-signer-cmd", "VAL-READ"}, {"--label", "VAL-LABEL"},
 	{"--pub", "VAL-PUB"}, {"--confirm-tenant", "VAL-TENANT"}, {"--confirm-url", "VAL-URL"}, {"--confirm-pin", "VAL-PIN"}, {"--json"},
@@ -44,6 +46,9 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 			&RecoverAppFlags{Lost: []string{"mac", "phone"}, ConfirmDrops: dropsHash}},
 		{"--drop-carry answers the drops", appRecoverArgs("", "--drop-carry"), &RecoverAppFlags{DropCarry: true}},
 		{"--fresh-state recovers into a new state directory", appRecoverArgs("", "--fresh-state"), &RecoverAppFlags{FreshState: true}},
+		{"--drop-method repeats and --confirm-methods takes a hash", appRecoverArgs("", "--drop-method", methodA, "--drop-method", methodB, "--confirm-methods", dropsHash),
+			&RecoverAppFlags{DropMethods: []string{methodA, methodB}, ConfirmMethods: dropsHash}},
+		{"--keep-methods keeps every sign-in method", appRecoverArgs("", "--keep-methods"), &RecoverAppFlags{KeepMethods: true}},
 
 		{"without --recover the flags are no recovery", appRecoverArgs("--recover"), nil},
 		{"without --key", appRecoverArgs("--key"), nil},
@@ -73,6 +78,13 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 		{"--lost twice", appRecoverArgs("", lost, "mac", lost, "mac"), nil},
 		{"--lost that is no label", appRecoverArgs("", lost, "VAL-LOST"), nil},
 		{"--lost needs a value", appRecoverArgs("", lost), nil},
+		{"--drop-method that is no method's id", appRecoverArgs("", "--drop-method", "VAL-METHOD"), nil},
+		{"--drop-method twice", appRecoverArgs("", "--drop-method", methodA, "--drop-method", methodA), nil},
+		{"--keep-methods with --drop-method", appRecoverArgs("", "--keep-methods", "--drop-method", methodA), nil},
+		{"--confirm-methods without --drop-method", appRecoverArgs("", "--confirm-methods", dropsHash), nil},
+		{"--confirm-methods that is no hash", appRecoverArgs("", "--drop-method", methodA, "--confirm-methods", "VAL-HASH"), nil},
+		{"--confirm-methods twice", appRecoverArgs("", "--drop-method", methodA, "--confirm-methods", dropsHash, "--confirm-methods", dropsHash), nil},
+		{"--drop-method on the terminal's form", append([]string{"--drop-method", methodA}, recoverArgs...), nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +116,8 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 				in.Confirmed != (ConfirmedAccount{Tenant: "VAL-TENANT", URL: "VAL-URL", Pin: "VAL-PIN"}) || in.Token != nil {
 				t.Errorf("the setup was given %+v, want the flags of the form and no token", in)
 			}
-			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops || got.DropCarry != tc.call.DropCarry || got.FreshState != tc.call.FreshState {
+			if got := in.RecoverApp; got == nil || !slices.Equal(got.Lost, tc.call.Lost) || got.ConfirmDrops != tc.call.ConfirmDrops || got.DropCarry != tc.call.DropCarry || got.FreshState != tc.call.FreshState ||
+				!slices.Equal(got.DropMethods, tc.call.DropMethods) || got.KeepMethods != tc.call.KeepMethods || got.ConfirmMethods != tc.call.ConfirmMethods {
 				t.Errorf("the setup was given %+v, want %+v", got, tc.call)
 			}
 		})

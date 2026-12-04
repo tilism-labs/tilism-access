@@ -10,13 +10,17 @@ use crate::canonical::{Field, Limits, Schema};
 use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Document, decoded};
+use crate::head::HASH_LEN;
 use crate::headline::{Class, Headline, Line, Name, order};
-use crate::names::{check_account_name, check_hash, check_hex16, is_digest};
-use crate::refusal::Refusal;
+use crate::key_line::KeyLine;
+use crate::names::{
+    check_account_name, check_hash, check_hex16, digest_bytes, hash_digest, is_digest,
+};
+use crate::refusal::{JoinConfirmFault, Refusal};
 use crate::request::Context;
 use crate::seal_key::SealKey;
 use crate::show::{account_name, number, tenant_sentence};
-use crate::sshsig::Request;
+use crate::sshsig::{self, Request};
 use crate::text::{Text, escape};
 use crate::utc::moment;
 
@@ -63,9 +67,9 @@ struct JoinRequest<'a> {
 }
 
 impl<'a> JoinRequest<'a> {
-    /// Reads the fields of `document` and holds each to its rule, and `key` to the key of `context`.
-    fn read(document: &'a Document, context: &Context) -> Result<Self, Refusal> {
-        let device = NewDevice::read(document, context)?;
+    /// Reads the fields of `document` and holds each to its rule, and `key` to `own_key`.
+    fn read(document: &'a Document, own_key: &KeyLine) -> Result<Self, Refusal> {
+        let device = NewDevice::read(document, own_key)?;
         let label = document.name(
             "label",
             check_account_name,
@@ -104,6 +108,54 @@ impl<'a> JoinRequest<'a> {
     }
 }
 
+/// A join request that steps 1 to 3 of pairing.md's "Verifying a join request" accepted, with the values of it that a
+/// commitment and a confirmation code are computed over.
+pub(crate) struct Verified {
+    pub(crate) tenant: String,
+    pub(crate) request_id: String,
+    /// The request's `key`, which is the helper's own by its encoding.
+    pub(crate) key: KeyLine,
+    pub(crate) commit: [u8; HASH_LEN],
+    /// The 32 bytes that the request's `head` spells after `sha256:`.
+    pub(crate) head: [u8; HASH_LEN],
+    pub(crate) version: u64,
+}
+
+/// Verifies `message`, the bytes of a join request, by steps 1 to 3 of pairing.md's "Verifying a join request", with
+/// `signature` as its 1 armored signature, and holds its `key` to `own_key` by its encoding, so that a helper reads the
+/// code only of a run that adds its own key (signer.md, "`read-join-confirm`", step 2). Step 4, the scope, is the
+/// coordinator's and the approver's, which expect a tenant, and the helper expects none.
+///
+/// # Errors
+///
+/// The refusals of the size, the form and pairing.md's rules of the fields, each with its sentence, a `key` that is not
+/// `own_key`, and [`JoinConfirmFault::Signature`] for a signature that does not verify under `key`.
+pub(crate) fn verify(
+    own_key: &KeyLine,
+    message: &[u8],
+    signature: &[u8],
+) -> Result<Verified, Refusal> {
+    let document = Document::read(NAMESPACE, message, &LIMITS, &FIELDS)?;
+    let join = JoinRequest::read(&document, own_key)?;
+    let key = join.device.key;
+    sshsig::verify(signature, NAMESPACE, message, std::slice::from_ref(&key))
+        .map_err(|reason| Refusal::JoinConfirm(JoinConfirmFault::Signature(reason)))?;
+    // The reader held both to their grammar, so neither refusal below is reached.
+    let commit = digest_bytes(join.commit)
+        .ok_or_else(|| document.refuse("the commit is not 64 lower-case hexadecimal digits"))?;
+    let head = hash_digest(join.head).ok_or_else(|| {
+        document.refuse("the head is not sha256: and 64 lower-case hexadecimal digits")
+    })?;
+    Ok(Verified {
+        tenant: join.device.tenant.to_owned(),
+        request_id: join.request_id.to_owned(),
+        key,
+        commit,
+        head,
+        version: join.version,
+    })
+}
+
 /// Describes a join request by signer.md's fixed form ("Approval headlines"), "Ask your other device to add this device
 /// as <label>", because the approving device's publish adds the device and the request does not. The label reaches the
 /// headline only as a [`Name`]. A device that holds no anchor shows the tenant open, as it does for a device join, and
@@ -120,7 +172,7 @@ impl<'a> JoinRequest<'a> {
 /// is not the helper's `seal-pub` answer ([`Context::with_seal_pub`]).
 pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
     let document = Document::read(NAMESPACE, request.message, &LIMITS, &FIELDS)?;
-    let join = JoinRequest::read(&document, context)?;
+    let join = JoinRequest::read(&document, &context.key)?;
     let device = &join.device;
     hold_to_state(context, device.tenant, Some(&join.seal_key))?;
     let label = Name::account(join.label)?;

@@ -22,6 +22,10 @@ import (
 // start a recovery. The coordination service's own word is no list that a reader may take instead.
 var ErrNoKeyList = errors.New("join: the coordination service holds no key list that this key signed, so this key can't start a recovery. A key signs its list when the account's first policy is published, and an account made before that can't be recovered with it")
 
+// ErrOtherTenant is the cause of a walk from no head that reaches a policy of another tenant than the one that the walk is
+// for. Each refusal wraps it beside [policydoc.ErrChain], so every other reader still reads a chain that does not follow.
+var ErrOtherTenant = errors.New("join: it is another account's")
+
 // AnchorAt is the anchor of a reader that holds no head and names the policy that it starts from. It refuses bytes that are
 // not the document that hash names with [policydoc.ErrChain] before it decodes them, so the keys of the anchor are never the
 // coordination service's word. The signatures are not checked here; [policydoc.CheckFirst] checks them in the first step of
@@ -89,10 +93,10 @@ func OffChain(err error, served policydoc.Signed, a Anchor) (forkAt uint64, ok b
 	return version, true
 }
 
-// AnchorFromKeyList is the anchor of a device that recovers with the admin key held. Of lists it takes the 1 that held
-// signed, and refuses with [ErrNoKeyList] when none did and with [policydoc.ErrChain] when more than 1 did, when the list is
-// not for tenant, or when it is not exactly the list that the policy gives. The key in the anchor is no trusted key until
-// [FollowFrom] has walked from it to the head.
+// AnchorFromKeyList is the anchor of a device that recovers with the admin key held. Of lists it takes the 1 that held signed,
+// and refuses with [ErrNoKeyList] when none did, with [policydoc.ErrChain] when more than 1 did or the list is not exactly the
+// list that the policy gives, and with [ErrOtherTenant] when it is not for tenant. The key in the anchor is no trusted key
+// until [FollowFrom] has walked from it to the head.
 func AnchorFromKeyList(ctx context.Context, v sigdoc.Verifier, lists []*commonv1.Entry, held ssh.PublicKey, tenant string, fetch policydoc.Fetch) (policydoc.Anchor, error) {
 	if held == nil {
 		return policydoc.Anchor{}, fmt.Errorf("join: a recovery needs the key that it recovers with: %w", policydoc.ErrInvalid)
@@ -105,7 +109,7 @@ func AnchorFromKeyList(ctx context.Context, v sigdoc.Verifier, lists []*commonv1
 		return policydoc.Anchor{}, err
 	}
 	if kl.Tenant != tenant {
-		return policydoc.Anchor{}, fmt.Errorf("join: the key list that this key signed is for tenant %q, and this account is %q: %w", kl.Tenant, tenant, policydoc.ErrChain)
+		return policydoc.Anchor{}, fmt.Errorf("join: the key list that this key signed is for tenant %q, and this account is %q: %w: %w", kl.Tenant, tenant, ErrOtherTenant, policydoc.ErrChain)
 	}
 	anchor, doc, err := AnchorAt(ctx, fetch, kl.Version, kl.Policy)
 	if err != nil {
@@ -153,10 +157,9 @@ func listOf(ctx context.Context, v sigdoc.Verifier, lists []*commonv1.Entry, hel
 	return found, kl, nil
 }
 
-// FollowFrom walks from the anchor a to the newest head that fetch serves and returns it, the 1 way that a reader with no
-// head comes to hold one. The store must hold exactly the anchor and no head, else [policydoc.ErrInvalid], so a caller that
-// retries a failed walk makes a new store. An expired head is [policydoc.ErrExpired] and a head not of tenant is
-// [policydoc.ErrChain].
+// FollowFrom walks from the anchor a to the newest head that fetch serves and returns it, the 1 way that a reader with no head comes to hold one.
+// The store must hold exactly the anchor and no head, else [policydoc.ErrInvalid], so a caller that retries a failed walk makes a new store. An
+// expired head is [policydoc.ErrExpired] and a head not of tenant is [ErrOtherTenant] and [policydoc.ErrChain].
 func FollowFrom(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, a policydoc.Anchor, tenant string, now time.Time) (policydoc.Parsed, error) {
 	if store == nil {
 		return policydoc.Parsed{}, fmt.Errorf("join: a walk needs a store: %w", policydoc.ErrInvalid)
@@ -175,9 +178,8 @@ func FollowFrom(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, s
 	return Walk(ctx, v, fetch, store, tenant, now)
 }
 
-// Walk is the walk of [FollowFrom] from whatever record store holds: the anchor alone, or a head that the caller vouches for. A
-// head above the anchor's version is the caller's word, so a caller that resumes owns the check that the walk ends on the head
-// that it expects.
+// Walk is the walk of [FollowFrom] from whatever record store holds: the anchor alone, or a head that the caller vouches for. A head above the
+// anchor's version is the caller's word, so a caller that resumes owns the check that the walk ends on the head that it expects.
 func Walk(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store policydoc.Store, tenant string, now time.Time) (policydoc.Parsed, error) {
 	if tenant == "" {
 		return policydoc.Parsed{}, fmt.Errorf("join: a walk needs the tenant that it walks for: %w", policydoc.ErrInvalid)
@@ -198,7 +200,7 @@ func Walk(ctx context.Context, v sigdoc.Verifier, fetch policydoc.Fetch, store p
 	case !ok:
 		return policydoc.Parsed{}, errors.New("join: the follower holds no policy after it advanced")
 	case head.Doc().Tenant != tenant:
-		return policydoc.Parsed{}, fmt.Errorf("join: the policy that the walk ends on is for tenant %q, and this walk is for %q: %w", head.Doc().Tenant, tenant, policydoc.ErrChain)
+		return policydoc.Parsed{}, fmt.Errorf("join: the policy that the walk ends on is for tenant %q, and this walk is for %q: %w: %w", head.Doc().Tenant, tenant, ErrOtherTenant, policydoc.ErrChain)
 	}
 	return head, nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
 // unbuiltDevice keeps no baseline and signs nothing, so the recovery publish ends at its first question.
@@ -49,6 +50,12 @@ func (f *routeFront) device() deviceSigner {
 
 func (*routeFront) done(recoveryDone) error { return nil }
 
+func (*routeFront) chooseMethods(context.Context, keys.State, []*ownerv1.SignInMethod) ([]string, error) {
+	return nil, nil
+}
+
+func (*routeFront) holdRecorded(keys.RecordedMethods) error { return nil }
+
 func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 	t.Parallel()
 	hash := func(b string) string { return "sha256:" + strings.Repeat(b, 64) }
@@ -66,6 +73,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 		// builds is a step that builds drops, which needs the coordination service that this test lacks, so it ends in a stop of
 		// its own.
 		builds bool
+		lists  bool
 	}{
 		{name: "the choose phase waits for a lost device", devices: []string{"mac"}, wantPhase: phaseChoose, wantAsked: 1, wantErr: machine.ErrSetupWaiting},
 		{name: "a chosen phase builds the drops", devices: []string{"mac"}, wantPhase: phaseChosen, wantAsked: 1, builds: true,
@@ -85,7 +93,7 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			}},
 		{name: "landed drops take the recovery publish", wantPhase: phaseDropsLanded, wantAsked: 2, wantErr: errAppRecoverNotBuilt,
 			state: func(_ *phaseWorld, s *keys.State) { s.RecoveryChosen = true }},
-		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1},
+		{name: "a landed recovery publish takes the close", devices: []string{"app"}, wantPhase: phaseRecoveryLanded, wantAsked: 1, lists: true},
 		{name: "the Done mark takes the close", devices: []string{"app"}, wantPhase: phaseDone, wantAsked: 1,
 			state: func(_ *phaseWorld, s *keys.State) { s.Recovery = &keys.Recovery{Done: true} }},
 		{name: "the Done mark at a head that lacks this device's keys stops and does not wait", devices: []string{"mac"}, wantPhase: phaseChoose,
@@ -111,6 +119,9 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			p.Admin.Out = &out
 			run := appRecoverRun{paths: r.paths, acct: keys.Account{Tenant: r.account.Tenant, URL: r.account.URL, Pin: r.account.Pin},
 				own: keys.AppRecoveryKeys{Admin: keys.Key{Label: "app", Pub: w.app}}, backup: w.recovery.PublicKey()}
+			if tc.lists {
+				run.tokens = r.backupTokens(t)
+			}
 			front := &routeFront{}
 			err := p.recoverEngine(t.Context(), run, front, appChoice{head: head, v: w.verifier, lost: recordedLost(head.Doc(), s)})
 			stopped := errors.Is(err, tc.wantErr)
@@ -136,4 +147,17 @@ func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (r *recoveryWorld) backupTokens(t *testing.T) *keys.ReadKey {
+	t.Helper()
+	key, err := r.admin.RecoveryKey(t.Context(), r.old.backupFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := r.admin.BackupTokens(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens
 }

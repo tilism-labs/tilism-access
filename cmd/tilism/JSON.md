@@ -2844,7 +2844,7 @@ The rules, each of which holds for version 1:
 8. The examples in this section are real output, because a test of the CLI compares each to what the forms print, with
    the example's coordination service, tenant and challenge in place of the test's.
 
-## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`
+## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] [--drop-method ID | --keep-methods] [--confirm-methods HASH] --json`
 
 This is what a recovery recorded when the Tilism Access app recovers an account onto a device whose new admin key the app holds,
 such as a Mac with its key in the Secure Enclave, for a program that shows it. `--key FILE` is 1 recovery key of the account,
@@ -2866,7 +2866,12 @@ that the drops carry (step 8). `--drop-carry` with `--confirm-drops` is exit 2, 
 `--fresh-state` recovers into a new state directory and puts it in place of a state directory that holds the state of a
 device that the account removed (the paragraphs of the fresh state, after the paragraph on reruns). From the
 build of the keep choice (P4j), `--keep LABEL` and `--keep-none` (rule 11) are 2 more flags that the run does not
-require, and the heading gains them in that build.
+require, and the heading gains them in that build. `--drop-method ID`, once for each sign-in method that the owner picks
+to drop, `--keep-methods`, which keeps every sign-in method, and `--confirm-methods HASH`, the owner's yes to the picked
+methods, answer the `sign-in-methods` wait (the paragraphs of the drops of sign-in methods). ID is a method's `id` in
+`methods` (rule 18), 32 lower-case hexadecimal digits, and HASH is `sha256:` and 64 lower-case hexadecimal digits. An
+ID or a HASH of another form, 1 ID given twice, `--keep-methods` with `--drop-method` and `--confirm-methods` without
+`--drop-method` are exit 2.
 
 The run goes in these steps, and rule 7 alone gives each stop and each wait of them its exit.
 
@@ -2875,7 +2880,8 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
 3. It opens the recovery key and has it sign a key check, which asks its passphrase (below).
 4. It follows the account from the key list that the recovery key signed to the head, as the terminal's form does, with
    read tokens that the recovery key signs. The 3 `--confirm-*` flags are the account: the run calls only the
-   coordination service at U under the pin P, and it refuses a key list of another tenant than T. The 1 thing written
+   coordination service at U under the pin P, and it refuses a key list of another tenant than T (the `other-account`
+   stop of rule 12). The 1 thing written
    before that check is the owner mode's mark that a setup started, which `tilism status --json` reads as a device that
    is not set up, and from which a run with the right flags starts as from nothing. Then it holds the head to 2 checks,
    before anything but that mark and the follower's record is written. A head whose `admin_threshold` is above 1 is
@@ -3024,8 +3030,9 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
 
    Each stop of this step says in its `tilism:` line what those steps of `tilism` tell the owner, with a new key in the
    app where they say a new key on the device.
-9. The recovery is done when `tilism`'s step 2 or step 4 in spec/signer.md finds it done, and until then no document of
-   this form says that it is done.
+9. The recovery is done when `tilism`'s step 2 or step 4 in spec/signer.md finds it done and the drops of sign-in methods
+   (the paragraphs of those drops, after the paragraph on the passphrase) leave the coordination service listing none
+   of the methods that the owner picked, and until then no document of this form says that it is done.
 
 A recovery key file is asked its passphrase as Tilism Access asks any passphrase: on the terminal when stdin is one, and otherwise
 from the `SSH_ASKPASS` program, with the prompt as its 1 argument, which is how the app's dialog gets it. The prompt is
@@ -3043,7 +3050,47 @@ are the cuts of the lost devices' keys, and each other record of the drops is 1 
 what the owner keeps of a lost key's records, a lost device's record of its agents, and the cut of a key that the review
 drops. From the build of the "What is kept" rule (P5c), a run with no lost device whose drops take a device that the
 owner did not keep, or another key that rule 11 does not keep, has drops too, and its run with `--confirm-drops` asks
-4 times and once more for each record of the drops, as the runs above do.
+4 times and once more for each record of the drops, as the runs above do. Each removal of a sign-in method that a run
+signs opens the file once more (the paragraphs that follow), so each of those counts rises by the number of methods
+that the run removes.
+
+Once the recovery publish is the head, and before the run marks the recovery done, it drops the sign-in methods that the
+owner picks. A state that holds the Done mark, which a build before these
+drops may have written, drops none and asks nothing. The run reads the account's methods with `ListSignInMethods`
+under read tokens that the recovery key signs, as at step 6, and a list that it can't read is the `service` stop (rule
+12), never a list with nothing to drop. Every field of a listed method but `dropped` is the coordination service's
+word, and the app shows it as such (rule 18). The terminal's `tilism init --recover --key FILE` takes the same drops,
+under the same rules, once the service has accepted its last publish and before it marks the mode done: it lists the
+methods with the read key that that publish put in the head, shows each method's fields as the coordination service's
+word with the 2 lines of rule 18, asks whether to drop it, with no as the default, and records the answers as this
+form records its choice, with the recovery key, its device's signer, signing each removal.
+
+While the state records no choice of methods, a run with neither `--drop-method` nor `--keep-methods` ends at the
+`sign-in-methods` wait with the listed methods in `methods`, unless the list is empty. A run with `--keep-methods`,
+or with an empty list and no `--drop-method`, records the choice that keeps every method. A `--drop-method` that names
+an ID that the list doesn't hold is exit 2 before anything is signed. A run whose `--drop-method` flags name listed
+methods ends at the `sign-in-methods` wait again, with `dropped` true for each of them and `confirm_methods` set to the
+hash of the picked methods as the list gives them now, unless its `--confirm-methods` is that hash, and with the hash
+it records the choice in the state and goes on to sign. So the owner's yes is a rerun with the same `--drop-method`
+flags and `--confirm-methods` set to the `confirm_methods` of the document that the app showed, and a list whose
+picked methods changed in any field since then gives another hash, so that run shows them again and signs nothing.
+Once a choice is recorded, a rerun with neither flag, with the same set of `--drop-method` IDs, or with
+`--keep-methods` when the choice keeps every method, goes on from the record without comparing `--confirm-methods`.
+Any other set is exit 2 before any signature, and its `tilism:` line names the IDs that the recorded choice drops,
+because some of those removals may have been applied and a new choice can't undo them.
+
+The run then removes the picked methods that the list holds, 1 at a time, because a removal's `exp` is at most 300
+seconds after its `iat` and each asks for FILE's passphrase. The recovery key alone signs each removal, a `remove` of
+signin.md's "The sign-in method change document" that holds the method's kind and every attribute that the list gives
+it, in the namespace `tlmaccess-signin-method`, and the run verifies the signature under the recovery key before it
+records the document with its signature in the state and sends both with `ApplyMethodChange`, after which the
+coordination service ends that method's sessions. After each apply the run lists the methods again, and only that list
+says that a pick is done. A removal that the service refuses or doesn't answer is the `method-kept` stop (rule 12),
+with the choice and the removal kept, and so is a pick that the list still holds after the service applied its
+removal. A rerun lists the methods again and counts a pick that the list no longer holds as done, whatever the last
+answer was. It sends a recorded removal again with the same bytes while its `exp` is ahead of this device's clock, and
+otherwise signs a new removal with a new change ID in its place, so no change ID is signed twice. The close lets go of
+the choice and the removal with the rest of the recovery record.
 
 A run that stops goes on from where it stopped when the app runs it again with the same flags, because each step reads what
 the last one recorded. A stop before step 5 has written at most the owner mode's mark and the follower's record, which a
@@ -3140,6 +3187,8 @@ The document, from a run with no `--lost` on a device that recovers the account 
   "posted": false,
   "cut_refused": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["lost-device"]
@@ -3168,6 +3217,8 @@ The document of the same recovery from a run with `--label mac`, a label that th
   "posted": false,
   "cut_refused": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["label"]
@@ -3218,6 +3269,8 @@ key `mac` as their 1 record:
   "posted": false,
   "cut_refused": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -3247,9 +3300,45 @@ records were posted, because the send got no verdict, which ends at the `service
   "posted": true,
   "cut_refused": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": "service",
   "waiting_for": ["publish"]
+}
+```
+
+The document of the same recovery once its recovery publish is the head, from a run with `--drop-method` naming the
+Google identity of an account that also has a passkey, and no `--confirm-methods`:
+
+```json
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": "se"
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": false,
+  "cut_refused": [],
+  "retired": null,
+  "methods": [
+    {"id": "11111111111111111111111111111111", "kind": "google", "email": "owner@example.com", "login": "", "passkey_label": "", "subject": "109876543210", "credential": "", "key_hash": "", "dropped": true},
+    {"id": "44444444444444444444444444444444", "kind": "passkey", "email": "", "login": "", "passkey_label": "iCloud Keychain", "subject": "", "credential": "q83vEjRWeJA", "key_hash": "sha256:abababababababababababababababababababababababababababababababab", "dropped": false}
+  ],
+  "confirm_methods": "sha256:38d0af940767c6b5e66a6cb0860a57711a01f1c3b89b65c4e4d5e4695b47da8f",
+  "threshold": null,
+  "stop": null,
+  "waiting_for": ["sign-in-methods"]
 }
 ```
 
@@ -3275,6 +3364,8 @@ The document of the same recovery when it is done, after a run with `--lost mac`
   "posted": false,
   "cut_refused": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": []
@@ -3333,6 +3424,8 @@ The document of the recovery of the first example, once every piece of rule 10 i
   "cut_refused": [],
   "restore": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["lost-device"]
@@ -3384,6 +3477,8 @@ host key document that only `mac` signed, from the same builds:
   "cut_refused": [],
   "restore": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -3447,6 +3542,8 @@ revoke `deploy-bot` on `db1` and `web1`, revoke `ci-runner` on `db1` by a record
   "cut_refused": [],
   "restore": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": ["drops"]
@@ -3479,6 +3576,8 @@ The document of the same recovery from a run with `--confirm-drops`, whose drops
   ],
   "restore": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": "service",
   "waiting_for": ["publish"]
@@ -3508,6 +3607,8 @@ The document of a recovery from a run with `--lost mac` whose lost key's records
   "cut_refused": [],
   "restore": [],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": "carry",
   "waiting_for": []
@@ -3542,6 +3643,8 @@ The document of the recovery with the refused cut when it is done:
     {"id": "agents", "name": "backup"}
   ],
   "retired": null,
+  "methods": [],
+  "confirm_methods": null,
   "threshold": null,
   "stop": null,
   "waiting_for": []
@@ -3551,7 +3654,7 @@ The document of the recovery with the refused cut when it is done:
 The rules, each of which holds for version 1:
 
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
-2. Every key is always present, `candidates`, `labels_taken` and `waiting_for` are `[]` when empty, and `drops` is null unless `waiting_for` holds `drops`.
+2. Every key is always present, `candidates`, `labels_taken`, `methods` and `waiting_for` are `[]` when empty, `drops` is null unless `waiting_for` holds `drops`, and `confirm_methods` is null unless rule 18 sets it.
 3. `key` is the app's key as the key step's document spells it: `pub` is the key line in its 1 spelling, and `storage` is what the signer helper declared, `software`, `sk` or `se`. From the build of the done document (P4c), a run that stops before the helper has declared it, as at a helper that fails in step 2, prints `storage` null, and `label` and `pub` are still LABEL and the line of `--pub`. `account` is the account that the device recorded, as the account token's document spells it (the section above, rule 3), which is the 3 `--confirm-*` flags.
 4. `candidates` are the devices that could be lost, as step 6 finds them, each as the `label` of its admin key and the `fingerprint` of that key, the SHA256 form that `ssh-keygen -l` prints, in the head's order. `label` is an account name (spec/policydoc.md, "Grammars"), so it is a plain JSON string, as in `key list --json`, and it is what `--lost` takes. `candidates` is `[]` unless `waiting_for` holds `lost-device`, and from the build of the done document also at the `choice-stale` stop (rule 12). From the build of the drops document (P4h), each candidate has the keys of rule 11 beside these 2. `labels_taken` are the labels of the head's admin keys, in the head's order, each a plain JSON string for the same reason, and it is `[]` unless `waiting_for` holds `label`. At that wait an app either has the owner choose a label that is not among them and passes it in `--label`, or ends there and tells the owner that the label is taken, which suits an app whose label is derived from its new key, because a collision then needs a key that someone named so on purpose. The run keeps the follower's record (step 4), so a later run with another `--label` goes on from it.
 5. `drops` is the recorded drops of step 8 that wait for the owner's yes. `policy` is the hash of the recorded drops
@@ -3566,11 +3669,13 @@ The rules, each of which holds for version 1:
    the app shows in their order and never edits. While `posted` is false, no record of `records` is in force. While it
    is true, those records may be in force, so a no leaves them as they are and signs nothing new. A `drops` whose
    `policy` differs from the one that the app showed is another change, which the owner reads again.
-6. `waiting_for` holds at most 1 value, `label`, `lost-device`, `drops` or `publish`, and a reader treats a value that
+6. `waiting_for` holds at most 1 value, `label`, `lost-device`, `drops`, `sign-in-methods` or `publish`, and a reader treats a value that
    it doesn't know as still waiting. `label` is a LABEL that the head gives another admin key (step 4), which a rerun
    with another `--label` answers. `lost-device` is the choice of step 6, which the app gives with `--lost`, and from
    the build of the keep choice with `--lost`, `--keep` and `--keep-none` (rule 11). `drops` is
-   the drops of step 8 that wait for the owner's yes, which the app gives with `--confirm-drops`. `publish` is a stop
+   the drops of step 8 that wait for the owner's yes, which the app gives with `--confirm-drops`. `sign-in-methods` is
+   the choice of the sign-in methods to drop, which the app gives with `--keep-methods`, or with `--drop-method` and then
+   `--confirm-methods` (the paragraphs of the drops of sign-in methods). `publish` is a stop
    while `posted` is true (rule 7), whose reason is the `tilism:` line on stderr beside the document until the build of
    the done document, and its `stop` (rule 12) from that build, and a rerun with
    the same flags takes it up, with or without `--confirm-drops` (step 8). At every wait whose `posted` is true,
@@ -3608,7 +3713,9 @@ The rules, each of which holds for version 1:
     They are in version 1 because no release
     prints this document before them, and the apps that read them pin a build that holds every key that they read, so
     a reader of version 1 may require them. The examples fenced without `json` hold every key of those pieces, and
-    each piece adds its keys to the 5 `json` examples, which rule 9's test then compares. Rule 2 holds for them too:
+    each piece adds its keys to the `json` examples, which rule 9's test then compares. The drops of sign-in methods
+    (F-13) add `methods` and `confirm_methods` after `retired` (rule 18), with the flags `--drop-method`,
+    `--keep-methods` and `--confirm-methods` and the 6th `json` example. Rule 2 holds for them too:
     each is always present, each list is `[]` when empty, `chain_reached`, `threshold` and `stop` are null unless rules
     11 and 12 set them, `restore` is `[]` unless rule 16 sets it, and `retired` is null unless rule 17 sets it.
 11. `--keep LABEL`, once for each device that the owner keeps, comes in this form and in `tilism key revoke`, and the
@@ -3720,7 +3827,16 @@ The rules, each of which holds for version 1:
         Mac from your account: on your other device, open your devices and choose Remove… on this Mac's row. Then try
         again here. If this Mac belongs to a different account, take it off in Terminal with `tilism mode remove owner`
         first."
-    17. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
+    17. `method-kept`: a sign-in method that the owner picked to drop and that the coordination service still lists,
+        because it refused the removal, didn't answer, or applied it and still lists the method (the paragraphs of the
+        drops of sign-in methods). The choice and the removal stay recorded, and the way on is a rerun with the same
+        flags. "A sign-in method that you chose to drop is still on your account. Try again."
+    18. `other-account`: the key list that FILE's key signed, or a head that the walk reaches, is for another tenant
+        than the `--confirm-tenant` T (step 4). Nothing was written but the owner mode's mark, and the way on is a
+        different FILE or different `--confirm-*` flags. "That recovery key belongs to a different account than the
+        one you chose, and nothing changed. Choose the recovery key of this account, or choose the account of this
+        recovery key."
+    19. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
 
     A resend of the drops beside a recorded recovery publish (`tilism`'s steps 1 and 3 in spec/signer.md's
     "`sign-recovery-publish`") that the coordinator refuses is `helper-forget` when the helper signed that publish by
@@ -3837,6 +3953,17 @@ The rules, each of which holds for version 1:
     while D exists, and `status --json` still lists D, which is where the app finds it.
     It carries no `removable`, because the head of step 4 lacked the retired state's keys, and the app reads `status
     --json` before it offers the removal.
+18. `methods` is `[]` unless `waiting_for` holds `sign-in-methods`, and then it is every sign-in method that
+    `ListSignInMethods` lists on the account, in the list's order, as `id`, `kind` (`google`, `github`, `apple` or
+    `passkey`), `email`, `login`, `passkey_label`, `subject`, `credential`, `key_hash` and `dropped`. Each field but
+    `dropped` is the coordination service's word, `""` where the list gives none, and the app shows each that is not
+    empty as the coordination service's word, with "The coordination service says the provider verified this." and
+    "This recovery started this removal." beside a method that it offers to drop, because these are the fields that a
+    removal signed by the recovery key holds (signin.md, "Signing the document"). `dropped` is the run's own: true for
+    each method that the run's `--drop-method` names. `confirm_methods` is null unless the run gave `--drop-method`,
+    and then it is the HASH that `--confirm-methods` takes: `sha256:` and the lower-case hex SHA-256 of the JSON array
+    of the methods whose `dropped` is true, in their order, each with the keys above in that order and no space. The
+    app passes the `confirm_methods` of the document that it showed, and never computes it.
 
 ## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`
 
@@ -4484,8 +4611,23 @@ the form has no `--compare`, `--swap` or `--approve`: each is exit 2 before anyt
 the input flag of the other setting. Only a confirmation that matches takes the head that the request committed to as this
 device's first baseline, and from there the run walks the owner's chain to a head that holds this device and ends as
 `init --device-token-file` ends at step 7: the key list's signature, which the record keeps, the head's `policy.yaml`, the
-key list's send and the pins of the head's hosts. A sign-in join hands the signer no anchor, so its signer follows nothing.
-Each run prints 1 document:
+key list's send and the pins of the head's hosts.
+
+The confirmation is read by the admin key's signer when it can (spec/signer.md, "`read-join-confirm`"). The run that reveals
+shows the code. Every later finish that is given no input, or a typed confirmation, or a scan that is not the role swap's,
+first fetches the head that the request committed to with `GetPolicy` under this device's read key, held to the request's
+hash, and calls the signer's `read-join-confirm` with the request, its signature, N, E and that head. The signer shows the
+head's keys and reads the code on its own surface, and the run takes the code from its answer alone, never the owner's input
+beside it, and holds it to its own confirmation. So an app whose signer reads the confirmation runs the finish again with no
+input once it has shown the code, and gives the owner no field or camera for the confirmation. A signer's answer that matches
+takes the baseline as above, and the signer holds the head as its anchor and is sent the chain only once a verified head
+holds this device, so it holds an anchor and no baseline while the publish waits. A signer's refusal, and an answer that is
+not this device's confirmation, end the run `refused`. While the service refuses the head's read because no head holds this
+device's read key yet, the run shows the code again, and stderr says "tilism: your other device has not published this device
+yet, so its signer can't show the keys to check the confirmation code against. Run the same command again once it has". A
+signer that answers `unknown command`, which the record keeps, is never asked again: the run reads the owner's input itself,
+as above, with no input showing the code, and the run that learns it says once on stderr "tilism: This helper keeps no
+baseline of your policy, so this key can't sign a later publish with it". Each run prints 1 document:
 
 ```json
 {"v":1,"label":"desktop","code":"7K2M-9QXD","payload":"…","input_result":null,"payload_reason":null,"retry":null,"stop":"show-code"}
@@ -4524,7 +4666,9 @@ The stops, each at exit 3 but `joined`:
 - `joined`, at exit 0: this device took its first baseline, holds the head that holds it, and is an owner device.
 - `second-answer`, `run-ended`, `off-chain` and `refused`: the join ended with no baseline, by a second answer from the
   coordination service, by the 600 seconds passing with no matching confirmation, by a chain that the committed head is not
-  on, or by a key list that the service refuses every time. The record keeps the end, and every later finish prints it
+  on, or, at `refused`, by a key list that the service refuses every time, by the signer's refusal of `read-join-confirm`,
+  whose reason stderr gives, or by a signer's answer that is not this device's confirmation, which stderr says as "the
+  signer answered a confirmation code that is not this device's own". The record keeps the end, and every later finish prints it
   again. stderr says why, and then "This device took no policy from this join. Its key may already be in your policy,
   because your other device publishes it when the codes match: run tilism key revoke LABEL on another of your devices to
   remove it", with LABEL the device's label.
@@ -5341,7 +5485,8 @@ The rules, each of which holds for version 1:
 
 This lists the sign-in identities that are blocked from the account, newest first, for a program that shows them, such as the
 Tilism Access app's list of blocks, from which an owner lets a sign-in in again with `signin unblock`. It takes no
-argument and no other flag, has no terminal form, signs nothing, and reads under a read token. A flag that is missing or an
+argument and no other flag, has no terminal form, signs nothing, and reads under a read token. The Mac app runs it as a child
+process, and the iPhone app runs it in a call into the app, because it reads nothing from stdin. A flag that is missing or an
 argument that is given is exit 2 with nothing on stdout.
 
 ```json
@@ -5385,7 +5530,8 @@ The rules, each of which holds for version 1:
 This lets a blocked sign-in identity sign in to the account again, for a program that runs it, such as the Tilism Access app, from its list of blocks.
 BLOCK_ID is the `block_id` of an entry of `signin blocks --json`, 32 lower-case hexadecimal digits, and it is
 the only argument: this command takes `--json` and no other flag, and an ID in another spelling, no ID, a 2nd argument and a
-missing `--json` are each exit 2 with nothing on stdout, before any state is read.
+missing `--json` are each exit 2 with nothing on stdout, before any state is read. The Mac app runs it as a child process, and
+the iPhone app runs it in a call into the app, because it reads nothing from stdin.
 
 A lift moves toward yes, so it is the one call of these 3 commands that no read key may sign. An admin key of this device's
 policy signs the call token for `LiftJoinBlock`, which is the key that signs for this device, and the owner approves it with that

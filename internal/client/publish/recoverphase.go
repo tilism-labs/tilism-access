@@ -108,6 +108,7 @@ const (
 )
 
 type recoveryFront interface {
+	methodChooser
 	confirmDrops(ctx context.Context, wait recoverAppDrops) (dropsAnswer, error)
 	device() deviceSigner
 	done(report recoveryDone) error

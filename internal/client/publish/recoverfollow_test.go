@@ -472,7 +472,7 @@ func TestARecoveryBaselineThatTheChainHoldsIsFollowedToTheHead(t *testing.T) {
 			front := &deviceFront{dev: dev}
 			p := Publisher{Admin: r.admin}
 			run := appRecoverRun{paths: r.paths, acct: keys.Account{Tenant: r.account.Tenant, URL: r.account.URL, Pin: r.account.Pin},
-				own: keys.AppRecoveryKeys{Admin: keys.Key{Label: "app", Pub: w.app}}, backup: w.recovery.PublicKey()}
+				own: keys.AppRecoveryKeys{Admin: keys.Key{Label: "app", Pub: w.app}}, backup: w.recovery.PublicKey(), tokens: r.backupTokens(t)}
 			err := p.recoverEngine(t.Context(), run, front, appChoice{head: head, v: w.verifier})
 			if !wrapsOnly(err, tc.wantErr) || dev.froms != tc.wantFroms || front.asked != tc.wantAsked {
 				t.Errorf("the engine = %v after %d follows from the baseline and %d asks for the signer, want %v after %d and %d",

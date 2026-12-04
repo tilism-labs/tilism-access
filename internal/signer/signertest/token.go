@@ -37,9 +37,10 @@ const (
 	openSuffix       = ".open"
 )
 
-// exclusive are the calls that refuse to start while 1 of them is open, so that of 2 `read-token` calls neither replaces
-// the anchor that the other's approval gave, and no first publish or recovery publish takes a baseline beside an anchor.
-var exclusive = []string{readTokenCmd, firstPublishCmd, recoveryCmd}
+// exclusive are the calls that refuse to start while 1 of them is open, so that of 2 calls that take an anchor neither
+// replaces the anchor that the other's approval gave, and no first publish or recovery publish takes a baseline beside an
+// anchor.
+var exclusive = []string{readTokenCmd, readJoinConfirmCmd, firstPublishCmd, recoveryCmd}
 
 // readToken keeps its anchor and baseline in the state directory ([StateEnv]), and without one, or under
 // [FaultTerminalOnly], it answers `unknown command`. It keeps no clock, so its anchor never lapses.
@@ -203,6 +204,16 @@ func TakeAnchor(stateDir string) error {
 		return fmt.Errorf("signertest: %w", err)
 	}
 	return nil
+}
+
+// Anchor is the anchor that the helper with the state directory stateDir holds, as TENANT, VERSION and HASH, and "" while it
+// holds none.
+func Anchor(stateDir string) (string, error) {
+	a, err := state(stateDir).read(anchorFile)
+	if err != nil {
+		return "", fmt.Errorf("signertest: %w", err)
+	}
+	return a, nil
 }
 
 func (s state) read(name string) (string, error) {

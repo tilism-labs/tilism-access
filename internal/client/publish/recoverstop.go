@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -31,7 +32,12 @@ const (
 	stopRemovalHeld = "removal-held"
 	stopKeptChange  = "kept-change"
 	stopRefused     = "refused"
-	stopOther       = "other"
+	// stopMethodKept is a sign-in method that the drops of methods picked and could not remove.
+	stopMethodKept = "method-kept"
+	// stopOtherAccount is a key list that FILE's key signed, or a head that the walk reaches, for another tenant than
+	// --confirm-tenant.
+	stopOtherAccount = "other-account"
+	stopOther        = "other"
 )
 
 // stopIDs maps the sentinel of a stop to its id, and [stopOf] is its 1 reader. Rows match with [errors.Is], so the first row that
@@ -64,6 +70,11 @@ var stopIDs = []struct {
 	{signer.ErrDeclined, stopDeclined},
 	{errRetireNotConfirmed, stopDeclined},
 	{errReviewService, stopService},
+	{errRecoverMethodsUnlisted, stopService},
+	{errRecoverMethodNotRemoved, stopMethodKept},
+	{errRecoverRemovalSigner, stopMethodKept},
+	{errRecoverNoRemover, stopMethodKept},
+	{join.ErrOtherTenant, stopOtherAccount},
 }
 
 func stopOf(err error) string {

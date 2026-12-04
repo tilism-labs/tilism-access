@@ -22,16 +22,19 @@ func signinBlockEntry() Entry {
 		Example: "tilism signin block --method 4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a --json", InCall: true, Handler: signinBlockHandler}
 }
 
+// signinBlocksEntry is InCall because the iPhone app lists the account's blocks from a call, and it has no stdin to read.
 func signinBlocksEntry() Entry {
 	return Entry{Name: "signin blocks", Sets: Owner, Summary: "list the sign-in identities that are blocked from your account, which an app reads",
 		Output:  "signin blocks --json (cmd/tilism/JSON.md)",
-		Example: "tilism signin blocks --json", Handler: signinBlocksHandler}
+		Example: "tilism signin blocks --json", InCall: true, Handler: signinBlocksHandler}
 }
 
+// signinUnblockEntry is InCall because the iPhone app lifts a block from a call, where the callback's admin key signs the
+// call token, and it has no stdin to read.
 func signinUnblockEntry() Entry {
 	return Entry{Name: "signin unblock", Sets: Owner, Args: "BLOCK_ID", Summary: "let a blocked sign-in identity sign in to your account again, which asks for your admin key's touch",
 		Output:  "signin unblock --json (cmd/tilism/JSON.md)",
-		Example: "tilism signin unblock 3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c --json", Handler: signinUnblockHandler}
+		Example: "tilism signin unblock 3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c --json", InCall: true, Handler: signinUnblockHandler}
 }
 
 // joinBlockDoc is 1 block of a document. identity is the coordination service's word, with the keys of `device pending`'s

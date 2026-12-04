@@ -141,7 +141,7 @@ func TestAnchorFromKeyListRefusesWhatItMustNotTrust(t *testing.T) {
 				raw := signedBy(t, other, w.a).Doc
 				return []*commonv1.Entry{signedKeyList(t, w.b, other, policydoc.Hash(raw))}
 			},
-			want: policydoc.ErrChain, text: "is for tenant",
+			want: ErrOtherTenant, text: "is for tenant",
 		},
 		{
 			name:  "a policy whose bytes hash to another value",
@@ -326,7 +326,7 @@ func TestANoHeadReaderTrustsOnlyTheHeadItWalksTo(t *testing.T) {
 	}{
 		{
 			name: "a walk for another tenant than the chain's", v2Expires: live, served: 3, anchor: fromList(1), wantAnchor: 1,
-			tenant: otherTenant, wantSaved: 3, wantErr: policydoc.ErrChain,
+			tenant: otherTenant, wantSaved: 3, wantErr: ErrOtherTenant,
 		},
 		{
 			name: "a walk for no tenant", v2Expires: live, served: 3, anchor: fromList(1), wantAnchor: 1,

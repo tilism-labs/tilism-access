@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 // The recovery record keeps the publishes that the recovery key signed, so that a rerun resends the same bytes and never signs a
@@ -44,6 +45,135 @@ type Recovery struct {
 	// Done is that the recovery is finished and its report was written, so a rerun prints the same report instead of
 	// taking the steps again.
 	Done bool `json:"done,omitempty"`
+	// Methods is the owner's choice of the sign-in methods that the recovery drops, with the removal that the recovery key
+	// signed last. It stands beside the publishes because the methods are dropped after the record has let go of the
+	// recovery publish.
+	Methods *RecordedMethods `json:"methods,omitempty"`
+}
+
+// RecordedMethods is the owner's choice of the sign-in methods that a recovery drops, and only the IDs are kept, because
+// only the coordination service's list says which removals it applied. Removal is kept so that a rerun sends those bytes
+// again and never signs a second document under 1 change ID.
+type RecordedMethods struct {
+	Drop    []string         `json:"drop,omitempty"`
+	Removal *RecordedRemoval `json:"removal,omitempty"`
+}
+
+// RecordedRemoval is a signed `remove` of the method whose ID is Method: the canonical document and the recovery key's
+// armored signature over it. Both are public, so state.json holds them as they are.
+type RecordedRemoval struct {
+	Method string `json:"method"`
+	Doc    []byte `json:"doc"`
+	Sig    []byte `json:"sig"`
+}
+
+const maxRemovalSig = 4096
+
+// ErrMethodsChosen is a choice of methods recorded over one that the record holds, which no run changes, because some of
+// its removals may have been applied.
+var ErrMethodsChosen = errors.New("the recovery record holds a choice of sign-in methods already, which a later run doesn't change")
+
+func (s State) RecordedMethods() *RecordedMethods {
+	if s.Recovery == nil {
+		return nil
+	}
+	return s.Recovery.Methods
+}
+
+// RecordMethods records drop, the IDs of the methods that the owner picked, as the recovery's choice of methods, which
+// [ErrMethodsChosen] refuses while one is recorded. The caller saves.
+func (s *State) RecordMethods(drop []string) error {
+	if s.RecordedMethods() != nil {
+		return ErrMethodsChosen
+	}
+	next := s.recordWithMethods(&RecordedMethods{Drop: slices.Clone(drop)})
+	if err := s.checkNext(next); err != nil {
+		return err
+	}
+	s.Recovery = next
+	return nil
+}
+
+// RecordRemoval records r as the removal that the recovery key signed last, in place of any other. Its method must be 1 that
+// the recorded choice drops. The caller saves.
+func (s *State) RecordRemoval(r RecordedRemoval) error {
+	held := s.RecordedMethods()
+	if held == nil {
+		return errors.New("the recovery record holds no choice of sign-in methods, so no removal is recorded")
+	}
+	next := s.recordWithMethods(&RecordedMethods{Drop: held.Drop, Removal: &r})
+	if err := s.checkNext(next); err != nil {
+		return err
+	}
+	s.Recovery = next
+	return nil
+}
+
+func (s State) recordWithMethods(m *RecordedMethods) *Recovery {
+	next := s.recordOf(s.drops(), s.publish())
+	if next == nil {
+		next = &Recovery{}
+	}
+	next.Methods = m
+	return next
+}
+
+// LetGoRemoval lets go of the recorded removal and keeps the choice. The caller saves.
+func (s *State) LetGoRemoval() {
+	if held := s.RecordedMethods(); held != nil {
+		s.Recovery.Methods = &RecordedMethods{Drop: held.Drop}
+	}
+}
+
+// LetGoMethods lets go of the choice of methods and its removal. The caller saves.
+func (s *State) LetGoMethods() {
+	if s.Recovery == nil {
+		return
+	}
+	s.Recovery.Methods = nil
+	s.Recovery = s.recordOf(s.drops(), s.publish())
+}
+
+func (s State) drops() *RecordedDrops {
+	if s.Recovery == nil {
+		return nil
+	}
+	return s.Recovery.Drops
+}
+
+func (s State) publish() *RecordedPublish {
+	if s.Recovery == nil {
+		return nil
+	}
+	return s.Recovery.Publish
+}
+
+func (m *RecordedMethods) validate() error {
+	for i, id := range m.Drop {
+		switch {
+		case !names.ValidHex16(id):
+			return errors.New("an ID of the chosen sign-in methods is not 32 lower-case hexadecimal digits")
+		case slices.Contains(m.Drop[:i], id):
+			return errors.New("the chosen sign-in methods name 1 method twice")
+		}
+	}
+	r := m.Removal
+	if r == nil {
+		return nil
+	}
+	if !slices.Contains(m.Drop, r.Method) {
+		return errors.New("the recorded removal is of a sign-in method that the choice doesn't drop")
+	}
+	c, err := readauth.ParseMethodChange(r.Doc)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the recorded removal: %w", err)
+	case c.Op != readauth.OpRemove:
+		return errors.New("the recorded removal is not a remove document")
+	case len(r.Sig) == 0 || len(r.Sig) > maxRemovalSig:
+		return fmt.Errorf("the recorded removal's signature is %d bytes, and it holds 1 to %d", len(r.Sig), maxRemovalSig)
+	}
+	return nil
 }
 
 // The policy fields whose keys a cut record revokes: the admin keys and the break-glass keys. CutFieldAgents is the drops'
@@ -62,13 +192,15 @@ type RefusedCut struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
-func (r *Recovery) marked() bool { return len(r.CutRefused) > 0 || len(r.Refused) > 0 || r.Done }
+func (r *Recovery) marked() bool {
+	return len(r.CutRefused) > 0 || len(r.Refused) > 0 || r.Done || r.Methods != nil
+}
 
 // recordOf is the only place that builds an index, so that no writer drops a mark by building one from the publishes alone.
 func (s State) recordOf(drops *RecordedDrops, publish *RecordedPublish) *Recovery {
 	next := &Recovery{Drops: drops, Publish: publish}
 	if held := s.Recovery; held != nil {
-		next.CutRefused, next.Refused, next.Done = held.CutRefused, held.Refused, held.Done
+		next.CutRefused, next.Refused, next.Done, next.Methods = held.CutRefused, held.Refused, held.Done, held.Methods
 	}
 	if drops == nil && publish == nil && !next.marked() {
 		return nil
@@ -677,10 +809,11 @@ func (s *State) LetGoKept(ids ...string) {
 
 func (s *State) ClearRecoveryKept() { s.RecoveryKept = nil }
 
-// MarkRecoveryDone ends the recovery of s: it lets go of both publishes, the kept IDs and the recorded choice, and sets the Done
-// mark beside the refused cuts and servers, which stay until a new recovery starts. The caller saves, so the mark and every
-// letting go are 1 write.
+// MarkRecoveryDone ends the recovery of s: it lets go of both publishes, the kept IDs, the recorded choice of lost devices and
+// the choice of sign-in methods, and sets the Done mark beside the refused cuts and servers, which stay until a new recovery
+// starts. The caller saves, so the mark and every letting go are 1 write.
 func (s *State) MarkRecoveryDone() {
+	s.LetGoMethods()
 	s.Recovery = s.recordOf(nil, nil)
 	if s.Recovery == nil {
 		s.Recovery = &Recovery{}
@@ -745,6 +878,11 @@ func (s State) validateRecovery() error {
 	}
 	if err := checkNamed("the server of a refused set of access rules", r.Refused, names.ValidHost); err != nil {
 		return err
+	}
+	if m := r.Methods; m != nil {
+		if err := m.validate(); err != nil {
+			return err
+		}
 	}
 	if d := r.Drops; d != nil {
 		if err := checkPublish("the drops", d.Version, d.Hash, d.KeyList, d.Grants); err != nil {

@@ -168,9 +168,11 @@ type deviceJoinTerminal struct {
 
 func (t *deviceJoinTerminal) sayNoBaseline(start deviceJoinStart) {
 	if start.keys.Admin.Kind == signer.KindExec && !start.signerFollows() {
-		say(t.out, "This helper keeps no baseline of your policy, so this key can't sign a later publish with it.\n")
+		say(t.out, "%s.\n", signerKeepsNoBaseline)
 	}
 }
+
+const signerKeepsNoBaseline = "This helper keeps no baseline of your policy, so this key can't sign a later publish with it"
 
 // show answers the document of 1 end of a pass: a document that waits goes on to the next pass and says the code once, and a
 // join that is done, an end, or a helper that refused to follow ends the run. The document of a stop says nothing, because the

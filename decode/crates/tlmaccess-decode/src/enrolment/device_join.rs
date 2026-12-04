@@ -56,7 +56,7 @@ struct Join<'a> {
 impl<'a> Join<'a> {
     /// Reads the fields of `document` and holds each to its rule, and `key` to the key of `context`.
     fn read(document: &'a Document, context: &Context) -> Result<Self, Refusal> {
-        let device = NewDevice::read(document, context)?;
+        let device = NewDevice::read(document, &context.key)?;
         let invite_id = document.name(
             "invite_id",
             check_hex16,

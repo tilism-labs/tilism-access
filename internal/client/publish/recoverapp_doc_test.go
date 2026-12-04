@@ -22,12 +22,12 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 )
 
-const recoverAppHeading = "`tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`"
+const recoverAppHeading = "`tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] [--drop-method ID | --keep-methods] [--confirm-methods HASH] --json`"
 
 func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, recoverAppHeading)
-	if len(examples) != 5 {
-		t.Fatalf("the app's recovery section of cmd/tilism/JSON.md holds %d json examples, want 5", len(examples))
+	if len(examples) != 6 {
+		t.Fatalf("the app's recovery section of cmd/tilism/JSON.md holds %d json examples, want 6", len(examples))
 	}
 	for i, example := range examples {
 		var doc recoverAppDoc

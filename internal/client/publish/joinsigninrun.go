@@ -107,10 +107,11 @@ func (p Publisher) continueSigninJoin(ctx context.Context, in machine.SetupInput
 			return err
 		}
 	}
-	if err := r.revealOnce(ctx, served); err != nil {
+	revealed, err := r.revealOnce(ctx, served)
+	if err != nil {
 		return err
 	}
-	return r.input(ctx)
+	return r.input(ctx, revealed)
 }
 
 // openSigninRun opens the run of rec: its service, and the tokens of the admin key that signed the request, through
@@ -150,26 +151,29 @@ func (r signinRun) read(ctx context.Context) (*ownerv1.StoredJoinRequest, error)
 	return served, nil
 }
 
-// revealOnce reveals N with RevealJoinRequest only while neither the record nor served holds a reveal, and records that
-// the service holds it, so that no rerun reveals again.
-func (r *signinRun) revealOnce(ctx context.Context, served *ownerv1.StoredJoinRequest) error {
+// revealOnce reveals N only while neither the record nor served holds a reveal, and records it, so that no rerun reveals
+// again. revealed is whether this run recorded the reveal, which makes it the run that shows the code first.
+func (r *signinRun) revealOnce(ctx context.Context, served *ownerv1.StoredJoinRequest) (revealed bool, err error) {
 	if r.rec.Revealed {
-		return nil
+		return false, nil
 	}
 	if served.GetReveal() == nil {
 		resp, err := coordinator.RevealJoinRequest(ctx, r.service, r.rec.Tenant, r.tokens.Call, r.rec.RequestID, r.rec.N)
 		switch {
 		case err != nil:
-			return fmt.Errorf("the coordination service did not take this device's reveal. Run the same command again: %w", err)
+			return false, fmt.Errorf("the coordination service did not take this device's reveal. Run the same command again: %w", err)
 		case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
-			return fmt.Errorf("the coordination service refused this device's reveal (%s), so no code is shown", resp.GetRefusal())
+			return false, fmt.Errorf("the coordination service refused this device's reveal (%s), so no code is shown", resp.GetRefusal())
 		}
 	}
 	r.rec.Revealed = true
-	return join.WriteSigninJoin(r.in.Paths.Owner, r.rec)
+	return true, join.WriteSigninJoin(r.in.Paths.Owner, r.rec)
 }
 
-func (r signinRun) input(ctx context.Context) error {
+// input sends the camera's bytes with 8 fields to the role swap ([signinRun.swap]) and every other input to the confirmation,
+// which the signer reads when it can ([signinRun.confirm]). The run's own reading of the owner's typed line or scan is the
+// judge only for a signer that reads none.
+func (r signinRun) input(ctx context.Context, revealed bool) error {
 	view, err := r.rec.View()
 	if err != nil {
 		return err
@@ -181,32 +185,30 @@ func (r signinRun) input(ctx context.Context) error {
 	defer conf.Forget()
 	f := r.in.SigninJoin
 	now := r.p.Admin.Now()
+	var judged error
 	switch {
 	case f.ScanStdin || f.ScanFile != "":
 		scan, err := r.inputBytes(f.ScanStdin, f.ScanFile, "the scan", join.ReadScanInput)
 		if err != nil {
 			return err
 		}
-		return r.scan(ctx, view, conf, scan)
+		judged = conf.MatchScan(scan, now)
+		var refused *agentdoc.PayloadError
+		if errors.As(judged, &refused) && refused.ForOtherReader {
+			return r.swap(ctx, view, scan)
+		}
 	case f.CodeStdin || f.CodeFile != "":
 		typed, err := r.inputBytes(f.CodeStdin, f.CodeFile, "the code that was typed", localstate.ReadCodeInput)
 		if err != nil {
 			return err
 		}
-		return r.confirmed(ctx, view, conf.Match(typed, now))
+		judged = conf.Match(typed, now)
+	case revealed:
+		return r.showCode(view, "", "", nil)
+	default:
+		judged = errNoOwnerInput
 	}
-	return r.showCode(view, "", "", nil)
-}
-
-// scan is the camera's bytes: a payload of the other count of fields is the approver's role-swap QR code, which [signinRun.swap]
-// takes, and every other payload is read as the confirmation's.
-func (r signinRun) scan(ctx context.Context, view join.SigninView, conf *join.ConfirmReader, scan []byte) error {
-	err := conf.MatchScan(scan, r.p.Admin.Now())
-	var refused *agentdoc.PayloadError
-	if errors.As(err, &refused) && refused.ForOtherReader {
-		return r.swap(ctx, view, scan)
-	}
-	return r.confirmed(ctx, view, err)
+	return r.confirm(ctx, view, conf, judged)
 }
 
 func (r signinRun) confirmed(ctx context.Context, view join.SigninView, err error) error {
@@ -305,13 +307,5 @@ func (r signinRun) write(doc signinJoinRunDoc, line error) error {
 }
 
 func (r signinRun) inputBytes(stdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
-	if stdin {
-		return read(r.p.Admin.In)
-	}
-	f, err := localstate.OpenPrivateFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s can't be read, so nothing was taken: %w", what, err)
-	}
-	defer func() { _ = f.Close() }()
-	return read(f)
+	return localstate.ReadOwnerInput(r.p.Admin.In, stdin, path, what, "nothing was taken", read)
 }

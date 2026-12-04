@@ -7,7 +7,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 )
 
@@ -60,12 +59,15 @@ func (r signinRun) takeBaseline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b := newDeviceBaseline{p: r.p, in: r.in, admin: admin, held: signer.Held{}, key: r.key, steps: runSteps, record: rec}
-	w := walk.once(ctx)
+	// The signer holds the committed head as its anchor, because only a signer that read the confirmation itself gets here.
+	held, _, err := askHeld(admin)
+	if err != nil {
+		return err
+	}
+	b := newDeviceBaseline{p: r.p, in: r.in, admin: admin, held: held, key: r.key, steps: runSteps, record: rec}
+	w := b.followSigner(ctx, walk, walk.once(ctx))
 	if w.holds {
-		if w = b.followSigner(ctx, walk, w); w.holds {
-			return b.joined(ctx, walk, w)
-		}
+		return b.joined(ctx, walk, w)
 	}
 	switch {
 	case w.offChain:

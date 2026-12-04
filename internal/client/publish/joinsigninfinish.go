@@ -162,16 +162,8 @@ func decodeStrict(r io.Reader, v any) error {
 	return dec.Decode(v)
 }
 
-// signinJoinCode reads the code that the sign-in's completion carried by [localstate.ReadCodeInput], the 1 bounded reader of
-// a code. No error repeats a byte of it.
+// signinJoinCode reads the code that the sign-in's completion carried by [localstate.ReadCodeInput], the 1 bounded reader
+// of a code. No error repeats a byte of it.
 func (p Publisher) signinJoinCode(f *machine.SigninJoinFlags) ([]byte, error) {
-	if f.AppCodeStdin {
-		return localstate.ReadCodeInput(p.Admin.In)
-	}
-	file, err := localstate.OpenPrivateFile(f.AppCodeFile)
-	if err != nil {
-		return nil, fmt.Errorf("the sign-in's code can't be read, so nothing was sent: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	return localstate.ReadCodeInput(file)
+	return localstate.ReadOwnerInput(p.Admin.In, f.AppCodeStdin, f.AppCodeFile, "the sign-in's code", "nothing was sent", localstate.ReadCodeInput)
 }

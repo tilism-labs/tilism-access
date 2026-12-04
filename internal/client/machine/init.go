@@ -182,6 +182,9 @@ type OwnerKey struct {
 // errRepeatedConfirmDrops is a second --confirm-drops; the owner gives 1 yes to 1 policy.
 var errRepeatedConfirmDrops = usageError("--confirm-drops comes once, with the hash of the 1 policy that the owner agrees to. Run tilism help init for the forms")
 
+// errRepeatedConfirmMethods is a second --confirm-methods; the owner gives 1 yes to 1 set of methods.
+var errRepeatedConfirmMethods = usageError("--confirm-methods comes once, with the hash of the sign-in methods that the owner agrees to drop. Run tilism help init for the forms")
+
 var errThirdRecoveryPub = usageError("--recovery-pub comes exactly twice, once for each of the 2 recovery keys. Run tilism help init for the forms")
 
 // flag is the field that the flag called name sets. --recovery-pub sets the first of [OwnerKey.RecoveryPubs] that is empty,
@@ -501,9 +504,8 @@ func flagValue(args []string, i int, value string, hasValue bool, missing error)
 	return value, i, nil
 }
 
-// parseInit reads the words after init but not the token itself. A word that is no mode is refused without being repeated,
-// because it may be a token on the command line, and so is a value after --token. A recovering device is never given an
-// account's token, because only the device that makes an account may sign its first policy.
+// parseInit reads the words after init but not the token itself. A word that is no mode is refused without being repeated, because it may be a token on the command line,
+// and so is a value after --token. A recovering device is never given an account's token, because only the device that makes an account may sign its first policy.
 func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err error) {
 	tokens := 0
 	for i := 0; i < len(args); i++ {
@@ -525,6 +527,21 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			fl.appFlags().DropCarry = true
 		case name == "fresh-state" && !hasValue:
 			fl.appFlags().FreshState = true
+		case name == "keep-methods" && !hasValue:
+			fl.appFlags().KeepMethods = true
+		case name == "confirm-methods" && fl.app != nil && fl.app.ConfirmMethods != "":
+			return nil, initFlags{}, errRepeatedConfirmMethods
+		case name == "drop-method" || name == "confirm-methods":
+			var v string
+			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			if v, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
+				return nil, initFlags{}, err
+			}
+			if name == "drop-method" {
+				fl.appFlags().DropMethods = append(fl.appFlags().DropMethods, v)
+			} else {
+				fl.appFlags().ConfirmMethods = v
+			}
 		case name == "replace-recovery-keys" && !hasValue:
 			fl.key.ReplaceRecoveryKeys = true
 		case name == "token" && hasValue:
@@ -838,7 +855,7 @@ func recoverRefusal(modes []Mode, fl initFlags) error {
 	return nil
 }
 
-var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops, --drop-carry and --fresh-state beside them. Run tilism help init for the forms")
+var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods beside them. Run tilism help init for the forms")
 
 // appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and
 // takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. --drop-carry
@@ -861,6 +878,24 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 	case app.DropCarry && app.ConfirmDrops != "":
 		return usageError("--drop-carry builds new drops and --confirm-drops signs the recorded ones, so a run takes 1 of them. Run tilism help init for the forms")
 	}
+	return methodFlagsRefusal(app)
+}
+
+// methodFlagsRefusal is the rule for the flags that answer the wait `sign-in-methods`: --keep-methods comes with no
+// --drop-method, and --confirm-methods agrees to the methods that the --drop-method flags name, so it comes only with them.
+func methodFlagsRefusal(app RecoverAppFlags) error {
+	switch {
+	case slices.ContainsFunc(app.DropMethods, func(id string) bool { return !names.ValidHex16(id) }):
+		return usageError("--drop-method takes the id of a sign-in method, which is 32 lower-case hexadecimal digits. Run tilism help init for the forms")
+	case len(slices.Compact(slices.Sorted(slices.Values(app.DropMethods)))) < len(app.DropMethods):
+		return usageError("--drop-method names each sign-in method once. Run tilism help init for the forms")
+	case app.KeepMethods && len(app.DropMethods) > 0:
+		return usageError("--keep-methods keeps every sign-in method and --drop-method drops one, so a run takes 1 of them. Run tilism help init for the forms")
+	case app.ConfirmMethods != "" && !names.ValidPreviousHash(app.ConfirmMethods):
+		return usageError("--confirm-methods takes the hash of the sign-in methods to drop, which is sha256: and 64 lower-case hexadecimal digits. Run tilism help init for the forms")
+	case app.ConfirmMethods != "" && len(app.DropMethods) == 0:
+		return usageError("--confirm-methods agrees to the sign-in methods that --drop-method names, so it comes with them. Run tilism help init for the forms")
+	}
 	return nil
 }
 
@@ -868,7 +903,7 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 // value.
 func appOnlyRefusal(fl initFlags) error {
 	if fl.app != nil {
-		return usageError("--lost, --confirm-drops, --drop-carry and --fresh-state belong to the app's form of --recover alone. Run tilism help init for the forms")
+		return usageError("--lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods belong to the app's form of --recover alone. Run tilism help init for the forms")
 	}
 	return nil
 }

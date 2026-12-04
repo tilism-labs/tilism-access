@@ -19,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -94,13 +95,16 @@ func newSigninWorld(t *testing.T, lost bool) *signinWorld {
 	t.Helper()
 	laptop, _ := ed25519Signer(t)
 	_, laptopRead := ed25519Signer(t)
-	anchor := policydoc.Doc{
-		Tenant: exampleTenant, Version: 7, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: time.Now().Add(24 * time.Hour).Unix(), AdminThreshold: 1,
+	before := policydoc.Doc{
+		Tenant: exampleTenant, Version: 6, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: time.Now().Add(24 * time.Hour).Unix(), AdminThreshold: 1,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: lineOf(laptop.PublicKey()), Label: "laptop", Kind: "software"}),
 		ReadKeys:  policydoc.NewList(policydoc.ReadKey{Key: laptopRead, Device: "laptop"}),
 	}
+	signedBefore := signedPolicy(t, before, laptop)
+	anchor := before
+	anchor.Version, anchor.Previous = 7, policydoc.Hash(signedBefore.Doc)
 	signed := signedPolicy(t, anchor, laptop)
-	chain := &deviceChain{versions: map[uint64]policydoc.Signed{7: signed}}
+	chain := &deviceChain{versions: map[uint64]policydoc.Signed{6: signedBefore, 7: signed}}
 	fake := &signinJoinFake{redeemFake: &redeemFake{head: policydoc.Hash(signed.Doc)}, chain: chain}
 	fake.serve = fake
 	r, ctx := redeemedRig(t, fake.redeemFake)
@@ -219,33 +223,36 @@ func TestTheJoiningDeviceRevealsOnceAndTakesItsBaselineOnlyOnAMatchingConfirmati
 	}
 	show := step{func(*testing.T, *signinWorld) {}, signinStopShowCode}
 	tests := []struct {
-		name      string
-		lost      bool
-		steps     []step
-		reveals   int
-		proofs    int
-		published bool
+		name       string
+		lost       bool
+		steps      []step
+		reveals    int
+		proofs     int
+		published  bool
+		noBaseline bool
 	}{
-		{"a rerun after the reveal", false, []step{show, show}, 1, 0, false},
-		{"a lost answer of the request", true, []step{show}, 1, 0, false},
+		{"a rerun after the reveal", false, []step{show, show}, 1, 0, false, true},
+		{"a lost answer of the request", true, []step{show}, 1, 0, false, false},
 		{"a second answer", false, []step{show, {func(_ *testing.T, w *signinWorld) {
 			w.fake.answer = bytes.Repeat([]byte{8}, agentdoc.NonceSize)
-		}, join.SigninEndSecondAnswer}}, 1, 0, false},
-		{"a role-swap scan", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.swapPayload(t), true) }, signinStopShowCode}}, 1, 1, false},
+		}, join.SigninEndSecondAnswer}}, 1, 0, false, false},
+		{"a role-swap scan", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.swapPayload(t), true) }, signinStopShowCode}}, 1, 1, false, false},
 		{"a confirmation that differs, and then the run's end", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, "abcd-efgh\n", false) }, signinStopShowCode},
 			{func(_ *testing.T, w *signinWorld) {
 				w.in.SigninJoin = &machine.SigninJoinFlags{Finish: true}
 				w.publisher.Admin.Now = func() time.Time { return time.Now().Add(join.SigninLife) }
-			}, join.SigninEndRunEnded}}, 1, 0, false},
-		{"a matching confirmation", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, join.SigninEndJoined}}, 1, 0, true},
-		{"a served request that names another head", false, []step{{func(t *testing.T, w *signinWorld) { w.serveOtherHead(t) }, ""}}, 0, 0, false},
+			}, join.SigninEndRunEnded}}, 1, 0, false, true},
+		{"a matching confirmation", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, join.SigninEndJoined}}, 1, 0, true, true},
+		{"a served request that names another head", false, []step{{func(t *testing.T, w *signinWorld) { w.serveOtherHead(t) }, ""}}, 0, 0, false, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newSigninWorld(t, tc.lost)
+			said := ""
 			for i, s := range tc.steps {
 				s.act(t, w)
 				err := w.run()
+				said += w.stderr.String()
 				if s.stop == "" {
 					if err == nil || errors.Is(err, machine.ErrSetupWaiting) || w.stdout.Len() != 0 {
 						t.Fatalf("run %d = %v with %s, want a refusal at exit 1 that prints nothing", i+1, err, w.stdout.String())
@@ -270,8 +277,79 @@ func TestTheJoiningDeviceRevealsOnceAndTakesItsBaselineOnlyOnAMatchingConfirmati
 			case tc.published && (s.Head == nil || s.Head.Version != 8):
 				t.Fatalf("the baseline is %+v, want version 8", s.Head)
 			}
+			wantTold := 0
+			if tc.noBaseline {
+				wantTold = 1
+			}
+			if told := strings.Count(said, signerKeepsNoBaseline); told != wantTold {
+				t.Errorf("the runs said %d times that the key gets no baseline, want it said %t once: %q", told, tc.noBaseline, said)
+			}
 			if last := tc.steps[len(tc.steps)-1].stop; last == join.SigninEndRunEnded && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
 				t.Errorf("the run's end says %q, want the way back by tilism key revoke desktop", w.stderr.String())
+			}
+		})
+	}
+}
+
+func TestASignerThatReadsTheConfirmationGivesTheCodeAndHoldsAnAnchorUntilTheHeadHoldsTheDevice(t *testing.T) {
+	shown := func(w *signinWorld, t *testing.T) string {
+		t.Helper()
+		code, err := w.view(t).Code()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	tests := []struct {
+		name      string
+		signer    func(w *signinWorld, t *testing.T) string
+		prepare   func(t *testing.T, w *signinWorld)
+		stop      string
+		published bool
+		anchor    bool
+	}{
+		{"the signer reads the confirmation", (*signinWorld).confirmation, func(t *testing.T, _ *signinWorld) { signertest.NeedVerifier(t) }, join.SigninEndJoined, true, false},
+		{"the owner types the confirmation for the run while the signer reads", shown, func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, join.SigninEndRefused, false, true},
+		{"the signer answers a code that differs", shown, nil, join.SigninEndRefused, false, true},
+		{"the signer refuses", func(*signinWorld, *testing.T) string { return "" }, nil, join.SigninEndRefused, false, false},
+		{"the head does not hold the device yet", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) {
+			w.fake.chain.mu.Lock()
+			defer w.fake.chain.mu.Unlock()
+			delete(w.fake.chain.versions, 8)
+		}, signinStopWaitingPublish, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newSigninWorld(t, false)
+			state := t.TempDir()
+			t.Setenv(signertest.StateEnv, state)
+			w.app.followServed = true
+			if err := w.run(); !errors.Is(err, machine.ErrSetupWaiting) || w.stop() != signinStopShowCode {
+				t.Fatalf("the run that reveals = %v with %s, want the stop %s", err, w.stdout.String(), signinStopShowCode)
+			}
+			t.Setenv(signertest.ConfirmEnv, tc.signer(w, t))
+			if tc.prepare != nil {
+				tc.prepare(t, w)
+			}
+			err := w.run()
+			if (tc.stop == join.SigninEndJoined) != (err == nil) || (err != nil && !errors.Is(err, machine.ErrSetupWaiting)) || w.stop() != tc.stop {
+				t.Fatalf("the confirming run = %v with %s and %q, want the stop %s", err, w.stdout.String(), w.stderr.String(), tc.stop)
+			}
+			s, err := keys.Load(w.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			anchor, err := signertest.Anchor(state)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case s.Published != tc.published:
+				t.Fatalf("the state is published %t, want %t", s.Published, tc.published)
+			case (anchor != "") != tc.anchor:
+				t.Fatalf("the signer holds the anchor %q, want one held %t", anchor, tc.anchor)
+			}
+			if tc.stop == join.SigninEndRefused && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
+				t.Errorf("the end says %q, want the way back by tilism key revoke desktop", w.stderr.String())
 			}
 		})
 	}

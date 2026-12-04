@@ -69,6 +69,9 @@ type Publisher struct {
 	Republish   bool
 	DropRefused bool
 	Verifier    sigdoc.Verifier
+	// Methods sends the removals of sign-in methods that a recovery drops. A recovery whose owner picks a method to drop
+	// stops before it signs while it is nil.
+	Methods MethodRemover
 	// RecoveryKey is the phone's recovery key file that a call passes to the app form's first publish, which signs the first key
 	// list with it. Every other run has the zero key.
 	RecoveryKey keys.CallRecoveryKey

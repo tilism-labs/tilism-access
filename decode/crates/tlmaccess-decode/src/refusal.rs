@@ -225,6 +225,43 @@ impl fmt::Display for JoinFault {
     }
 }
 
+/// Why `read-join-confirm` refuses a join request that framed, its commitment or its head (signer.md,
+/// "`read-join-confirm`", steps 2 and 3). The rules of the request's fields are the join request reader's own
+/// refusals. No text holds a byte of the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinConfirmFault {
+    /// The request's 1 signature does not verify under its `key` in `tlmaccess-join-request`, for sshsig.md's reason.
+    Signature(crate::sshsig::Reason),
+    /// N does not meet the request's `commit` (pairing.md, "Refusals", `Commit`).
+    Commit,
+    /// The head's bytes do not hash to the request's `head`.
+    HeadHash,
+    /// The head is no policy that the reader accepts on its own, for the reason `fault`.
+    Head(policy::Fault),
+    /// The head's `tenant` or `version` is not the request's.
+    HeadScope,
+}
+
+impl fmt::Display for JoinConfirmFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Signature(reason) => write!(
+                f,
+                "the join request's signature does not verify under its key ({})",
+                reason.name()
+            ),
+            Self::Commit => f.write_str("N does not meet the join request's commit (Commit)"),
+            Self::HeadHash => {
+                f.write_str("the head that the request carries does not hash to the join request's head")
+            }
+            Self::Head(fault) => write!(f, "the head that the request carries is refused as {fault}"),
+            Self::HeadScope => f.write_str(
+                "the head that the request carries is of another tenant or version than the join request",
+            ),
+        }
+    }
+}
+
 /// Which policy lacks this device's own key among its admin keys, so that a signature of the admin key could not be
 /// accepted by any verifier. The decoder's own rule: the owner would approve a signature that is made for nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,6 +522,9 @@ pub enum Refusal {
     /// A device join that this device's state refuses (pairing.md, "The device join object"), which answers inside a
     /// [`Refusal::Batch`] with signer.md's `refusing to sign this join`.
     DeviceJoin(JoinFault),
+    /// A join request, its commitment or its head that `read-join-confirm` refuses, which answers inside a
+    /// [`Refusal::Batch`] with signer.md's `refusing to read a confirmation`.
+    JoinConfirm(JoinConfirmFault),
     /// The values that the app gave as the anchor that this device holds are not an anchor that a device token spells.
     Anchor(AnchorFault),
     /// The message is not a revocation record that the reader accepts, or it is a record that the stored policy does not
@@ -643,6 +683,7 @@ impl Refusal {
                 "the key list is refused: this machine has signed no policy, and a list is signed only beside the policy that it is built from, which this machine cannot fetch and chain",
             ),
             Self::DeviceJoin(fault) => write!(f, "{fault}"),
+            Self::JoinConfirm(fault) => write!(f, "{fault}"),
             Self::Anchor(fault) => write!(f, "the anchor that this device holds is refused: {fault}"),
             Self::DeviceInviteNoPolicy => f.write_str(
                 "the device invite is refused: this machine holds no policy, and an invite is signed only against the policy whose labels and devices it is held to and whose version the new device anchors on",

@@ -53,6 +53,13 @@ func TestNewAdminOffersTheIncludeLine(t *testing.T) {
 	}
 }
 
+func TestTheRecoveryPublisherRemovesSignInMethodsWithSignin(t *testing.T) {
+	admin := newAdmin(env(t.TempDir()), false, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	if _, ok := recoveryPublisher(admin).Methods.(signinRemover); !ok {
+		t.Errorf("the recovery Publisher removes sign-in methods with %T, want signinRemover", recoveryPublisher(admin).Methods)
+	}
+}
+
 func TestHelpFollowsTheStoredModes(t *testing.T) {
 	dir := t.TempDir()
 	if err := machine.Write(filepath.Join(dir, "tilism", "mode"), machine.Stored{machine.Server: machine.Done}); err != nil {

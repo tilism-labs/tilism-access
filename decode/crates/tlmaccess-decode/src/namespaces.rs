@@ -12,8 +12,8 @@ use crate::enrolment::{
 use crate::refusal::{Refusal, Undescribed};
 use crate::request::{Context, KeyRole};
 use crate::{
-    console, grants, key_check, keylist, policy, readauth, revocation, signin_method, signup,
-    sshsig,
+    closure, console, grants, key_check, keylist, policy, readauth, revocation, signin_method,
+    signup, sshsig,
 };
 
 /// Describes the message of 1 namespace. It runs only after the preimage's hash has been checked against the message
@@ -51,15 +51,13 @@ const fn entry(
 ///
 /// `NOBODY` is for the namespaces that only other keys sign in (delegates, the narrowing key, sync keys, hosts, agents,
 /// the coordinator's audit-head key, the release key) and for
-/// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-closure` is NOBODY until
-/// the decoder describes it (signin.md, "The account closure document"), so no helper signs in it before then.
-/// `tlmaccess-signin-method` and `tlmaccess-signup` are the admin key's alone, because signin.md forbids a read key in
-/// either ("Signing the document" and "The sign-up claims object"). `tlmaccess-device-join` is the admin key's, because
+/// `tlmaccess-agent-invite-approval`, which is reserved and never signed by anyone. `tlmaccess-signin-method` and
+/// `tlmaccess-signup` are the admin key's alone, because signin.md forbids a read key in either ("Signing the document" and "The sign-up claims object"). `tlmaccess-device-join` is the admin key's, because
 /// a new device's admin key signs its join beside the invite key, whose secret `tilism` holds from the device token
 /// (pairing.md). `tlmaccess-join-request` is the admin key's, because a new device that signed in signs its request
 /// with its new admin key alone (pairing.md, "The join request"). `tlmaccess-console` is the admin key's alone, because a read key signs with no prompt and signin.md
-/// forbids it there. `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md), and
-/// the read key signs the agent revocation (revocation.md) and the device invite, which adds no device until the owner
+/// forbids it there, and so is `tlmaccess-closure`, which signin.md forbids a read key too ("Signing a closure").
+/// `tlmaccess-read` and `tlmaccess-call` are signed by any key the policy trusts (readauth.md), and the read key signs the agent revocation (revocation.md) and the device invite, which adds no device until the owner
 /// types its code and the admin keys sign the publish that adds it (pairing.md, "The device invite object").
 static TABLE: &[Entry] = &[
     entry(grants::NAMESPACE, ADMIN, Some(grants::describe)),
@@ -112,7 +110,7 @@ static TABLE: &[Entry] = &[
         Some(signin_method::describe),
     ),
     entry(signup::NAMESPACE, ADMIN, Some(signup::describe)),
-    entry("tlmaccess-closure", NOBODY, None),
+    entry(closure::NAMESPACE, ADMIN, Some(closure::describe)),
     entry(key_check::NAMESPACE, ADMIN, Some(key_check::describe)),
     entry("tlmaccess-audit-head", NOBODY, None),
     entry("tlmaccess-release", NOBODY, None),

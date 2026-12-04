@@ -53,6 +53,16 @@ const HEAD_BYTES: usize = 4_194_308;
 /// request is refused as framing. A caller that reads stdin stops at this many bytes plus 1.
 pub const MOVE_LIMIT: usize = PAIR_BYTES + HEAD_BYTES + SIGNATURES_BYTES;
 
+/// The bytes of N and of E in a sign-in join (pairing.md, "The new device's steps").
+pub(crate) const NONCE_BYTES: usize = 32;
+
+/// The most stdin that a `read-join-confirm` request is read from, 4,212,824 bytes: the largest join request of 2,048
+/// bytes, a chunk of signatures around 1 signature of 16,384 bytes, N, E and the largest policy, each chunk with its
+/// length prefix of 4 bytes (signer.md, "`read-join-confirm`"). A larger request is refused as framing. A caller that
+/// reads stdin stops at this many bytes plus 1.
+pub const JOIN_CONFIRM_LIMIT: usize =
+    (4 + 2_048) + (4 + 4 + 16_384) + 2 * (4 + NONCE_BYTES) + HEAD_BYTES;
+
 /// The fewest bytes that an entry that frames takes: the length prefixes of its record and of its chunk of signatures, an
 /// empty record, and 1 signature with its length prefix and nothing but its armor's header and footer. Every pair takes
 /// more, since a preimage alone is longer.
@@ -149,6 +159,15 @@ pub(crate) const SIGN_RECORD: Batch = Batch {
     chunks: RECORD_CHUNK_LIMIT,
 };
 
+/// `read-join-confirm` takes the 5 chunks of a join request's entry, N, E and the head, and signs nothing, but it
+/// answers its framing and its refusals in a batch's form (signer.md, "Answers").
+pub(crate) const READ_JOIN_CONFIRM: Batch = Batch {
+    name: "read-join-confirm",
+    refusal: "refusing to read a confirmation",
+    records: false,
+    chunks: 5,
+};
+
 /// What is wrong with the framing of a batch request, which a helper answers as `bad <batch> framing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramingFault {
@@ -192,6 +211,12 @@ pub enum FramingFault {
     RecordChunks,
     /// The preimage of a `sign-record` request is of another namespace than `tlmaccess-revoke-owner`.
     RecordNamespace,
+    /// A `read-join-confirm` request is not the 5 chunks of the join request, its signatures, N, E and the head.
+    JoinChunks,
+    /// The chunk of the join request's signatures does not hold exactly 1 signature of 1 to 16,384 bytes.
+    JoinSignatures,
+    /// N or E is not 32 bytes.
+    Nonce,
 }
 
 impl fmt::Display for FramingFault {
@@ -238,6 +263,13 @@ impl fmt::Display for FramingFault {
             }
             Self::RecordChunks => "there are fewer than the 2 chunks of the preimage and the record",
             Self::RecordNamespace => "the preimage is not of the namespace tlmaccess-revoke-owner",
+            Self::JoinChunks => {
+                "there are not the 5 chunks of the join request, its signatures, N, E and the head"
+            }
+            Self::JoinSignatures => {
+                "the join request's chunk of signatures does not hold exactly 1 signature of 1 to 16,384 bytes"
+            }
+            Self::Nonce => "N or E is not 32 bytes",
         })
     }
 }

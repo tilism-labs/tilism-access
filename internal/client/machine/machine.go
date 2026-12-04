@@ -199,14 +199,16 @@ func ScanSettingRefusal(scanStdin bool, scanFile string, inCall bool) error {
 
 func (f DeviceJoinFlags) Terminal() bool { return f.File == "" }
 
-// RecoverAppFlags are the flags that only the app's form of `init --recover` takes. FreshState recovers into a new state
-// directory that the run then puts in place of the one that holds another owner's state, and DropCarry never comes with
-// ConfirmDrops.
+// RecoverAppFlags are the flags that only the app's form of `init --recover` takes. FreshState recovers into a new state directory
+// that the run then puts in place of the one that holds another owner's state, and DropCarry never comes with ConfirmDrops.
 type RecoverAppFlags struct {
-	Lost         []string
-	ConfirmDrops string
-	DropCarry    bool
-	FreshState   bool
+	Lost           []string
+	ConfirmDrops   string
+	DropCarry      bool
+	FreshState     bool
+	DropMethods    []string
+	KeepMethods    bool
+	ConfirmMethods string
 }
 
 // Machine is what the mode commands work on. A command copies the Machine that New returns and fills in its own fields.
