@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,11 +18,13 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -44,6 +47,13 @@ func (f *coordinatorFake) reportsUnderAnotherKey(t *testing.T, host string) {
 	}
 	f.hostKeys = map[string]*commonv1.Signed{host: doc}
 	f.reportKeys[host], _ = ed25519Signer(t)
+}
+
+func (f *coordinatorFake) ListActivity(ctx context.Context, req *ownerv1.ListActivityRequest) (*ownerv1.ListActivityResponse, error) {
+	if page := f.activity.Load(); page != nil {
+		return page, nil
+	}
+	return f.UnimplementedOwnerServiceHandler.ListActivity(ctx, req)
 }
 
 func statusWorld(t *testing.T) *world {
@@ -623,6 +633,63 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 			}
 		})
 	}
+	signIn, unreadable := "github @octocat, method 0123456789abcdef0123456789abcdef", "x"
+	s1, s2 := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	for _, tc := range []struct {
+		name     string
+		page     *ownerv1.ListActivityResponse
+		want     []SignIn
+		unlisted bool
+	}{
+		{"sign-ins, one of which can't be read", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{
+			{At: 1800000000, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_STARTED, Actor: "console", Subject: s1, Detail: &signIn},
+			{At: 1799990000, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_STARTED, Actor: "console", Subject: s2, Detail: &unreadable},
+		}}, []SignIn{
+			{At: time.Unix(1800000000, 0).UTC(), SessionID: s1, Readable: true, SignIn: ownerchange.SignIn{Method: "github", Identity: "@octocat", MethodID: "0123456789abcdef0123456789abcdef"}},
+			{At: time.Unix(1799990000, 0).UTC(), SessionID: s2},
+		}, false},
+		{"a service that fails the read of the sign-ins", nil, nil, true},
+		{"a row whose session ID is outside its grammar refuses the page", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{
+			{At: 1800000000, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_STARTED, Actor: "console", Subject: "s1", Detail: &signIn},
+		}}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := statusWorld(t)
+			w.co.activity.Store(tc.page)
+			st, err := w.publisher().Status(t.Context(), StatusAsk{})
+			if err != nil || !slices.Equal(st.SignIns, tc.want) || strings.Contains(st.SignInsUnlisted, "didn't list the sign-ins") != tc.unlisted || len(st.Notes) != 0 || len(st.Servers) != 2 {
+				t.Errorf("Status = %+v, %v, want the sign-ins %+v, unlisted %v, both servers and no note", st, err, tc.want, tc.unlisted)
+			}
+			if st.SignIn == nil || st.SignIn.Listed {
+				t.Errorf("Status.SignIn = %+v, want a list that was not read", st.SignIn)
+			}
+		})
+	}
+	const ended, ending = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+	const key = "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"
+	endedBy, noSession := "by "+key+", session "+ending, "by "+key
+	for _, tc := range []struct {
+		name   string
+		detail *string
+		want   []SignOut
+		listed bool
+	}{
+		{"a session that another ended", &endedBy, []SignOut{{At: time.Unix(1800000000, 0).UTC(), SessionID: ended, SessionEnd: ownerchange.SessionEnd{ByKey: key, BySession: ending}}}, true},
+		{"a session end whose detail names no ending session refuses the page", &noSession, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := statusWorld(t)
+			w.co.activity.Store(&ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{
+				{At: 1800000000, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_ENDED, Actor: "console", Subject: ended, Detail: tc.detail},
+			}})
+			st, err := w.publisher().Status(t.Context(), StatusAsk{})
+			if err != nil || !slices.Equal(st.SignOuts, tc.want) || st.SignOutsListed != tc.listed || len(st.Notes) != 0 || len(st.Servers) != 2 {
+				t.Errorf("Status = %+v, %v, want the sign-outs %+v, listed %v, both servers and no note", st, err, tc.want, tc.listed)
+			}
+		})
+	}
 	t.Run("a signed policy that waits to be sent", func(t *testing.T) {
 		t.Parallel()
 		w := statusWorld(t)
@@ -635,4 +702,22 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 			t.Errorf("Status = %+v, %v, want the file that waits, a look and both servers", st, err)
 		}
 	})
+}
+
+func TestTheConsoleIsTheHeadsOnceTheDeviceHoldsOne(t *testing.T) {
+	s := keys.State{ConsoleURL: "https://signup.example.com"}
+	head := policydoc.Doc{Services: policydoc.Services{ConsoleURL: "https://console.example.com"}}
+	for _, tt := range []struct {
+		name string
+		head *policydoc.Doc
+		want string
+	}{
+		{"a head that names a console", &head, "https://console.example.com"},
+		{"a head that names none", &policydoc.Doc{}, ""},
+		{"no head", nil, "https://signup.example.com"},
+	} {
+		if got := consoleOf(s, tt.head); got != tt.want {
+			t.Errorf("%s: consoleOf = %q, want %q", tt.name, got, tt.want)
+		}
+	}
 }

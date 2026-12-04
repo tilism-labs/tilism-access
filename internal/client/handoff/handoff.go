@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/loopback"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
@@ -44,6 +45,7 @@ var (
 type Input struct {
 	Console   string
 	Purpose   string
+	Tenant    string
 	Run       string
 	Challenge string
 	Open      loopback.Opener
@@ -103,9 +105,16 @@ func Run(ctx context.Context, in Input, use Use) error {
 	return err
 }
 
+// The apps that open the hand-off page in a browser session of their own ([AppURL]). Both take the code back from the
+// session's completion at tlmaccess://signin/callback, so no port or state is in their query.
+const (
+	ClientMac    = "mac"
+	ClientIPhone = "iphone"
+)
+
 // URL is the address of the console's hand-off page that a run opens, with its query in this order:
-// CONSOLE/signin/app?client=cli&purpose=P&code_challenge=C&port=N&state=S, and &run=R for an add. It wraps [ErrInput] for
-// an in that [Run] refuses, and for a port outside 1 to 65535.
+// CONSOLE/signin/app?client=cli&purpose=P&code_challenge=C&port=N&state=S, and &tenant=T&run=R for an add. It wraps
+// [ErrInput] for an in that [Run] refuses, and for a port outside 1 to 65535.
 func URL(in Input, port int, state string) (string, error) {
 	if err := check(in); err != nil {
 		return "", err
@@ -113,29 +122,57 @@ func URL(in Input, port int, state string) (string, error) {
 	if port < 1 || port > 65535 || !readauth.ValidChallenge(state) {
 		return "", fmt.Errorf("%w: the listener's port or state is not one that a callback can carry", ErrInput)
 	}
-	u := in.Console + "/signin/app?client=cli&purpose=" + in.Purpose + "&code_challenge=" + in.Challenge +
-		"&port=" + strconv.Itoa(port) + "&state=" + state
-	if in.Purpose == PurposeAdd {
-		u += "&run=" + url.QueryEscape(in.Run)
-	}
-	return u, nil
+	return address(in, "cli", "&port="+strconv.Itoa(port)+"&state="+state), nil
 }
 
-// check refuses, each with [ErrInput], an in that names no console origin in its 1 spelling, a purpose other than
-// [PurposeSignUp] and [PurposeAdd], an add with no run or a sign-up with one, a challenge outside the challenge grammar,
-// and no opener.
+// AppURL is the address of the console's hand-off page for the app client, [ClientMac] or [ClientIPhone]:
+// CONSOLE/signin/app?client=A&purpose=P&code_challenge=C, and &tenant=T&run=R for an add. It wraps [ErrInput] for another
+// client and for an in that [URL] refuses for any reason but the opener.
+func AppURL(in Input, client string) (string, error) {
+	if client != ClientMac && client != ClientIPhone {
+		return "", fmt.Errorf("%w: the client is neither the Mac app nor the iPhone app", ErrInput)
+	}
+	if err := checkQuery(in); err != nil {
+		return "", err
+	}
+	return address(in, client, ""), nil
+}
+
+func address(in Input, client, loopback string) string {
+	u := in.Console + "/signin/app?client=" + client + "&purpose=" + in.Purpose + "&code_challenge=" + in.Challenge + loopback
+	if in.Purpose == PurposeAdd {
+		u += "&tenant=" + in.Tenant + "&run=" + url.QueryEscape(in.Run)
+	}
+	return u
+}
+
+// check is [checkQuery] and an opener, each refusal with [ErrInput].
 func check(in Input) error {
+	if err := checkQuery(in); err != nil {
+		return err
+	}
+	if in.Open == nil {
+		return fmt.Errorf("%w: there is no way to open the browser", ErrInput)
+	}
+	return nil
+}
+
+// checkQuery refuses with [ErrInput] an in that names no console origin in its 1 spelling, an unknown purpose, a run or
+// tenant that does not fit the purpose, or a challenge outside the challenge grammar. The tenant is held to its grammar
+// because it is written into the query unescaped.
+func checkQuery(in Input) error {
+	add := in.Purpose == PurposeAdd
 	switch {
 	case policydoc.ValidConsoleURL(in.Console) != nil:
 		return fmt.Errorf("%w: the Console's address is not an https origin", ErrInput)
-	case in.Purpose != PurposeSignUp && in.Purpose != PurposeAdd:
+	case in.Purpose != PurposeSignUp && !add:
 		return fmt.Errorf("%w: it is for neither a sign-up nor an add", ErrInput)
-	case (in.Purpose == PurposeAdd) != (in.Run != ""):
+	case add != (in.Run != ""):
 		return fmt.Errorf("%w: an add names its run, and a sign-up names none", ErrInput)
+	case add != (in.Tenant != "") || add && !names.ValidTenant(in.Tenant):
+		return fmt.Errorf("%w: an add names the tenant that started it, and a sign-up names none", ErrInput)
 	case !readauth.ValidChallenge(in.Challenge):
 		return fmt.Errorf("%w: the PKCE challenge is not an S256 challenge", ErrInput)
-	case in.Open == nil:
-		return fmt.Errorf("%w: there is no way to open the browser", ErrInput)
 	}
 	return nil
 }

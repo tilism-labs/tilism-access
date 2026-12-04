@@ -16,11 +16,13 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -48,18 +50,68 @@ const (
 // before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the order of
 // their names.
 type Status struct {
-	Info      []string
-	Expired   string
-	Notes     []string
-	Servers   []ServerLine
+	Info            []string
+	Expired         string
+	Notes           []string
+	Servers         []ServerLine
+	At              time.Time
+	Account         keys.Account
+	Head            *Head
+	Unlearned       *Unlearned
+	Kept            *KeptChange
+	Removing        *Removing
+	Restore         []RestoreItem
+	Retired         []RetiredDir
+	SignIns         []SignIn
+	SignInsUnlisted string
+	SignIn          *SignInList
+	Console         string
+	SignOuts        []SignOut
+	SignOutsListed  bool
+}
+
+// consoleOf is the console's origin that the account names: the console_url of head, a lapsed one included, or while the
+// device holds no head, the console that the account token named at sign-up. It is never read from the coordination service,
+// so status makes no call for it.
+func consoleOf(s keys.State, head *policydoc.Doc) string {
+	if head != nil {
+		return head.Services.ConsoleURL
+	}
+	return s.ConsoleURL
+}
+
+// SignIn is 1 ACTIVITY_KIND_SESSION_STARTED row of the activity log. A row whose detail this device can't read is still
+// listed, with its time and session, because it is still a sign-in that opened a console session.
+type SignIn struct {
 	At        time.Time
-	Account   keys.Account
-	Head      *Head
-	Unlearned *Unlearned
-	Kept      *KeptChange
-	Removing  *Removing
-	Restore   []RestoreItem
-	Retired   []RetiredDir
+	SessionID string
+	Readable  bool
+	ownerchange.SignIn
+}
+
+// errBadSessionID is a sign-in row whose subject is not a session's public ID, which is 32 lower-case hex digits.
+var errBadSessionID = errors.New("a sign-in row names a session whose ID is not 32 lower-case hex digits")
+
+// signInsOf returns the sign-ins that s lists for tenant, newest first, and the [Status.SignInsUnlisted] sentence when the
+// call fails or a row's session ID breaks its grammar, which refuses the whole page. Every sign-in row is listed whether or
+// not its detail can be read.
+func signInsOf(ctx context.Context, s *svc.Service, tenant string, read coordinator.Signer) ([]SignIn, string) {
+	page, err := coordinator.ListActivity(ctx, s, tenant, read, ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_STARTED)
+	if err != nil {
+		return nil, "The coordination service didn't list the sign-ins: " + quoteCause(err)
+	}
+	out := []SignIn{}
+	for _, e := range page.GetEvents() {
+		if e.GetKind() != ownerv1.ActivityKind_ACTIVITY_KIND_SESSION_STARTED {
+			continue
+		}
+		if !names.ValidHex16(e.GetSubject()) {
+			return nil, "The coordination service didn't list the sign-ins: " + errBadSessionID.Error()
+		}
+		in, ok := ownerchange.SignInOf(e.GetDetail())
+		out = append(out, SignIn{At: time.Unix(int64(e.GetAt()), 0).UTC(), SessionID: e.GetSubject(), Readable: ok, SignIn: in}) //nolint:gosec // G115: the wire client holds at to 2^53-1
+	}
+	return out, ""
 }
 
 // RetiredDir is a state directory that a recovery with --fresh-state retired on this device: its absolute path, the time of
@@ -200,13 +252,16 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st.Notes, st.Expired = local.notes, f.expired
+	st.Notes, st.Expired, st.Console = local.notes, f.expired, consoleOf(snap.State, &f.head)
 	if ask.StopAtLapse && f.expired != "" {
 		return st, p.keepStatus(ctx, snap, f, nil, nil)
 	}
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
+	st.SignIns, st.SignInsUnlisted = signInsOf(ctx, f.service, f.tenant, f.read)
+	st.SignIn = signInListOf(ctx, f.service, f.tenant, f.read, f.head)
+	st.SignOuts, st.SignOutsListed = signOutsOf(ctx, f.service, f.tenant, f.read)
 	var keeps []keyDocKeep
 	for _, name := range f.servers {
 		line, keep := f.line(ctx, name, now)
@@ -258,6 +313,9 @@ func (p Publisher) readStatusLocal(ctx context.Context, paths localstate.Paths, 
 	}
 	st.Removing = removingOf(s)
 	local := statusLocal{noHead: !later}
+	if local.noHead {
+		st.Console = consoleOf(s, nil)
+	}
 	if local.service, err = s.Service(); err != nil {
 		return statusLocal{}, err
 	}

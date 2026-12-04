@@ -63,6 +63,9 @@ func Commands() Table {
 			Flags:   []Flag{{Name: "hours", Kind: Int, Value: "N", Help: "how long the login lasts, 1 to 12 hours, 12 by default"}},
 			Example: "tilism login", Handler: loginHandler},
 		consoleEntry(),
+		signinAddEntry(),
+		signinRemoveEntry(),
+		signinProvidersEntry(),
 		{Name: "host add", Sets: Owner, Args: "NAME", Summary: "pin a server, install and enrol it, and publish the policy that names it, in 1 approval",
 			Flags: []Flag{
 				{Name: "target", Kind: String, Value: "USER@HOST", Help: "where to reach the server, for a name that policy.yaml does not have yet"},

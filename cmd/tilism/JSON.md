@@ -1625,7 +1625,8 @@ a policy for the account, and that the app offers to finish a recovery or a remo
 every server of the head when it names none.
 
 The full document, from a device whose head is version 13, with a server that is behind and carries a finding of the host's, a
-server that has made no report, and a server that is current and carries information:
+server that has made no report, a server that is current and carries information, and 2 sign-ins, of which this device can
+read 1:
 
 ```json
 {
@@ -1669,6 +1670,51 @@ server that has made no report, and a server that is current and carries informa
   "removing": null,
   "restore": [],
   "retired": [],
+  "sign_ins": {
+    "listed": true,
+    "entries": [
+      {
+        "signed_in_at": "2027-01-15T07:40:00Z", "session_id": "\"5e5510115e5510115e5510115e551011\"", "readable": true,
+        "id": "0123456789abcdef0123456789abcdef", "kind": "github", "email": null, "login": "octocat", "passkey_label": null
+      },
+      {
+        "signed_in_at": "2027-01-14T21:05:00Z", "session_id": "\"5e5510225e5510225e5510225e551022\"", "readable": false,
+        "id": null, "kind": null, "email": null, "login": null, "passkey_label": null
+      }
+    ]
+  },
+  "sign_in": {
+    "listed": true, "providers_on": true,
+    "methods": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "kind": "google", "status": "signed",
+        "email": "owner@example.com", "login": null, "passkey_label": null,
+        "signed_by": "mac", "signed_by_key": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "added_at": "2027-01-10T09:00:00Z"
+      },
+      {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "kind": "github", "status": "sign_up",
+        "email": null, "login": "octocat", "passkey_label": null,
+        "signed_by": null, "signed_by_key": null, "added_at": "2026-12-01T10:00:00Z"
+      },
+      {
+        "id": "cccccccccccccccccccccccccccccccc", "kind": "passkey", "status": "unsigned",
+        "email": null, "login": null, "passkey_label": "Laptop",
+        "signed_by": null, "signed_by_key": null, "added_at": "2027-01-14T21:00:00Z"
+      }
+    ],
+    "warning": true
+  },
+  "console": "https://console.example.com",
+  "sign_outs": {
+    "listed": true,
+    "entries": [
+      {
+        "ended_at": "2027-01-15T07:52:00Z", "session_id": "\"0123456789abcdef0123456789abcdef\"",
+        "ended_by_key": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI",
+        "ended_by_session_id": "\"fedcba9876543210fedcba9876543210\""
+      }
+    ]
+  },
   "stop": null
 }
 ```
@@ -1682,7 +1728,8 @@ The document of a device that is not a complete owner setup:
   "account": null,
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": null, "removing": null, "restore": [], "retired": [], "stop": null
+  "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": null,
+  "sign_in": null, "console": null, "sign_outs": null, "stop": null
 }
 ```
 
@@ -1700,7 +1747,9 @@ only document that the start-over of rule 14 acts on:
   },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": null, "removing": null, "restore": [], "retired": [], "stop": null
+  "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
+  "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
+  "sign_outs": {"listed": false, "entries": []}, "stop": null
 }
 ```
 
@@ -1717,7 +1766,9 @@ The document of a device that has stored no head and could not ask its service (
   },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service",
-  "recovery": null, "removing": null, "restore": [], "retired": [], "stop": null
+  "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
+  "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
+  "sign_outs": {"listed": false, "entries": []}, "stop": null
 }
 ```
 
@@ -1965,9 +2016,79 @@ The rules, each of which holds for version 2:
     a reader that takes the stop says the line and not that the service can't be reached. An `unauthenticated` refusal, a
     403 from a proxy or a gateway, whose body has no `code` of its own, and every other failure end as rule 9 says. A
     device that has stored no head ends as rule 13 says, whatever the service answers.
+18. From the build of the sign-in rows (v0.2.1), the document has 1 more key, `sign_ins`, added within version 2 as rule
+    11's keys were, because it is a new key and no key, type or meaning before it changes, and the `json` examples gain
+    it in that build. It lists the provider and passkey sign-ins that opened console sessions of the account, newest
+    first, from the page of `ACTIVITY_KIND_SESSION_STARTED` rows of the service's activity log (spec/proto.md, "The
+    `ActivityKind` enum", row 18) that status reads under a read token once it has followed a head that has not lapsed,
+    so it holds at most that read's limit of 1,000 rows. Each row is the coordination service's word, which no
+    signature backs, and a service can leave a row out, so nothing in it changes the exit. It is null when `account` is
+    null, and otherwise `{"listed": L, "entries": [E...]}`. L is false when status read no log, because the read failed,
+    a row's session ID broke its grammar, or the device follows no head (`policy` null, rule 13, case 2), and then
+    `entries` is `[]`, so a reader tells "not read" from "none", and the terminal form prints 1 line that says the
+    service didn't list the sign-ins when the read ran, and the rest of status. Each E has exactly these 8 keys, in the
+    names of owner.proto's `SignInMethod`, as rule 19's methods have: `{"signed_in_at": T, "session_id": S, "readable":
+    R, "id": I, "kind": K, "email": M, "login": G, "passkey_label": P}`. T is the row's time, in rule 8's form. S is the
+    row's `subject`, the session's public ID, which spec/proto.md gives no grammar of its own, so it is 32 lower-case
+    hexadecimal digits as every opaque ID of v0.2.1 is, Go-quoted as rule 7 says, and never null. R is false for a row
+    whose detail is not in row 18's grammar, which is still listed with I, K, M, G and P null, and the app shows it as a
+    sign-in that this device can't read. Otherwise I is the method's ID, 32 lower-case hexadecimal digits, which "I
+    didn't do this" blocks, K is `apple`, `github`, `google` or `passkey`, and the display identity is in the 1 key of K,
+    a plain JSON string: M for `apple` and `google`, G for `github`, the login without its `@`, and P for `passkey`.
+    The other 2 are null, and all 3 are null when the omission rule left the identity out of the row. M, G and P are
+    plain, as `device pending`'s identity fields are (its rule 6), because their grammars are printable ASCII checked on
+    the wire, and they become Go-quoted if a grammar ever admits more.
+19. From the build of the sign-in method list (v0.2.1), the document has 1 more key, `sign_in`, added within version 2 as
+    rule 18's key was. It is null when `account` is null, and otherwise `{"listed": L, "providers_on": P, "methods":
+    [M...], "warning": W}`. Status reads it with 1 `ListSignInMethods` and 1 `ListMethodChanges` under a read token once
+    it has followed a head that has not lapsed. L is false when either read failed or status read neither, as on a
+    device that follows no head, and then P is null, W is false and `methods` is `[]`, so a reader tells a list that was
+    not read from one that holds nothing and shows no switch for a state that the device didn't read. After a failed
+    read the terminal form prints "The coordination service didn't list your sign-in methods." and the rest of status.
+    P is a JSON boolean when L is true, the coordination service's word on whether signing in with Google, GitHub and
+    Apple is on, which the app's switch shows. Each M has the names of owner.proto's `SignInMethod`, as rule 18's
+    entries do: `{"id": I, "kind": K, "status": S, "email": E, "login": G, "passkey_label": B, "signed_by": D,
+    "signed_by_key": F, "added_at": T}`. I is the method's ID, 32 lower-case hexadecimal digits. K is `apple`, `github`,
+    `google` or `passkey`, and a reader shows another K as a method that it doesn't support. S is this device's
+    judgement, 1 of `signed`, `sign_up`, `before_listed` and `unsigned`, and a reader shows another S as a status that it
+    doesn't support. `signed` is a method whose add, among the listed changes, verifies in `tlmaccess-signin-method`
+    under an admin key of the verified head, its recovery keys included, names this account's audience and names the
+    method's provider and subject or its key hash (spec/signin.md, "Checking the document"). Every other S is a method
+    with no signed add: `sign_up` for the first that the coordination service says came with the account's sign-up,
+    `before_listed` for another when the list holds 100 changes and the method is no newer than the oldest of them, so
+    its add may have dropped off the list, and `unsigned` for the rest. E, G and B are the coordination service's
+    display of the method in the 1 key of K, as rule 18 gives them, plain for the reason that rule 18 gives, and null in
+    the others and when it gives none. D is the label that the verified head gives the key that signed the add, a plain
+    JSON string as every device label in status is, and F that key's SHA-256 fingerprint as `ssh-keygen -l` prints it,
+    both null unless S is `signed`, and D null too when the head gives the key no label. T is the coordination
+    service's word on when the method was added, in RFC 3339 and UTC to the second. W
+    is true exactly when an S is `unsigned`, and the terminal form then prints "A sign-in method that no device of yours
+    signed is on your account. Remove it with tilism signin remove, and check your devices." Nothing in `sign_in`
+    changes the exit, because a service can leave a method or a change out.
+20. From the same build, the document has 1 more key, `console`, added within version 2 as `sign_in` is. It is the
+    console's origin that the account names, a plain JSON string in the 1 spelling that `policydoc.ValidConsoleURL`
+    allows for `console_url`, with no path and no escape to undo, as `account.service` is. It is the `console_url` of
+    the head that status read, a lapsed one included, and null when that head names none. While the device holds no
+    head it is the console that the account token named, as the state recorded it at sign-up (`init owner
+    --token-file`), and null when the state recorded none. It is null when `account` is null and in the document of rule
+    17. It is never read from the coordination service, so status makes no call for it.
+21. From the build of the session-end rows (v0.2.1), the document has 1 more key, `sign_outs`, added within version 2
+    as rule 18's was. It lists the console sessions of the account that another session ended, newest first, from the
+    newest page of `ACTIVITY_KIND_SESSION_ENDED` rows (spec/proto.md, "The `ActivityKind` enum", row 19), which status
+    reads beside rule 18's and on the same terms, so nothing in it changes the exit. It is null when `account` is null,
+    and otherwise `{"listed": L, "entries": E}`. L is false when status read no log, as while `policy` is null, or the
+    read failed, or the page held a row that this device refuses, and E is then `[]`, so that a reader tells "not read"
+    from "none". Each entry has exactly these 4 keys, none ever null, because a session's end of itself writes no row:
+    `ended_at`, the row's time in RFC 3339 and UTC to the second, `session_id`, the row's subject, which is the ended
+    session's public ID, `ended_by_key`, the SHA256 fingerprint after `by ` in the row's detail, which is the admin key
+    that made the ending session, and `ended_by_session_id`, the ID after `, session `, which is the ending session's.
+    Both IDs are 32 lower-case hexadecimal digits, Go-quoted as rule 7 says, in the spelling of `sign_ins`' `session_id`,
+    so that a reader matches a session to its sign-in as 2 equal strings. A row whose subject or detail is not in that
+    form refuses the page, as a reader refuses an unknown field, and L is false.
 
 The document from the device `phone` once its removal of the lost `mac` has landed, which also took the device `ipad`
-and the agent `backup`, while the server `db1` is behind, from the build of rule 15:
+and the agent `backup`, while the server `db1` is behind and the coordination service didn't list the sign-in methods
+(rule 19), from the build of rule 15:
 
 ```json
 {
@@ -2002,6 +2123,10 @@ and the agent `backup`, while the server `db1` is behind, from the build of rule
     {"id": "agents", "name": "backup"}
   ],
   "retired": [],
+  "sign_ins": {"listed": true, "entries": []},
+  "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false},
+  "console": null,
+  "sign_outs": {"listed": true, "entries": []},
   "stop": null
 }
 ```
@@ -2015,7 +2140,8 @@ The document of a device whose owner mode a recovery started, while the recovery
   "account": null,
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": [], "retired": [], "stop": null
+  "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": [], "retired": [], "sign_ins": null,
+  "sign_in": null, "console": null, "sign_outs": null, "stop": null
 }
 ```
 
@@ -2032,7 +2158,9 @@ The document of a device that another device removed, which is exit 1 (rule 17):
   },
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
-  "recovery": null, "removing": null, "restore": [], "retired": [], "stop": "removed"
+  "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
+  "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
+  "sign_outs": {"listed": false, "entries": []}, "stop": "removed"
 }
 ```
 
@@ -4569,7 +4697,7 @@ The rules, each of which holds for version 1:
 3. `invites` holds each open or joined device invite of the tenant, in the coordination service's order, which is newest first. Each is read with `GetInvite` and verified under this device's own head by step 4 of `device approve`, which is what the entry's keys come from and not from the service's list. `id` is the invite's `invite_id` in 32 lower-case hexadecimal digits, `label` is the new device's label, an account name and so a plain JSON string, and `expires` is the invite's own time. `invited_by` is the device whose read key of this device's head signed the invite, and `invited_at` is the invite's `ts`, the same facts that `device approve` shows before it asks for the code. An agent's invite is never listed. An invite that is joined and not yet approved is listed as an open one, because the run that approves it is the same.
 4. `requests` holds each live join request of the tenant that verified, in the service's order, which is newest first by `ts`. Each is verified by spec/pairing.md, "Verifying a join request", for this device's tenant, and the keys that follow come from its signed bytes except `identity`. `request_id` is the request's `request_id` in 32 lower-case hexadecimal digits, which the run that answers it names. `label` is the label that the new device asks for, which is the device's own claim: the owner types it as LABEL, and a run whose LABEL differs from it is refused. `kind` is how the new device says that it holds its admin key, `se`, `sk`, `software` or `device`, which is also the device's own report, and nothing here relies on it. `ts` is the time at which the new device signed. `version` and `head` are the version and the hash that the request names as the policy head that its new device holds.
 5. `own_head` is true when `version` and `head` are both those of the head that this device follows, and false otherwise, which includes a request that names the same `version` with another `head`. A request with `own_head` false is not one that this device approves, because it sees another policy (spec/pairing.md, "The approver's steps", step 4), and the app says so and offers no Approve.
-6. `identity` is the sign-in identity that made the request, and it is the coordination service's word, which no signature backs. The app shows it as that. `method_id` is the method's ID in 32 lower-case hexadecimal digits, and `method` is `apple`, `github`, `google` or `passkey`. `email` is set for `apple` and `google` only, `login` for `github` only and `passkey_label` for `passkey` only and always for it, and each is null otherwise. All 3 are the service's text, shown as it is and never run.
+6. `identity` is the sign-in identity that made the request, and it is the coordination service's word, which no signature backs. The app shows it as that. `method_id` is the method's ID in 32 lower-case hexadecimal digits, and `method` is `apple`, `github`, `google` or `passkey`. `email` is set for `apple` and `google` only, `login` for `github` only and `passkey_label` for `passkey` only and always for it, and each is null otherwise. All 3 are the service's text, shown as it is and never run. They are plain JSON strings, as status's identity fields are (its rules 18 and 19), because their grammars are printable ASCII checked on the wire, and they become Go-quoted if a grammar ever admits more.
 7. `refused` holds each entry of the service's lists that this device did not offer, and nothing of it but where it was and why. `of` is `invite` or `request`, `n` is the entry's position, from 1, in the service's list of that kind, an invite counted among every row of the invite list, and `why` is `tenant` for a request of another tenant and `invalid` for an invite that does not verify under this device's head and for a request whose bytes or signature fail their check. A refused entry has no `id` or `request_id` that an app could act on, and an app that shows `refused` says only that the service listed something that this device did not accept.
 8. No key, nonce, commitment or seal key of a request appears here, and no code. `head` is the hash of a public policy, and the keys of rule 4 and rule 6 are all that a request shows.
 9. Exit 0 prints the document. A list that can't be read, a signature check that could not run and a request that the service lists with no identity are each an error and never an empty list. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
@@ -5007,3 +5135,125 @@ The rules, each of which holds for version 1:
    - `other`: any other end, whose `tilism:` line on stderr says why.
 7. The examples in this section are real output, because a test of the CLI compares each to what `tilism console --json`
    prints, from the build of this form on (#910).
+
+## `tilism signin add PROVIDER --begin --json`, `tilism signin add --finish --app-code-stdin --json`, `tilism signin remove --method-id ID --json` and `tilism signin providers off|on --json`
+
+These change the account's sign-in methods (spec/signin.md, "The sign-in method change document"), for the Tilism Access
+app's Sign-in methods section. The Mac app runs each as a child process, and the iPhone app runs each in a call
+(`TilismCall`), where the admin key signs through the call's callback with `--key admin`. None asks a question. The
+signer's approval is the 1 yes of each change, and its window describes the signed document in the decoder's words,
+which show what spec/signin.md's "Signing the document" says a device shows. The terminal's `tilism signin add
+PROVIDER`, `tilism signin remove` and `tilism signin providers off|on` run the same steps behind a y/N, and a call
+refuses them at exit 2. An add is 2 runs, because the owner signs in to the provider in the app's own browser session
+between them, and a removal or a switch is 1.
+
+The flags:
+
+- PROVIDER is `google`, `github`, `passkey` or `apple`, and comes only with `--begin`.
+- `--begin` starts an add. It keeps what the finish needs in 1 file of the owner state, at mode 0600, which replaces the
+  file of an earlier begin, so that only the newest run can finish.
+- `--finish` finishes the add that the newest begin started, with the code that the app's session completed with. The
+  code is the first line of stdin with `--app-code-stdin` outside a call, and the first line of the file at PATH with
+  `--app-code-file PATH` in a call, which has no stdin, as `device add --json` takes its pairing code. Each flag is exit 2
+  in the other setting. The line is at most 64 bytes before its line ending, and the code is in the challenge grammar of
+  spec/signin.md. PATH is held to the checks of `device add --json`'s PATH: an absolute path, opened without following a
+  symbolic link, a regular file owned by the user that Tilism Access runs as, with no permission bit for its group or for
+  others. Tilism Access never writes, moves or removes PATH, and the app removes it once the run returns. The code never
+  goes on the command line, because a call's `args` can reach a log. The app runs the finish as soon as its session
+  completes, because the code lives 60 seconds (spec/signin.md, "The run of an add").
+- `--method-id ID` is the `id` of a method that `status --json`'s `sign_in` lists, 32 lower-case hexadecimal digits.
+- `off` and `on` turn the provider methods (Google, GitHub and Apple) off or on.
+
+The begin goes in these steps.
+
+1. It holds the flags to their rules before it opens anything. Otherwise it is exit 2.
+2. Under the owner lock it follows the head. A head with no `console_url` is the stop `no-console`. A device whose admin
+   key signs with no window is the stop `terminal-signer`, and one whose admin key the head doesn't hold is the stop
+   `not-admin` (rule 5), so the owner never signs in to a provider for an add that this device can't sign.
+3. It draws a change ID and a PKCE verifier, calls `StartMethodAdd` under a call token of its read key, and writes the
+   file.
+4. It prints `url`, the console's `/signin/app` with `client`, `purpose=add`, `code_challenge`, `tenant` and `run`, in
+   that order. `client` is `iphone` in a call and `mac` outside one. The app opens `url` exactly as printed, in a
+   session whose callback is `tlmaccess://signin/callback`, and never shows or logs it.
+
+The finish goes in these steps.
+
+1. It holds the flags to their rules, reads the code and holds it to its grammar before it opens the owner state.
+   Otherwise it is exit 2, and the file of the begin is kept.
+2. Under the owner lock it follows the head, takes the stops `terminal-signer` and `not-admin` as the begin does, and
+   reads the file of the begin and removes it before any call, so that a run is redeemed at most once. No file is the
+   stop `start-again`.
+3. It calls `FinishMethodAdd` with the run, the code and the verifier. A run that the coordination service doesn't hold,
+   a code that is not the run's live code, and a call that got no answer are the stop `start-again`, and it never calls
+   `FinishMethodAdd` for that run again.
+4. It builds the add from the record alone, with the omission rule applied, and a record for another provider than the
+   begin's is the stop `bad-record`. It signs with an admin key of the verified head, or ends at the stop `not-admin`,
+   and applies the change (rule 6).
+
+The removal follows the head, reads the account's methods with `ListSignInMethods`, builds the `remove` from the method
+whose `id` is ID, or ends at the stop `not-listed`, and signs and applies it as the finish does. The switch builds
+`disable-providers` for `off` and `enable-providers` for `on`, and signs and applies it the same way. Both take the
+stops `terminal-signer` and `not-admin` before they sign.
+
+The document of a begin:
+
+```json
+{"v": 1, "url": "https://console.example.com/signin/app?client=mac&purpose=add&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&tenant=123e4567-e89b-42d3-a456-426614174000&run=Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx", "stop": null}
+```
+
+The document of a finish, a removal or a switch that applied, and of one that the coordination service refused:
+
+```json
+{"v": 1, "end": "applied", "stop": null}
+```
+
+```json
+{"v": 1, "end": null, "stop": "method"}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new stop. A reader refuses
+   a `v` that it doesn't know. Every key is always present.
+2. In the begin's document exactly 1 of `url` and `stop` is null, and in the others exactly 1 of `end` and `stop`.
+   `end` is only ever `applied`.
+3. Exit 0 prints `url` or `applied`, and exit 3 prints a stop and its 1 `tilism:` line on stderr. Exit 2 is a flag that
+   breaks its rule and prints nothing on stdout. Exit 75 and 77 are as for `pending --json` (its rule 9). Any other exit
+   prints nothing on stdout and 1 `tilism:` line on stderr, and comes only before the run signed anything, so nothing
+   changed. Every end after the signature is a document.
+4. No key, `tilism:` line or log holds the code, the verifier or a signature. The run's ID is only in `url`, which the
+   coordination service's page needs, and a process that reads it gets a code that it can't redeem without the
+   verifier, which never leaves Tilism Access (spec/signin.md, "The run of an add"). The change ID is no secret, and no
+   key holds it because the app has no use for it.
+5. The stops are these, and a reader takes a stop that it doesn't know as `unknown`.
+   - `no-console` (begin): the verified head names no Console.
+   - `terminal-signer`: outside a call, this device's admin key is not signed for by the Tilism Access app's helper, so
+     it signs with no window that shows the change, and the form signs nothing. The app tells the owner to run the
+     terminal's command.
+   - `busy` (begin): the account has 16 adds under way or 64 sign-in methods (`resource_exhausted`).
+   - `not-offered` (begin): this coordination service doesn't add `apple` yet (`failed_precondition`).
+   - `start-again` (finish): no run of this device can finish with this code, and nothing was added.
+   - `bad-record` (finish): the coordination service answered a method of another provider, so nothing was signed.
+   - `not-listed` (removal): the account lists no method with `id` ID now.
+   - `not-admin`: the verified head doesn't hold this device's admin key, so nothing was signed.
+   - `not-signed`: the signer didn't sign, by the owner's no or its own failure, which its answers don't tell apart
+     (#1203). Nothing changed.
+   - `method` (`REFUSAL_METHOD`): the coordination service's record doesn't match what this device signed, or another
+     account holds the method. Nothing changed.
+   - `clock` (`REFUSAL_EXPIRED`, `REFUSAL_WINDOW`): this device's clock and the coordination service's differ by more
+     than 5 minutes.
+   - `untrusted-key` (`REFUSAL_UNTRUSTED_KEY`): the coordination service doesn't hold this device's key as an admin key
+     of the account.
+   - `full` (finish, `resource_exhausted`): the add would give the account a 65th method.
+   - `refused`: any other refusal, `REFUSAL_SPENT` and `REFUSAL_SCOPE` included, whose `tilism:` line on stderr says
+     why. Nothing changed.
+   - `unknown`: the change was signed and sent, and no answer that says whether it applied came, the resend's included,
+     so the app reads `status --json`'s `sign_in` for what the account holds.
+6. A change is sent with `ApplyMethodChange` under a call token of the read key. A send that gets no answer is resent
+   once with the same bytes, because its change ID makes the second apply harmless: a change that the first send
+   applied answers `UPLOAD_VERDICT_DUPLICATE` (spec/proto.md, "Sign-in method changes"), which is `applied`. A run
+   never signs twice.
+7. A rerun is a new run. A begin again starts a new run, a finish again ends at `start-again`, a removal of a removed
+   method ends at `not-listed`, and a switch to the state the account has already applies and changes nothing
+   (spec/signin.md, "Checking the document", step 6(c)).
+8. The examples in this section are real output, because a test of the CLI compares each to what the forms print.

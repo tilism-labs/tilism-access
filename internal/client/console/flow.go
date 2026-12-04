@@ -251,13 +251,18 @@ func endOf(ctx context.Context, err error) error {
 	return err
 }
 
-// console is the origin of the console that the verified head of h names, or [ErrNoConsole]. An origin that is not a
-// console_url ([keys.CheckConsoleSite]) is refused, so that no sign-in opens an origin that can't be pinned.
 func console(ctx context.Context, h Held) (string, error) {
 	head, err := h.Head(ctx)
 	if err != nil {
 		return "", err
 	}
+	return Origin(head)
+}
+
+// Origin is the origin of the console that head, a verified head, names, or [ErrNoConsole]. Every command reads the
+// console's origin only here, and an origin that is not a console_url is refused, so nothing opens an origin that can't be
+// pinned.
+func Origin(head policydoc.Doc) (string, error) {
 	site := head.Services.ConsoleURL
 	if site == "" {
 		return "", ErrNoConsole

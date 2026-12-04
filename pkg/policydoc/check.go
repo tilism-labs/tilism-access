@@ -240,8 +240,8 @@ func Shortfall(head, next Doc, signers []ssh.PublicKey) error {
 
 // ShortError is the refusal of [Shortfall], an [ErrQuorum] that names the count that the signers fail, so that a caller can
 // say which key must sign without reading the message. Count is 1, 2 or 3: too few admin keys of the head, no recovery key
-// of the head, or too few of the document's own admin keys. For a closure ([ClosureShortfall]) it is 1 or 2: too few admin
-// keys that are not recovery keys, or no recovery key.
+// of the head, or too few of the document's own admin keys. For a closure ([ClosureShortfall]) it is 1: too few admin keys
+// that are not recovery keys.
 type ShortError struct {
 	Count  int
 	detail string
@@ -254,30 +254,29 @@ func short(count int, format string, args ...any) error {
 	return &ShortError{Count: count, detail: fmt.Sprintf(format, args...)}
 }
 
-// ClosureShortfall is the need of a closure of head: at least head's admin_threshold of its admin keys that are not
-// recovery keys, and at least 1 recovery key, which never counts toward the first. A head that no set of signers can
-// close is a [*CannotCloseError] whatever signers holds, nil included, and signers that fall short are a [*ShortError]. A
-// caller tells them apart with errors.Is on [ErrQuorum] and [ErrCannotClose].
+// ClosureKeys returns the keys trusted to sign a closure of head: head's admin keys that are not recovery keys, by
+// identity, in the order of the document. A closure needs only device approval, so a recovery key's signature is
+// [sshsig.ErrUntrustedKey] under these keys, while [NamespaceKeys] keeps it.
+func ClosureKeys(head Doc) []ssh.PublicKey { return lineKeys(closureLines(head)) }
+
+func closureLines(head Doc) []string { return outside(adminLines(head), head.RecoveryKeys()) }
+
+// ClosureShortfall is the need of a closure of head: at least head's admin_threshold of the keys of [ClosureKeys],
+// counted by identity, and no recovery key counts or is needed. A head whose admin keys outside the recovery keys
+// number fewer than its threshold is an [ErrCannotClose] whatever signers holds, nil included, and signers that fall
+// short are a [*ShortError] of count 1. A caller tells them apart with errors.Is on [ErrQuorum] and [ErrCannotClose].
 func ClosureShortfall(head Doc, signers []ssh.PublicKey) error {
-	recovery := head.RecoveryKeys()
-	return closureShortfall(outside(adminLines(head), recovery), recovery, int(head.AdminThreshold), signers) //nolint:gosec // the threshold is at most 15
+	return closureShortfall(closureLines(head), int(head.AdminThreshold), signers) //nolint:gosec // the threshold is at most 15
 }
 
-// closureShortfall is the count of a closure's need: threshold of the keys of admin and 1 of the keys of recovery, each
-// counted by identity with [signedBy]. Whether the need can be met at all is decided first, so that a line that is no
-// key can stand for none.
-func closureShortfall(admin, recovery []string, threshold int, signers []ssh.PublicKey) error {
-	if signedBy(lineKeys(recovery), recovery) == 0 {
-		return cannotClose(2, "there is no recovery key to sign")
+// closureShortfall is the count of a closure's need: threshold of the keys of trusted, counted by identity with
+// [signedBy]. Whether the need can be met at all is decided first, so that a line that is no key can stand for none.
+func closureShortfall(trusted []string, threshold int, signers []ssh.PublicKey) error {
+	if have := signedBy(lineKeys(trusted), trusted); threshold < 1 || have < threshold {
+		return fmt.Errorf("%w: %d admin keys are not recovery keys, and the threshold is %d", ErrCannotClose, have, threshold)
 	}
-	if have := signedBy(lineKeys(admin), admin); threshold < 1 || have < threshold {
-		return cannotClose(1, "%d admin keys are not recovery keys, and the threshold is %d", have, threshold)
-	}
-	if got := signedBy(signers, admin); got < threshold {
+	if got := signedBy(signers, trusted); got < threshold {
 		return short(1, "%d admin keys that are not recovery keys signed, and closing needs %d", got, threshold)
-	}
-	if signedBy(signers, recovery) == 0 {
-		return short(2, "no recovery key signed, and closing needs 1 besides the admin keys")
 	}
 	return nil
 }
@@ -294,21 +293,6 @@ func outside(lines, recovery []string) []string {
 		}
 	}
 	return kept
-}
-
-// CannotCloseError is the refusal of [ClosureShortfall] for a head that no set of signers can close, an
-// [ErrCannotClose] that names the count that can't be met. Count 1 is too few admin keys outside the recovery keys,
-// which adding a device mends, and count 2 is no recovery key, which no device can mend.
-type CannotCloseError struct {
-	Count  int
-	detail string
-}
-
-func (e *CannotCloseError) Error() string { return ErrCannotClose.Error() + ": " + e.detail }
-func (e *CannotCloseError) Unwrap() error { return ErrCannotClose }
-
-func cannotClose(count int, format string, args ...any) error {
-	return &CannotCloseError{Count: count, detail: fmt.Sprintf(format, args...)}
 }
 
 // NamespaceKeys returns the keys that may sign the document after head in [Namespace]: head's admin keys, in the order of

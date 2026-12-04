@@ -906,7 +906,7 @@ func (r *deviceRun) typedCode() ([]byte, error) {
 	if r.args.CodeStdin && r.args.askCode != nil {
 		r.args.askCode()
 	}
-	return r.input(r.args.CodeStdin, r.args.CodeFile, "the code that was typed", join.ReadCodeInput)
+	return r.input(r.args.CodeStdin, r.args.CodeFile, "the code that was typed", localstate.ReadCodeInput)
 }
 
 // scanned is the bytes that the app's camera read, from stdin or from PATH, read unchanged by [join.ReadScanInput], the 1

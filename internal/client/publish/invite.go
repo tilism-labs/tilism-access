@@ -900,7 +900,7 @@ func (r *Approval) askCode(ctx context.Context, expected *join.Expected) (join.M
 			return join.Matched{}, join.ErrExpired
 		}
 		say(r.p.Admin.Err, "Type the pairing code that Tilism Access shows on the agent's machine: ")
-		typed, err := join.ReadCodeInput(r.in)
+		typed, err := localstate.ReadCodeInput(r.in)
 		if err != nil {
 			return join.Matched{}, err
 		}

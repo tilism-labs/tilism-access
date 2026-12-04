@@ -158,8 +158,8 @@ func TestAnInviteLeftOpenByAgentAddIsApprovedByAgentApprove(t *testing.T) {
 	w.admin.Out = &token
 	w.joinsAtTheFirstWait(t, &token, func(string) string { return "ZZZZ-ZZZZ" }, "", nil)
 	left := []string{"The invite stays open until ", ", and tilism agent approve " + inviteAgent + " can approve it"}
-	if err := w.publisher().AddAgent(t.Context(), w.name); err == nil || !errors.Is(err, join.ErrNoCode) || !strings.Contains(err.Error(), left[0]) || !strings.Contains(err.Error(), left[1]) {
-		t.Fatalf("AddAgent = %v, want %v after 1 code that differs, which says %q", err, join.ErrNoCode, left)
+	if err := w.publisher().AddAgent(t.Context(), w.name); err == nil || !errors.Is(err, localstate.ErrNoCode) || !strings.Contains(err.Error(), left[0]) || !strings.Contains(err.Error(), left[1]) {
+		t.Fatalf("AddAgent = %v, want %v after 1 code that differs, which says %q", err, localstate.ErrNoCode, left)
 	}
 	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 {
 		t.Fatalf("agent add cancelled %v, want the invite left open", cancels)

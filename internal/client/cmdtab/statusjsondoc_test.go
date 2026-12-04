@@ -10,6 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
@@ -27,12 +28,18 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	app1 := web1Current()
 	app1.Name, app1.Tags, app1.State, app1.Report = "app1", []string{"web", "db"}, publish.StateBehind, &publish.ReportFact{At: at(reportedAt), Applied: ptr(version12)}
 	app1.LookFindings = render
+	full := head13(app1, db1, web1)
+	full.SignIns, full.SignIn, full.Console = exampleSignIns(), exampleSignInList(), "https://console.example.com"
+	full.SignOuts, full.SignOutsListed = []publish.SignOut{{At: at("2027-01-15T07:52:00Z"), SessionID: "0123456789abcdef0123456789abcdef",
+		SessionEnd: ownerchange.SessionEnd{ByKey: phonePrint, BySession: "fedcba9876543210fedcba9876543210"}}}, true
 	removed := publish.Status{
 		At: clockAt, Account: testAccount,
 		Head: &publish.Head{Version: 14, Hash: "sha256:8cd308efdada4ef57b54737956bcf0e17b3ae983ff6b57ed3fd4a6501db80d88", Admins: []publish.Admin{{Label: "phone", Fingerprint: phonePrint}}},
 		Servers: []publish.ServerLine{{Name: "db1", Listed: true, State: publish.StateBehind, Tags: []string{}, HostKey: db1Print, PinKind: "first-use", ExpectedVersion: ptr(uint64(14)),
 			Report: &publish.ReportFact{At: at(reportedAt), Applied: ptr(version13)}}},
-		Restore: []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "devices", Name: ptr("ipad")}, {ID: "agents", Name: ptr("backup")}},
+		Restore:        []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "devices", Name: ptr("ipad")}, {ID: "agents", Name: ptr("backup")}},
+		SignIn:         &publish.SignInList{},
+		SignOutsListed: true,
 	}
 	tests := []struct {
 		name       string
@@ -41,7 +48,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 		status     publish.Status
 		code       int
 	}{
-		{"the full document", machine.Stored{machine.Owner: machine.Done}, false, head13(app1, db1, web1), ExitDone},
+		{"the full document", machine.Stored{machine.Owner: machine.Done}, false, full, ExitDone},
 		{"a machine that is not set up", nil, false, publish.Status{}, ExitDone},
 		{"a device with no stored head whose service holds no version 1", machine.Stored{machine.Owner: machine.Done}, false, publish.Status{At: clockAt, Account: testAccount, Info: []string{"No policy is published yet, so there is no server to show."}}, ExitDone},
 		{"a device with no stored head that could not ask its service", machine.Stored{machine.Owner: machine.Done}, false, publish.Status{At: clockAt, Account: testAccount, Unlearned: &publish.Unlearned{Reason: "The coordination service could not be asked for version 1 of your policy: down"}}, ExitLook},

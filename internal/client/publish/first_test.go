@@ -88,6 +88,7 @@ type coordinatorFake struct {
 	policyLimited, grantsLimited atomic.Int64
 	afterStore                   atomic.Pointer[func() error]
 	coordKeys                    atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
+	activity                     atomic.Pointer[ownerv1.ListActivityResponse]
 	coordKeysSays                atomic.Pointer[string]
 	coordKeysStatus              atomic.Pointer[string]
 	answerRecords                atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]

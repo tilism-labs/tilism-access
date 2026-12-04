@@ -66,6 +66,22 @@ func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 		{"a head that lapsed, whose sentence comes before the servers and makes exit 3", publish.Status{Expired: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.", Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}}, nil, ExitLook,
 			"This machine: owner\nThe policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n"},
+		{"sign-ins after the servers, one that can't be read included, which need no look", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignIns: exampleSignIns()}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\nSign-ins that opened console sessions, as the coordination service lists them:\n" +
+				"  2027-01-15T07:40:00Z github @octocat, method 0123456789abcdef0123456789abcdef\n  2027-01-14T21:05:00Z a sign-in that this device can't read\n"},
+		{"sign-ins that the service didn't list, after the servers", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignInsUnlisted: "The coordination service didn't list the sign-ins: down"}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\nThe coordination service didn't list the sign-ins: down\n"},
+		{"sign-in methods after the sign-ins, one that no signature added warning, which need no look", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignIn: exampleSignInList()}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n" + signInMethodsHeading + "\n" +
+				"  google \"owner@example.com\": added on 2027-01-10, signed by \"mac\"\n" +
+				"  github \"octocat\": no signed add: the coordination service says it came with your account's sign-up\n" +
+				"  passkey \"Laptop\": no device of yours signed its add\n" + signInMethodsWarning + "\n"},
+		{"sign-in methods that the service didn't list, after the servers", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignIn: &publish.SignInList{}}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n" + signInMethodsUnread + "\n"},
 		{"a HOST that is no host name", publish.Status{}, &publish.UsageError{Err: errors.New("x is not a host name")}, ExitUsage, ""},
 	}
 	for _, tc := range tests {

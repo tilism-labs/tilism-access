@@ -63,6 +63,11 @@ const HostJoinsDir = "host-joins"
 // state.json, because keys.Load refuses a field that it does not know and a device joins once.
 const DeviceJoinFile = "device-join.json"
 
+// SigninAddRunFile is the record of the newest add that `tilism signin add PROVIDER --begin --json` started, which only
+// `signin add --finish --json` reads, and removes before it redeems the code. Each begin replaces it, so that only the
+// newest run can finish.
+const SigninAddRunFile = "signin-add-run.json"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

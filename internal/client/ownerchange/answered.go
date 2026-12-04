@@ -116,7 +116,7 @@ func denial(events []*ownerv1.ActivityEvent, id string, d policydoc.Doc) (Ended,
 	if row.GetActor() == actorConsole {
 		return Ended{End: EndDenied, At: unix(row.GetAt()), Console: true, SessionKey: key}, true
 	}
-	return Ended{End: EndDenied, At: unix(row.GetAt()), Device: labelOf(d, key)}, true
+	return Ended{End: EndDenied, At: unix(row.GetAt()), Device: LabelOf(d, key)}, true
 }
 
 // deniedBy is the key fingerprint of a denial row's detail, the [names.FingerprintLen] bytes after a leading `by `. A
@@ -129,9 +129,47 @@ func deniedBy(detail string) string {
 	return rest[:names.FingerprintLen]
 }
 
-// labelOf is the label of the device whose admin key or read key in d has the fingerprint fp, and "" for none. The row names
-// the key by its fingerprint alone, so this compares by fingerprint and not by encoding, and it only names a device.
-func labelOf(d policydoc.Doc, fp string) string {
+// SignIn is what the detail of an ACTIVITY_KIND_SESSION_STARTED row says of the sign-in that opened a console session.
+// Method is `apple`, `github`, `google` or `passkey`, and each field is the coordination service's word.
+type SignIn struct {
+	Method   string
+	Identity string
+	MethodID string
+}
+
+const signInIDSep = ", method "
+
+// SignInOf reads a sign-in row's detail: the method, then 1 space and the display identity when the row has one, then
+// [signInIDSep] and the method's ID of 32 lower-case hex digits. The ID is what follows the last [signInIDSep], because a
+// passkey's label may hold a comma and those words.
+func SignInOf(detail string) (SignIn, bool) {
+	i := strings.LastIndex(detail, signInIDSep)
+	if i < 0 {
+		return SignIn{}, false
+	}
+	id := detail[i+len(signInIDSep):]
+	method, identity, spaced := strings.Cut(detail[:i], " ")
+	if !names.ValidHex16(id) || !names.ValidMethod(method) || spaced && !validIdentity(method, identity) {
+		return SignIn{}, false
+	}
+	return SignIn{Method: method, Identity: identity, MethodID: id}, true
+}
+
+func validIdentity(method, s string) bool {
+	switch method {
+	case names.MethodApple, names.MethodGoogle:
+		return names.ValidEmail(s)
+	case names.MethodGitHub:
+		login, ok := strings.CutPrefix(s, "@")
+		return ok && names.ValidGitHubLogin(login)
+	default:
+		return s != "" && names.Printable(s)
+	}
+}
+
+// LabelOf is the label of the device whose admin key or read key in d has the fingerprint fp, and "" for none. It
+// compares by fingerprint and not by encoding, because a denial row names the key by its fingerprint alone.
+func LabelOf(d policydoc.Doc, fp string) string {
 	if fp == "" {
 		return ""
 	}

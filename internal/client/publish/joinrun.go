@@ -16,7 +16,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
 	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
@@ -262,18 +261,17 @@ func (o *joinOwner) EnrolVersion(ctx context.Context, head policydoc.Doc, server
 	return version, err
 }
 
-// typedCode is the line that the owner typed, from stdin or from the private file at CodeFile. No error repeats a byte of
-// it.
+// typedCode is the line that the owner typed, from stdin or from the private file at CodeFile. No error repeats a byte of it.
 func (j *joinRun) typedCode() ([]byte, error) {
 	if j.args.CodeStdin {
-		return join.ReadCodeInput(j.p.Admin.In)
+		return localstate.ReadCodeInput(j.p.Admin.In)
 	}
 	f, err := localstate.OpenPrivateFile(j.args.CodeFile)
 	if err != nil {
 		return nil, fmt.Errorf("the code that was typed can't be read: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	return join.ReadCodeInput(f)
+	return localstate.ReadCodeInput(f)
 }
 
 // readCode is the typed code and its handle, the code's public first group, which is all of the code that a result holds.
@@ -709,7 +707,7 @@ var codeEnds = map[string]bool{"tried": true, "no-server": true, "in-use": true,
 // service, and a failure that no id names is other.
 func joinRefusal(err error) (id, reason string) {
 	switch {
-	case errors.Is(err, agentdoc.ErrTypo), errors.Is(err, join.ErrNoCode):
+	case errors.Is(err, agentdoc.ErrTypo), errors.Is(err, localstate.ErrNoCode):
 		return JoinStopBadCode, ""
 	case errors.Is(err, hostjoin.ErrTried):
 		return "tried", ""

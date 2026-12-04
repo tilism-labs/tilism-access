@@ -11,6 +11,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -207,6 +208,8 @@ func (c *Call) waitS() (time.Duration, error) {
 	return time.Duration(n) * time.Second, nil
 }
 
+var deviceCodeFlags = localstate.CodeFlags{Stdin: "code-stdin", File: "code-file"}
+
 func (c *Call) checkAct(command string, inCall bool) error {
 	given := 0
 	for _, name := range deviceActFlags {
@@ -214,13 +217,11 @@ func (c *Call) checkAct(command string, inCall bool) error {
 			given++
 		}
 	}
-	switch {
-	case given > 1:
+	if given > 1 {
 		return fmt.Errorf("%s takes at most 1 of --%s", command, strings.Join(deviceActFlags, ", --"))
-	case c.Has("code-stdin") && inCall:
-		return errors.New("--code-stdin is for a run that has a stdin, and a call into the app has none. Pass the code with --code-file")
-	case c.Has("code-file") && !inCall:
-		return errors.New("--code-file is for a call into the app, which has no stdin. A run outside one passes the code with --code-stdin")
+	}
+	if err := deviceCodeFlags.Check(c.Has(deviceCodeFlags.Stdin), c.Has(deviceCodeFlags.File), inCall); err != nil {
+		return err
 	}
 	scanFile := ""
 	if v := c.Values("scan-file"); len(v) > 0 {

@@ -289,13 +289,12 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 		want      error
 		wantCount int
 	}{
-		{"a head at threshold 2 that a device, the backup security key and a recovery key sign", head(2, laptop, backup, r1), by(1, 3, 5), nil, 0},
+		{"a head at threshold 2 with a recovery key that a device and the backup security key sign", head(2, laptop, backup, r1), by(1, 3), nil, 0},
+		{"a head at threshold 1 with no recovery key that 1 device signs", head(1, laptop, phone), by(1), nil, 0},
 		{"a head at threshold 2 that 1 device and 2 recovery keys sign", head(2, laptop, phone, r1, r2), by(1, 5, 6), ErrQuorum, 1},
-		{"a head at threshold 1 that 2 devices and no recovery key sign", head(1, laptop, phone, r1), by(1, 2), ErrQuorum, 2},
-		{"a head at threshold 2 that a device, its FIDO twin and a recovery key sign", head(2, laptop, phone, r1),
-			[]ssh.PublicKey{signerN(1).PublicKey(), fidoTwinOf(t, signerN(1).PublicKey()), signerN(5).PublicKey()}, ErrQuorum, 1},
-		{"a head at threshold 2 with 1 device and 1 recovery key, which both sign", head(2, laptop, r1), by(1, 5), ErrCannotClose, 1},
-		{"a head with 2 devices and no recovery key, before anyone signs", head(1, laptop, phone), nil, ErrCannotClose, 2},
+		{"a head at threshold 2 that a device and its FIDO twin sign", head(2, laptop, phone, r1),
+			[]ssh.PublicKey{signerN(1).PublicKey(), fidoTwinOf(t, signerN(1).PublicKey())}, ErrQuorum, 1},
+		{"a head at threshold 2 with 1 device and 2 recovery keys, before anyone signs", head(2, laptop, r1, r2), nil, ErrCannotClose, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			err := row.need(row.signers)
@@ -306,12 +305,9 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 				return
 			}
 			var shortErr *ShortError
-			var cannot *CannotCloseError
 			count := 0
 			if errors.As(err, &shortErr) {
 				count = shortErr.Count
-			} else if errors.As(err, &cannot) {
-				count = cannot.Count
 			}
 			if !errors.Is(err, row.want) || count != row.wantCount {
 				t.Errorf("the need = %v (count %d); want %v of count %d", err, count, row.want, row.wantCount)
@@ -320,20 +316,25 @@ func TestClosureShortfallCountsTheNeedOfAClosure(t *testing.T) {
 	}
 }
 
-func TestNamespaceKeysAreTheAdminKeysOfTheHead(t *testing.T) {
+func TestNamespaceKeysAreTheAdminKeysAndClosureKeysLeaveOutRecoveryKeys(t *testing.T) {
 	notAKey := baseDoc()
 	notAKey.AdminKeys = NewList(
 		AdminKey{Key: "not a key", Label: "laptop", Kind: "se"},
 		AdminKey{Key: keyN(2), Label: "phone", Kind: "software"},
 		AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"},
 	)
+	withRecovery := baseDoc()
+	withRecovery.AdminKeys = NewList(append(items(withRecovery.AdminKeys), AdminKey{Key: keyN(20), Label: "recovery-1", Kind: KindRecovery})...)
 	for _, row := range []struct {
 		name string
+		keys func(Doc) []ssh.PublicKey
 		head Doc
 		want []int
 	}{
-		{"the admin keys, and no other key of the document", baseDoc(), []int{1, 2, 3}},
-		{"an admin line that is no key", notAKey, []int{2, 3}},
+		{"the admin keys, and no other key of the document", NamespaceKeys, baseDoc(), []int{1, 2, 3}},
+		{"an admin line that is no key", NamespaceKeys, notAKey, []int{2, 3}},
+		{"the admin keys of a head with a recovery key, which keep it", NamespaceKeys, withRecovery, []int{1, 2, 3, 20}},
+		{"a closure's keys, which leave out the recovery key", ClosureKeys, withRecovery, []int{1, 2, 3}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var want []string
@@ -341,11 +342,11 @@ func TestNamespaceKeysAreTheAdminKeysOfTheHead(t *testing.T) {
 				want = append(want, string(signerN(n).PublicKey().Marshal()))
 			}
 			var got []string
-			for _, k := range NamespaceKeys(row.head) {
+			for _, k := range row.keys(row.head) {
 				got = append(got, string(k.Marshal()))
 			}
 			if !slices.Equal(got, want) {
-				t.Errorf("NamespaceKeys gave %d keys, and they are not the keys %v in order", len(got), row.want)
+				t.Errorf("the keys are %d keys, and they are not the keys %v in order", len(got), row.want)
 			}
 		})
 	}

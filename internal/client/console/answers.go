@@ -5,14 +5,14 @@ import (
 	"context"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 )
 
 // maxQueued is how many answers a reader that reads ahead holds before a question takes them. More lines than questions are
 // the app's mistake, so a reader with a full queue waits, and sees the end of its input only once a question takes a line.
 const maxQueued = 8
 
-// Answers is the owner's answers to a [Prompter]'s questions, 1 line each, read by [join.ReadCodeInput], which keeps at most 64
+// Answers is the owner's answers to a [Prompter]'s questions, 1 line each, read by [localstate.ReadCodeInput], which keeps at most 64
 // bytes of a line and returns a longer one empty. The end of the input is [ErrCancelled] at the question that waits for it.
 type Answers struct {
 	lines  chan []byte
@@ -44,7 +44,7 @@ func (a *Answers) read(r io.Reader, end func()) {
 		if a.demand != nil {
 			<-a.demand
 		}
-		line, err := join.ReadCodeInput(in)
+		line, err := localstate.ReadCodeInput(in)
 		if err != nil {
 			close(a.lines)
 			end()

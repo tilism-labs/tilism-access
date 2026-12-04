@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
@@ -126,8 +128,89 @@ func (c *Call) printOwner(s publish.Status) {
 			say(c.Stdout, "%s\n", enrol.InfoLine(l.Name, info))
 		}
 	}
+	c.printSignIns(s)
+	c.printSignInMethods(s)
+}
+
+// printSignIns prints the sign-ins after the servers, newest first. None of it changes the exit code, because each row is
+// the coordination service's word.
+func (c *Call) printSignIns(s publish.Status) {
+	if s.SignInsUnlisted != "" {
+		say(c.Stdout, "%s\n", s.SignInsUnlisted)
+		return
+	}
+	if len(s.SignIns) == 0 {
+		return
+	}
+	say(c.Stdout, "Sign-ins that opened console sessions, as the coordination service lists them:\n")
+	for _, in := range s.SignIns {
+		say(c.Stdout, "  %s\n", signInText(in))
+	}
+}
+
+// signInText is the line of 1 sign-in, in the row's own words, which are printable ASCII by the reader's grammar. The ID
+// is what `BlockJoinIdentity` takes.
+func signInText(in publish.SignIn) string {
+	at := in.At.UTC().Format(time.RFC3339)
+	switch {
+	case !in.Readable:
+		return at + " a sign-in that this device can't read"
+	case in.Identity == "":
+		return fmt.Sprintf("%s %s, method %s", at, in.Method, in.MethodID)
+	default:
+		return fmt.Sprintf("%s %s %s, method %s", at, in.Method, in.Identity, in.MethodID)
+	}
 }
 
 func serverText(l publish.ServerLine) string {
 	return fmt.Sprintf("%s: applied %s, expected %s, reported %s, pin %s", l.Name, l.Applied, l.Expected, l.Reported, l.Pin)
+}
+
+const (
+	signInMethodsHeading = "Sign-in methods of your account, as the coordination service lists them:"
+	signInMethodsUnread  = "The coordination service didn't list your sign-in methods."
+	signInMethodsWarning = "A sign-in method that no device of yours signed is on your account. Remove it with tilism signin remove, and check your devices."
+	providersOffLine     = "Signing in with Google, GitHub and Apple is off for your account."
+)
+
+func (c *Call) printSignInMethods(s publish.Status) {
+	l := s.SignIn
+	switch {
+	case l == nil:
+		return
+	case !l.Listed:
+		say(c.Stdout, "%s\n", signInMethodsUnread)
+		return
+	}
+	say(c.Stdout, "%s\n", signInMethodsHeading)
+	for _, m := range l.Methods {
+		say(c.Stdout, "  %s\n", signInMethodText(m))
+	}
+	if !l.ProvidersOn {
+		say(c.Stdout, "%s\n", providersOffLine)
+	}
+	if l.Warning {
+		say(c.Stdout, "%s\n", signInMethodsWarning)
+	}
+}
+
+// signInMethodText Go-quotes the coordination service's label.
+func signInMethodText(m publish.SignInMethod) string {
+	line := m.Kind
+	if label := m.Display(); label != "" {
+		line += " " + strconv.Quote(label)
+	}
+	day := m.AddedAt.UTC().Format(time.DateOnly)
+	switch m.Status {
+	case publish.MethodSigned:
+		if m.SignedBy == "" {
+			return line + ": added on " + day + ", signed by the key " + m.SignedByKey
+		}
+		return line + ": added on " + day + ", signed by " + strconv.Quote(m.SignedBy)
+	case publish.MethodSignUp:
+		return line + ": no signed add: the coordination service says it came with your account's sign-up"
+	case publish.MethodBeforeListed:
+		return line + ": added before the changes that the coordination service lists"
+	}
+	return line + ": no device of yours signed its add"
 }

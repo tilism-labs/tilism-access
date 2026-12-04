@@ -84,3 +84,25 @@ func TestAnswerTakesEachEndFromItsOwnSource(t *testing.T) {
 		})
 	}
 }
+
+func TestSignInOfReadsTheDetailBySpecRow18(t *testing.T) {
+	t.Parallel()
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name   string
+		detail string
+		want   SignIn
+		ok     bool
+	}{
+		{"a passkey label with a comma and the words before an ID", "passkey Work, method 1, method " + id, SignIn{Method: "passkey", Identity: "Work, method 1", MethodID: id}, true},
+		{"a method with no identity", "google, method " + id, SignIn{Method: "google", MethodID: id}, true},
+		{"a detail with no ID", "github @octocat", SignIn{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got, ok := SignInOf(tc.detail); got != tc.want || ok != tc.ok {
+				t.Errorf("SignInOf(%q) = %+v, %v, want %+v, %v", tc.detail, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}

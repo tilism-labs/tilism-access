@@ -17,6 +17,7 @@ import (
 
 const (
 	console   = "https://console.example.com"
+	addTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 	chal      = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 	otherCode = "BBECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
@@ -195,10 +196,29 @@ func browse(t *testing.T, probes []string, then string, noAct bool, port int, st
 	return got
 }
 
+func TestAnAppsURLNamesItsClientAndNoLoopback(t *testing.T) {
+	add := Input{Console: console, Purpose: PurposeAdd, Tenant: addTenant, Run: "r1", Challenge: chal}
+	for _, tt := range []struct {
+		client string
+		want   string
+	}{
+		{ClientMac, console + "/signin/app?client=mac&purpose=add&code_challenge=" + chal + "&tenant=" + addTenant + "&run=r1"},
+		{ClientIPhone, console + "/signin/app?client=iphone&purpose=add&code_challenge=" + chal + "&tenant=" + addTenant + "&run=r1"},
+		{"cli", ""},
+	} {
+		got, err := AppURL(add, tt.client)
+		if got != tt.want || (err == nil) != (tt.want != "") || (err != nil && !errors.Is(err, ErrInput)) {
+			t.Errorf("AppURL(%q) = %q, %v; want %q", tt.client, got, err, tt.want)
+		}
+	}
+}
+
 func TestURLChecksTheConsoleAndWritesTheFixedQuery(t *testing.T) {
 	signUp := Input{Console: console, Purpose: PurposeSignUp, Challenge: chal, Open: func(context.Context, string) error { return nil }}
 	add := signUp
-	add.Purpose, add.Run = PurposeAdd, "r1"
+	add.Purpose, add.Tenant, add.Run = PurposeAdd, addTenant, "r1"
+	noTenant := add
+	noTenant.Tenant = ""
 	tests := []struct {
 		name    string
 		console string
@@ -206,7 +226,8 @@ func TestURLChecksTheConsoleAndWritesTheFixedQuery(t *testing.T) {
 		want    string
 	}{
 		{"a sign-up", console, signUp, console + "/signin/app?client=cli&purpose=signup&code_challenge=" + chal + "&port=50123&state=" + chal},
-		{"an add names its run last", console, add, console + "/signin/app?client=cli&purpose=add&code_challenge=" + chal + "&port=50123&state=" + chal + "&run=r1"},
+		{"an add names its tenant and then its run, last", console, add, console + "/signin/app?client=cli&purpose=add&code_challenge=" + chal + "&port=50123&state=" + chal + "&tenant=" + addTenant + "&run=r1"},
+		{"an add that names no tenant", console, noTenant, ""},
 		{"a console origin with a path", console + "/signin", signUp, ""},
 		{"a console origin over http", "http://console.example.com", signUp, ""},
 		{"a console origin with a port above 65535", console + ":65536", signUp, ""},

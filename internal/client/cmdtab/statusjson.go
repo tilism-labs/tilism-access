@@ -3,8 +3,10 @@ package cmdtab
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
@@ -13,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 // statusVersion is the `v` of `status --json`. A change to a key, a type or a meaning of it is the next version.
@@ -44,13 +47,105 @@ type statusDoc struct {
 	// Retired is the state directories that a recovery with --fresh-state retired on this device, never nil, and empty while
 	// Policy is nil.
 	Retired []statusRetired `json:"retired"`
-	Stop    *string         `json:"stop"`
+	// SignIns are the sign-ins that opened console sessions, newest first, nil while Account is, and not listed while status
+	// read no log.
+	SignIns *statusSignIns `json:"sign_ins"`
+	// SignIn is the account's sign-in methods as this device judged them, nil while Account is, and not listed while status
+	// read no list.
+	SignIn   *statusSignInList `json:"sign_in"`
+	Console  *string           `json:"console"`
+	SignOuts *statusSignOuts   `json:"sign_outs"`
+	Stop     *string           `json:"stop"`
 }
 
 type statusRetired struct {
 	Dir       string `json:"dir"`
 	Since     string `json:"since"`
 	Removable bool   `json:"removable"`
+}
+
+// statusSignIns is the `sign_ins` of [statusDoc]: Listed is false when status read no log, and then Entries is empty.
+type statusSignIns struct {
+	Listed  bool           `json:"listed"`
+	Entries []statusSignIn `json:"entries"`
+}
+
+// statusSignIn is an entry of `sign_ins`, whose method fields are null when the row can't be read. They take the names
+// of owner.proto's SignInMethod, so that it names a method as `sign_in` does.
+type statusSignIn struct {
+	SignedInAt string  `json:"signed_in_at"`
+	SessionID  string  `json:"session_id"`
+	Readable   bool    `json:"readable"`
+	ID         *string `json:"id"`
+	Kind       *string `json:"kind"`
+	methodDisplay
+}
+
+// methodDisplay puts a method's display in the 1 key of its kind and null in the other 2. They are plain JSON strings
+// because each grammar is printable ASCII that a check holds on the wire, and a grammar that ever admits more makes them
+// Go-quoted.
+type methodDisplay struct {
+	Email        *string `json:"email"`
+	Login        *string `json:"login"`
+	PasskeyLabel *string `json:"passkey_label"`
+}
+
+func displayOf(kind, display string) methodDisplay {
+	switch kind {
+	case names.MethodGitHub:
+		return methodDisplay{Login: orNull(strings.TrimPrefix(display, "@"))}
+	case names.MethodPasskey:
+		return methodDisplay{PasskeyLabel: orNull(display)}
+	}
+	return methodDisplay{Email: orNull(display)}
+}
+
+// newStatusSignIns is not listed when the service didn't list them, and otherwise has 1 entry for each of
+// [publish.Status.SignIns], in its order.
+func newStatusSignIns(s publish.Status) *statusSignIns {
+	out := &statusSignIns{Listed: s.SignInsUnlisted == "", Entries: []statusSignIn{}}
+	if !out.Listed {
+		return out
+	}
+	for _, in := range s.SignIns {
+		item := statusSignIn{SignedInAt: jsondoc.Time(in.At), SessionID: canon.Quote([]byte(in.SessionID)), Readable: in.Readable}
+		if in.Readable {
+			item.ID, item.Kind, item.methodDisplay = &in.MethodID, &in.Method, displayOf(in.Method, in.Identity)
+		}
+		out.Entries = append(out.Entries, item)
+	}
+	return out
+}
+
+// statusSignOuts is the `sign_outs` of [statusDoc]: Listed is false when status read no log or the service's page was
+// refused, and then Entries is empty and never nil.
+type statusSignOuts struct {
+	Listed  bool            `json:"listed"`
+	Entries []statusSignOut `json:"entries"`
+}
+
+// statusSignOut's two IDs are spelt as `sign_ins`' session_id is, so that a reader matches them by equality.
+type statusSignOut struct {
+	EndedAt          string `json:"ended_at"`
+	SessionID        string `json:"session_id"`
+	EndedByKey       string `json:"ended_by_key"`
+	EndedBySessionID string `json:"ended_by_session_id"`
+}
+
+// newStatusSignOuts is not listed when the service didn't list them, and otherwise has 1 entry for each of
+// [publish.Status.SignOuts], in its order.
+func newStatusSignOuts(s publish.Status) *statusSignOuts {
+	out := &statusSignOuts{Listed: s.SignOutsListed, Entries: []statusSignOut{}}
+	if !out.Listed {
+		return out
+	}
+	for _, e := range s.SignOuts {
+		out.Entries = append(out.Entries, statusSignOut{
+			EndedAt: jsondoc.Time(e.At), SessionID: canon.Quote([]byte(e.SessionID)),
+			EndedByKey: e.ByKey, EndedBySessionID: canon.Quote([]byte(e.BySession)),
+		})
+	}
+	return out
 }
 
 type statusRecovery struct {
@@ -172,7 +267,8 @@ func (c *Call) removedStatus(paths localstate.Paths) error {
 	}
 	stop := stopRemoved
 	doc := emptyStatusDoc(c.adminFor().Now())
-	doc.SetUp, doc.Account, doc.Stop = true, &statusAccount{Tenant: acct.Tenant, Service: acct.URL, Pin: acct.Pin}, &stop
+	doc.setAccount(acct)
+	doc.Stop = &stop
 	if err := jsondoc.Write(c.Stdout, doc); err != nil {
 		return err
 	}
@@ -187,13 +283,21 @@ func emptyStatusDoc(at time.Time) statusDoc {
 	}
 }
 
+// setAccount is the 1 setter of `account`, so `sign_ins`, `sign_in` and `sign_outs` are null exactly while `account` is.
+func (doc *statusDoc) setAccount(acct keys.Account) {
+	doc.SetUp = true
+	doc.Account = &statusAccount{Tenant: acct.Tenant, Service: acct.URL, Pin: acct.Pin}
+	doc.SignIns, doc.SignIn = &statusSignIns{Entries: []statusSignIn{}}, notListedSignIn()
+	doc.SignOuts = &statusSignOuts{Entries: []statusSignOut{}}
+}
+
 // newStatusDoc is the document of an owner whose setup is complete. When s has no head, a lapsed one
 // ([publish.Status.Expired]) or one it could not learn ([publish.Status.Unlearned]), the document has no policy, no device and
 // no server.
 func newStatusDoc(s publish.Status) statusDoc {
 	doc := emptyStatusDoc(s.At)
-	doc.SetUp = true
-	doc.Account = &statusAccount{Tenant: s.Account.Tenant, Service: s.Account.URL, Pin: s.Account.Pin}
+	doc.setAccount(s.Account)
+	doc.Console = orNull(s.Console)
 	if s.Kept != nil {
 		doc.KeptChange = &statusKept{ID: s.Kept.ID, Version: s.Kept.Version, Hash: s.Kept.Hash}
 		if s.Kept.Refused != changes.NotRefused {
@@ -223,6 +327,9 @@ func newStatusDoc(s publish.Status) statusDoc {
 		doc.Retired = append(doc.Retired, statusRetired{Dir: r.Dir, Since: jsondoc.Time(r.Since), Removable: r.Removable})
 	}
 	doc.Policy = &statusPolicy{Version: s.Head.Version, Hash: s.Head.Hash}
+	doc.SignIns = newStatusSignIns(s)
+	doc.SignIn = newStatusSignInList(s)
+	doc.SignOuts = newStatusSignOuts(s)
 	for _, a := range s.Head.Admins {
 		doc.Devices = append(doc.Devices, statusDevice(a))
 	}
@@ -258,6 +365,47 @@ func findings(fs []enrol.Finding) []statusFinding {
 	out := make([]statusFinding, 0, len(fs))
 	for _, f := range fs {
 		out = append(out, statusFinding{Kind: f.Kind, Subject: f.Subject, Text: f.Text})
+	}
+	return out
+}
+
+// statusSignInList is the `sign_in` of [statusDoc]. ProvidersOn is null when the list was not read, so that no reader
+// shows a switch for a state that this device didn't read.
+type statusSignInList struct {
+	Listed      bool                 `json:"listed"`
+	ProvidersOn *bool                `json:"providers_on"`
+	Methods     []statusSignInMethod `json:"methods"`
+	Warning     bool                 `json:"warning"`
+}
+
+type statusSignInMethod struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	methodDisplay
+	SignedBy    *string `json:"signed_by"`
+	SignedByKey *string `json:"signed_by_key"`
+	AddedAt     string  `json:"added_at"`
+}
+
+func notListedSignIn() *statusSignInList { return &statusSignInList{Methods: []statusSignInMethod{}} }
+
+func newStatusSignInList(s publish.Status) *statusSignInList {
+	if s.SignIn == nil || !s.SignIn.Listed {
+		return notListedSignIn()
+	}
+	on := s.SignIn.ProvidersOn
+	out := &statusSignInList{Listed: true, ProvidersOn: &on, Warning: s.SignIn.Warning, Methods: []statusSignInMethod{}}
+	for _, m := range s.SignIn.Methods {
+		item := statusSignInMethod{ID: m.ID, Kind: m.Kind, Status: m.Status, AddedAt: jsondoc.Time(m.AddedAt),
+			methodDisplay: methodDisplay{Email: orNull(m.Email), Login: orNull(m.Login), PasskeyLabel: orNull(m.PasskeyLabel)}}
+		if m.Status == publish.MethodSigned {
+			item.SignedByKey = &m.SignedByKey
+			if m.SignedBy != "" {
+				item.SignedBy = &m.SignedBy
+			}
+		}
+		out.Methods = append(out.Methods, item)
 	}
 	return out
 }

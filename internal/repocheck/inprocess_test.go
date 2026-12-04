@@ -268,7 +268,6 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",
 		"internal/client/keys/recoverkey.go Admin.AppRecoveryKey path/filepath.Abs",
-		"internal/client/loopback/browser.go OpenBrowser os/exec.CommandContext",
 		"internal/ownerwarn/ownerwarn.go CanWrite os.UserHomeDir", "internal/ownerwarn/ownerwarn.go canWrite path/filepath.Abs",
 	},
 	appCheckAt("internal/client/publish/later.go:430") + ", or not reached through daemon.OpenVerifier": {
@@ -286,6 +285,9 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/publish/later.go Publisher.verifier path/filepath.Abs",
 	},
 	refusedAt("internal/client/readagent/start.go:317"): {"internal/client/readagent/start.go launch os/exec.CommandContext"},
+	refusedAt("internal/client/cmdtab/signincmds.go:123") + " and " + refusedAt("internal/client/machine/init.go:482") + "; console is not InCall": {
+		"internal/client/loopback/browser.go OpenBrowser os/exec.CommandContext",
+	},
 	refusedAt("internal/client/secretstore/systemdcreds.go:114"): {
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os/exec.CommandContext",
 		"internal/client/secretstore/systemdcreds.go systemdCreds.run os.Environ",
