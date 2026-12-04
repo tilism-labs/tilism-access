@@ -177,7 +177,7 @@ func checkAppRecoverFlags(in machine.SetupInput) (appRecoverFiles, error) {
 	if err != nil || pub.Type() != ssh.KeyAlgoECDSA256 {
 		return appRecoverFiles{}, machine.Usage("the file of --pub does not hold 1 ecdsa-sha2-nistp256 public key line, which is the key of an app's signer")
 	}
-	recovery, err := keys.ReadRecoveryFile(in.RecoverKey)
+	recovery, err := keys.ReadRecoveryFile(in.RecoverKey, "")
 	switch {
 	case recovery.Kind == signer.KindSK:
 		return appRecoverFiles{}, errAppRecoverSKKey

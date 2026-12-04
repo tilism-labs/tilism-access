@@ -16,8 +16,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// recoveryLabels are the labels of the 2 recovery keys that `init owner` designates, because a tenant whose first document
-// has none can never gain one. A fixed label lets a setup that stopped part way find the file that it made.
+// recoveryLabels are the labels of the 2 recovery keys that `init owner` designates, because a tenant whose first document has
+// none can never gain one. A fixed label lets a setup that stopped part way find the file that it made.
 var recoveryLabels = [...]string{"recovery-1", "recovery-2"}
 
 // recoveryNotice is what the owner sees of the passphrase of the recovery key files, once. The passphrase is the only thing
@@ -155,8 +155,7 @@ func (a Admin) confirmSaved(in *bufio.Reader) error {
 // key can't replace each other.
 var errAppKeysAreOne = errors.New("a key has 1 role, so nothing was saved. The app makes a key of its own for each")
 
-// appKeyRoles are the roles of the app's keys in the order that [distinctAppKeys] names them, which is the order that a call
-// asks their `pub`.
+// appKeyRoles are the roles of the Mac app's keys in the order that [distinctAppKeys] names them.
 var appKeyRoles = append([]string{appAdminKeyRole, appReadKeyRole}, recoveryLabels[:]...)
 
 // distinctAppKeys refuses pubs with [errAppKeysAreOne] when 2 of them are 1 key by [sshsig.SecretID]. It runs before any key

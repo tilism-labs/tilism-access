@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -73,6 +74,9 @@ func checkHandler(_ context.Context, c *Call) error {
 func publishHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
 		return &ExitError{ExitUsage, errors.New("publish takes no arguments. Run tilism help publish for its form")}
+	}
+	if err := machine.PhoneRecoveryFlagsRefusal(c.Has(publishRecoveryFlags[0]) || c.Has(publishRecoveryFlags[1]), signer.InProcess(ctx)); err != nil {
+		return &ExitError{ExitUsage, err}
 	}
 	switch {
 	case c.Has("json"):

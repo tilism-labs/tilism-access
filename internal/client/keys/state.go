@@ -626,10 +626,19 @@ func (s State) SetupWaits() []string {
 			recovery++
 		}
 	}
-	if !s.Published && recovery < len(recoveryLabels) {
+	if !s.Published && recovery < s.recoveryKeysNeeded() {
 		waits = append(waits, waitBackup)
 	}
 	return waits
+}
+
+// recoveryKeysNeeded is how many recovery keys an owner setup of s makes before its first publish: 1 on a phone whose keys the
+// app holds ([appReadKeyStore]), and the 2 of [recoveryLabels] on every other device.
+func (s State) recoveryKeysNeeded() int {
+	if s.ReadKeyStore == appReadKeyStore {
+		return 1
+	}
+	return len(recoveryLabels)
 }
 
 func (s State) waitsFor(what string) bool { return slices.Contains(s.SetupWaits(), what) }

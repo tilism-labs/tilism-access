@@ -101,7 +101,7 @@ func New(s ssh.Signer) *Gate {
 }
 
 // Load returns the gate over the signer that [signer.Load] makes for c. It and [LoadAsking] are the only ways outside a
-// test to get a signer of an admin key.
+// test to get a signer of an admin key that state.json records.
 func Load(ctx context.Context, c signer.Config) (*Gate, error) { return LoadAsking(ctx, c, nil) }
 
 // LoadAsking is [Load] with ask for the passphrase of a key file, and a nil ask is Load's.

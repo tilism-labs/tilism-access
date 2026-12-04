@@ -260,9 +260,10 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/daemon/daemon.go OpenVerifier os/exec.LookPath",
 		"internal/daemon/daemon.go OpenVerifier path/filepath.Abs",
 	},
-	// init runs in a call only as `init owner --label LABEL [--json]` or `init --device-token-file FILE ... --json`, which parseInit holds it
-	// to before any setup runs. Only init's other forms reach these, and the commands that a call does not run.
-	refusedAt("internal/client/machine/init.go callFormRefusal") + ", init's 2 forms in a call": {
+	// init runs in a call only as `init owner --begin` or `--finish` with --json, `init --join-signin --begin` or `--finish`
+	// with --json, or `init --device-token-file FILE ... --json`, which parseInit holds it to before any setup runs. Only
+	// init's other forms reach these, and the commands that a call does not run.
+	refusedAt("internal/client/machine/init.go callFormRefusal") + ", init's forms in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",

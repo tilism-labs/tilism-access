@@ -23,7 +23,8 @@ func SignUp(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*o
 	return callTokenless(ctx, s, ownerv1connect.NewOwnerServiceClient, ownerv1connect.OwnerServiceClient.SignUp, req)
 }
 
-// SignUpNet is the network half of `tilism init owner --service` for the owner setup, which links no network client.
+// SignUpNet is the network half of `tilism init owner --service` and of the app's `--begin` and `--finish` for the owner
+// setup, which links no network client.
 func SignUpNet(open loopback.Opener) machine.SignUpNet {
 	return machine.SignUpNet{
 		HandOff: func(ctx context.Context, console, challenge string, use func(context.Context, machine.SignUpCode) error) error {
@@ -39,6 +40,13 @@ func SignUpNet(open loopback.Opener) machine.SignUpNet {
 		Call: func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, machine.SignUpFailure, error) {
 			resp, err := SignUp(ctx, s, req)
 			return resp, signUpFailure(err), err
+		},
+		AppURL: func(console, challenge string, inCall bool) (string, error) {
+			client := handoff.ClientMac
+			if inCall {
+				client = handoff.ClientIPhone
+			}
+			return handoff.AppURL(handoff.Input{Console: console, Purpose: handoff.PurposeSignUp, Challenge: challenge}, client)
 		},
 	}
 }

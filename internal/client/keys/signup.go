@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -34,6 +35,14 @@ var (
 	errSignUpAnchorRefused = errors.New("your coordination service refused this device's keys, which is a bug of Tilism Access, so no account was recorded. Please report it")
 	errSignUpNoNet         = errors.New("this build of Tilism Access can't sign up in the browser. Ask your operator for an account token, and run tilism init owner --token-file FILE")
 	errSignUpBadAnswer     = errors.New("your coordination service's answer names no account that Tilism Access can record, so nothing was recorded")
+	// errSignUpAnswerLost is a SignUp that got no answer, or one that this device could not read and record, so the
+	// coordination service may have made the account.
+	errSignUpAnswerLost = errors.New("the coordination service's answer to the sign-up was lost, so Tilism Access can't tell whether it made your account. Sign in again with the same identity, and the same keys get the same account")
+	errSignUpStartAgain = errors.New("the sign-in code was spent or expired, or no sign-up of this device was waiting for it, so nothing was made. Start the sign-up again")
+	errSignUpNotSigned  = errors.New("the signer didn't sign the sign-up, so nothing was sent")
+	errSignUpOperator   = errors.New("your coordination service makes accounts through its operator, so nothing was made. Ask your operator for an account token")
+	errSignUpRefused    = errors.New("your coordination service refused the sign-up, so no account was recorded")
+	errSignUpExisting   = errors.New("the identity already holds an account")
 	// errSignUpUnfinished is what use gives the hand-off for every end but a recorded account, so that the browser's page
 	// says that the sign-in did not finish.
 	errSignUpUnfinished = errors.New("the sign-up did not finish")
@@ -57,7 +66,7 @@ func signUpAnchor(s State) (signUpKeys, error) {
 			k.recovery = append(k.recovery, key.Pub)
 		}
 	}
-	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}); err != nil {
+	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}, k.admin); err != nil {
 		return signUpKeys{}, err
 	}
 	return k, nil
@@ -82,6 +91,8 @@ const (
 	signUpOperator
 )
 
+// outcome is what 1 answer of SignUp means. err is nil only for a record, and is the end of every other in the app's forms,
+// which start no fresh sign-in themselves ([signUpStops]).
 type outcome struct {
 	end signUpEnd
 	err error
@@ -97,13 +108,13 @@ func signUpOutcome(resp *ownerv1.SignUpResponse, failure machine.SignUpFailure, 
 	case failure == machine.SignUpAnswered && resp.GetTenant() != "":
 		return outcome{end: signUpRecord}
 	case failure == machine.SignUpAnswered:
-		return outcome{end: signUpStop, err: createdError(time.Unix(int64(resp.GetExistingCreatedAt()), 0))} //nolint:gosec // G115: Validate holds it under 2^53
+		return outcome{end: signUpStop, err: existingAccount{created: time.Unix(int64(resp.GetExistingCreatedAt()), 0)}} //nolint:gosec // G115: Validate holds it under 2^53
 	case failure == machine.SignUpTransport:
-		return outcome{end: signUpAgain, why: "The coordination service's answer to the sign-up was lost, so Tilism Access can't tell whether it made your account. Signing in again with the same keys finds out, and makes no second account."}
+		return outcome{end: signUpAgain, err: errSignUpAnswerLost, why: "The coordination service's answer to the sign-up was lost, so Tilism Access can't tell whether it made your account. Signing in again with the same keys finds out, and makes no second account."}
 	case failure == machine.SignUpUnauthenticated:
-		return outcome{end: signUpAgain, why: "Your coordination service didn't accept the sign-in code, which may have expired. Signing in again gets a new one."}
+		return outcome{end: signUpAgain, err: errSignUpStartAgain, why: "Your coordination service didn't accept the sign-in code, which may have expired. Signing in again gets a new one."}
 	case failure == machine.SignUpExhausted && codeAge > codeLife:
-		return outcome{end: signUpAgain, why: "The sign-in code expired before your coordination service took it. Signing in again gets a new one."}
+		return outcome{end: signUpAgain, err: errSignUpStartAgain, why: "The sign-in code expired before your coordination service took it. Signing in again gets a new one."}
 	case failure == machine.SignUpExhausted:
 		return outcome{end: signUpStop, err: errSignUpLimited}
 	case failure == machine.SignUpUnavailable:
@@ -111,19 +122,23 @@ func signUpOutcome(resp *ownerv1.SignUpResponse, failure machine.SignUpFailure, 
 	case failure == machine.SignUpInvalid:
 		return outcome{end: signUpStop, err: errSignUpAnchorRefused}
 	case failure == machine.SignUpUnimplemented:
-		return outcome{end: signUpOperator}
+		return outcome{end: signUpOperator, err: errSignUpOperator}
 	}
-	return outcome{end: signUpStop, err: fmt.Errorf("the sign-up failed, and no account was recorded: %w", err)}
+	return outcome{end: signUpStop, err: fmt.Errorf("the sign-up failed, and no account was recorded: %w", errors.Join(errSignUpRefused, err))}
 }
 
-// createdError says that the identity already holds an account made at created, and that the way back for an owner who made
-// it is a recovery from the recovery key's file and never a join.
-func createdError(created time.Time) error {
-	return fmt.Errorf("the account that you signed in with already holds a Tilism Access account, made %s. "+
+// existingAccount is a sign-up whose identity already holds an account made at created. Its line says that the way back for
+// an owner who made it is a recovery from the recovery key's file and never a join.
+type existingAccount struct{ created time.Time }
+
+func (e existingAccount) Error() string {
+	return fmt.Sprintf("the account that you signed in with already holds a Tilism Access account, made %s. "+
 		"If you didn't make that account, your sign-in with that account is compromised, so secure it with its provider and sign up with another. "+
 		"If you made it and still have one of its devices, add this device from that one. "+
-		"If you made it and have lost every device, recover it with tilism init --recover and your recovery key's file", created.Local().Format("2 January 2006 at 15:04 MST"))
+		"If you made it and have lost every device, recover it with tilism init --recover and your recovery key's file", e.created.Local().Format("2 January 2006 at 15:04 MST"))
 }
+
+func (existingAccount) Is(target error) bool { return target == errSignUpExisting }
 
 // confirmSignUp asks the owner to confirm the service and the console before any key is made or anything is written.
 // Nothing in a refusal repeats a flag.
@@ -131,11 +146,8 @@ func (a Admin) confirmSignUp(in *bufio.Reader, f machine.SignUpFlags) (*svc.Serv
 	if !a.Terminal {
 		return nil, errSignUpNoTerminal
 	}
-	s, err := svc.FromToken(f.Service, f.Pin)
+	s, err := signUpService(f)
 	if err != nil {
-		return nil, fmt.Errorf("the coordination service can't be used: %w", err)
-	}
-	if err := checkConsole(f.Console); err != nil {
 		return nil, err
 	}
 	a.say(a.Err, "This makes your Tilism Access account at this coordination service:\n  service %s\n  pin     %s\n  console %s\n", s.URL(), s.Pin().String(), f.Console)
@@ -183,7 +195,7 @@ func (a Admin) signUp(ctx context.Context, in machine.SetupInput, input *bufio.R
 			a.say(a.Out, "Your Tilism Access account is made, and this device is its owner. Next, run tilism publish to publish its first policy.\n")
 			return nil
 		case signUpOperator:
-			return a.waitForToken(ctx, in.Paths.Owner)
+			return a.waitForToken(in.Paths.Owner)
 		case signUpStop:
 			return o.err
 		case signUpAgain:
@@ -232,46 +244,104 @@ func (a Admin) signIn(ctx context.Context, in machine.SetupInput, s State, ancho
 // its arrival here, on this device's clock.
 func (a Admin) useCode(ctx context.Context, in machine.SetupInput, s State, anchor signUpKeys, service *svc.Service, verifier string, got machine.SignUpCode) outcome {
 	arrived := a.Now()
-	stop := func(err error) outcome { return outcome{end: signUpStop, err: err} }
-	codeHash, err := readauth.SignUpCodeHash(got.Code)
-	if err != nil {
-		return stop(err)
-	}
-	claims, err := signUpClaims(service, anchor, codeHash)
-	if err != nil {
-		return stop(err)
-	}
 	a.say(a.Err, "%s\n%s\n", identityLine(got), signUpPreview(s, service, in.SignUp.Console))
-	g, err := a.SigningGate(ctx, s)
+	run := signUpRun{service: service, console: in.SignUp.Console, verifier: verifier}
+	return a.finishSignUp(ctx, in, run, a.deviceKeySigns(s, anchor), got.Code, arrived)
+}
+
+type signUpRun struct {
+	service  *svc.Service
+	console  string
+	verifier string
+}
+
+// claimSigner's open opens 1 gate for each admin key of the anchor, in the order of the request's signatures. spent runs
+// after the signatures and before SignUp, so that a no in the signer's window costs no sign-in and a code is sent at most
+// once. spent is nil for the terminal's run.
+type claimSigner struct {
+	anchor signUpKeys
+	open   func(ctx context.Context) ([]*gate.Gate, error)
+	asking string
+	spent  func() error
+}
+
+func (a Admin) deviceKeySigns(s State, anchor signUpKeys) claimSigner {
+	return claimSigner{
+		anchor: anchor,
+		open: func(ctx context.Context) ([]*gate.Gate, error) {
+			g, err := a.SigningGate(ctx, s)
+			return []*gate.Gate{g}, err
+		},
+		asking: s.Asking("Signing your new account."),
+	}
+}
+
+// signClaims has each of gates sign claims in the sign-up's namespace, and returns the signatures in their order. A gate
+// that doesn't sign is [errSignUpNotSigned].
+func signClaims(gates []*gate.Gate, claims []byte) ([][]byte, error) {
+	sigs := make([][]byte, 0, len(gates))
+	for _, g := range gates {
+		if err := g.Register(readauth.SignUpNamespace, claims); err != nil {
+			return nil, err
+		}
+		sig, err := sshsig.Sign(g, readauth.SignUpNamespace, claims)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errSignUpNotSigned, err)
+		}
+		sigs = append(sigs, sig)
+	}
+	return sigs, nil
+}
+
+// finishSignUp signs the claims, spends the run and calls SignUp once with no token. A key that doesn't sign is
+// [errSignUpNotSigned], and an answer that can't be recorded is [errSignUpAnswerLost], because the coordination service may
+// have made the account.
+func (a Admin) finishSignUp(ctx context.Context, in machine.SetupInput, run signUpRun, signer claimSigner, code string, codeAt time.Time) outcome {
+	stop := func(err error) outcome { return outcome{end: signUpStop, err: err} }
+	codeHash, err := readauth.SignUpCodeHash(code)
 	if err != nil {
 		return stop(err)
 	}
-	if err := g.Register(readauth.SignUpNamespace, claims); err != nil {
+	anchor := signer.anchor
+	claims, err := signUpClaims(run.service, anchor, codeHash)
+	if err != nil {
 		return stop(err)
 	}
-	a.say(a.Err, "%s\n", s.Asking("Signing your new account."))
-	sig, err := sshsig.Sign(g, readauth.SignUpNamespace, claims)
+	gates, err := signer.open(ctx)
 	if err != nil {
-		return stop(fmt.Errorf("signing the sign-up: %w", err))
+		return stop(err)
+	}
+	if len(gates) != len(anchor.admin) {
+		return stop(errSignerNotAnchored)
+	}
+	a.say(a.Err, "%s\n", signer.asking)
+	sigs, err := signClaims(gates, claims)
+	if err != nil {
+		return stop(err)
+	}
+	if signer.spent != nil {
+		if err := signer.spent(); err != nil {
+			return stop(err)
+		}
 	}
 	req := &ownerv1.SignUpRequest{
-		Code: got.Code, CodeVerifier: verifier, AdminKeys: anchor.admin, Threshold: uint32(anchor.threshold), //nolint:gosec // G115: FirstThreshold
-		ReadKeys: anchor.read, RecoveryKeys: anchor.recovery, Sigs: [][]byte{sig},
+		Code: code, CodeVerifier: run.verifier, AdminKeys: anchor.admin, Threshold: uint32(anchor.threshold), //nolint:gosec // G115: FirstThreshold
+		ReadKeys: anchor.read, RecoveryKeys: anchor.recovery, Sigs: sigs,
 	}
-	resp, failure, err := in.Net.Call(ctx, service, req)
+	resp, failure, err := in.Net.Call(ctx, run.service, req)
 	if ctx.Err() != nil {
-		return stop(context.Cause(ctx))
+		return stop(fmt.Errorf("%w: %w", errSignUpAnswerLost, context.Cause(ctx)))
 	}
-	o := signUpOutcome(resp, failure, err, a.Now().Sub(arrived))
+	o := signUpOutcome(resp, failure, err, a.Now().Sub(codeAt))
 	if o.end != signUpRecord {
 		return o
 	}
-	acct, err := AccountOf(resp.GetTenant(), service.URL(), service.Pin().String())
+	acct, err := AccountOf(resp.GetTenant(), run.service.URL(), run.service.Pin().String())
 	if err != nil {
 		return stop(errSignUpBadAnswer)
 	}
-	if err := recordAccount(in.Paths.Owner, accountToken{Account: acct, Console: in.SignUp.Console}); err != nil {
-		return stop(err)
+	if err := recordAccount(in.Paths.Owner, accountToken{Account: acct, Console: run.console}); err != nil {
+		return stop(fmt.Errorf("%w: %w", errSignUpAnswerLost, err))
 	}
 	return o
 }

@@ -235,6 +235,13 @@ func (p Publisher) appForm() bool { return p.report != nil }
 
 // publishApp is [Publisher.PublishApp] under the owner lock.
 func (p Publisher) publishApp(ctx context.Context, paths localstate.Paths, s *keys.State, change string) (AppResult, error) {
+	// The recovery key file that a call passes opens before anything signs, so that another key's file or a wrong passphrase
+	// costs the owner no approval.
+	admin, err := p.Admin.WithCallRecoveryKey(*s, p.RecoveryKey)
+	if err != nil {
+		return AppResult{}, err
+	}
+	p.Admin = admin
 	service, err := s.Service()
 	if err != nil {
 		return AppResult{}, err

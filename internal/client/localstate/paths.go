@@ -86,6 +86,11 @@ const SigninJoinHandleFile = "signin-join-handle"
 // SigninJoinFile is the record of this device's join request of a sign-in join, which every later run of the join reads.
 const SigninJoinFile = "signin-join.json"
 
+// SignUpRunFile is the record of the newest sign-up that `tilism init owner --begin --json` started, which only `init
+// owner --finish --json` reads, and removes before it sends the code. Each begin replaces it, so that only the newest
+// begin can finish.
+const SignUpRunFile = "signup-run.json"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

@@ -2,7 +2,7 @@ package publish
 
 import (
 	"bytes"
-	"crypto/ecdsa"
+	"encoding/pem"
 	"errors"
 	"io"
 	"maps"
@@ -496,39 +496,114 @@ func TestAFirstPublishOfTheAppFormNeedsATerminalOnlyWhenNoHelperShowsIt(t *testi
 	}
 }
 
-// callOfTheApp is the iPhone app's side of a call: `--key admin` answers as the signertest helper, `--key read` as its other
-// key, and `--key recovery-1` and `--key recovery-2` as 2 keys of their own. It logs each request as its role and subcommand,
-// in order.
+// callOfTheApp is the iPhone app's side of a call, which holds the admin key and the read key of the device: `--key admin`
+// answers as the signertest helper and `--key read` as its other key. It logs each request as its role and subcommand, in order.
 type callOfTheApp struct {
-	mu     sync.Mutex
-	asked  []string
-	secret map[string]*ecdsa.PrivateKey
+	mu    sync.Mutex
+	asked []string
 	// admin is the helper process that answers `--key admin` when a test needs the helper's own settings, such as its seal key.
 	// It is nil for the signertest helper of this process.
 	admin *signerHelper
 }
 
-// newAppWorld is a world whose every key the tilism app holds: the admin key mac, the read key and the 2 recovery keys sign
-// through the call's callback ([world.context]), and nothing is a file.
+const phoneRecoveryPassphrase = "the phone's recovery passphrase"
+
+func writePhoneRecoveryFile(t *testing.T, path, name string) ssh.PublicKey {
+	t.Helper()
+	key := signertest.Key(name)
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(key, "recovery-1", []byte(phoneRecoveryPassphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".pub", []byte(strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))+" recovery-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+// takePhoneRecoveryKey is the recovery key that a call passes to the first publish, with a new passphrase file holding
+// [phoneRecoveryPassphrase] that the take removes. It returns the passphrase file's path, so that a test can look that it is
+// gone.
+func takePhoneRecoveryKey(t *testing.T, file string) (keys.CallRecoveryKey, string) {
+	t.Helper()
+	passFile := filepath.Join(t.TempDir(), "passphrase")
+	if err := os.WriteFile(passFile, []byte(phoneRecoveryPassphrase), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := keys.TakeCallRecoveryKey(file, passFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Clear)
+	return key, passFile
+}
+
+func (w *world) firstPublisher(t *testing.T) Publisher {
+	t.Helper()
+	p := w.publisher()
+	p.RecoveryKey, _ = takePhoneRecoveryKey(t, w.phoneRecoveryFile)
+	return p
+}
+
+func TestAFirstPublishInACallSignsTheKeyListWithThePhonesRecoveryKeyFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		other  bool
+		signed []string
+	}{
+		{name: "the anchor's recovery key signs the key list", signed: []string{"read sign", "admin sign-first-publish", "read sign"}},
+		{name: "another key's file is refused before anything signs", other: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newAppWorld(t, nil)
+			file := w.phoneRecoveryFile
+			if tc.other {
+				file = filepath.Join(t.TempDir(), "other")
+				writePhoneRecoveryFile(t, file, "another phone's recovery-1")
+			}
+			key, passFile := takePhoneRecoveryKey(t, file)
+			p := w.publisher()
+			p.RecoveryKey = key
+			res, err := p.PublishApp(w.context(t), "")
+			switch {
+			case tc.other && (err == nil || !strings.Contains(err.Error(), "is not this device's recovery key") || res.Policy != nil):
+				t.Errorf("publishApp = %+v, %v, want the refusal of another key's file", res, err)
+			case !tc.other && (err != nil || res.Policy == nil || res.Policy.Version != 1):
+				t.Fatalf("publishApp = %+v, %v, want version 1 published", res, err)
+			}
+			if !slices.Equal(w.app.signed(), tc.signed) {
+				t.Errorf("the app was asked to sign %v, want %v", w.app.signed(), tc.signed)
+			}
+			if _, err := os.Lstat(passFile); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the passphrase file: %v, want it removed", err)
+			}
+		})
+	}
+}
+
+// newAppWorld is a world of the iPhone as its first device: the admin key mac and the read key sign through the call's
+// callback ([world.context]), and its 1 recovery key is the software key file at w.phoneRecoveryFile, which a call passes to
+// the first publish.
 func newAppWorld(t *testing.T, mutate func(*keys.State)) *world {
 	t.Helper()
-	app := &callOfTheApp{secret: map[string]*ecdsa.PrivateKey{"recovery-1": signertest.Key("the app's recovery-1"), "recovery-2": signertest.Key("the app's recovery-2")}}
+	app := &callOfTheApp{}
 	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+	file := filepath.Join(t.TempDir(), "recovery-1")
+	recoveryPub := writePhoneRecoveryFile(t, file, "the phone's recovery-1")
 	w := newWorld(t, "", func(s *keys.State) {
 		i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "mac" })
 		s.Keys[i].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", "admin"}, Pub: signertest.Pub()}
-		for j, role := range []string{"recovery-1", "recovery-2"} {
-			pub, err := ssh.NewPublicKey(&app.secret[role].PublicKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			pin, err := signer.Pin(pub)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.Keys[2+j].Pub = line(pub)
-			s.Keys[2+j].Signer = signer.Config{Kind: signer.KindExec, Cmd: []string{"--key", role}, Pub: pin}
-		}
+		s.Keys = append(s.Keys[:2], keys.Key{Label: "recovery-1", Pub: line(recoveryPub), Storage: signer.StorageSoftware,
+			Kind: "recovery", Signer: signer.Config{Kind: signer.KindFile, Path: file}})
 		s.ReadKey, s.ReadKeyStore = line(signertest.OtherPublicKey()), "app"
 		if mutate != nil {
 			mutate(s)
@@ -538,7 +613,7 @@ func newAppWorld(t *testing.T, mutate func(*keys.State)) *world {
 			return startCoordinator(t, anchor, signertest.OtherPublicKey(), verifier)
 		}
 	})
-	w.app = app
+	w.app, w.phoneRecoveryFile = app, file
 	return w
 }
 
@@ -551,11 +626,8 @@ func (a *callOfTheApp) sign(argv []string, stdin []byte) (stdout, stderr []byte,
 		return a.admin.serve(args, stdin)
 	}
 	serve := signertest.Serve
-	switch role {
-	case "read":
+	if role == "read" {
 		serve = signertest.ServeOther
-	case "recovery-1", "recovery-2":
-		serve = signertest.ServeKey(a.secret[role])
 	}
 	var out, errOut bytes.Buffer
 	status = serve(args, bytes.NewReader(stdin), &out, &errOut)
@@ -568,16 +640,4 @@ func (a *callOfTheApp) signed() []string {
 	return slices.DeleteFunc(slices.Clone(a.asked), func(r string) bool {
 		return !strings.HasSuffix(r, " sign") && !strings.HasSuffix(r, " sign-first-publish")
 	})
-}
-
-func TestAFirstPublishInACallAsksTheAdminKeyBeforeTheRecoveryKeys(t *testing.T) {
-	t.Parallel()
-	w := newAppWorld(t, nil)
-	res, err := w.publisher().PublishApp(w.context(t), "")
-	if err != nil || res.Policy == nil || res.Policy.Version != 1 {
-		t.Fatalf("publishApp in a call = %+v, %v, want version 1 published", res, err)
-	}
-	if want := []string{"read sign", "admin sign-first-publish", "recovery-1 sign", "recovery-2 sign", "read sign"}; !slices.Equal(w.app.signed(), want) {
-		t.Errorf("the app was asked to sign %v, want %v", w.app.signed(), want)
-	}
 }

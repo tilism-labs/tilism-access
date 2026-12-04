@@ -18,7 +18,7 @@ const signinJSONVersion = 1
 
 const signinApplied = "applied"
 
-var signinCodeFlags = localstate.CodeFlags{Stdin: "app-code-stdin", File: "app-code-file"}
+var signinCodeFlags = localstate.AppCodeFlags
 
 type signinForms interface {
 	Start(ctx context.Context, provider, client string) (string, error)

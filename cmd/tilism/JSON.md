@@ -739,7 +739,8 @@ publish --json` (#1188).
 The run goes in these steps, and a step that refuses ends the run with nothing on stdout and 1 `tilism:` line on stderr.
 
 1. It holds the flags to their rules before it opens anything: `--json` is given, `--change` at most once and only with
-   it, `--republish` never with `--change`, and no `--policy-life` and no `--drop-refused-records`.
+   it, `--republish` never with `--change`, and no `--policy-life` and no `--drop-refused-records`. `--recovery-key FILE`
+   and `--recovery-passphrase-file PATH` come only in a call, together and as absolute paths (step 5).
 2. Under the owner lock, above version 1, it does what `tilism publish` does before it plans. It posts the revocations
    that the coordination service has no verdict on, follows the head with read tokens that this device's read key signs,
    and takes the move's step 6 while the state records a move (the section of `key add --json`). While this device's read
@@ -836,9 +837,20 @@ The run goes in these steps, and a step that refuses ends the run with nothing o
    kept, and the rerun has only the keys that have not signed sign the key list and never asks the helper again, as
    `tilism publish` completes a kept first pair (`completeFirst`). That order is from the build of `tilism publish
    --json` (#1188), for both forms and `tilism publish` included (`signFirst`), because the kept pair removes the old
-   reason to have the recovery keys sign first. In a call from the iPhone app (`TilismCall`) every key signs through the
-   call's callback in the same order, the admin key with `--key admin` and the recovery keys with `--key recovery-1` and
-   `--key recovery-2`, as in the call form of `init owner`, so no passphrase is asked. A key that would sign the policy
+   reason to have the recovery keys sign first. In a call from the iPhone app (`TilismCall`) the admin key signs through
+   the call's callback with `--key admin`, so no passphrase is asked for it. The phone's recovery key is the software key
+   that `init owner --begin` made and sealed in a call, which the callback never holds, so Tilism Access signs with its
+   file. The call passes it to the first publish as `--recovery-key FILE --recovery-passphrase-file PATH`, FILE where the
+   app keeps the key file now, with FILE.pub beside it, and PATH a private file of mode 0600 that holds the passphrase's
+   exact bytes, as for `init owner --begin` in a call. Both paths are absolute and come together. Once the 2 flags pass
+   their rules, the run reads PATH and removes it before anything else, whatever it holds, and under the owner lock,
+   before anything of this run signs, it opens FILE under that passphrase and holds its key to this device's 1 recovery
+   key. A key file of another key and a passphrase that does not open it end the run at exit 1 before anything signs,
+   and the `tilism:` line says which.
+   The opened key signs the first key list, and the run drops it when it ends, so no owner state holds it. A call that
+   doesn't pass the file ends at exit 1 with the pair kept when the recovery key's turn comes, as for a recovery key that
+   does not sign, and a rerun with the 2 flags signs only the key list. Outside a call both flags are exit 2, because a Mac
+   signs with its own recovery key files. A key that would sign the policy
    and shows the owner nothing, which is every such key but an exec helper that takes the batch, and a helper that
    answers `unknown command` to the batch, are exit 1 with the policy unsigned, because the form has no terminal to ask
    on. The recovery keys of version 1 are the exception, because they sign only the key list, after the helper's
@@ -2482,16 +2494,13 @@ wrong 3 times for the key file at its path and to run `tilism publish` again. An
 when the person cancels, ends the publish at the first try, and a file that is not at its recorded path is named by that
 path.
 
-In a call from the iPhone app (`TilismCall`), `tilism init owner --label LABEL --json` prints the same document, with the
-phone as the account's first device. The app's signer holds every key: the admin key is its answer to `--key admin pub`,
-the read key its answer to `--key read pub`, so the read key in `anchor_flags` is an `ecdsa-sha2-nistp256` line too, and
-the 2 recovery keys its answers to `--key recovery-1 pub` and `--key recovery-2 pub`, which the app makes in software and
-seals in the files of spec/recoverykey.md itself. A call takes neither `--signer-cmd` nor `--read-signer-cmd`. The setup
-asks every `pub` before any key signs, has the admin key and both recovery keys sign their key check, and records the
-recovery keys as `recovery-1` and `recovery-2`, so `anchor_flags` holds an `--anchor-key` for each of the 3 admin keys, an
-`--anchor-recovery-key` for each of the 2 recovery keys, and `waiting_for` lacks `backup-key`. The setup reads no file and
-makes or seals no key. A call runs init in this form and no other, and a second run is the same document only for the
-same 4 keys under the same label.
+In a call from the iPhone app (`TilismCall`), the phone as the account's first device makes its keys in the begin of the
+sign-up, `tilism init owner --begin … --label LABEL --recovery-passphrase-file PATH --recovery-key-out PATH --json` (its
+section, step 3). The app's signer holds the admin key, its answer to `--key admin pub`, and the read key, its answer to
+`--key read pub`, and Tilism Access makes the phone's 1 software recovery key, seals it under the passphrase that the app
+passes in a file, and writes it to the app's PATH and PATH.pub, so the app makes and seals no key itself. A phone needs
+that 1 recovery key, which is among its anchor's admin keys (spec/signin.md, "The anchor of a sign-up"), so its setup
+never waits for `backup-key`. A call runs no other form of the key step.
 
 `--replace-recovery-keys`, added to this form, replaces the 2 recovery keys of a device whose key step is done while the
 state waits for the account token, for an owner who lost a recovery passphrase or file before the first publish, which
@@ -2656,6 +2665,184 @@ The rules, each of which holds for version 1:
 5. Exit 3, which is a setup that waits for its recovery keys, and exit 0, which is a setup that is done, print the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app tries again. Any other non-zero exit prints nothing on stdout and 1 `tilism:` line on stderr, and no account was recorded by it. The same account again, while the recovery keys are still to make, is exit 3 with the same document, and is refused when its console differs from the one recorded, an absent one included. A token of another tenant, URL or pin than the flags confirm, another account than the device has, and a setup that is done are refused.
 6. It never holds the token or its bytes other than the 3 fields of the account, a passphrase or a private key, and the token's console is recorded in the state and is not in the document.
 7. The examples in this section are real output, because a test of the CLI compares each to what `init owner --json` prints.
+
+## `tilism init owner --begin --service URL --pin PIN --console ORIGIN --json` and `tilism init owner --finish --app-code-stdin --json`
+
+These make the account at a managed coordination service by a sign-in (spec/signin.md, "The sign-up signature"), for
+the Tilism Access app's first run, in place of the operator's account token. The Mac app runs each as a child process
+after `init owner --signer-cmd CMD … --json` has saved this device's owner key, its read key and its 2 recovery keys,
+because every key of the account's first anchor exists before the sign-in starts (spec/signin.md, "The anchor of a
+sign-up"). Neither asks a question. The app shows the coordination service and its Console before the begin, and the
+identity that the coordination service verified beside the signer's window, and it runs the finish as soon as its
+browser session brings the code, so that the code's 60 seconds are not spent on a screen. The signer's approval is the
+1 yes, and its window describes the sign-up claims in the decoder's words. The terminal's `tilism init owner --service
+URL --pin PIN --console ORIGIN` runs the same steps behind a y/N in 1 run.
+
+In a call from the iPhone app (`TilismCall`) the phone is the account's first device, and the forms are `tilism init owner
+--begin --service URL --pin PIN --console ORIGIN --label LABEL --recovery-passphrase-file PATH --recovery-key-out PATH
+--json` and `tilism init owner --finish --app-code-file PATH --recovery-key FILE --recovery-passphrase-file PATH --json`.
+The begin is the phone's key step too, because a phone's anchor holds a software recovery key among its admin keys, which
+signs the claims (spec/signin.md, "The anchor of a sign-up"), and Tilism Access makes and seals that key, so the app holds
+no private key but its own.
+
+The flags:
+
+- `--service URL` and `--pin PIN` name the coordination service: a service URL (spec/policydoc.md, "The services
+  object") and its pin, `sha256:` or `ca-sha256:` with 64 lower-case hexadecimal digits. `--console ORIGIN` is its
+  Console's origin, as the `console_url` row of that section allows. The app takes all 3 from its build setting, and
+  they come only with `--begin`.
+- `--begin` starts a sign-up. It keeps what the finish needs in 1 file of the owner state, at mode 0600, which replaces
+  the file of an earlier begin, so that only the newest begin can finish.
+- `--finish` finishes the sign-up that the newest begin started. `--app-code-stdin` carries the code, which the app
+  writes to stdin before the run starts: the first line, at most 64 bytes before its line ending, in the challenge
+  grammar of spec/signin.md. A run in a call passes it with `--app-code-file PATH`, the first line of a file of the
+  user's at mode 0600 at an absolute PATH, which is no link, and each refuses the other's flag at exit 2. The code never
+  goes on the command line.
+- `--recovery-passphrase-file PATH`, in a call only, is the passphrase of the phone's recovery key file: the exact bytes
+  of a file of the user's at mode 0600 at an absolute PATH, which is no link, UTF-8, 1 to 1,024 bytes, with no newline
+  stripped and no NUL. The run reads it and removes it before anything else, whatever it holds, so the app writes a fresh
+  file for each run that takes it, which are the first begin, the finish and the first `tilism publish --json` (its step
+  5), keeps the passphrase in memory only until that publish answers, and never sends it over the callback.
+- `--label LABEL` and `--recovery-key-out PATH`, in a call only, come with `--recovery-passphrase-file` on the first
+  begin, which makes the keys. LABEL is the phone's admin key's name, and PATH, absolute, is where the recovery key file
+  goes, with its public file at PATH.pub (spec/recoverykey.md). A begin again once the keys exist takes none of the 3,
+  reuses the state's keys, and reads no key file.
+- `--recovery-key FILE`, in a call only, is the phone's recovery key file where the app keeps it now, with FILE.pub beside
+  it, which the finish signs with.
+
+Outside a call the 3 flags of the recovery key are exit 2, because a Mac anchors with its own recovery keys.
+
+The begin goes in these steps.
+
+1. It holds the flags to their rules before it opens anything, and removes the passphrase's file. Otherwise it is exit 2.
+2. Under the owner lock it reads the state. A setup that is done and a state that records an account are refused at exit
+   1 with nothing written, and so is a state, after step 3 in a call, with no owner key or no recovery key. Outside a call,
+   a device whose admin key the app doesn't hold is the stop `terminal-signer` (rule 6).
+3. In a call, a state with no keys is the phone's key step, and a first begin without its 3 key flags, or a begin again
+   with any of them, is exit 2. It refuses a PATH or a PATH.pub that exists at exit 1 before any key is made. It takes
+   the admin key from the callback's `--key admin pub` and the read key from `--key read pub`, as `init
+   --device-token-file` does in a call (its step 3), makes the phone's software recovery key, an `ecdsa-sha2-nistp256`
+   key, and seals it under the passphrase in the file of spec/recoverykey.md with `recovery-1` as its comment, refuses 2
+   of the 3 keys that are 1 key, has the admin key sign its key check, writes PATH and PATH.pub, each at mode 0600
+   through a temporary file that never replaces a file, and saves the admin key as LABEL, the read key as the app's and
+   the recovery key as `recovery-1` of kind `recovery`, with PATH as its file, in 1 write of state.json. The account's
+   first policy labels it `recovery-1`, because an anchor carries no labels. A key that can't be made or written ends the
+   run at exit 1 before any URL is printed, so every key of the anchor exists before the browser opens.
+4. It draws a PKCE verifier and writes the file, with the verifier and the 3 values.
+5. It prints `url`, the Console's `/signin/app` with `client`, `purpose=signup` and `code_challenge`, in that order, and
+   `client` is `mac` outside a call and `iphone` in one. The app opens `url` exactly as printed, in a session whose
+   callback is `tlmaccess://signin/callback`, and never shows or logs it.
+
+The finish goes in these steps.
+
+1. It holds the flags to their rules, removes the passphrase's file in a call, and reads the code and holds it to its
+   grammar, before it opens the owner state. Otherwise it is exit 2, and the file is kept. Input that ends before any
+   text is no code, which only step 2's resume takes.
+2. Under the owner lock it reads the state. A state that records the account that this device made, stores no head and
+   waits for nothing else is a finish that ended before its document, or one that ended, so the run marks the setup
+   done, prints that account's document at exit 0, reads no file and sends nothing, with or without a code. Any other
+   setup that is done, and a state that records another account, are refused at exit 1. It takes the stop
+   `terminal-signer` as the begin does, and a run with no code is then exit 2. Then it reads the file, and no file is the
+   stop `start-again`.
+3. It builds the anchor from the state (spec/signin.md, "The anchor of a sign-up"). Outside a call that is this device's
+   key as its 1 admin key, threshold 1, this device's read key, and its recovery keys only among `recovery_keys`, which
+   sign nothing here, and the admin key signs the sign-up claims for the file's coordination service. In a call it is the
+   phone's key and its recovery key as the admin keys, threshold 1, the phone's read key, and the recovery key as the 1
+   recovery key, and both admin keys sign the claims, because every admin key of an anchor signs them: the phone's key
+   through the callback's `--key admin`, and the recovery key from FILE. The run reads FILE and FILE.pub, as `init
+   --recover` reads a recovery key file, and opens FILE under the passphrase before the phone's key is asked anything. A
+   key that is not the anchor's recovery key is the stop `other-key`, and nothing signs. The passphrase opens FILE only in
+   memory, and the opened key is never kept in the state. A key that doesn't sign, or a passphrase that doesn't open
+   FILE, ends the run at the stop `not-signed` with the file kept, so that the owner's no costs no sign-in.
+4. It removes the file once the claims are signed and before the call, so that a code is sent at most once, and calls
+   `SignUp` once, with no token. A tenant is recorded as the account with the file's Console, so the first `tilism
+   publish` writes that Console as the policy's `console_url`, and the setup is done.
+
+The document of a begin, and of one that stopped:
+
+```json
+{"v": 1, "url": "https://console.example.com/signin/app?client=mac&purpose=signup&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "stop": null}
+```
+
+```json
+{"v": 1, "url": null, "stop": "terminal-signer"}
+```
+
+The document of a finish that made or found the account:
+
+```json
+{
+  "v": 1,
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "recovery": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "coordinator_url": "https://coordinator.example.com:8443",
+    "coordinator_pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "existing_created_at": null,
+  "stop": null
+}
+```
+
+The document of a finish whose identity already holds an account:
+
+```json
+{"v": 1, "account": null, "recovery": null, "existing_created_at": "2026-11-03T09:12:44Z", "stop": "existing-account"}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, and any change to a key, a type or a meaning of version 1 is version 2, and so is a new stop. A reader
+   refuses a `v` that it doesn't know. Every key is always present.
+2. In the begin's document exactly 1 of `url` and `stop` is null. In the finish's, exactly 1 of `account` and `stop` is
+   null, `recovery` is null exactly when `account` is, and `existing_created_at` is null except at the stop
+   `existing-account`.
+3. `account` and `recovery` are spelled as in `init owner --token-file FILE … --json` (its rule 3), so the app reads the
+   account of both documents with 1 reader. `existing_created_at` is the creation time that the coordination service
+   answered, in UTC in RFC 3339 to the second, and the app shows it in local time.
+4. Exit 0 prints `url` or an account, and exit 3 prints a stop, with its `tilism:` line on stderr, which leaves the
+   setup waiting for its account with every key kept. Exit 2 is a flag that breaks its rule and prints nothing. Exit 75
+   is as for `pending --json` (its rule 9). Any other exit prints nothing on stdout and 1 `tilism:` line on stderr, and
+   comes only before the finish removed its file, so no code was sent. Every end after that is a document.
+5. No key, `tilism:` line or log holds the code, the verifier or a signature. The code's challenge is only in `url`.
+6. The stops are these, and a reader takes a stop that it doesn't know as `refused`.
+   - `terminal-signer`: outside a call, this device's admin key is not one that the app's helper holds, so no window
+     would show the claims and nothing was signed. The app tells the owner to run the terminal's `tilism init owner
+     --service URL --pin PIN --console ORIGIN`.
+   - `start-again` (finish): no begin of this device is waiting, or the coordination service answered that the code is
+     spent or past its 60 seconds (`unauthenticated`, or `resource_exhausted` more than 60 seconds after the code
+     arrived, by this device's clock from its read of the code). Nothing was made, and the app runs the begin again.
+   - `answer-lost` (finish): `SignUp` got no answer that the coordination service sent, such as a dial failure, a reset
+     or a timeout of this device's, or an answer that this device could not read and record, so the coordination service
+     may have made the account. The finish never sends the request again. The app runs the begin again with the same
+     keys, swapping none, the owner signs in with the same identity, and the same keys get the same account
+     (spec/signin.md, "The answer of a sign-up").
+   - `existing-account` (finish): the identity already holds an account, made at `existing_created_at`, and nothing
+     was recorded. The app says that an account the owner didn't make means that their sign-in with that identity is
+     compromised, offers another identity, and points an owner who made it and has lost every device to recovery from
+     a recovery key file, never to a join (spec/signin.md, "The answer of a sign-up").
+   - `limited` (finish, `resource_exhausted` at most 60 seconds after the code arrived): the coordination service is
+     limiting sign-ups from this network or for now. Nothing was made.
+   - `unchecked` (finish, `unavailable` that the coordination service sent): it couldn't check the signature. Nothing
+     was made, and the app runs the begin again.
+   - `not-signed` (finish): the signer didn't sign, by the owner's no or its own failure, which its answers don't tell
+     apart (#1203), or in a call the passphrase didn't open the recovery key's file. Nothing was sent, and the file is
+     kept.
+   - `other-key` (finish, in a call): `--recovery-key FILE` holds another key than the anchor's recovery key, which the
+     first begin made. Nothing was signed, and the app runs the finish again with the file that the first begin wrote.
+   - `operator` (finish, `unimplemented`): this coordination service makes accounts through its operator. Nothing was
+     made, and the app goes to the token step, whose `anchor_flags` a rerun of `init owner --signer-cmd CMD … --json`
+     prints.
+   - `refused` (finish, `invalid_argument` or any other refusal): the coordination service refused this device's
+     anchor, which is a fault of Tilism Access, and the `tilism:` line on stderr says why. Nothing was made.
+7. A rerun is a new run. A begin again replaces the file, and a finish again ends at `start-again`, except after a
+   finish that recorded the account, when it prints that account at exit 0 (finish step 2).
+8. The examples in this section are real output, because a test of the CLI compares each to what the forms print, with
+   the example's coordination service, tenant and challenge in place of the test's.
 
 ## `tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] --json`
 

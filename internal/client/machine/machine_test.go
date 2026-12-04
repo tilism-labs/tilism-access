@@ -64,6 +64,10 @@ var appKeyFlags = []string{"--signer-cmd", "S", "--read-signer-cmd", "R", "--lab
 
 var dropFlags = append([]string{"owner", "--drop-account", "--json"}, appKeyFlags[:8]...)
 
+var appBeginFlags = []string{"owner", "--begin", "--service", "U", "--pin", "P", "--console", "C"}
+
+var phoneKeyFlags = []string{"--label", "phone", "--recovery-passphrase-file", "/p", "--recovery-key-out", "/k"}
+
 var confirmFlags = []string{"--confirm-tenant", "T", "--confirm-url", "U", "--confirm-pin", "P"}
 
 var recoverArgs = append([]string{"--recover", "--key", "F"}, confirmFlags...)
@@ -120,7 +124,16 @@ func TestInit(t *testing.T) {
 		{name: "the drop of an account takes no replacement of the recovery keys", args: append(slices.Clone(dropFlags), "--replace-recovery-keys"), err: errDropAccountForm},
 		{name: "the sign-up runs the owner setup", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C"}, calls: []Mode{Owner}},
 		{name: "the sign-up takes no token", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C", "--token-file", "F"}, err: ErrUsage, errSays: "--service, --pin and --console set up an owner alone"},
-		{name: "a sign-up flag comes once", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C", "--pin", "Q"}, err: ErrUsage, errSays: "--service, --pin and --console each come once"},
+		{name: "a sign-up flag comes once", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C", "--pin", "Q"}, err: ErrUsage, errSays: "each flag of the sign-up comes once"},
+		{name: "the app's begin runs the owner setup over a done owner", args: append(slices.Clone(appBeginFlags), "--json"), stored: Stored{Owner: Done}, calls: []Mode{Owner}},
+		{name: "the app's begin takes no key flag", args: append(slices.Clone(appBeginFlags), "--json", "--signer-cmd", "S"), err: ErrUsage, errSays: "their own flags alone"},
+		{name: "the app's finish names no service", args: []string{"owner", "--finish", "--service", "U", "--app-code-stdin", "--json"}, err: ErrUsage, errSays: "takes no --service"},
+		{name: "the app's finish outside a call takes no code file", args: []string{"owner", "--finish", "--app-code-file", "/run/code", "--json"}, err: ErrUsage, errSays: "--app-code-file is for a call"},
+		{name: "a call runs the phone's begin", args: append(slices.Clone(appBeginFlags), append(phoneKeyFlags, "--json")...), call: true, calls: []Mode{Owner}},
+		{name: "a call's first begin needs the passphrase file", args: append(slices.Clone(appBeginFlags), "--label", "phone", "--recovery-key-out", "/k", "--json"), call: true, err: ErrUsage, errSays: "together"},
+		{name: "a call's finish needs the recovery key file", args: []string{"owner", "--finish", "--app-code-file", "/c", "--recovery-passphrase-file", "/p", "--json"}, call: true, err: ErrUsage, errSays: "--recovery-key FILE"},
+		{name: "the phone's flags are refused outside a call", args: append(slices.Clone(appBeginFlags), append(phoneKeyFlags[2:], "--json")...), err: ErrUsage, errSays: "are the iPhone's"},
+		{name: "a call refuses the terminal's sign-up", args: []string{"owner", "--service", "U", "--pin", "P", "--console", "C"}, call: true, err: errCallForm},
 		{name: "the replacement of the recovery keys runs the owner setup", args: append([]string{"owner", "--json", "--replace-recovery-keys"}, appKeyFlags...), calls: []Mode{Owner}},
 		{name: "the replacement of the recovery keys needs the key flags", args: []string{"owner", "--json", "--replace-recovery-keys"}, err: ErrUsage, errSays: "--replace-recovery-keys goes with"},
 		{name: "the app's key flags are refused by an owner that is done", args: append([]string{"owner"}, appKeyFlags...), stored: Stored{Owner: Done}, err: ErrUsage},
@@ -134,7 +147,7 @@ func TestInit(t *testing.T) {
 		{name: "--key means nothing without --recover", args: []string{"owner", "--key", "F"}, err: ErrUsage},
 		{name: "a recovery sets up no other mode", args: append([]string{"agent"}, recoverArgs...), err: ErrUsage},
 		{name: "a recovery prints no document", args: append([]string{"--json"}, recoverArgs...), err: ErrUsage},
-		{name: "a call sets up an owner from the app's keys", args: []string{"owner", "--label", "phone", "--json"}, call: true, calls: []Mode{Owner}},
+		{name: "a call runs no key step of its own", args: []string{"owner", "--label", "phone", "--json"}, call: true, err: errCallForm},
 		{name: "a call takes no file or helper of an app's key", args: append([]string{"owner", "--json"}, appKeyFlags...), call: true, err: errCallForm},
 	}
 	for _, tc := range tests {

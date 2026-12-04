@@ -25,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
@@ -519,7 +520,9 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 	}
 }
 
-func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key("the app's " + role) }
+func phoneRecoveryKey() *ecdsa.PrivateKey { return signertest.Key("the phone's recovery-1") }
+
+const sealPassphrase = "a test recovery passphrase"
 
 func appHoldingItsKeys(t *testing.T, asked *[]string) appSigner {
 	return func(request []byte) ([]byte, bool) {
@@ -538,11 +541,8 @@ func appHoldingItsKeys(t *testing.T, asked *[]string) appSigner {
 		}
 		*asked = append(*asked, logged)
 		serve := signertest.Serve
-		switch role {
-		case "read":
+		if role == "read" {
 			serve = signertest.ServeOther
-		case "recovery-1", "recovery-2":
-			serve = signertest.ServeKey(appRecoveryKey(role))
 		}
 		var out, errOut bytes.Buffer
 		exit := serve(args, bytes.NewReader(req.Stdin), &out, &errOut)
@@ -585,36 +585,23 @@ func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
 	const pastTheReadToken = "the coordination service could not be asked for policy version 1"
 	readSign := "read sign " + readauth.Namespace
 	rows := []struct {
-		name   string
-		args   []string
-		byInit bool
+		name string
+		args []string
 	}{
 		{name: "status --json", args: []string{"status", "--json"}},
 		{name: "pending --json", args: []string{"pending", "--json"}},
 		{name: "approve", args: []string{"approve", "r-" + strings.Repeat("ab", 16), "--yes"}},
-		{name: "pending --json after init owner in a call", args: []string{"pending", "--json"}, byInit: true},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			var asked []string
 			e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingItsKeys(t, &asked)) },
 				verify: func() signer.VerifyCallback { return hostVerifier(signertest.Check) }}
-			var env map[string]string
-			if r.byInit {
-				env = map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
-				if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token"]`) {
-					t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token", a)
-				}
-				markOwnerDone(t, env)
-				changeOwnerState(t, env, publishedAccount)
-				asked = nil
-			} else {
-				env = ownerState(t, adminCfg, true)
-				markOwnerDone(t, env)
-				changeOwnerState(t, env, func(s *keys.State) {
-					s.ReadKey, s.ReadKeyStore = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signertest.OtherPublicKey()))), "app"
-				})
-			}
+			env := ownerState(t, adminCfg, true)
+			markOwnerDone(t, env)
+			changeOwnerState(t, env, func(s *keys.State) {
+				s.ReadKey, s.ReadKeyStore = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signertest.OtherPublicKey()))), "app"
+			})
 			if a := callWith(t, e, env, r.args...); a.Exit != 1 || !strings.Contains(a.Stderr, pastTheReadToken) {
 				t.Errorf("answer %+v, want exit 1 and stderr with %q", a, pastTheReadToken)
 			}
@@ -625,35 +612,20 @@ func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
 	}
 }
 
-func TestARecoveryReadsTheFileThatTheExportSealsForTheRecoveryKeyThatACallDesignated(t *testing.T) {
-	var asked []string
-	e := &entry{run: run, sign: func() signer.Callback { return hostSigner(appHoldingItsKeys(t, &asked)) },
-		verify: func() signer.VerifyCallback { return hostVerifier(signertest.Check) }}
-	env := map[string]string{"XDG_CONFIG_HOME": t.TempDir()}
-	if a := callWith(t, e, env, "init", "owner", "--label", "phone", "--json"); a.Exit != cmdtab.ExitLook || !strings.Contains(a.Stdout, `"waiting_for":["account-token"]`) {
-		t.Fatalf("init owner answered %+v, want exit 3 and the document of a setup that waits for the account token", a)
-	}
-	paths, err := localstate.Resolve(func(k string) string { return env[k] }, "", "")
+func TestARecoveryReadsTheFileThatTheBeginSealsForTheRecoveryKey(t *testing.T) {
+	pub, err := ssh.NewPublicKey(&phoneRecoveryKey().PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := keys.Load(paths.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "recovery-1" && k.Kind == "recovery" })
-	if i < 0 {
-		t.Fatalf("the call recorded the keys %+v, want recovery-1 of kind recovery", s.Keys)
-	}
-	recorded := s.Keys[i].Pub
+	recorded := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 
-	scalar, err := appRecoveryKey("recovery-1").Bytes()
+	scalar, err := phoneRecoveryKey().Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, refusal := sealRecoveryKey(scalar, []byte(sealPassphrase), []byte("recovery-1"))
-	if refusal != "" {
-		t.Fatalf("the export refused with %q", refusal)
+	file, err := recoverykey.Seal(scalar, []byte(sealPassphrase), "recovery-1")
+	if err != nil {
+		t.Fatalf("recoverykey.Seal: %v", err)
 	}
 	media := filepath.Join(t.TempDir(), "recovery-1")
 	if err := os.WriteFile(media, file, 0o600); err != nil {

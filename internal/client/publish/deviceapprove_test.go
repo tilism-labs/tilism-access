@@ -270,7 +270,7 @@ func appSealedWorld(t *testing.T) *world {
 	}
 	w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, ownSeal))
 	w.helper.set(t, signertest.SealKeyEnv, signertest.SealKeySetting(key))
-	if _, err := w.publisher().PublishApp(w.context(t), ""); err != nil {
+	if _, err := w.firstPublisher(t).PublishApp(w.context(t), ""); err != nil {
 		t.Fatalf("the first publish: %v\n%s", err, w.out)
 	}
 	if w.read, err = ssh.NewSignerFromKey(signertest.OtherPrivateKey()); err != nil {

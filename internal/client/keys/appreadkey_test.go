@@ -22,17 +22,6 @@ type serveFunc func(args []string, in io.Reader, out, errw io.Writer) int
 
 type appKeys map[string]serveFunc
 
-func phoneKeys(with appKeys) appKeys {
-	keys := appKeys{appReadKeyRole: signertest.ServeOther}
-	for _, role := range recoveryLabels {
-		keys[role] = signertest.ServeKey(appRecoveryKey(role))
-	}
-	for role, serve := range with {
-		keys[role] = serve
-	}
-	return keys
-}
-
 func appRecoveryKey(role string) *ecdsa.PrivateKey { return signertest.Key(appRecoveryPrefix + role) }
 
 func appCallback(t *testing.T, keys appKeys, asked *[]string) signer.Callback {

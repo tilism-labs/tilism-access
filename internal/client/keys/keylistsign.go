@@ -139,8 +139,17 @@ func signKeyListBy(g *gate.Gate, pub ssh.PublicKey, k Key, list []byte) ([]byte,
 	return armored, nil
 }
 
+// openKeyListSigner opens k to sign the first key list. [signKeyListBy] verifies the signature under the key recorded for
+// k, so a gate of another key signs nothing that is kept.
 func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate.Gate, ssh.PublicKey, error) {
-	if k.Kind != kindRecovery || k.Signer.Kind != signer.KindFile {
+	switch {
+	case k.Kind == kindRecovery && a.callRecovery != nil:
+		pub, err := names.KeyLine(k.Pub)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the public key recorded for %s: %w", k.Label, err)
+		}
+		return a.callRecovery, pub, nil
+	case k.Kind != kindRecovery || k.Signer.Kind != signer.KindFile:
 		return a.open(ctx, k)
 	}
 	return a.openRecoveryFile(ctx, k, recoveryPrompt{name: name, retry: "That passphrase does not open " + name + "."})

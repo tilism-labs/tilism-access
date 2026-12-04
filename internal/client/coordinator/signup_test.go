@@ -20,6 +20,7 @@ func TestASignUpFailureThatTheServiceDidNotSendIsATransportFailure(t *testing.T)
 		want machine.SignUpFailure
 	}{
 		{"a reset that this client reads as unavailable", connect.NewError(connect.CodeUnavailable, "reset"), machine.SignUpTransport},
+		{"a timeout of this client's", connect.NewError(connect.CodeDeadlineExceeded, "timeout"), machine.SignUpTransport},
 		{"the service's unavailable", connect.NewError(connect.CodeUnavailable, "busy").WithRemote(), machine.SignUpUnavailable},
 		{"the service's permission_denied", connect.NewError(connect.CodePermissionDenied, "no").WithRemote(), machine.SignUpRefused},
 	}

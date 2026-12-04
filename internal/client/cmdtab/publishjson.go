@@ -65,9 +65,36 @@ func nonNil[T any](list []T) []T {
 // write after the run has finished, so that an error leaves stdout empty. A run that ends at a wait that the app answers is exit
 // 3.
 func publishJSON(ctx context.Context, c *Call) error {
+	// The passphrase's file is removed first, so that no refusal leaves it on disk.
+	key, err := c.callRecoveryKey()
+	if err != nil {
+		return &ExitError{ExitUsage, err}
+	}
+	defer key.Clear()
 	return publishJSONWith(ctx, c, func(ctx context.Context, change string) (publish.AppResult, error) {
-		return c.appPublisher().PublishApp(ctx, change)
+		p := c.appPublisher()
+		p.RecoveryKey = key
+		return p.PublishApp(ctx, change)
 	})
+}
+
+var publishRecoveryFlags = [2]string{"recovery-key", "recovery-passphrase-file"}
+
+// callRecoveryKey takes the phone's recovery key with [keys.TakeCallRecoveryKey], which reads and removes the passphrase's
+// file, and is the zero key with neither flag. The caller clears it.
+func (c *Call) callRecoveryKey() (keys.CallRecoveryKey, error) {
+	file, err := c.absolutePath(publishRecoveryFlags[0])
+	if err != nil {
+		return keys.CallRecoveryKey{}, err
+	}
+	passFile, err := c.absolutePath(publishRecoveryFlags[1])
+	switch {
+	case err != nil:
+		return keys.CallRecoveryKey{}, err
+	case file == "" && passFile == "":
+		return keys.CallRecoveryKey{}, nil
+	}
+	return keys.TakeCallRecoveryKey(file, passFile)
 }
 
 // appPublisher is the publisher of `publish --json`, whose `--republish` is the one flag that makes it renew the head.

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -126,5 +128,23 @@ func TestPublishWithNoJSONIsRefusedInACall(t *testing.T) {
 	code := Dispatch(call, Commands(), env, []string{"publish"})
 	if code != ExitUsage || out.Len() != 0 || !bytes.Contains(errOut.Bytes(), []byte("needs a terminal")) {
 		t.Errorf("publish in a call exited %d with stdout %q and stderr %q, want a usage error that says it needs a terminal", code, out.String(), errOut.String())
+	}
+}
+
+func TestPublishRefusesThePhonesRecoveryKeyOutsideACall(t *testing.T) {
+	dir := t.TempDir()
+	pass := filepath.Join(dir, "passphrase")
+	if err := os.WriteFile(pass, []byte("a passphrase"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(k string) string { return map[string]string{"XDG_CONFIG_HOME": filepath.Join(dir, "config")}[k] }
+	var out, errOut bytes.Buffer
+	env := Env{Admin: keys.New(getenv), Machine: machine.New(getenv), Stdout: &out, Stderr: &errOut}
+	code := Dispatch(t.Context(), Commands(), env, []string{"publish", "--json", "--recovery-key", filepath.Join(dir, "recovery-1"), "--recovery-passphrase-file", pass})
+	if code != ExitUsage || out.Len() != 0 || !bytes.HasPrefix(errOut.Bytes(), []byte("tilism: ")) || !bytes.Contains(errOut.Bytes(), []byte("iPhone")) {
+		t.Errorf("publish outside a call exited %d with stdout %q and stderr %q, want a usage error whose tilism: line names the iPhone", code, out.String(), errOut.String())
+	}
+	if _, err := os.Lstat(pass); err != nil {
+		t.Errorf("the passphrase file: %v, want it kept by a refusal that opens nothing", err)
 	}
 }

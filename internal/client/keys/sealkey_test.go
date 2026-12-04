@@ -102,8 +102,9 @@ func TestEachSetupRouteMakesASealKeyOnlyWhereThisCLIHoldsIt(t *testing.T) {
 			return w.ownerState(t)
 		}, true},
 		{"a call into the app", "", func(t *testing.T, w *world) State {
-			if _, err := w.initInCall(t, "phone", phoneKeys(nil)); !errors.Is(err, machine.ErrSetupWaiting) {
-				t.Fatalf("init owner = %v, want the setup to wait for the account token", err)
+			f := newSignUpFake(t, tenantOf(t))
+			if r, _ := w.phoneForm(t, w.phoneBeginArgs(t, f, filepath.Join(w.phoneDir(), "recovery-1"))...); r.err != nil {
+				t.Fatalf("the phone's first begin = %v", r.err)
 			}
 			return w.ownerState(t)
 		}, true},

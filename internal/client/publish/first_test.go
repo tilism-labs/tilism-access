@@ -743,23 +743,24 @@ func (f *coordinatorFake) GetHostReport(_ context.Context, req *ownerv1.GetHostR
 }
 
 type world struct {
-	admin      keys.Admin
-	paths      localstate.Paths
-	out        *bytes.Buffer
-	co         *coordinatorFake
-	helper     *signerHelper
-	life       time.Duration
-	republish  bool
-	verifier   *sshsig.OpenSSHVerifier
-	phone      ssh.Signer
-	read       ssh.Signer
-	countLife  time.Duration
-	backupFile string
-	backupPub  ssh.PublicKey
-	ownBackup  bool
-	exe        string
-	slept      waittest.SleepLog
-	app        *callOfTheApp
+	admin             keys.Admin
+	paths             localstate.Paths
+	out               *bytes.Buffer
+	co                *coordinatorFake
+	helper            *signerHelper
+	life              time.Duration
+	republish         bool
+	verifier          *sshsig.OpenSSHVerifier
+	phone             ssh.Signer
+	read              ssh.Signer
+	countLife         time.Duration
+	backupFile        string
+	backupPub         ssh.PublicKey
+	ownBackup         bool
+	exe               string
+	slept             waittest.SleepLog
+	app               *callOfTheApp
+	phoneRecoveryFile string
 }
 
 func (w *world) context(t *testing.T) context.Context {

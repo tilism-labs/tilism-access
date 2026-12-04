@@ -392,13 +392,13 @@ func TestSignUpOutcomeMapsEachAnswer(t *testing.T) {
 	}{
 		{"a tenant", &ownerv1.SignUpResponse{Tenant: signUpTenant}, machine.SignUpAnswered, 0, signUpRecord, nil},
 		{"a tenant that is no tenant", &ownerv1.SignUpResponse{Tenant: "ABC"}, machine.SignUpAnswered, 0, signUpStop, errSignUpBadAnswer},
-		{"a transport failure", nil, machine.SignUpTransport, 0, signUpAgain, nil},
-		{"unauthenticated", nil, machine.SignUpUnauthenticated, 0, signUpAgain, nil},
-		{"resource_exhausted 61 s after the code", nil, machine.SignUpExhausted, 61 * time.Second, signUpAgain, nil},
+		{"a transport failure", nil, machine.SignUpTransport, 0, signUpAgain, errSignUpAnswerLost},
+		{"unauthenticated", nil, machine.SignUpUnauthenticated, 0, signUpAgain, errSignUpStartAgain},
+		{"resource_exhausted 61 s after the code", nil, machine.SignUpExhausted, 61 * time.Second, signUpAgain, errSignUpStartAgain},
 		{"resource_exhausted 60 s after the code", nil, machine.SignUpExhausted, codeLife, signUpStop, errSignUpLimited},
 		{"unavailable", nil, machine.SignUpUnavailable, 0, signUpStop, errSignUpUnavailable},
 		{"invalid_argument", nil, machine.SignUpInvalid, 0, signUpStop, errSignUpAnchorRefused},
-		{"unimplemented", nil, machine.SignUpUnimplemented, 0, signUpOperator, nil},
+		{"unimplemented", nil, machine.SignUpUnimplemented, 0, signUpOperator, errSignUpOperator},
 	}
 	for _, tt := range tests {
 		got := signUpOutcome(tt.resp, tt.failure, errors.New("x"), tt.age)

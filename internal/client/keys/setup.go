@@ -44,8 +44,8 @@ const keyQuestion = "How will this device hold your owner key?\n" +
 const keysDir = "keys"
 
 // OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the recovery step makes the 2
-// recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A published state
-// whose head is not this device's own first policy is a recovery that stopped part way, refused with [errRecoveryUnfinished].
+// recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A stopped recovery is
+// refused with [errRecoveryUnfinished], and a call into the app that is not one of its sign-up forms with [errCallSetup].
 func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	a.command = "tilism init owner"
 	if in.Owner.App && !signer.InProcess(ctx) {
@@ -55,6 +55,9 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	// other route.
 	if in.DropAccount {
 		return a.dropAccount(ctx, in)
+	}
+	if in.SignUp != nil && in.SignUp.Form != "" {
+		return a.signUpForm(ctx, in)
 	}
 	input := bufio.NewReader(a.In)
 	tok, given, err := a.readAccount(input, in.Token, in.TokenStdin, in.Confirmed)
@@ -86,7 +89,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 	}
 	switch {
 	case in.Owner.App:
-		return a.appKeysStep(ctx, in, s)
+		return errCallSetup
 	case in.Owner.ReplaceRecoveryKeys:
 		return a.replaceRecoveryKeys(ctx, in, s)
 	case in.Owner.SignerCmd != "":
@@ -117,7 +120,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 			return err
 		}
 	case s.waitsFor(waitAccount):
-		return a.waitForToken(ctx, in.Paths.Owner)
+		return a.waitForToken(in.Paths.Owner)
 	}
 	// An account that is recorded and a setup that is not done is a run that stopped between the 2, so it finishes here
 	// and does not wait for a token that it already has.
@@ -160,7 +163,7 @@ func (a Admin) offerInclude(ctx context.Context, in machine.SetupInput, input *b
 
 // waitForToken ends a setup that was given no token and prints the flags that the operator makes the account from. The
 // mode stays started, so that the run with the token resumes from the keys saved here.
-func (a Admin) waitForToken(ctx context.Context, dir string) error {
+func (a Admin) waitForToken(dir string) error {
 	s, err := Load(dir)
 	if err != nil {
 		return err
@@ -169,12 +172,8 @@ func (a Admin) waitForToken(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	next := "Then run: tilism init owner --token-file FILE"
-	if signer.InProcess(ctx) {
-		next = "The app asks for it in a later step."
-	}
 	a.say(a.Out, "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n%s\n"+
-		"The operator sends back an account token. %s\n", flags, next)
+		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n", flags)
 	return machine.ErrSetupWaiting
 }
 
@@ -298,7 +297,7 @@ func (a Admin) keyStepDone(ctx context.Context, in machine.SetupInput, s State, 
 		return machine.ErrSetupWaiting
 	}
 	a.say(a.Out, ownerKeySaved, k.Label)
-	return a.waitForToken(ctx, in.Paths.Owner)
+	return a.waitForToken(in.Paths.Owner)
 }
 
 // saveAppKey saves the device's first state only after [Admin.checked] has the key sign a check. It makes no read key file

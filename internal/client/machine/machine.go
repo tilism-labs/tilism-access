@@ -88,11 +88,25 @@ var SigninJoinCodeFlags = localstate.CodeFlags{Stdin: "app-code-stdin", File: "a
 
 var SigninJoinConfirmFlags = localstate.CodeFlags{Stdin: "code-stdin", File: "code-file"}
 
-// SignUpFlags are the 3 values of the sign-up form, as typed: the coordination service's URL and pin, and the console's
-// origin, which the owner confirms before any key is made. The parser holds them only to being given.
+// SignUpFlags are the flags of the sign-up's forms, as typed, which the parser has held to the form and the setting
+// ([signUpFormRefusal]), each PATH absolute and unopened. Form is [SignUpBegin] or [SignUpFinish] for the app's forms, and
+// "" for the terminal's.
 type SignUpFlags struct {
 	Service, Pin, Console string
+	Form                  SignUpForm
+	CodeStdin             bool
+	CodeFile              string
+	PassphraseFile        string
+	KeyOut                string
+	RecoveryKey           string
 }
+
+type SignUpForm string
+
+const (
+	SignUpBegin  SignUpForm = "begin"
+	SignUpFinish SignUpForm = "finish"
+)
 
 // SignUpNet is the network half of the sign-up. Its functions are nil in a build that wires none, which a sign-up
 // refuses.
@@ -102,6 +116,9 @@ type SignUpNet struct {
 	// [ErrSecondCode] matches.
 	HandOff func(ctx context.Context, console, challenge string, use func(ctx context.Context, got SignUpCode) error) error
 	Call    func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, SignUpFailure, error)
+	// AppURL is the address of the console's hand-off page for a sign-up that the app opens in its own browser session, with
+	// the PKCE challenge. Its client is the Mac app outside a call, and the iPhone app in one (inCall).
+	AppURL func(console, challenge string, inCall bool) (string, error)
 }
 
 type SignUpCode struct{ Code, Provider, Identity string }
@@ -128,9 +145,23 @@ func (f *SignUpFlags) flag(name string) *string {
 		return &f.Service
 	case "pin":
 		return &f.Pin
+	case "console":
+		return &f.Console
+	case localstate.AppCodeFlags.File:
+		return &f.CodeFile
+	case "recovery-passphrase-file":
+		return &f.PassphraseFile
+	case "recovery-key-out":
+		return &f.KeyOut
+	case "recovery-key":
+		return &f.RecoveryKey
 	}
-	return &f.Console
+	return nil
 }
+
+// pathFlag is whether the sign-up flag name takes a PATH, which the parser holds to being absolute, because the app's
+// working directory is not the run's.
+func pathFlag(name string) bool { return name != "service" && name != "pin" && name != "console" }
 
 // The bounds of --wait-s, in seconds, and its value when it is not given. A call into the app lasts at most 300 seconds, so
 // 270 leaves it the time to print its document.
@@ -287,9 +318,9 @@ func (m Machine) Add(ctx context.Context, modes ...Mode) error {
 }
 
 // add never reruns a done mode, so a second `init owner` cannot make a second admin key, but the device-token form's setup,
-// the app's form of --recover and the drop of an account run over a done owner, because each owns what a done owner is. A
-// token for a done mode is refused before any setup runs. A mode with no setup built is refused before the lock is taken,
-// which creates the config directory.
+// the app's form of --recover, the drop of an account and the app's forms of the sign-up run over a done owner, because each
+// owns what a done owner is. A token for a done mode is refused before any setup runs. A mode with no setup built is refused
+// before the lock is taken, which creates the config directory.
 func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFlags) error {
 	asked := slices.DeleteFunc([]Mode{Owner, Server, Agent}, func(mode Mode) bool { return !slices.Contains(modes, mode) })
 	for _, mode := range asked {
@@ -298,7 +329,7 @@ func (m Machine) add(ctx context.Context, args []string, modes []Mode, fl initFl
 		}
 	}
 	forToken := tokenMode(asked, fl.tok)
-	stopsAtDone := fl.device == nil && fl.signin == nil && !fl.appRecover() && !fl.dropAccount
+	stopsAtDone := fl.device == nil && fl.signin == nil && !fl.appRecover() && !fl.dropAccount && !fl.appSignUp()
 	return m.changing(func(l *localstate.ModeLock, p localstate.Paths, stored Stored) error {
 		if stopsAtDone && stored[forToken] == Done {
 			return doneTokenRefusal(forToken)

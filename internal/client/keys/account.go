@@ -225,7 +225,7 @@ func AnchorFlags(s State) (string, error) {
 			recovery = append(recovery, "--anchor-recovery-key "+canon.ShellWord(k.Pub))
 		}
 	}
-	switch err := anchorChecks(s, anchor); {
+	switch err := anchorChecks(s, anchor, nil); {
 	case errors.Is(err, errAnchorNoRecoveryKey):
 		return "", err
 	case err != nil:
@@ -237,13 +237,23 @@ func AnchorFlags(s State) (string, error) {
 }
 
 // anchorChecks are the refusals that the operator's anchor and a sign-up's share: a state that holds no recovery key is
-// [errAnchorNoRecoveryKey], and an anchor and read key that [policydoc.CheckAnchorReadKeys] refuses is its error.
-func anchorChecks(s State, anchor policydoc.Anchor) error {
+// [errAnchorNoRecoveryKey], and an anchor and read key that [policydoc.CheckAnchorReadKeys] refuses is its error. A key of
+// signers that is none of the anchor's admin keys is [errSignerNotAnchored], because only the admin keys sign the claims.
+func anchorChecks(s State, anchor policydoc.Anchor, signers []string) error {
 	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery }) {
 		return errAnchorNoRecoveryKey
 	}
+	for _, line := range signers {
+		if !slices.ContainsFunc(anchor.Keys, func(admin string) bool { return secretID(admin) == secretID(line) }) {
+			return errSignerNotAnchored
+		}
+	}
 	return policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey})
 }
+
+// errSignerNotAnchored is a sign-up whose claims a key would sign that is none of its anchor's admin keys, which the
+// coordination service refuses. It is a fault of Tilism Access.
+var errSignerNotAnchored = errors.New("the key that signs this sign-up is not one of the account's first owner keys, which is a bug of Tilism Access, so nothing was signed. Please report it")
 
 // AccountPresence is the probe that status gives [machine.Inputs.OwnerAccount]: Present when the owner state in dir names
 // an account, Absent when the account token is the only thing that owner setup still lacks, and Unknown otherwise.

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
@@ -349,14 +350,19 @@ func flagsEqual(a, b initFlags) bool {
 	return a == b && as == bs
 }
 
-func (f *initFlags) takeSigninConsole() error {
+// takeSigninSignUpFlags moves the flags that the sign-in join shares with the sign-up's forms into the sign-in join's, and
+// refuses the sign-up's other flags beside a sign-in join. The parser has already held each of them to its rule.
+func (f *initFlags) takeSigninSignUpFlags() error {
 	if f.signUp == nil {
 		return nil
 	}
-	if f.signUp.Service != "" || f.signUp.Pin != "" {
+	s := *f.signUp
+	if s.Service != "" || s.Pin != "" || s.PassphraseFile != "" || s.KeyOut != "" || s.RecoveryKey != "" {
 		return errSigninJoinForm
 	}
-	f.signin.Console, f.signUp = f.signUp.Console, nil
+	f.signin.Begin, f.signin.Finish = s.Form == SignUpBegin, s.Form == SignUpFinish
+	f.signin.Console, f.signin.AppCodeStdin, f.signin.AppCodeFile = s.Console, s.CodeStdin, s.CodeFile
+	f.signUp = nil
 	return nil
 }
 
@@ -378,6 +384,8 @@ func (f *initFlags) signUpFlags() *SignUpFlags {
 	return f.signUp
 }
 
+func (f initFlags) appSignUp() bool { return f.signUp != nil && f.signUp.Form != "" }
+
 func (f *initFlags) deviceFlags() *DeviceJoinFlags {
 	if f.device == nil {
 		f.device = &DeviceJoinFlags{}
@@ -390,22 +398,6 @@ var (
 	errWaitS              = usageError(fmt.Sprintf("--wait-s takes a whole number of seconds from %d to %d. Run tilism help init for the forms", MinWaitS, MaxWaitS))
 	errScanFileRelative   = usageError("--scan-file takes an absolute path. Run tilism help init for the forms")
 )
-
-// errRepeatedSignUpFlag is a sign-up flag given twice, which would otherwise keep the last value with no word.
-var errRepeatedSignUpFlag = usageError("--service, --pin and --console each come once. Run tilism help init for the forms")
-
-func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
-	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
-	if err != nil {
-		return i, err
-	}
-	dst := f.signUpFlags().flag(name)
-	if *dst != "" {
-		return i, errRepeatedSignUpFlag
-	}
-	*dst = value
-	return i, nil
-}
 
 // deviceFlag reads --device-token-file, --scan-file or --wait-s at args[i] and returns the index of the last word that it
 // used. Its refusals repeat no value.
@@ -442,6 +434,32 @@ func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValu
 		return i, errWaitS
 	}
 	device.WaitS = int(n)
+	return i, nil
+}
+
+var (
+	errSignUpTwoForms     = usageError("init owner takes 1 of --begin and --finish. Run tilism help init for the forms")
+	errRepeatedSignUp     = usageError("each flag of the sign-up comes once. Run tilism help init for the forms")
+	errSignUpPathRelative = usageError("--app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key take an absolute path. Run tilism help init for the forms")
+)
+
+// signUpFlag reads a sign-up flag that takes a value at args[i]. Each comes once, and a PATH is absolute, because the app's
+// working directory is not this run's; its refusals repeat no value.
+func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
+	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
+	if err != nil {
+		return i, err
+	}
+	field := f.signUpFlags().flag(name)
+	switch {
+	case field == nil:
+		return i, usageError(fmt.Sprintf("unknown flag %s. Run tilism help init to list the flags", ShownFlag("--"+name)))
+	case *field != "":
+		return i, errRepeatedSignUp
+	case pathFlag(name) && !filepath.IsAbs(value):
+		return i, errSignUpPathRelative
+	}
+	*field = value
 	return i, nil
 }
 
@@ -533,25 +551,19 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			} else {
 				fl.appFlags().ConfirmDrops = v
 			}
-		case name == "service" || name == "pin" || name == "console":
+		case (name == string(SignUpBegin) || name == string(SignUpFinish)) && !hasValue:
+			if fl.signUpFlags().Form != "" {
+				return nil, initFlags{}, errSignUpTwoForms
+			}
+			fl.signUp.Form = SignUpForm(name)
+		case name == localstate.AppCodeFlags.Stdin && !hasValue:
+			fl.signUpFlags().CodeStdin = true
+		case (&SignUpFlags{}).flag(name) != nil:
 			if i, err = fl.signUpFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
 			}
 		case name == "join-signin" && !hasValue:
 			fl.signinFlags()
-		case name == "begin" && !hasValue:
-			fl.signinFlags().Begin = true
-		case name == "finish" && !hasValue:
-			fl.signinFlags().Finish = true
-		case name == "app-code-stdin" && !hasValue:
-			fl.signinFlags().AppCodeStdin = true
-		case name == "app-code-file":
-			if fl.signinFlags().AppCodeFile, i, err = flagValue(args, i, value, hasValue, usageError("--app-code-file needs a value. Run tilism help init for the forms")); err != nil {
-				return nil, initFlags{}, err
-			}
-			if !filepath.IsAbs(fl.signin.AppCodeFile) {
-				return nil, initFlags{}, usageError("--app-code-file takes an absolute path. Run tilism help init for the forms")
-			}
 		case name == "code-stdin" && !hasValue:
 			fl.signinFlags().CodeStdin = true
 		case name == "code-file":
@@ -585,7 +597,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	refusals := []error{keyFlagsRefusal(modes, fl, tokens), confirmFlagsRefusal(modes, fl, tokens), recoverRefusal(modes, fl), jsonRefusal(fl), appOnlyRefusal(fl)}
 	switch {
 	case fl.signin != nil:
-		if err := fl.takeSigninConsole(); err != nil {
+		if err := fl.takeSigninSignUpFlags(); err != nil {
 			return nil, initFlags{}, err
 		}
 		if err := fl.takeSigninScan(); err != nil {
@@ -619,21 +631,22 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	return modes, fl, nil
 }
 
-var errCallForm = usageError("a call into the app runs init only as tilism init owner --label LABEL [--json], or as tilism init --device-token-file FILE" +
-	" --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N] [--scan-file PATH], whose keys the app holds. Run the other forms of init in a terminal")
+var errCallForm = usageError("a call into the app runs init only as tilism init owner --begin or --finish with --json," +
+	" or as tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N] [--scan-file PATH], whose keys the app holds." +
+	" Run the other forms of init in a terminal")
 
-// callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its 2 forms are `init owner --label
-// LABEL [--json]` and the device-token form without its key flags ([deviceFormRefusal]). Everything else is refused before
-// anything is read or written, because each reads a file that the app did not choose, or the process's terminal, PATH or
-// executable. Its message repeats no value.
+// callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its forms are the app's begin and finish
+// of the sign-up ([appSignUpRefusal]) and the device-token form without its key flags ([deviceFormRefusal]). Everything else
+// is refused before anything is read or written, because each reads a file that the app did not choose, or the process's
+// terminal, PATH or executable. Its message repeats no value.
 func callFormRefusal(modes []Mode, fl initFlags) error {
-	if fl.device != nil {
+	switch {
+	case fl.device != nil:
 		return deviceFormRefusal(modes, fl, true)
+	case fl.appSignUp():
+		return appSignUpRefusal(modes, fl, true)
 	}
-	if !slices.Equal(modes, []Mode{Owner}) || fl.key.Label == "" || fl != (initFlags{key: OwnerKey{Label: fl.key.Label}, json: fl.json}) {
-		return errCallForm
-	}
-	return nil
+	return errCallForm
 }
 
 // deviceFormRefusal is the rule for the device-token form: FILE, the 3 confirm flags and --json, and outside a call the 3 key
@@ -661,16 +674,95 @@ func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	return nil
 }
 
-// signUpFormRefusal is the rule for the sign-up form: owner and --service, --pin and --console together, and nothing
-// else, because the sign-up makes the account that a token would name. --json is refused. Its messages repeat no value.
+// signUpFormRefusal is the rule for the sign-up's forms, the terminal's and the app's begin and finish ([appSignUpRefusal]).
+// The terminal's is owner and --service, --pin and --console together, and nothing else, because the sign-up makes the
+// account that a token would name. Its messages repeat no value.
 func signUpFormRefusal(modes []Mode, fl initFlags) error {
+	f := *fl.signUp
+	if f.Form != "" {
+		return appSignUpRefusal(modes, fl, false)
+	}
 	switch {
-	case fl.signUp.Service == "" || fl.signUp.Pin == "" || fl.signUp.Console == "":
+	case f != (SignUpFlags{Service: f.Service, Pin: f.Pin, Console: f.Console}):
+		return usageError("--app-code-stdin, --app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key go with --begin or --finish. Run tilism help init for the forms")
+	case f.Service == "" || f.Pin == "" || f.Console == "":
 		return usageError("--service, --pin and --console come together. Run tilism help init for the forms")
 	case fl.json:
 		return usageError("--service prints no document, so --json is refused. Run tilism help init for the forms")
 	case !slices.Equal(modes, []Mode{Owner}) || fl != (initFlags{signUp: fl.signUp}):
 		return usageError("--service, --pin and --console set up an owner alone, with no token, no key flag, no --recover and no other mode. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+// appSignUpRefusal is the rule for the app's 2 forms of the sign-up: the begin takes --service, --pin and --console together,
+// and the finish none of them and exactly the 1 code flag of the setting. Outside a call neither takes a flag of the phone's
+// recovery key, because a Mac anchors with its own recovery keys ([appPhoneRefusal]). Its messages repeat no value.
+func appSignUpRefusal(modes []Mode, fl initFlags, inCall bool) error {
+	f := *fl.signUp
+	allowed := initFlags{signUp: fl.signUp, json: fl.json}
+	if inCall && f.Form == SignUpBegin {
+		allowed.key.Label = fl.key.Label
+	}
+	if !slices.Equal(modes, []Mode{Owner}) || fl != allowed {
+		return usageError("init owner --begin and --finish take the owner mode and their own flags alone, with no token, no key flag and no --recover. Run tilism help init for the forms")
+	}
+	if !fl.json {
+		return usageError("init owner --begin and --finish need --json, because only the app runs them. Run tilism help init for the forms")
+	}
+	if err := appPhoneRefusal(f, fl.key.Label != "", inCall); err != nil {
+		return err
+	}
+	if f.Form == SignUpBegin {
+		switch {
+		case f.CodeStdin || f.CodeFile != "":
+			return usageError("init owner --begin takes no code, which comes with --finish. Run tilism help init for the forms")
+		case f.Service == "" || f.Pin == "" || f.Console == "":
+			return usageError("init owner --begin needs --service, --pin and --console together. Run tilism help init for the forms")
+		}
+		return nil
+	}
+	if f.Service != "" || f.Pin != "" || f.Console != "" {
+		return usageError("init owner --finish takes no --service, --pin or --console, because it finishes the sign-up that the begin started. Run tilism help init for the forms")
+	}
+	return appCodeFlagRefusal(f, inCall)
+}
+
+// PhoneRecoveryFlagsRefusal is the 1 rule for the flags of the phone's software recovery key, which every command that takes
+// them asks. Outside a call they are a usage error, because a Mac anchors with its own recovery keys.
+func PhoneRecoveryFlagsRefusal(given, inCall bool) error {
+	if given && !inCall {
+		return usageError("--recovery-passphrase-file, --recovery-key-out and --recovery-key are the iPhone's, in a call from the app, because a Mac anchors with its own recovery keys")
+	}
+	return nil
+}
+
+// appPhoneRefusal is the rule for the flags of the phone's software recovery key: none outside a call, and in a call the
+// begin's --label, --recovery-passphrase-file and --recovery-key-out together or none, and the finish's --recovery-key and
+// --recovery-passphrase-file together.
+func appPhoneRefusal(f SignUpFlags, label, inCall bool) error {
+	begin := countGiven(f.PassphraseFile, f.KeyOut)
+	if label {
+		begin++
+	}
+	switch {
+	case !inCall:
+		return PhoneRecoveryFlagsRefusal(f.PassphraseFile != "" || f.KeyOut != "" || f.RecoveryKey != "", false)
+	case f.Form == SignUpBegin && (f.RecoveryKey != "" || (begin != 0 && begin != 3)):
+		return usageError("init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms")
+	case f.Form == SignUpFinish && (f.KeyOut != "" || f.RecoveryKey == "" || f.PassphraseFile == ""):
+		return usageError("init owner --finish in a call takes --recovery-key FILE and --recovery-passphrase-file PATH, because the recovery key signs the sign-up. Run tilism help init for the forms")
+	}
+	return nil
+}
+
+func appCodeFlagRefusal(f SignUpFlags, inCall bool) error {
+	code := localstate.AppCodeFlags
+	if err := code.Check(f.CodeStdin, f.CodeFile != "", inCall); err != nil {
+		return usageError(err.Error() + ". Run tilism help init for the forms")
+	}
+	if f.CodeStdin == (f.CodeFile != "") {
+		return usageError(fmt.Sprintf("init owner --finish takes the code with --%s outside a call into the app and --%s in one. Run tilism help init for the forms", code.Stdin, code.File))
 	}
 	return nil
 }

@@ -19,6 +19,9 @@ var ErrNoCode = errors.New("no pairing code was typed, so nothing was approved")
 // has a stdin, and File for a call, which has none.
 type CodeFlags struct{ Stdin, File string }
 
+// AppCodeFlags are the code flags of the forms that finish a browser session of the app's.
+var AppCodeFlags = CodeFlags{Stdin: "app-code-stdin", File: "app-code-file"}
+
 // Check judges the code flags against the setting before a command opens anything: the Stdin flag in a call into the app
 // and the File flag outside one are refused, each with a line that names the flag of the setting. It holds neither flag
 // to being given.

@@ -69,6 +69,9 @@ type Publisher struct {
 	Republish   bool
 	DropRefused bool
 	Verifier    sigdoc.Verifier
+	// RecoveryKey is the phone's recovery key file that a call passes to the app form's first publish, which signs the first key
+	// list with it. Every other run has the zero key.
+	RecoveryKey keys.CallRecoveryKey
 	// Exe is the tilism program that the owner's ssh config runs as `ensure`. Only the commands that run ssh to an enrolled
 	// server as the owner need it.
 	Exe string

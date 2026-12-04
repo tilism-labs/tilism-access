@@ -62,6 +62,8 @@ type Admin struct {
 	// the run makes shares it.
 	shared *sharedTokens
 
+	callRecovery *gate.Gate
+
 	// Keygen makes the key file and the public half of a key of kind, signer.KindSK or signer.KindFile, at path, and a
 	// passphrase that is not empty encrypts the file. It is a test seam, and nil means the real ssh-keygen on this
 	// Admin's streams.
