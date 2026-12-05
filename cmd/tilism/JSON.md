@@ -2070,9 +2070,11 @@ The rules, each of which holds for version 2:
     "signed_by_key": F, "added_at": T}`. I is the method's ID, 32 lower-case hexadecimal digits. K is `apple`, `github`,
     `google` or `passkey`, and a reader shows another K as a method that it doesn't support. S is this device's
     judgement, 1 of `signed`, `sign_up`, `before_listed` and `unsigned`, and a reader shows another S as a status that it
-    doesn't support. `signed` is a method whose add, among the listed changes, verifies in `tlmaccess-signin-method`
-    under an admin key of the verified head, its recovery keys included, names this account's audience and names the
-    method's provider and subject or its key hash (spec/signin.md, "Checking the document"). Every other S is a method
+    doesn't support. `signed` is a method whose newest signed change, among the listed changes, is an add that verifies
+    in `tlmaccess-signin-method` under an admin key of the verified head, its recovery keys included, names this
+    account's audience and names the method's provider and subject or its key hash (spec/signin.md, "Checking the
+    document"). A signed remove of the method that is newer than its add leaves it with no signed add, so a service
+    that lists the method again with no document raises the same warning as any unsigned method. Every other S is a method
     with no signed add: `sign_up` for the first that the coordination service says came with the account's sign-up,
     `before_listed` for another when the list holds 100 changes and the method is no newer than the oldest of them, so
     its add may have dropped off the list, and `unsigned` for the rest. E, G and B are the coordination service's
@@ -2715,8 +2717,9 @@ The flags:
   goes on the command line.
 - `--recovery-passphrase-file PATH`, in a call only, is the passphrase of the phone's recovery key file: the exact bytes
   of a file of the user's at mode 0600 at an absolute PATH, which is no link, UTF-8, 1 to 1,024 bytes, with no newline
-  stripped and no NUL. The run reads it and removes it before anything else, whatever it holds, so the app writes a fresh
-  file for each run that takes it, which are the first begin, the finish and the first `tilism publish --json` (its step
+  stripped and no NUL. The run reads it and removes it before anything else, and a run that exits 2 removes it too. What
+  it removes is a regular file of this user, which it opened: a link, a directory or another user's file is refused and
+  stays where it is. So the app writes a fresh file for each run that takes it, which are the first begin, the finish and the first `tilism publish --json` (its step
   5), keeps the passphrase in memory only until that publish answers, and never sends it over the callback.
 - `--label LABEL` and `--recovery-key-out PATH`, in a call only, come with `--recovery-passphrase-file` on the first
   begin, which makes the keys. LABEL is the phone's admin key's name, and PATH, absolute, is where the recovery key file
@@ -6065,8 +6068,8 @@ The finish goes in these steps.
 1. It holds the flags to their rules, reads the code and holds it to its grammar before it opens the owner state.
    Otherwise it is exit 2, and the file of the begin is kept.
 2. Under the owner lock it follows the head, takes the stops `terminal-signer` and `not-admin` as the begin does, and
-   reads the file of the begin and removes it before any call, so that a run is redeemed at most once. No file is the
-   stop `start-again`.
+   reads the file of the begin and removes it before any call, so that a run is redeemed at most once. No file, and a
+   file that the begin of another tenant made, is the stop `start-again`.
 3. It calls `FinishMethodAdd` with the run, the code and the verifier. A run that the coordination service doesn't hold,
    a code that is not the run's live code, and a call that got no answer are the stop `start-again`, and it never calls
    `FinishMethodAdd` for that run again.

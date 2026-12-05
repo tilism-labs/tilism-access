@@ -79,7 +79,7 @@ func Apply(ctx context.Context, s Sender, doc, sig []byte) error {
 		resp, err = coordinator.ApplyMethodChange(ctx, service, acct.Tenant, s.Call, change)
 	}
 	if err != nil {
-		return sendFailure(err)
+		return sendFailure(err, isAdd(doc))
 	}
 	switch resp.GetVerdict() {
 	case ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE:
@@ -91,16 +91,23 @@ func Apply(ctx context.Context, s Sender, doc, sig []byte) error {
 	return fmt.Errorf("%w: its verdict is %s, which this device doesn't know", ErrUnknownOutcome, resp.GetVerdict())
 }
 
-// sendFailure is the stop of err, an ApplyMethodChange answered with no verdict: refusals of the call are [ErrRefused], a
-// tenant that would hold a 65th method is [ErrFull], and anything else, an unanswered resend included, is
-// [ErrUnknownOutcome], because the change may have applied.
-func sendFailure(err error) error {
+// isAdd reports whether doc reads as an add of a method. A document that doesn't read is no add, so its refusal is the
+// general one.
+func isAdd(doc []byte) bool {
+	c, err := readauth.ParseMethodChange(doc)
+	return err == nil && c.Op == readauth.OpAdd
+}
+
+// sendFailure is the stop of err, an ApplyMethodChange answered with no verdict: refusals of the call are [ErrRefused], an
+// add that would make a 65th method is [ErrFull], and anything else, an unanswered resend included, is [ErrUnknownOutcome],
+// because the change may have applied. Any other change answered with resource_exhausted, a rate limit, is [ErrRefused].
+func sendFailure(err error, add bool) error {
 	switch {
 	case coordinator.Unauthenticated(err):
 		return refused{coordinator.RefusedToken("the change to your sign-in methods", "Nothing changed", err)}
-	case connect.CodeOf(err) == connect.CodeResourceExhausted:
+	case connect.CodeOf(err) == connect.CodeResourceExhausted && add:
 		return ErrFull
-	case coordinator.Refused(err):
+	case coordinator.Refused(err) || connect.CodeOf(err) == connect.CodeResourceExhausted:
 		return refused{fmt.Errorf("signin: the coordination service refused the change, so nothing changed: %w", err)}
 	}
 	return fmt.Errorf("%w: %w", ErrUnknownOutcome, err)

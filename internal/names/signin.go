@@ -21,6 +21,32 @@ const (
 	MethodPasskey = "passkey"
 )
 
+// Display is the attribute that a listing of sign-in methods shows for a method, in place of any other.
+type Display uint8
+
+const (
+	DisplayNone Display = iota
+	DisplayEmail
+	DisplayLogin
+	DisplayLabel
+)
+
+// DisplayOf is the attribute that a method of the given kind shows: the email for apple and google, the login for github
+// and the label for passkey. Every check of a display field calls it, so a kind never takes the attribute of another in
+// 1 check and not in the next.
+func DisplayOf(method string) Display {
+	switch method {
+	case MethodApple, MethodGoogle:
+		return DisplayEmail
+	case MethodGitHub:
+		return DisplayLogin
+	case MethodPasskey:
+		return DisplayLabel
+	default:
+		return DisplayNone
+	}
+}
+
 func ValidMethod(s string) bool {
 	return s == MethodApple || s == MethodGitHub || s == MethodGoogle || s == MethodPasskey
 }

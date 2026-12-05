@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 // The handlers of init and mode are adapters: a refusal of the command line gets the exit code 2.
@@ -32,8 +34,14 @@ func (c *Call) refusal(err error) error {
 	return err
 }
 
+// In a call into the app, initHandler removes at the end of the run the passphrase's file that the app wrote
+// ([keys.DropPassphraseFile]), because no end may leave it on disk beside the key file that it unlocks.
 func initHandler(ctx context.Context, c *Call) error {
-	return c.refusal(c.machineFor().Init(ctx, c.Raw))
+	err := c.machineFor().Init(ctx, c.Raw)
+	if signer.InProcess(ctx) {
+		keys.DropPassphraseFile(machine.PassphraseFileArg(c.Raw))
+	}
+	return c.refusal(err)
 }
 
 func modeHandler(_ context.Context, c *Call) error {

@@ -4,6 +4,7 @@ package verify
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,53 +19,47 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-var (
-	proofScenarios  = []string{"stale-old-nonce", "withheld-host-loses"}
-	bundleScenarios = []string{"replay-retired", "rotate-narrowing"}
-)
+var scenarios = []string{"replay-retired", "rotate-narrowing", "stale-old-nonce", "withheld-host-loses"}
 
 var proofCheckSaid = map[uint64]string{1: "aud is", 2: "nonce is", 3: "host is", 5: "records is", 6: "ts is"}
 
-func TestEveryProofScenarioReachesItsWant(t *testing.T) {
+func TestEveryRevocationScenarioReachesItsWant(t *testing.T) {
 	cases, err := testvectors.LoadRevocation()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ran, other []string
+	var ran []string
 	for _, c := range cases {
-		if !c.ProvesSync() {
-			other = append(other, c.ID)
-			continue
-		}
 		ran = append(ran, c.ID)
 		t.Run(c.ID, func(t *testing.T) {
-			h := newProofHost(t, c)
+			h := newScenarioHost(t, c, newFixture(t))
 			for i, s := range c.Steps.All() {
 				verdict, check := h.take(s)
 				h.holds(i+1, s.Want, verdict, check)
 			}
 		})
 	}
-	if !slices.Equal(ran, proofScenarios) || !slices.Equal(other, bundleScenarios) {
-		t.Errorf("this test ran %v and left %v to pkg/bundle, want %v and %v", ran, other, proofScenarios, bundleScenarios)
+	if !slices.Equal(ran, scenarios) {
+		t.Errorf("this test ran %v, want %v", ran, scenarios)
 	}
 }
 
-type proofHost struct {
-	t     *testing.T
-	c     testvectors.RevocationCase
-	x     fixture
-	state *fakeState
-	check *Checker
-	spool *spool.Spool
-	mark  time.Time
+type scenarioHost struct {
+	t        *testing.T
+	c        testvectors.RevocationCase
+	x        fixture
+	state    *fakeState
+	check    *Checker
+	spool    *spool.Spool
+	mark     time.Time
+	applied  string
+	received []string
 }
 
-func newProofHost(t *testing.T, c testvectors.RevocationCase) *proofHost {
+func newScenarioHost(t *testing.T, c testvectors.RevocationCase, x fixture) *scenarioHost {
 	t.Helper()
-	x := newFixture(t)
 	st := &fakeState{}
-	return &proofHost{t: t, c: c, x: x, state: st, check: New(x.verifier, st, nil), spool: newSpool(t)}
+	return &scenarioHost{t: t, c: c, x: x, state: st, check: New(x.verifier, st, nil), spool: newSpool(t)}
 }
 
 func newSpool(t *testing.T) *spool.Spool {
@@ -90,7 +85,7 @@ func newSpool(t *testing.T) *spool.Spool {
 	return s
 }
 
-func (h *proofHost) take(s testvectors.RevocationStep) (verdict string, check uint64) {
+func (h *scenarioHost) take(s testvectors.RevocationStep) (verdict string, check uint64) {
 	h.t.Helper()
 	switch s.Op {
 	case testvectors.OpApply:
@@ -98,7 +93,17 @@ func (h *proofHost) take(s testvectors.RevocationStep) (verdict string, check ui
 	case testvectors.OpReceive:
 		for _, name := range s.Records.All() {
 			h.receive(name)
+			h.received = append(h.received, name)
 		}
+	case testvectors.OpFreshHost:
+		fresh := newScenarioHost(h.t, h.c, h.x)
+		fresh.mark = h.mark
+		fresh.apply(h.applied)
+		for _, name := range h.received {
+			fresh.receive(name)
+		}
+		fresh.applied, fresh.received = h.applied, h.received
+		*h = *fresh
 	case testvectors.OpMark:
 		h.mark = time.Unix(s.Mark, 0)
 	case testvectors.OpReport:
@@ -108,12 +113,12 @@ func (h *proofHost) take(s testvectors.RevocationStep) (verdict string, check ui
 	case testvectors.OpProof:
 		return h.proof(s.Proof, time.Unix(s.Now, 0))
 	default:
-		h.t.Fatalf("the op %s is pkg/bundle's, and ProvesSync sent this case here", s.Op)
+		h.t.Fatalf("the op %q is not an op of the revocation family", s.Op)
 	}
 	return "", 0
 }
 
-func (h *proofHost) apply(name string) {
+func (h *scenarioHost) apply(name string) {
 	h.t.Helper()
 	o, _ := h.c.Documents.Get(name)
 	msg, sigs := h.c.Object(o)
@@ -137,10 +142,10 @@ func (h *proofHost) apply(name string) {
 	if slices.ContainsFunc(h.state.records, func(st bundle.Stored) bool { return st.Refused }) {
 		h.t.Fatalf("document %s: the host holds a refused record, which this test does not admit again", name)
 	}
-	h.state.applied = &p
+	h.state.applied, h.applied = &p, name
 }
 
-func (h *proofHost) receive(name string) {
+func (h *scenarioHost) receive(name string) {
 	h.t.Helper()
 	o, _ := h.c.Records.Get(name)
 	msg, sigs := h.c.Object(o)
@@ -157,7 +162,7 @@ func (h *proofHost) receive(name string) {
 	h.state.records = append(slices.DeleteFunc(h.state.records, func(held bundle.Stored) bool { return held.ID == st.ID }), st)
 }
 
-func (h *proofHost) proof(name string, now time.Time) (verdict string, check uint64) {
+func (h *scenarioHost) proof(name string, now time.Time) (verdict string, check uint64) {
 	h.t.Helper()
 	o, _ := h.c.Proofs.Get(name)
 	msg, sigs := h.c.Object(o)
@@ -176,8 +181,8 @@ func (h *proofHost) proof(name string, now time.Time) (verdict string, check uin
 	case errors.Is(err, ErrWithheld):
 		return testvectors.Refuse, 4
 	case errors.Is(err, ErrNotSync):
-		for n, said := range proofCheckSaid {
-			if strings.Contains(err.Error(), said) {
+		for _, n := range slices.Sorted(maps.Keys(proofCheckSaid)) {
+			if strings.Contains(err.Error(), proofCheckSaid[n]) {
 				return testvectors.Refuse, n
 			}
 		}
@@ -186,7 +191,7 @@ func (h *proofHost) proof(name string, now time.Time) (verdict string, check uin
 	return "", 0
 }
 
-func (h *proofHost) grants() bundle.Grants {
+func (h *scenarioHost) grants() bundle.Grants {
 	if h.state.applied == nil {
 		return bundle.Grants{}
 	}
@@ -194,7 +199,7 @@ func (h *proofHost) grants() bundle.Grants {
 	return g
 }
 
-func (h *proofHost) digest() bundle.Set {
+func (h *scenarioHost) digest() bundle.Set {
 	h.t.Helper()
 	set, err := bundle.DigestOf(h.grants(), h.state.Records(h.t.Context()), h.mark)
 	if err != nil {
@@ -203,7 +208,7 @@ func (h *proofHost) digest() bundle.Set {
 	return set
 }
 
-func (h *proofHost) holds(step int, want testvectors.RevocationWant, verdict string, check uint64) {
+func (h *scenarioHost) holds(step int, want testvectors.RevocationWant, verdict string, check uint64) {
 	h.t.Helper()
 	if set := h.digest(); set.Digest() != want.Digest || uint64(set.Len()) != want.Count { //nolint:gosec // a count is not negative
 		h.t.Fatalf("step %d: digest %s of %d records, want %s of %d", step, set.Digest(), set.Len(), want.Digest, want.Count)
@@ -212,12 +217,7 @@ func (h *proofHost) holds(step int, want testvectors.RevocationWant, verdict str
 		h.t.Fatalf("step %d: verdict %q at check %d, want %q at check %d", step, verdict, check, want.Verdict, want.Check)
 	}
 	var got, wantActive []testvectors.RevocationActive
-	for _, st := range h.state.records {
-		if st.Namespace != bundle.NamespaceRevokeOwner {
-			h.t.Fatalf("step %d: the host holds a record of %s, and this test reads the active entries of owner records only", step, st.Namespace)
-		}
-	}
-	for e, err := range bundle.ActiveEntriesAdmitted(h.grants(), h.state.Records(h.t.Context()), h.mark) {
+	for e, err := range bundle.ActiveEntriesKept(h.grants(), h.state.Records(h.t.Context()), h.mark) {
 		if err != nil {
 			h.t.Fatalf("step %d: %v", step, err)
 		}

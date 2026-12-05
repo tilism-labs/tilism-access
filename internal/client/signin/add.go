@@ -89,7 +89,8 @@ func (o Owner) Start(ctx context.Context, provider, client string) (string, erro
 
 // Finish is `tilism signin add --finish --json` with code, the code of the app's browser session: it takes the newest
 // begin's record, redeems code once, and builds, signs and sends the add as [Owner.Add] does. The record is gone before
-// FinishMethodAdd is sent, so a run is redeemed at most once, and no record is [ErrNoRun].
+// FinishMethodAdd is sent, so a run is redeemed at most once, and no record, or one that another tenant's begin made, is
+// [ErrNoRun].
 func (o Owner) Finish(ctx context.Context, code string) error {
 	r, rec, err := o.redeemKept(ctx, code)
 	if err != nil {
@@ -111,7 +112,7 @@ func (o Owner) redeemKept(ctx context.Context, code string) (run, *ownerv1.Metho
 	if err := o.Approval.ready(h, head); err != nil {
 		return run{}, nil, err
 	}
-	r, err := takeRun(h.Dir())
+	r, err := takeRun(h.Dir(), h.Account().Tenant)
 	if err != nil {
 		return run{}, nil, err
 	}

@@ -3,6 +3,7 @@ package keys
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -24,6 +24,14 @@ const phonePassphrase = "a passphrase the owner chose\n"
 
 func (w *world) phoneForm(t *testing.T, args ...string) (formRun, []string) {
 	t.Helper()
+	return w.phoneFormWith(t, nil, args...)
+}
+
+func (w *world) phoneFormWith(t *testing.T, keys appKeys, args ...string) (formRun, []string) {
+	t.Helper()
+	if keys == nil {
+		keys = appKeys{appReadKeyRole: signertest.ServeOther}
+	}
 	w.admin.Terminal, w.admin.StderrTerminal = false, false
 	w.out.Reset()
 	w.prompt.Reset()
@@ -31,7 +39,7 @@ func (w *world) phoneForm(t *testing.T, args ...string) (formRun, []string) {
 	m.Out, m.SignUpNet = w.out, coordinator.SignUpNet(nil)
 	m.Setups[machine.Owner] = w.admin.OwnerSetup
 	var asked []string
-	ctx := signer.WithCallbacks(t.Context(), appCallback(t, appKeys{appReadKeyRole: signertest.ServeOther}, &asked), nil)
+	ctx := signer.WithCallbacks(t.Context(), appCallback(t, keys, &asked), nil)
 	err := m.Init(ctx, args)
 	return formRun{err: err, out: w.out.String(), stderr: w.prompt.String()}, asked
 }
@@ -134,15 +142,62 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name    string
-		prepare func(t *testing.T, w *world, f *signUpFake)
-		args    func(t *testing.T, w *world, f *signUpFake) []string
-		usage   bool
-		failed  bool
-		stop    string
-		noKeys  bool
-		keeps   bool
+		name      string
+		prepare   func(t *testing.T, w *world, f *signUpFake)
+		args      func(t *testing.T, w *world, f *signUpFake) []string
+		usage     bool
+		failed    bool
+		stop      string
+		noKeys    bool
+		keeps     bool
+		app       func(w *world) appKeys
+		noFiles   bool
+		keepsPass bool
+		is        error
 	}{
+		{name: "an app whose read key is its admin key is refused, with no recovery key file written", failed: true, noFiles: true, is: errAppKeysAreOne,
+			app: func(*world) appKeys { return appKeys{appReadKeyRole: signertest.Serve} },
+			args: func(t *testing.T, w *world, f *signUpFake) []string {
+				return w.phoneBeginArgs(t, f, filepath.Join(w.phoneDir(), "recovery-1"))
+			}},
+		{name: "a first begin with none of the 3 key flags is a usage error", usage: true, noKeys: true, noFiles: true,
+			args: func(_ *testing.T, _ *world, f *signUpFake) []string { return beginArgs(f) }},
+		{name: "a passphrase file that is a link is refused and stays", usage: true, noKeys: true, noFiles: true, keepsPass: true,
+			args: func(t *testing.T, w *world, f *signUpFake) []string {
+				args := w.phoneBeginArgs(t, f, filepath.Join(w.phoneDir(), "recovery-1"))
+				pass, target := filepath.Join(w.phoneDir(), "passphrase"), filepath.Join(w.phoneDir(), "target")
+				if err := os.Rename(pass, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, pass); err != nil {
+					t.Fatal(err)
+				}
+				return args
+			}},
+		{name: "a finish in a call with an empty code file resumes the account that it recorded", keeps: true,
+			prepare: func(t *testing.T, w *world, f *signUpFake) {
+				firstBegin(t, w, f)
+				w.setState(t, func(s *State) {
+					s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount, s.ConsoleURL = signUpTenant, f.service.URL(), f.service.Pin().String(), true, signUpConsole
+				})
+			},
+			args: func(t *testing.T, w *world, _ *signUpFake) []string {
+				args := w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
+				writeFile(t, filepath.Join(w.phoneDir(), "code"), "")
+				return args
+			}},
+		{name: "a run file that can't be removed sends nothing", failed: true, prepare: firstBegin,
+			app: func(w *world) appKeys {
+				return appKeys{appReadKeyRole: signertest.ServeOther, appAdminKeyRole: func(args []string, in io.Reader, out, errw io.Writer) int {
+					if len(args) > 0 && args[0] == "sign" {
+						_ = os.Remove(w.runFile())
+					}
+					return signertest.Serve(args, in, out, errw)
+				}}
+			},
+			args: func(t *testing.T, w *world, _ *signUpFake) []string {
+				return w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
+			}},
 		{name: "an existing --recovery-key-out is refused before any key is made", failed: true, noKeys: true,
 			prepare: func(t *testing.T, w *world, _ *signUpFake) {
 				writeFile(t, filepath.Join(w.phoneDir(), "recovery-1"), "another key")
@@ -204,7 +259,11 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, w, f)
 			}
-			r, asked := w.phoneForm(t, tc.args(t, w, f)...)
+			var app appKeys
+			if tc.app != nil {
+				app = tc.app(w)
+			}
+			r, asked := w.phoneFormWith(t, app, tc.args(t, w, f)...)
 			var doc struct {
 				Stop *string `json:"stop"`
 			}
@@ -216,6 +275,11 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 				t.Errorf("= %v with %q, want exit 1 and no URL", r.err, r.out)
 			case tc.stop != "" && (!errors.Is(r.err, machine.ErrSetupWaiting) || doc.Stop == nil || *doc.Stop != tc.stop):
 				t.Errorf("= %v with %q, want exit 3 at the stop %s", r.err, r.out, tc.stop)
+			case !tc.usage && !tc.failed && tc.stop == "" && (r.err != nil || !strings.Contains(r.out, `"tenant":"`+signUpTenant+`"`)):
+				t.Errorf("= %v with %q, want the account at exit 0", r.err, r.out)
+			}
+			if tc.is != nil && !errors.Is(r.err, tc.is) {
+				t.Errorf("= %v, want %v", r.err, tc.is)
 			}
 			if tc.noKeys && len(asked) != 0 {
 				t.Errorf("the callback was asked %q, want nothing", asked)
@@ -226,23 +290,14 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 			if reqs, _ := f.seen(); len(reqs) != 0 {
 				t.Errorf("the service saw %d sign-ups, want none", len(reqs))
 			}
-			if _, err := os.Lstat(filepath.Join(w.phoneDir(), "passphrase")); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the passphrase file is still there: %v", err)
+			if _, err := os.Lstat(filepath.Join(w.phoneDir(), "passphrase")); errors.Is(err, os.ErrNotExist) == tc.keepsPass {
+				t.Errorf("the passphrase file after the run: %v, want it there: %v", err, tc.keepsPass)
+			}
+			for _, p := range []string{"recovery-1", "recovery-1.pub"} {
+				if _, err := os.Lstat(filepath.Join(w.phoneDir(), p)); tc.noFiles && !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s: %v, want no file written", p, err)
+				}
 			}
 		})
-	}
-}
-
-func TestAPhoneAnchorWhoseRecoveryKeyIsNoAdminKeyIsRefused(t *testing.T) {
-	w := newWorld(t, "", presence)
-	keys := w.withSetupKeys(t)
-	s := w.ownerState(t)
-	anchor := policydoc.Anchor{Keys: []string{keys[0].Pub}, Threshold: 1}
-	if err := anchorChecks(s, anchor, []string{keys[1].Pub}); !errors.Is(err, errSignerNotAnchored) {
-		t.Errorf("anchorChecks = %v, want errSignerNotAnchored", err)
-	}
-	anchor.Keys = append(anchor.Keys, keys[1].Pub)
-	if err := anchorChecks(s, anchor, []string{keys[1].Pub}); err != nil {
-		t.Errorf("the same anchor with the recovery key among its admin keys: %v", err)
 	}
 }

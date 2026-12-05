@@ -84,8 +84,6 @@ func (f SigninJoinFlags) Input() bool {
 	return f.CodeStdin || f.CodeFile != "" || f.ScanStdin || f.ScanFile != ""
 }
 
-var SigninJoinCodeFlags = localstate.CodeFlags{Stdin: "app-code-stdin", File: "app-code-file"}
-
 var SigninJoinConfirmFlags = localstate.CodeFlags{Stdin: "code-stdin", File: "code-file"}
 
 // SignUpFlags are the flags of the sign-up's forms, as typed, which the parser has held to the form and the setting
@@ -139,6 +137,8 @@ const (
 	SignUpRefused
 )
 
+const PassphraseFileFlag = "recovery-passphrase-file"
+
 func (f *SignUpFlags) flag(name string) *string {
 	switch name {
 	case "service":
@@ -149,7 +149,7 @@ func (f *SignUpFlags) flag(name string) *string {
 		return &f.Console
 	case localstate.AppCodeFlags.File:
 		return &f.CodeFile
-	case "recovery-passphrase-file":
+	case PassphraseFileFlag:
 		return &f.PassphraseFile
 	case "recovery-key-out":
 		return &f.KeyOut

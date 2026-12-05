@@ -144,6 +144,25 @@ func SplitFlag(word string) (name, value string, hasValue bool) {
 	return strings.Cut(strings.TrimPrefix(strings.TrimPrefix(word, "-"), "-"), "=")
 }
 
+// PassphraseFileArg is the PATH that the first --recovery-passphrase-file of args names, and "" for none or for a value
+// that is no absolute path. It judges no rule of the flag: [parseInit] holds those.
+func PassphraseFileArg(args []string) string {
+	for i, a := range args {
+		name, value, hasValue := SplitFlag(a)
+		if name != PassphraseFileFlag || !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !hasValue && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if filepath.IsAbs(value) {
+			return value
+		}
+		return ""
+	}
+	return ""
+}
+
 const maxFlagName = 20
 
 // ShownFlag is the flag word that a refusal may repeat: "--name" when the name is a short run of lower-case letters and
@@ -272,7 +291,7 @@ var errSigninJoinForm = usageError("--join-signin runs as --begin --label LABEL 
 
 // signinJoinFormRefusal is the rule for the sign-in join's forms, which only the app runs, each with --json. The begin takes
 // no --confirm-tenant, because the sign-in names the tenant, and no recovery flag, and the finish takes either the code flag
-// of its setting ([SigninJoinCodeFlags]) or --confirm-tenant and nothing else. Its messages repeat no value.
+// of its setting ([localstate.AppCodeFlags]) or --confirm-tenant and nothing else. Its messages repeat no value.
 func signinJoinFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	f := *fl.signin
 	if len(modes) > 0 || !fl.json || f.Begin == f.Finish {
@@ -314,7 +333,7 @@ func signinJoinFinishRefusal(fl initFlags, inCall bool) error {
 	case f.AppCodeStdin && f.AppCodeFile != "":
 		return usageError("--finish takes 1 of --app-code-stdin and --app-code-file. Run tilism help init for the forms")
 	}
-	if err := SigninJoinCodeFlags.Check(f.AppCodeStdin, f.AppCodeFile != "", inCall); err != nil {
+	if err := localstate.AppCodeFlags.Check(f.AppCodeStdin, f.AppCodeFile != "", inCall); err != nil {
 		return usageError(err.Error())
 	}
 	return nil

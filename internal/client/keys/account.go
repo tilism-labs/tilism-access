@@ -225,7 +225,7 @@ func AnchorFlags(s State) (string, error) {
 			recovery = append(recovery, "--anchor-recovery-key "+canon.ShellWord(k.Pub))
 		}
 	}
-	switch err := anchorChecks(s, anchor, nil); {
+	switch err := anchorChecks(s, anchor); {
 	case errors.Is(err, errAnchorNoRecoveryKey):
 		return "", err
 	case err != nil:
@@ -237,22 +237,18 @@ func AnchorFlags(s State) (string, error) {
 }
 
 // anchorChecks are the refusals that the operator's anchor and a sign-up's share: a state that holds no recovery key is
-// [errAnchorNoRecoveryKey], and an anchor and read key that [policydoc.CheckAnchorReadKeys] refuses is its error. A key of
-// signers that is none of the anchor's admin keys is [errSignerNotAnchored], because only the admin keys sign the claims.
-func anchorChecks(s State, anchor policydoc.Anchor, signers []string) error {
+// [errAnchorNoRecoveryKey], and an anchor and read key that [policydoc.CheckAnchorReadKeys] refuses is its error. That the
+// claims' signers are the anchor's admin keys is [finishSignUp]'s check.
+func anchorChecks(s State, anchor policydoc.Anchor) error {
 	if !slices.ContainsFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery }) {
 		return errAnchorNoRecoveryKey
-	}
-	for _, line := range signers {
-		if !slices.ContainsFunc(anchor.Keys, func(admin string) bool { return secretID(admin) == secretID(line) }) {
-			return errSignerNotAnchored
-		}
 	}
 	return policydoc.CheckAnchorReadKeys(anchor, []string{s.ReadKey})
 }
 
 // errSignerNotAnchored is a sign-up whose claims a key would sign that is none of its anchor's admin keys, which the
-// coordination service refuses. It is a fault of Tilism Access.
+// coordination service refuses. [finishSignUp] checks it, by holding the number of keys that sign to the number of the
+// anchor's admin keys. It is a fault of Tilism Access.
 var errSignerNotAnchored = errors.New("the key that signs this sign-up is not one of the account's first owner keys, which is a bug of Tilism Access, so nothing was signed. Please report it")
 
 // AccountPresence is the probe that status gives [machine.Inputs.OwnerAccount]: Present when the owner state in dir names

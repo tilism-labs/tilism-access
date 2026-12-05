@@ -94,14 +94,20 @@ type methodDisplay struct {
 	PasskeyLabel *string `json:"passkey_label"`
 }
 
+// displayOf puts display in the key that [names.DisplayOf] gives kind. A kind that names.DisplayOf doesn't know shows none
+// of the 3, so that its display is never passed off as an email.
 func displayOf(kind, display string) methodDisplay {
-	switch kind {
-	case names.MethodGitHub:
+	switch names.DisplayOf(kind) {
+	case names.DisplayEmail:
+		return methodDisplay{Email: orNull(display)}
+	case names.DisplayLogin:
 		return methodDisplay{Login: orNull(strings.TrimPrefix(display, "@"))}
-	case names.MethodPasskey:
+	case names.DisplayLabel:
 		return methodDisplay{PasskeyLabel: orNull(display)}
+	case names.DisplayNone:
+		return methodDisplay{}
 	}
-	return methodDisplay{Email: orNull(display)}
+	return methodDisplay{}
 }
 
 // newStatusSignIns is not listed when the service didn't list them, and otherwise has 1 entry for each of

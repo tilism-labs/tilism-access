@@ -467,6 +467,15 @@ func RevokeFromAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Time) 
 	return revoke(src.s, src, now, nil)
 }
 
+// hostSource reads recs by the host's own verdicts ([Stored.Refused]) and not by the role rules of g, and quarantines a
+// record that does not load. [RevokeAround] and [ActiveEntriesKept] both read through it, so that the entries a host
+// lists are the ones its render takes.
+func hostSource(g Grants, recs iter.Seq2[Stored, error]) *storedSource {
+	src := newStoredSource(newScope(g), recs)
+	src.lenient = true
+	return src
+}
+
 // admittedSource reads recs as the coordinator's walk does, holding each record of a role other than the owner to the role
 // rules of g. [RevokeFromAdmitted] and [ActiveEntriesAdmitted] both read through it, so that they judge the same records.
 func admittedSource(g Grants, recs iter.Seq2[Stored, error]) *storedSource {

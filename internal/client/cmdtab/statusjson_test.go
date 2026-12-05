@@ -346,3 +346,19 @@ func TestStatusJSONIsOfferedByTheCommandTable(t *testing.T) {
 		t.Errorf("status --json = %d, stdout %q, stderr %q, want 0, %q and no stderr", code, out.String(), errOut.String(), want)
 	}
 }
+
+func TestASignInShowsItsDisplayInTheKeyOfItsKindAndAnUnknownKindInNone(t *testing.T) {
+	for _, tc := range []struct{ name, kind, display, want string }{
+		{"google shows an email", "google", "me@example.com", `{"email":"me@example.com","login":null,"passkey_label":null}`},
+		{"github shows a login without its @", "github", "@octo", `{"email":null,"login":"octo","passkey_label":null}`},
+		{"passkey shows a label", "passkey", "laptop", `{"email":null,"login":null,"passkey_label":"laptop"}`},
+		{"an unknown kind shows none", "facebook", "me@example.com", `{"email":null,"login":null,"passkey_label":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(displayOf(tc.kind, tc.display))
+			if err != nil || string(got) != tc.want {
+				t.Errorf("displayOf(%q, %q) = %s (%v), want %s", tc.kind, tc.display, got, err, tc.want)
+			}
+		})
+	}
+}

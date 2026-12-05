@@ -332,10 +332,10 @@ func (a Admin) signUpCode(f machine.SignUpFlags) (string, error) {
 const maxCodeFile = 4096
 
 // codeLine reads the first line of stdin or of the private file at --app-code-file. A code file that can't be read is a
-// usage error that repeats nothing of it.
+// usage error that repeats nothing of it, and an empty file is no code, as empty stdin is none.
 func (a Admin) codeLine(f machine.SignUpFlags) ([]byte, error) {
 	line, err := localstate.ReadOwnerInput(a.In, f.CodeStdin, f.CodeFile, "the code", "nothing was opened", readCodeLine)
-	if err != nil && !f.CodeStdin {
+	if err != nil && !f.CodeStdin && !errors.Is(err, localstate.ErrNoCode) {
 		return nil, machine.Usage("--app-code-file names no private file of yours, so nothing was opened")
 	}
 	return line, err

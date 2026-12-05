@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/tilism-labs/tilism-access/internal/client/handoff"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -100,6 +102,23 @@ func TestAnAppsFormThatCantSignSignsNothing(t *testing.T) {
 	}{
 		{"a device whose admin key is a key file starts no add", func(w *world) { w.terminalSigner = true }, begin, ErrTerminalSigner, 0, 0, 0, false},
 		{"a key that the head doesn't hold starts no add", func(w *world) { w.admin = newSigner(t) }, begin, ErrNotAdminKey, 0, 0, 0, false},
+		{"a device whose admin key is a key file signs no removal", func(w *world) { w.terminalSigner = true }, func(w *world, o Owner) error {
+			return o.RemoveMethod(t.Context(), strings.Repeat("a", 32))
+		}, ErrTerminalSigner, 0, 0, 0, false},
+		{"a finish on a device that can no longer sign spends no code and keeps the record", func(*world) {}, func(w *world, o Owner) error {
+			if err := begin(w, o); err != nil {
+				return err
+			}
+			w.terminalSigner = true
+			return o.Finish(t.Context(), code)
+		}, ErrTerminalSigner, 1, 0, 0, true},
+		{"a finish on an owner state of another tenant redeems nothing", func(*world) {}, func(w *world, o Owner) error {
+			if err := begin(w, o); err != nil {
+				return err
+			}
+			w.acct.Tenant = "11111111-2222-4333-8444-555555555555"
+			return o.Finish(t.Context(), code)
+		}, ErrNoRun, 1, 0, 0, false},
 		{"a second finish redeems nothing", func(*world) {}, func(w *world, o Owner) error {
 			if err := begin(w, o); err != nil {
 				return err
@@ -112,6 +131,11 @@ func TestAnAppsFormThatCantSignSignsNothing(t *testing.T) {
 		{"a removal of an ID that the list doesn't hold", func(*world) {}, func(w *world, o Owner) error {
 			return o.RemoveMethod(t.Context(), strings.Repeat("e", 32))
 		}, ErrNotListed, 0, 0, 0, false},
+		{"a rate limit on a removal is a refusal and not a full account", func(w *world) {
+			w.co.answers = []applyAnswer{{err: connect.NewError(connect.CodeResourceExhausted, "rate limit")}}
+		}, func(w *world, o Owner) error {
+			return o.RemoveMethod(t.Context(), strings.Repeat("a", 32))
+		}, ErrRefused, 0, 0, 1, false},
 		{"a change whose answers are both lost", func(w *world) { w.co.answers = []applyAnswer{{dropAfterApply: true}, {dropAfterApply: true}} },
 			func(w *world, o Owner) error { return o.Toggle(t.Context(), false) }, ErrUnknownOutcome, 0, 0, 2, false},
 	} {

@@ -45,7 +45,12 @@ func listedMethod(sub string, at uint64, signUp bool) *ownerv1.SignInMethod {
 
 func addOf(t *testing.T, s ssh.Signer, aud, sub string, appliedAt uint64) *ownerv1.AppliedMethodChange {
 	t.Helper()
-	c := readauth.MethodChange{Aud: aud, Change: strings.Repeat("0", 31) + sub[:1], Op: readauth.OpAdd, Provider: "google", Subject: sub, Iat: addedAt, Exp: addedAt + 300}
+	return changeOf(t, s, readauth.OpAdd, aud, sub, appliedAt)
+}
+
+func changeOf(t *testing.T, s ssh.Signer, op, aud, sub string, appliedAt uint64) *ownerv1.AppliedMethodChange {
+	t.Helper()
+	c := readauth.MethodChange{Aud: aud, Change: strings.Repeat("0", 31) + sub[:1], Op: op, Provider: "google", Subject: sub, Iat: addedAt, Exp: addedAt + 300}
 	doc, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +84,8 @@ func TestTheSignInListNamesAMethodThatNoSignatureAdded(t *testing.T) {
 			[]*ownerv1.AppliedMethodChange{addOf(t, stranger, listAud, "2", addedAt)}, []string{MethodSignUp, MethodUnsigned}, true},
 		{"an add for another account is no signed add", []*ownerv1.SignInMethod{listedMethod("1", addedAt, true), listedMethod("2", addedAt, false)},
 			[]*ownerv1.AppliedMethodChange{addOf(t, admin, otherListAud, "2", addedAt)}, []string{MethodSignUp, MethodUnsigned}, true},
+		{"a signed remove newer than the add leaves the method that the service lists again with no signed add", []*ownerv1.SignInMethod{listedMethod("1", addedAt, true), listedMethod("2", addedAt, false)},
+			[]*ownerv1.AppliedMethodChange{changeOf(t, admin, readauth.OpRemove, listAud, "2", addedAt+2), addOf(t, admin, listAud, "2", addedAt+1)}, []string{MethodSignUp, MethodUnsigned}, true},
 		{"a full list raises no warning for a method older than its oldest change", []*ownerv1.SignInMethod{listedMethod("1", addedAt, true), listedMethod("2", addedAt, false)},
 			full, []string{MethodSignUp, MethodBeforeListed}, false},
 	} {

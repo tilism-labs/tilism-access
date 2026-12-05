@@ -82,8 +82,11 @@ func TestAnAddThatCantSignSignsNothing(t *testing.T) {
 	}{
 		{"a head with no console_url starts nothing", "google", func(w *world) { w.head.Services.ConsoleURL = "" }, console.ErrNoConsole, 0, 0, 0},
 		{"an answer of no signs nothing", "google", func(w *world) { w.answer = "n" }, ErrDeclined, 1, 1, 0},
-		{"a key that the head doesn't hold signs nothing", "google", func(w *world) { w.admin = newSigner(t) }, ErrNotAdminKey, 1, 1, 0},
+		{"a key that the head doesn't hold starts no sign-in at the provider", "google", func(w *world) { w.admin = newSigner(t) }, ErrNotAdminKey, 0, 0, 0},
 		{"a Spent of another document is no success", "google", func(w *world) { w.co.answers = []applyAnswer{spent} }, ErrSpent, 1, 1, 1},
+		{"a 65th method is full", "google", func(w *world) {
+			w.co.answers = []applyAnswer{{err: connect.NewError(connect.CodeResourceExhausted, "64 methods")}}
+		}, ErrFull, 1, 1, 1},
 		{"a lost redeem is never tried again", "google", func(w *world) { w.co.finishDrop = true }, ErrNotFinished, 1, 1, 0},
 		{"apple on a coordination service that adds none yet", "apple", func(w *world) {
 			w.co.startErr = connect.NewError(connect.CodeFailedPrecondition, "apple is v0.2.2")

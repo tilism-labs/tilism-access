@@ -18,8 +18,21 @@ type ActiveEntry struct {
 // head before a rotation, or a rotated key's records silently give nothing. A failure is yielded first and alone, and a
 // caller must not consolidate when the first value is an error.
 func ActiveEntriesAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Time) iter.Seq2[ActiveEntry, error] {
+	return activeEntries(func() *storedSource { return admittedSource(g, recs) }, now)
+}
+
+// ActiveEntriesKept yields the active entries of the host's own walk, as [RevokeAround] reads them. A non-owner record is
+// judged by the host's verdict ([Stored.Refused]) and not by the role rules of g, so a narrowing record that the host kept
+// stays in force under a later document.
+func ActiveEntriesKept(g Grants, recs iter.Seq2[Stored, error], now time.Time) iter.Seq2[ActiveEntry, error] {
+	return activeEntries(func() *storedSource { return hostSource(g, recs) }, now)
+}
+
+// activeEntries walks the source in the order of record ID and then of index. A run builds its own source, since a
+// source keeps what its pass found.
+func activeEntries(newSource func() *storedSource, now time.Time) iter.Seq2[ActiveEntry, error] {
 	return func(yield func(ActiveEntry, error) bool) {
-		src := admittedSource(g, recs)
+		src := newSource()
 		w, err := newWalk(src.s, src)
 		if err != nil {
 			yield(ActiveEntry{}, err)

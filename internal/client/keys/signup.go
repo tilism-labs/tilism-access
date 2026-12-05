@@ -66,7 +66,7 @@ func signUpAnchor(s State) (signUpKeys, error) {
 			k.recovery = append(k.recovery, key.Pub)
 		}
 	}
-	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}, k.admin); err != nil {
+	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}); err != nil {
 		return signUpKeys{}, err
 	}
 	return k, nil

@@ -178,15 +178,16 @@ func ValidGitHubLogin(s string) bool { return names.ValidGitHubLogin(s) }
 // ValidIdentityDisplay reports whether s is how a sign-in identity of method is shown to its owner; an unknown method has
 // no display. Each grammar is printable ASCII, so a display that passes writes no control byte to a terminal.
 func ValidIdentityDisplay(method, s string) bool {
-	switch method {
-	case names.MethodGitHub:
+	switch names.DisplayOf(method) {
+	case names.DisplayLogin:
 		login, ok := strings.CutPrefix(s, "@")
 		return ok && names.ValidGitHubLogin(login)
-	case names.MethodPasskey:
+	case names.DisplayLabel:
 		return names.ValidPasskeyLabel(s)
-	case names.MethodApple, names.MethodGoogle:
+	case names.DisplayEmail:
 		return names.ValidEmail(s)
-	default:
+	case names.DisplayNone:
 		return false
 	}
+	return false
 }

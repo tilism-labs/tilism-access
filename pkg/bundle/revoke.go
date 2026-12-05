@@ -522,8 +522,7 @@ func RevokeAround(g Grants, recs iter.Seq2[Stored, error], now time.Time, prior 
 }
 
 func revokeAround(g Grants, recs iter.Seq2[Stored, error], now time.Time, prior func(quarantined []string) RevokedSet, most int) (Revoked, error) {
-	src := newStoredSource(newScope(g), recs)
-	src.lenient = true
+	src := hostSource(g, recs)
 	var quarantined []string
 	out, err := revoke(src.s, src, now, func() RevokedSet {
 		// A walk reads the store more than once, and each read of a copy that does not load lists it.

@@ -41,14 +41,11 @@ func (a Approval) confirm(o Owner, c readauth.MethodChange, started, ends string
 	return nil
 }
 
-// ready refuses, under the hold h, a device that can't give a's yes to what it would sign, before any call for the change.
-// Outside a call the signer's window is [ErrTerminalSigner] for a signer that is not the app's helper, and a signing key
-// that is not an admin key of head is [ErrNotAdminKey].
+// ready refuses, under the hold h, a device that can't sign what a's yes is for, before any call for the change. A signing
+// key that is not an admin key of head is [ErrNotAdminKey] for every approval. Outside a call the signer's window is
+// [ErrTerminalSigner] for a signer that is not the app's helper.
 func (a Approval) ready(h Held, head policydoc.Doc) error {
-	if !a.window {
-		return nil
-	}
-	if !windowShown(a.inCall, h.AppHoldsKeys()) {
+	if a.window && !windowShown(a.inCall, h.AppHoldsKeys()) {
 		return ErrTerminalSigner
 	}
 	pub, err := h.SignerKey()

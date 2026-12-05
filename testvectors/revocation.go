@@ -134,17 +134,6 @@ func (c RevocationCase) Object(o RevocationObject) (msg []byte, sigs [][]byte) {
 	return c.files[o.Msg], sigs
 }
 
-// ProvesSync reports whether the case holds a report or a proof step. The host's drivers split the family by it, so each
-// case runs in exactly 1 of them.
-func (e RevocationEntry) ProvesSync() bool {
-	for _, s := range e.Steps.All() {
-		if s.Op == OpReport || s.Op == OpProof {
-			return true
-		}
-	}
-	return false
-}
-
 // LoadRevocation returns the cases of the revocation family from the embedded corpus, in manifest order. It fails as
 // [Load] does, and with [ErrRevocationCase] when a case breaks a rule of the family.
 func LoadRevocation() ([]RevocationCase, error) { return LoadRevocationFS(corpus) }

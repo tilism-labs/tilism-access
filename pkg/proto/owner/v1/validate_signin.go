@@ -178,7 +178,7 @@ func checkDisplay(method string, email, login, label *string) error {
 		return err
 	}
 	switch {
-	case (label != nil) != (method == names.MethodPasskey):
+	case (label != nil) != (names.DisplayOf(method) == names.DisplayLabel):
 		return errors.New("passkey_label is set exactly for a passkey")
 	case label != nil && !names.ValidPasskeyLabel(*label):
 		return fmt.Errorf("passkey_label is not 1 to %d bytes of printable ASCII", names.MaxPasskeyLabel)
@@ -199,11 +199,11 @@ func checkAddress(method string, email, login *string) error {
 	if !names.ValidMethod(method) {
 		return fmt.Errorf("method %q is not apple, github, google or passkey", method)
 	}
-	byEmail := method == names.MethodApple || method == names.MethodGoogle
+	shows := names.DisplayOf(method)
 	switch {
-	case email != nil && (!byEmail || !names.ValidEmail(*email)):
+	case email != nil && (shows != names.DisplayEmail || !names.ValidEmail(*email)):
 		return errors.New("email is outside its grammar or on a method that has none")
-	case login != nil && (method != names.MethodGitHub || !names.ValidGitHubLogin(*login)):
+	case login != nil && (shows != names.DisplayLogin || !names.ValidGitHubLogin(*login)):
 		return errors.New("login is outside its grammar or on a method that has none")
 	}
 	return nil

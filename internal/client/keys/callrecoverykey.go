@@ -16,7 +16,8 @@ import (
 
 var errOtherRecoveryKey = errors.New("the recovery key file is not this device's recovery key, so nothing was signed")
 
-// callRun is a run of a call that signs with the recovery key file, which every refusal of the file names in its way on.
+// callRun is a run of a call that signs with the recovery key file, which a refusal of the file names in its way on, but for
+// [errCallRecoveryPassphrase], which names no run.
 type callRun string
 
 const (
@@ -40,9 +41,9 @@ type CallRecoveryKey struct {
 	pass []byte
 }
 
-// TakeCallRecoveryKey reads and removes the passphrase file at passFile, whatever it holds, and reads nothing at file, so a
-// run takes it before any other check and no refusal leaves a passphrase on disk. The caller calls [CallRecoveryKey.Clear]
-// once the run ends.
+// TakeCallRecoveryKey reads and removes the passphrase file at passFile, whatever it holds, and reads nothing at file, so a run
+// takes it before any other check and no refusal leaves a passphrase file on disk that the reader could open. The caller calls
+// [CallRecoveryKey.Clear] once the run ends.
 func TakeCallRecoveryKey(file, passFile string) (CallRecoveryKey, error) {
 	if passFile == "" {
 		return CallRecoveryKey{}, errCallRecoveryFlags

@@ -41,6 +41,7 @@ var epoch = time.Unix(appliedAt, 0)
 const appliedAt = 1_800_000_000
 
 type applyAnswer struct {
+	err            error
 	dropAfterApply bool
 	verdict        ownerv1.UploadVerdict
 	refusal        ownerv1.Refusal
@@ -99,6 +100,9 @@ func (f *fake) ApplyMethodChange(_ context.Context, req *ownerv1.ApplyMethodChan
 	}
 	if n := len(f.applies) - 1; n < len(f.answers) {
 		a = f.answers[n]
+	}
+	if a.err != nil {
+		return nil, a.err
 	}
 	if a.verdict == ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED {
 		f.applied = append(f.applied, req.GetChange().GetPayload())

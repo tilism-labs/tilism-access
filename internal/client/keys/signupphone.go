@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 
 	"golang.org/x/crypto/ssh"
@@ -36,21 +35,17 @@ var (
 // may be another account's recovery key.
 var errRecoveryKeyOutExists = errors.New("the recovery key's file, or its .pub, is there already, and a recovery key file is never replaced, so nothing was made. Choose a new path")
 
-// takePassphraseFile returns the exact bytes of the private file at path, 1 to [maxRecoveryPassphrase] bytes and no NUL,
-// and removes the file whatever it holds, so that no passphrase stays on disk. A file that can't be opened or breaks a
-// rule is [errPassphraseFile]. The caller clears the bytes.
+// takePassphraseFile returns the exact bytes of the private file at path and removes the file that it opened, whatever it
+// holds, so that no passphrase stays on disk. A path that it refuses (a link, a directory or another user's file) is left as
+// it is. A file that can't be opened or breaks a rule is [errPassphraseFile], and the caller clears the bytes.
 func takePassphraseFile(path string) ([]byte, error) {
 	f, err := localstate.OpenPrivateFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errPassphraseFile
-	}
 	if err != nil {
-		_ = os.Remove(path)
 		return nil, errPassphraseFile
 	}
+	defer func() { _ = f.Close() }()
 	pass, err := io.ReadAll(io.LimitReader(f, maxRecoveryPassphrase+1))
-	_ = f.Close()
-	if rerr := os.Remove(path); rerr != nil && err == nil {
+	if rerr := removeOpened(f, path); err == nil {
 		err = rerr
 	}
 	if err != nil || len(pass) == 0 || len(pass) > maxRecoveryPassphrase || bytes.IndexByte(pass, 0) >= 0 {
@@ -60,9 +55,37 @@ func takePassphraseFile(path string) ([]byte, error) {
 	return pass, nil
 }
 
+// DropPassphraseFile takes the passphrase file at path as [takePassphraseFile] does and keeps nothing of it, for a run that
+// ended before its own take, so that no refusal leaves the passphrase beside the key file that it unlocks.
+func DropPassphraseFile(path string) {
+	if path == "" {
+		return
+	}
+	if pass, err := takePassphraseFile(path); err == nil {
+		clear(pass)
+	}
+}
+
+// removeOpened removes path only while it still names the file that f holds open, judged by comparing their identities
+// ([os.SameFile]), so that a file put at path since the open is never removed.
+func removeOpened(f *os.File, path string) error {
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	named, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return err
+	case !os.SameFile(opened, named):
+		return errors.New("the passphrase file was replaced while it was read")
+	}
+	return os.Remove(path)
+}
+
 // phoneSignUpAnchor takes the device's key and its software recovery key as the admin keys, [FirstThreshold], its read key,
-// and the recovery key as the recovery keys. The recovery key signs the claims, so [anchorChecks] holds it to be an admin
-// key.
+// and the recovery key as the recovery keys. The recovery key signs the claims, so it is among the admin keys, and
+// [finishSignUp] holds the signing keys to as many as the admin keys.
 func phoneSignUpAnchor(s State) (signUpKeys, error) {
 	i := s.signerIndex()
 	if i < 0 || s.Keys[i].Kind == kindRecovery {
@@ -75,7 +98,7 @@ func phoneSignUpAnchor(s State) (signUpKeys, error) {
 			k.recovery = append(k.recovery, key.Pub)
 		}
 	}
-	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}, k.recovery); err != nil {
+	if err := anchorChecks(s, policydoc.Anchor{Keys: k.admin, Threshold: k.threshold}); err != nil {
 		return signUpKeys{}, err
 	}
 	return k, nil

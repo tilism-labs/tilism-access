@@ -8,8 +8,8 @@ import (
 	"io"
 )
 
-// maxCodeLine is the most bytes of a typed line that are kept. The code is 8 characters, or 9 with its hyphen, so a
-// longer line is a typo, which is not counted.
+// maxCodeLine is the most bytes of a typed line that are kept. A pairing code is 8 characters, or 9 with its hyphen, and the
+// sign-up's code is 43, so a longer line is a typo, which is not counted.
 const maxCodeLine = 64
 
 // ErrNoCode is input that ends before any text, so that no code was given. It holds no byte of the input.

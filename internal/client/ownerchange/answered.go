@@ -12,6 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/readauth"
 )
 
 const (
@@ -149,22 +150,10 @@ func SignInOf(detail string) (SignIn, bool) {
 	}
 	id := detail[i+len(signInIDSep):]
 	method, identity, spaced := strings.Cut(detail[:i], " ")
-	if !names.ValidHex16(id) || !names.ValidMethod(method) || spaced && !validIdentity(method, identity) {
+	if !names.ValidHex16(id) || !names.ValidMethod(method) || spaced && !readauth.ValidIdentityDisplay(method, identity) {
 		return SignIn{}, false
 	}
 	return SignIn{Method: method, Identity: identity, MethodID: id}, true
-}
-
-func validIdentity(method, s string) bool {
-	switch method {
-	case names.MethodApple, names.MethodGoogle:
-		return names.ValidEmail(s)
-	case names.MethodGitHub:
-		login, ok := strings.CutPrefix(s, "@")
-		return ok && names.ValidGitHubLogin(login)
-	default:
-		return s != "" && names.Printable(s)
-	}
 }
 
 // LabelOf is the label of the device whose admin key or read key in d has the fingerprint fp, and "" for none. It

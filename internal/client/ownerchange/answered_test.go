@@ -97,6 +97,7 @@ func TestSignInOfReadsTheDetailBySpecRow18(t *testing.T) {
 		{"a passkey label with a comma and the words before an ID", "passkey Work, method 1, method " + id, SignIn{Method: "passkey", Identity: "Work, method 1", MethodID: id}, true},
 		{"a method with no identity", "google, method " + id, SignIn{Method: "google", MethodID: id}, true},
 		{"a detail with no ID", "github @octocat", SignIn{}, false},
+		{"a passkey label of 65 bytes", "passkey " + strings.Repeat("a", 65) + ", method " + id, SignIn{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

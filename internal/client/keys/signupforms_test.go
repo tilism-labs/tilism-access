@@ -155,6 +155,7 @@ type formRow struct {
 	drop    func(n int) bool
 	stdin   string
 	begin   bool
+	args    func(f *signUpFake) []string
 	usage   bool
 	failed  bool
 	stop    string
@@ -179,8 +180,24 @@ func TestTheFormsHoldEachGuard(t *testing.T) {
 	unavailable := func(int, *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
 		return nil, connect.NewError(connect.CodeUnavailable, "the checker is down")
 	}
+	published := func(t *testing.T, w *world, _ *signUpFake) {
+		t.Helper()
+		w.withMacKeys(t)
+		w.setState(t, func(s *State) { s.Published, s.Head = true, &Head{Version: 1, Hash: "sha256:00", Threshold: 1} })
+	}
 	code := newCode(t) + "\n"
 	for _, tc := range []formRow{
+		{name: "a begin on a published owner is refused and writes nothing", begin: true, failed: true, prepare: published},
+		{name: "a finish on a published owner is refused and sends nothing", stdin: code, failed: true, prepare: published},
+		{name: "a begin whose pin is no pin is a usage error and writes nothing", usage: true, prepare: func(t *testing.T, w *world, _ *signUpFake) { w.withMacKeys(t) },
+			args: func(f *signUpFake) []string {
+				return []string{"owner", "--begin", "--service", f.service.URL(), "--pin", "not a pin", "--console", signUpConsole, "--json"}
+			}},
+		{name: "a run record that doesn't read is start-again, and stays", stdin: code, stop: "start-again", keeps: true, prepare: func(t *testing.T, w *world, f *signUpFake) {
+			w.withMacKeys(t)
+			withRun(t, w, f)
+			writeFile(t, w.runFile(), "not a record")
+		}},
 		{name: "a state with the owner key and no recovery key writes no run file", begin: true, failed: true, prepare: func(t *testing.T, w *world, _ *signUpFake) {
 			w.withMacKeys(t)
 			w.setState(t, func(s *State) {
@@ -248,7 +265,10 @@ func TestTheFormsHoldEachGuard(t *testing.T) {
 			}
 			tc.prepare(t, w, f)
 			args := finishArgs
-			if tc.begin {
+			switch {
+			case tc.args != nil:
+				args = tc.args(f)
+			case tc.begin:
 				args = beginArgs(f)
 			}
 			r := w.appForm(t, tc.stdin, args...)

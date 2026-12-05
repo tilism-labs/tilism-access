@@ -118,7 +118,7 @@ func (c MethodChange) validPasskey() error {
 }
 
 func (c MethodChange) validIdentity() error {
-	byEmail := c.Provider != names.MethodGitHub
+	byEmail := names.DisplayOf(c.Provider) == names.DisplayEmail
 	switch {
 	case c.Credential != "" || c.KeyHash != "":
 		return fmt.Errorf("%w: a provider identity holds no credential or key_hash", ErrMalformed)

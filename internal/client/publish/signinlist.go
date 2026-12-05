@@ -74,9 +74,9 @@ func signInListOf(ctx context.Context, s *svc.Service, tenant string, read coord
 	return &l
 }
 
-// signInList counts a listed change as the signed add of a method only when its signature verifies in
-// [readauth.SignInMethodNamespace] under the admin keys of head and its aud and method match. A signature under a key
-// that head doesn't hold proves nothing, because a hostile coordination service can sign with any key it holds.
+// signInList counts a listed change as the signed add of a method only when its signature verifies in [readauth.SignInMethodNamespace] under the admin keys of head, its aud and
+// method match, and no signed remove of the method is newer. A signature under a key that head doesn't hold proves nothing, because a hostile coordination service can sign with
+// any key it holds.
 func signInList(head policydoc.Doc, aud string, methods []*ownerv1.SignInMethod, changes []*ownerv1.AppliedMethodChange) SignInList {
 	adds := signedAdds(head, aud, changes)
 	full, oldest := len(changes) >= maxListedChanges, oldestApplied(changes)
@@ -101,13 +101,17 @@ func signInList(head policydoc.Doc, aud string, methods []*ownerv1.SignInMethod,
 	return l
 }
 
+// signedAdds are the keys that signed the adds of changes that count as signed, by method identity. The newest signed
+// change of a method decides, so a method whose newest signed change is a remove has no signed add, and a service that
+// lists it again is judged as one that no signature added.
 func signedAdds(head policydoc.Doc, aud string, changes []*ownerv1.AppliedMethodChange) map[string]ssh.PublicKey {
 	keys := policydoc.NamespaceKeys(head)
 	adds := map[string]ssh.PublicKey{}
+	decided := map[string]bool{}
 	for _, applied := range changes {
 		doc, sig := applied.GetChange().GetPayload(), applied.GetChange().GetSig()
 		c, err := readauth.ParseMethodChange(doc)
-		if err != nil || c.Op != readauth.OpAdd || c.Aud != aud {
+		if err != nil || c.Aud != aud || (c.Op != readauth.OpAdd && c.Op != readauth.OpRemove) {
 			continue
 		}
 		key, err := sshsig.Verify(keys, readauth.SignInMethodNamespace, doc, sig)
@@ -115,7 +119,11 @@ func signedAdds(head policydoc.Doc, aud string, changes []*ownerv1.AppliedMethod
 			continue
 		}
 		id := methodIdentity(c.Provider, c.Subject, c.KeyHash)
-		if _, seen := adds[id]; !seen {
+		if decided[id] {
+			continue
+		}
+		decided[id] = true
+		if c.Op == readauth.OpAdd {
 			adds[id] = key
 		}
 	}
