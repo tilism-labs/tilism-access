@@ -46,6 +46,10 @@ type PendingRequest struct {
 	Head      string
 	OwnHead   bool
 	Identity  PendingIdentity
+
+	// held is whether that head already holds the request's device ([requestDeviceHeld]); only the terminal's choice
+	// between the question and the code uses it.
+	held bool
 }
 
 // PendingIdentity is the sign-in identity that made a join request, which no signature backs.
@@ -179,6 +183,7 @@ func pendingRequestOf(req agentdoc.JoinRequest, head policydoc.Parsed, identity 
 	return PendingRequest{
 		RequestID: req.RequestID, Label: req.Label, Kind: req.Kind, TS: time.Unix(int64(req.TS), 0), //nolint:gosec // G115: DecodeJoinRequest's grammar bounds ts
 		Version: req.Version, Head: req.Head, OwnHead: checkRequestHead(head, req) == nil, Identity: identity,
+		held: requestDeviceHeld(head, req),
 	}
 }
 

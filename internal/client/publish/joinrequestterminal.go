@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
@@ -17,28 +18,89 @@ import (
 
 var errRequestsForLabel = errors.New("more than 1 new device asks to join under this name, so nothing was answered or asked")
 
-// requestsFor is the live join requests that verified and ask for label, under a head that this device follows. A
-// coordination service that does not serve join requests has none.
-func (p Publisher) requestsFor(ctx context.Context, label string) ([]PendingRequest, error) {
+var errKeptRequestsForLabel = errors.New("this device kept more than 1 published request under this name, so no confirmation code was shown")
+
+// requestsFor is the live join requests that verified and ask for label and whose device the head does not hold yet. When
+// none is left it also gives the request, if there is 1, whose device the head holds already, so that the terminal shows its
+// confirmation code again and asks nothing.
+func (p Publisher) requestsFor(ctx context.Context, label string) (open []PendingRequest, published *PendingRequest, err error) {
 	p.Admin.Out = io.Discard
 	a := &Approval{p: p, rules: deviceRules}
 	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return a.open(ctx, paths, s) }); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var listed Pending
 	switch err := a.listRequests(ctx, &listed); {
 	case coordinator.Unimplemented(err):
-		return nil, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
-	var named []PendingRequest
+	var held []PendingRequest
 	for _, r := range listed.Requests {
-		if r.Label == label {
-			named = append(named, r)
+		switch {
+		case r.Label != label:
+		case r.held:
+			held = append(held, r)
+		default:
+			open = append(open, r)
 		}
 	}
-	return named, nil
+	if len(open) > 0 {
+		return open, nil, nil
+	}
+	published, err = a.publishedRequestFor(ctx, label, held)
+	return nil, published, err
+}
+
+// publishedRequestFor is the request of label whose device the followed head holds, from the live ones and the kept ones, or
+// nil. A request that is both live and kept counts once, and one whose device is not in the head, such as one a revoke removed,
+// is not offered.
+func (a *Approval) publishedRequestFor(ctx context.Context, label string, held []PendingRequest) (*PendingRequest, error) {
+	pins, err := join.OpenRequestPins(a.paths.Owner, a.p.Admin.Now())
+	if err != nil {
+		return nil, err
+	}
+	kept, err := pins.KeptRequests()
+	if err != nil {
+		return nil, err
+	}
+	found := slices.Clone(held)
+	for _, stored := range kept {
+		req, err := join.VerifyRequest(ctx, a.v, a.sess.tenant, stored)
+		switch {
+		case didNotRun(ctx, err):
+			return nil, fmt.Errorf("a kept join request could not be checked, so nothing was shown: %w", err)
+		case err != nil || req.Decoded().Label != label:
+			continue
+		case !requestDeviceHeld(a.head, req.Decoded()):
+			continue
+		case slices.ContainsFunc(found, func(f PendingRequest) bool { return f.RequestID == req.ID() }):
+			continue
+		}
+		identity, err := pendingIdentity(stored)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, pendingRequestOf(req.Decoded(), a.head, identity))
+	}
+	switch len(found) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &found[0], nil
+	}
+	return nil, errKeptRequestsForLabel
+}
+
+func (p Publisher) showRequestAgainInTerminal(ctx context.Context, req PendingRequest) error {
+	res, err := p.approveJoinRequest(ctx, RequestArgs{Label: req.Label, RequestID: req.RequestID})
+	switch {
+	case err != nil:
+		return err
+	case res.End != DeviceEndJoined:
+		return fmt.Errorf("the confirmation code of %s could not be shown again, because its request ended %q", canon.ShellWord(req.Label), res.End)
+	}
+	return p.endRequestInTerminal(res)
 }
 
 // approveRequestInTerminal asks y/N whether to approve the 1 live join request for LABEL. A no is the Reject, and a yes to the

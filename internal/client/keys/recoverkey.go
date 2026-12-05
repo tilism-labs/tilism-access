@@ -230,7 +230,7 @@ func (a Admin) AppRecoveryGate(ctx context.Context, k Key) (*gate.Gate, error) {
 // appRecoveryOpenRefusal is the error of the recovery key file at path when an opening of the app's recovery failed: 3 wrong
 // passphrases say so with the path, and any other error is said as it is.
 func appRecoveryOpenRefusal(path string, err error) error {
-	if errors.Is(err, errRecoveryPassphraseWrong) {
+	if errors.Is(err, ErrRecoveryPassphraseWrong) {
 		return fmt.Errorf("%w for the key file %s, so the recovery key signed nothing more. Find the passphrase that was saved with the recovery key, and recover again", err, path)
 	}
 	return fmt.Errorf("the recovery key file %s did not sign: %w", path, err)

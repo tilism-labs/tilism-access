@@ -175,7 +175,24 @@ func consoleChange(head, next policydoc.Doc) []Change {
 	if len(head.RecoveryKeys()) > 0 {
 		words += ", and this change needs a recovery key's signature"
 	}
-	return []Change{{Words: words, Widens: n != ""}}
+	return []Change{{Words: words + ". " + consoleMoveCost(n), Widens: n != ""}}
+}
+
+// ConsoleMoveWarning is what a move of the console to another address costs the owner, shown by every description of a policy
+// whose console_url is set and differs from the head's. The decoder says the same 2 sentences.
+const ConsoleMoveWarning = "Passkeys work only at the address where they were made, so every passkey must be added again at the new address. " +
+	"If you sign in with Google, GitHub or Apple, that sign-in works at the new address only once your coordination service has registered it with them."
+
+// ConsoleRemovedWarning is what a move that drops console_url costs the owner, in place of [ConsoleMoveWarning]. The decoder
+// says the same 2 sentences.
+const ConsoleRemovedWarning = "Your account no longer names a Console, so every session in the Console ends. " +
+	"Passkeys work only at the address where they were made, so every passkey must be added again once your account names a Console again."
+
+func consoleMoveCost(next string) string {
+	if next == "" {
+		return ConsoleRemovedWarning
+	}
+	return ConsoleMoveWarning
 }
 
 func consoleWords(u string) string {

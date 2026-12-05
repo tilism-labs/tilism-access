@@ -244,30 +244,46 @@ func Fits(limit int64, objects ...int) error {
 	return nil
 }
 
-// Classify holds c, whose policy is doc, to what every change that this device made is: each of its documents has 1 signature
-// by 1 of trusted, and the key list may have 1 by each. A signature by a key outside trusted wraps [ErrForeign], and any other
-// fault, including no signature, is malformed.
-func Classify(c Change, doc policydoc.Doc, trusted []ssh.PublicKey) error {
+// Classify holds c, whose policy is doc, to what every change that this device made is: each document has 1 signature by 1 of
+// trusted, the key list may have 1 by each, and the policy 1 more by 1 of recovery. A signature by any other key wraps
+// [ErrForeign], and any other fault, including no signature, is malformed.
+func Classify(c Change, doc policydoc.Doc, trusted, recovery []ssh.PublicKey) (signers []ssh.PublicKey, err error) {
 	wantList, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(c.policy())))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !bytes.Equal(wantList, c.Pair.GetKeylist().GetObject()) {
-		return errors.New("its key list is not the key list of its policy")
+		return nil, errors.New("its key list is not the key list of its policy")
 	}
 	documents := []document{
-		{policydoc.Namespace, policydoc.Namespace, c.Pair.GetPolicy(), 1},
-		{policydoc.KeyListNamespace, policydoc.KeyListNamespace, c.Pair.GetKeylist(), max(1, len(trusted))},
+		{policydoc.Namespace, policydoc.Namespace, c.Pair.GetPolicy(), 1, recovery},
+		{policydoc.KeyListNamespace, policydoc.KeyListNamespace, c.Pair.GetKeylist(), max(1, len(trusted)), nil},
 	}
 	for _, g := range c.Grants {
-		documents = append(documents, document{"set of access rules for " + g.Server, bundle.NamespaceGrants, g.Request.GetGrants(), 1})
+		documents = append(documents, document{"set of access rules for " + g.Server, bundle.NamespaceGrants, g.Request.GetGrants(), 1, nil})
 	}
-	for _, d := range documents {
-		if err := d.classify(trusted); err != nil {
-			return err
+	for i, d := range documents {
+		by, err := d.classify(trusted)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			signers = by
 		}
 	}
-	return nil
+	return signers, nil
+}
+
+// RecoveryKeys are the recovery keys of head, parsed, which [Classify] lets sign a policy that follows head. A line that is
+// no key signs nothing, so it is left out.
+func RecoveryKeys(head policydoc.Doc) []ssh.PublicKey {
+	var out []ssh.PublicKey
+	for _, line := range head.RecoveryKeys() {
+		if pub, err := names.KeyLine(line); err == nil {
+			out = append(out, pub)
+		}
+	}
+	return out
 }
 
 // SignedByAny holds that at least 1 signature of c's policy is by a key of trusted, and says nothing of the other documents of
@@ -291,30 +307,42 @@ type document struct {
 	name, namespace string
 	entry           *commonv1.Entry
 	most            int
+	extra           []ssh.PublicKey
 }
 
-// classify is [Classify] for 1 document: no signature, more than d.most, or 2 by 1 key is malformed, and each signature
-// must be by a key of trusted. A signature by another key is [ErrForeign] even beside others, so that a document that 2
-// devices signed is not taken for a malformed one.
-func (d document) classify(trusted []ssh.PublicKey) error {
+// classify is [Classify] for 1 document, and the keys that signed it: no signature, more than d.most by trusted keys, more
+// than 1 by d.extra, none by trusted, or 2 by 1 key is malformed, and each signature must be by a key of trusted or d.extra.
+// A signature by another key is [ErrForeign] even beside others, so that a document that 2 devices signed is not taken for a
+// malformed one.
+func (d document) classify(trusted []ssh.PublicKey) ([]ssh.PublicKey, error) {
 	sigs := d.entry.GetSigs()
 	if len(sigs) == 0 {
-		return fmt.Errorf("its %s has 0 signatures, and a published policy has 1", d.name)
+		return nil, fmt.Errorf("its %s has 0 signatures, and a published policy has 1", d.name)
 	}
 	signed := make(map[string]bool, len(sigs))
+	by := make([]ssh.PublicKey, 0, len(sigs))
+	extras := 0
 	for _, sig := range sigs {
 		key, err := sshsig.Verify(trusted, d.namespace, d.entry.GetObject(), sig)
+		if errors.Is(err, sshsig.ErrUntrustedKey) && len(d.extra) > 0 {
+			if extraKey, extraErr := sshsig.Verify(d.extra, d.namespace, d.entry.GetObject(), sig); extraErr == nil {
+				key, err = extraKey, nil
+				extras++
+			}
+		}
 		if err != nil {
 			reason := fmt.Errorf("its signature in %s is not by the key that signs for this device now: %w", d.name, err)
 			if errors.Is(err, sshsig.ErrUntrustedKey) {
-				return fmt.Errorf("%w: %w", ErrForeign, reason)
+				return nil, fmt.Errorf("%w: %w", ErrForeign, reason)
 			}
-			return reason
+			return nil, reason
 		}
 		signed[sshsig.SecretID(key)] = true
+		by = append(by, key)
 	}
-	if len(sigs) > d.most || len(signed) != len(sigs) {
-		return fmt.Errorf("its %s has %d signatures by %d keys, and a published policy has 1 for each key, at most %d", d.name, len(sigs), len(signed), d.most)
+	own := len(sigs) - extras
+	if own == 0 || own > d.most || extras > 1 || len(signed) != len(sigs) {
+		return nil, fmt.Errorf("its %s has %d signatures by %d keys, and a published policy has 1 for each key, at most %d of this device's and %d of a recovery key", d.name, len(sigs), len(signed), d.most, min(1, len(d.extra)))
 	}
-	return nil
+	return by, nil
 }

@@ -2,6 +2,7 @@
 
 use super::need::Need;
 use super::report::{Action, Kind, Report};
+use super::services::{console_moves, warned};
 use crate::change::operator_name;
 use crate::description::{Description, Detail};
 use crate::head::Step;
@@ -98,11 +99,14 @@ fn open(facts: &Facts<'_>) -> Option<Text> {
     (!values.is_empty()).then(|| joined(" ", values))
 }
 
-/// The old and the new `console_url` of a change, or `None` when the console stays.
+/// The old and the new `console_url` of a change, with what the move costs the owner, or `None` when the console stays.
 fn console(facts: &Facts<'_>) -> Option<Text> {
-    let (was, now) = (facts.stored?.console_url(), facts.doc.console_url());
-    let sentence = match (was, now) {
-        (Some(was), Some(now)) if was != now => Text::join([
+    let stored = facts.stored?;
+    if !console_moves(stored, facts.doc) {
+        return None;
+    }
+    let sentence = match (stored.console_url(), facts.doc.console_url()) {
+        (Some(was), Some(now)) => Text::join([
             Text::fixed("The console URL changes from "),
             escape(was),
             Text::fixed(" to "),
@@ -119,9 +123,10 @@ fn console(facts: &Facts<'_>) -> Option<Text> {
             escape(was),
             Text::fixed(" is no longer named."),
         ]),
-        _ => return None,
+        // `console_moves` is false for 2 absent URLs, so no move reaches this arm.
+        (None, None) => return None,
     };
-    Some(sentence)
+    Some(warned(sentence, facts.doc.console_url()))
 }
 
 /// What the document is against the stored policy: its version, where it stands and what it needs, or why it is

@@ -21,6 +21,7 @@ import (
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func entryOf(object string) *commonv1.Entry {
@@ -306,4 +307,68 @@ func TestAwaitsNamesWhatEachCountOfCheck5StillNeeds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAKeptPolicyMayCarry1MoreSignatureOnlyByARecoveryKeyOfTheHead(t *testing.T) {
+	device, phone, backup := newSigner(t), newSigner(t), newSigner(t)
+	line := func(s ssh.Signer) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey()))) }
+	doc := policydoc.Doc{Tenant: "123e4567-e89b-42d3-a456-426614174000", Version: 2, AdminThreshold: 1, AdminKeys: policydoc.NewList(
+		policydoc.AdminKey{Key: line(device), Label: "mac", Kind: "software"},
+		policydoc.AdminKey{Key: line(phone), Label: "phone", Kind: "software"},
+		policydoc.AdminKey{Key: line(backup), Label: "backup-1", Kind: policydoc.KindRecovery})}
+	policy := []byte("a policy")
+	list, err := policydoc.EncodeKeyList(policydoc.NewKeyList(doc, policydoc.Hash(policy)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(s ssh.Signer, namespace string, msg []byte) []byte {
+		sig, err := sshsig.Sign(s, namespace, msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	recovery := RecoveryKeys(doc)
+	tests := []struct {
+		name      string
+		signers   []ssh.Signer
+		foreign   bool
+		malformed bool
+	}{
+		{name: "the device's and the recovery key's", signers: []ssh.Signer{device, backup}},
+		{name: "the device's and another admin key's", signers: []ssh.Signer{device, phone}, foreign: true},
+		{name: "the recovery key's alone", signers: []ssh.Signer{backup}, malformed: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sigs := make([][]byte, 0, len(tc.signers))
+			for _, s := range tc.signers {
+				sigs = append(sigs, sign(s, policydoc.Namespace, policy))
+			}
+			c := Change{Pair: &ownerv1.PublishPolicyRequest{
+				Policy:  &commonv1.Entry{Object: policy, Sigs: sigs},
+				Keylist: &commonv1.Entry{Object: list, Sigs: [][]byte{sign(device, policydoc.KeyListNamespace, list)}},
+			}}
+			got, err := Classify(c, doc, []ssh.PublicKey{device.PublicKey()}, recovery)
+			switch {
+			case errors.Is(err, ErrForeign) != tc.foreign || (err != nil) != (tc.foreign || tc.malformed):
+				t.Fatalf("Classify = %v, want foreign %v and malformed %v", err, tc.foreign, tc.malformed)
+			case err == nil && len(got) != len(tc.signers):
+				t.Errorf("Classify gave %d signers of the policy, want %d", len(got), len(tc.signers))
+			}
+		})
+	}
+}
+
+func newSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -98,12 +99,9 @@ func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string) 
 	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return a.open(ctx, paths, s) }); err != nil {
 		return nil, err
 	}
-	stored, err := coordinator.GetJoinRequest(ctx, a.sess.service, a.sess.tenant, a.sess.read, requestID)
-	switch {
-	case coordinator.Unauthenticated(err):
-		return nil, coordinator.RefusedReadToken("the read of the join request", "Nothing was answered", err)
-	case err != nil:
-		return nil, fmt.Errorf("the join request could not be read, so nothing was answered: %w", err)
+	stored, err := a.readJoinRequest(ctx, requestID)
+	if err != nil {
+		return nil, err
 	}
 	req, err := join.VerifyRequest(ctx, a.v, a.sess.tenant, stored)
 	if err != nil {
@@ -123,9 +121,35 @@ func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string) 
 	return &RequestApproval{a: a, req: req, stored: stored, shown: pendingRequestOf(got, a.head, identity)}, nil
 }
 
+// readJoinRequest answers a not_found from the request that this device kept when it published the request's device
+// ([join.Pins.KeptRequest]), and from nothing else. Any other failure of the service, and a request that nothing kept, are the
+// errors that a first run gets.
+func (a *Approval) readJoinRequest(ctx context.Context, requestID string) (*ownerv1.StoredJoinRequest, error) {
+	stored, err := coordinator.GetJoinRequest(ctx, a.sess.service, a.sess.tenant, a.sess.read, requestID)
+	switch {
+	case err == nil:
+		return stored, nil
+	case coordinator.Unauthenticated(err):
+		return nil, coordinator.RefusedReadToken("the read of the join request", "Nothing was answered", err)
+	case coordinator.NotFound(err):
+		pins, perr := join.OpenRequestPins(a.paths.Owner, a.p.Admin.Now())
+		if perr != nil {
+			return nil, perr
+		}
+		kept, kerr := pins.KeptRequest(requestID)
+		if kerr != nil {
+			return nil, kerr
+		}
+		if kept != nil {
+			return kept, nil
+		}
+	}
+	return nil, fmt.Errorf("the join request could not be read, so nothing was answered: %w", err)
+}
+
 // Run is steps 2 to 9 of the approver's steps for args, in their order, or the Reject or the NotMe. Steps 2 to 5 refuse before
-// anything is answered, and step 6 keeps E before it posts it, so a rerun posts the same E. A rerun takes each step's own earlier
-// result, so it goes on where the last run stopped.
+// anything is answered, and step 6 keeps E before it posts it, so a rerun posts the same E. A rerun takes each step's own
+// earlier result, so it goes on where the last run stopped.
 func (r *RequestApproval) Run(ctx context.Context, args RequestArgs) (RequestResult, error) {
 	switch {
 	case args.Reject:
@@ -141,17 +165,17 @@ func (r *RequestApproval) Run(ctx context.Context, args RequestArgs) (RequestRes
 	if err := r.req.Pin(pins); err != nil {
 		return RequestResult{}, fmt.Errorf("%w, so nothing was answered or asked. Reject it, and the new device signs in again", err)
 	}
+	if res, shown, err := r.again(pins); err != nil || shown {
+		return res, err
+	}
 	if err := r.req.CheckWindow(now); err != nil {
 		return RequestResult{}, fmt.Errorf("%w, so nothing was answered or asked. Check this device's clock, and the new device signs in again", err)
 	}
 	if err := checkRequestHead(r.a.head, r.req.Decoded()); err != nil {
 		return RequestResult{}, fmt.Errorf("%w, so nothing was answered or asked. Approve it on a device that follows the newest policy, or the new device signs in again", err)
 	}
-	// A head that holds the request's device already is a rerun after the publish landed, which still shows the confirmation.
-	if !r.published() {
-		if err := checkJoinRequest(r.a.head, r.req.Decoded()); err != nil {
-			return RequestResult{}, err
-		}
+	if err := checkJoinRequest(r.a.head, r.req.Decoded()); err != nil {
+		return RequestResult{}, err
 	}
 	answer, err := pins.Answer(r.req.ID(), rand.Reader)
 	defer clear(answer)
@@ -185,12 +209,36 @@ func (r *RequestApproval) Run(ctx context.Context, args RequestArgs) (RequestRes
 	if err != nil {
 		return RequestResult{}, r.cancelAfter(ctx, fmt.Errorf("the new device's reveal could not be held to its request: %w", err))
 	}
-	return r.takeCode(ctx, args, pins, expected)
+	return r.takeCode(ctx, args, pins, expected, nonce)
+}
+
+// again shows the same confirmation code, with the end [DeviceEndJoined], for a request whose device this device published, and
+// answers, asks and signs nothing. A device that the head does not hold, such as one a revoke removed, or a request that nothing
+// kept or that [join.ConfirmLife] has passed, is not shown, so the run goes on.
+func (r *RequestApproval) again(pins *join.Pins) (res RequestResult, shown bool, err error) {
+	if !r.published() {
+		return RequestResult{}, false, nil
+	}
+	confirm, err := r.req.ConfirmKept(pins)
+	if err != nil {
+		return RequestResult{}, false, fmt.Errorf("the confirmation code of the published device could not be made again: %w", err)
+	}
+	if confirm == nil {
+		return RequestResult{}, false, nil
+	}
+	res = r.result()
+	res.End, res.Confirm = DeviceEndJoined, confirm
+	return res, true, nil
 }
 
 func (r *RequestApproval) published() bool {
-	req := r.req.Decoded()
-	return holdsDevice(r.a.head.Doc(), deviceNamed(req.Label, req.Key, req.Kind, req.ReadKey, req.SealKey))
+	return requestDeviceHeld(r.a.head, r.req.Decoded())
+}
+
+// requestDeviceHeld is how every path tells a request whose device this device published already from one that waits for the
+// owner.
+func requestDeviceHeld(head policydoc.Parsed, req agentdoc.JoinRequest) bool {
+	return holdsDevice(head.Doc(), deviceNamed(req.Label, req.Key, req.Kind, req.ReadKey, req.SealKey))
 }
 
 // answer posts step 6's E and reports elsewhere when the request holds another device's answer. A request that holds this E
@@ -254,7 +302,7 @@ func (r *RequestApproval) awaitReveal(ctx context.Context, until time.Time) (rev
 
 // takeCode counts the typed code through the run's 1 count ([countInput]) and publishes on a match. A typo counts for
 // nothing, a code that differs is 1 more miss, and the 3rd cancels the run with MISMATCH and ends `mismatch`.
-func (r *RequestApproval) takeCode(ctx context.Context, args RequestArgs, pins *join.Pins, expected *join.Expected) (RequestResult, error) {
+func (r *RequestApproval) takeCode(ctx context.Context, args RequestArgs, pins *join.Pins, expected *join.Expected, nonce []byte) (RequestResult, error) {
 	if !args.hasCode() {
 		return r.waitsForCode(pins, "")
 	}
@@ -286,12 +334,15 @@ func (r *RequestApproval) takeCode(ctx context.Context, args RequestArgs, pins *
 	case err != nil:
 		return RequestResult{}, err
 	}
-	return r.approve(ctx, m, expected)
+	return r.approve(ctx, m, expected, pins, nonce)
 }
 
-// approve publishes the device that the match carries ([RequestApproval.PublishDevice]) and only then gives the
-// confirmation code, which [join.Expected.Confirm] gives only for that match.
-func (r *RequestApproval) approve(ctx context.Context, m join.Matched, expected *join.Expected) (RequestResult, error) {
+// approve keeps what the confirmation code is computed from ([join.Request.Keep]) before the publish, so that a stop between
+// them still leaves the code to show again.
+func (r *RequestApproval) approve(ctx context.Context, m join.Matched, expected *join.Expected, pins *join.Pins, nonce []byte) (RequestResult, error) {
+	if err := r.req.Keep(pins, m, r.stored, nonce); err != nil {
+		return RequestResult{}, fmt.Errorf("the request could not be kept to show its confirmation code again, so nothing was published: %w", err)
+	}
 	if _, err := r.PublishDevice(ctx, m); err != nil {
 		return RequestResult{}, err
 	}

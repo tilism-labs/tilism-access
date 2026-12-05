@@ -342,6 +342,8 @@ func (e capRefusal) Unwrap() error { return e.error }
 
 func Unauthenticated(err error) bool { return connect.CodeOf(err) == connect.CodeUnauthenticated }
 
+func NotFound(err error) bool { return connect.CodeOf(err) == connect.CodeNotFound }
+
 func Unimplemented(err error) bool { return connect.CodeOf(err) == connect.CodeUnimplemented }
 
 // RefusedToken is err, the service's refusal of the call token that signs what, with what the owner can do about it. kept

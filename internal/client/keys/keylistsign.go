@@ -79,7 +79,7 @@ func recoveryKeyName(n, count int) string { return fmt.Sprintf("recovery key %d 
 // that a program that answers for the person and keeps answering wrong is not run for ever.
 const recoveryPassphraseTries = 3
 
-var errRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
+var ErrRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
 
 func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc.KeyList, list []byte) ([]byte, error) {
 	if err := listNames(kl, k); err != nil {
@@ -126,21 +126,28 @@ func listNames(kl policydoc.KeyList, k Key) error {
 
 // signKeyListBy returns the signature of list by the signer behind g, verified under pub before it is returned.
 func signKeyListBy(g *gate.Gate, pub ssh.PublicKey, k Key, list []byte) ([]byte, error) {
-	if err := g.Register(policydoc.KeyListNamespace, list); err != nil {
+	return signVerified(g, pub, k.Label, policydoc.KeyListNamespace, list)
+}
+
+// signVerified is the armored signature of msg in namespace by the signer behind g, verified under pub before it is
+// returned, so that a signer that answers with another key's signature signs nothing that is kept.
+func signVerified(g *gate.Gate, pub ssh.PublicKey, label, namespace string, msg []byte) ([]byte, error) {
+	if err := g.Register(namespace, msg); err != nil {
 		return nil, err
 	}
-	armored, err := sshsig.Sign(g, policydoc.KeyListNamespace, list)
+	armored, err := sshsig.Sign(g, namespace, msg)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := sshsig.Verify([]ssh.PublicKey{pub}, policydoc.KeyListNamespace, list, armored); err != nil {
-		return nil, fmt.Errorf("the signature does not verify under the key recorded for %s: %w", k.Label, err)
+	if _, err := sshsig.Verify([]ssh.PublicKey{pub}, namespace, msg, armored); err != nil {
+		return nil, fmt.Errorf("the signature does not verify under the key recorded for %s: %w", label, err)
 	}
 	return armored, nil
 }
 
-// openKeyListSigner opens k to sign the first key list. [signKeyListBy] verifies the signature under the key recorded for
-// k, so a gate of another key signs nothing that is kept.
+// openKeyListSigner opens k to sign the first key list, or for the recovery signer. [signKeyListBy] verifies the signature
+// under the key recorded for k, and [RecoverySigner.Sign] under the head's line of it, so a gate of another key signs
+// nothing that is kept.
 func (a Admin) openKeyListSigner(ctx context.Context, k Key, name string) (*gate.Gate, ssh.PublicKey, error) {
 	switch {
 	case k.Kind == kindRecovery && a.callRecovery != nil:
@@ -170,7 +177,7 @@ func (a Admin) openRecoveryFile(ctx context.Context, k Key, p recoveryPrompt) (*
 }
 
 // askRecoveryPassphrase asks a recovery key file's passphrase again after a wrong or empty answer, up to [recoveryPassphraseTries]
-// times, and then it is [errRecoveryPassphraseWrong]. Any other error ends the tries, so an askpass program that fails, as one does
+// times, and then it is [ErrRecoveryPassphraseWrong]. Any other error ends the tries, so an askpass program that fails, as one does
 // when the person cancels, is asked once.
 func (a Admin) askRecoveryPassphrase(ctx context.Context, path string, p recoveryPrompt, open func(signer.Ask) (*gate.Gate, error)) (*gate.Gate, error) {
 	prompt := fmt.Sprintf("Enter passphrase for %s (%s): ", p.name, path)
@@ -191,7 +198,7 @@ func (a Admin) askRecoveryPassphrase(ctx context.Context, path string, p recover
 		}
 		reason = p.retry + "\n"
 	}
-	return nil, errRecoveryPassphraseWrong
+	return nil, ErrRecoveryPassphraseWrong
 }
 
 // keyListRefusal is the error for a key that did not sign the first key list. A recovery key whose file is gone or whose
@@ -201,7 +208,7 @@ func (a Admin) keyListRefusal(k Key, err error) error {
 	switch {
 	case k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist):
 		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: its key file %s is not there. %s Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, kept, err)}
-	case errors.Is(err, errRecoveryPassphraseWrong):
+	case errors.Is(err, ErrRecoveryPassphraseWrong):
 		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: %w for its key file %s. %s Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path, kept)}
 	}
 	return fmt.Errorf("%s did not sign the key list. %s Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, kept, err)

@@ -158,7 +158,9 @@ func (m *Removal) earlierPairSendable(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	switch err := changes.Classify(kept, doc, []ssh.PublicKey{own}); {
+	// A kept console move carries the signature of a recovery key of the head, which `publish --json` sends as this device's
+	// change, so it is never another admin key's.
+	switch _, err := changes.Classify(kept, doc, []ssh.PublicKey{own}, changes.RecoveryKeys(m.r.head.Doc())); {
 	case errors.Is(err, changes.ErrForeign):
 		return fmt.Errorf("%w: another admin key signed it", ErrRemovalKeptChange)
 	case err != nil:

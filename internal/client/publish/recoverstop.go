@@ -37,15 +37,32 @@ const (
 	// stopOtherAccount is a key list that FILE's key signed, or a head that the walk reaches, for another tenant than
 	// --confirm-tenant.
 	stopOtherAccount = "other-account"
+	stopConfirmMove  = "confirm-move"
+	stopConsolePair  = "console-pair-first"
+	stopOtherKey     = "other-key"
+	stopNotSigned    = "not-signed"
 	stopOther        = "other"
 )
 
-// stopIDs maps the sentinel of a stop to its id, and [stopOf] is its 1 reader. Rows match with [errors.Is], so the first row that
-// the error wraps decides, and a stop that no row names is [stopOther].
-var stopIDs = []struct {
+// stopTable maps the sentinel of a stop to its id, matched with [errors.Is], so the first row that the error wraps decides
+// when it wraps more than 1. A stop that no row names is [stopOther].
+type stopTable []struct {
 	sentinel error
 	id       string
-}{
+}
+
+func (t stopTable) of(err error) string {
+	for _, row := range t {
+		if errors.Is(err, row.sentinel) {
+			return row.id
+		}
+	}
+	return stopOther
+}
+
+// stopIDs is the table of the forms that share their stops. A step that returns a new kind of stop adds its row here and
+// nowhere else, except a console move's, whose stops are [consoleMoveStops].
+var stopIDs = stopTable{
 	{errAppRecoverThreshold, stopThreshold},
 	{errAppRecoverCarry, stopCarry},
 	{errAppRecoverCarryTooLarge, stopCarry},
@@ -77,14 +94,7 @@ var stopIDs = []struct {
 	{join.ErrOtherTenant, stopOtherAccount},
 }
 
-func stopOf(err error) string {
-	for _, row := range stopIDs {
-		if errors.Is(err, row.sentinel) {
-			return row.id
-		}
-	}
-	return stopOther
-}
+func stopOf(err error) string { return stopIDs.of(err) }
 
 type thresholdStop struct {
 	error

@@ -101,6 +101,33 @@ func TestThePinStoreKeepsOneJoinPerInviteAndRefusesWhatItCannotTrust(t *testing.
 			}
 			return back.Pin(pinID, pinOther, pinEnd)
 		}},
+		{name: "a kept request goes at the request's ts plus 86,430 seconds and its pin stays", run: func(t *testing.T, owner string) error {
+			open := func(now time.Time) *Pins {
+				p, err := OpenRequestPins(owner, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			end := frozen.Add(requestRun)
+			p := open(frozen)
+			if err := p.Pin(pinID, pinJoin, end); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.keep(pinID, []byte("the request")); err != nil {
+				t.Fatal(err)
+			}
+			kept := filepath.Join(owner, localstate.JoinRequestPinsDir, keptName(pinID))
+			open(frozen.Add(ConfirmLife))
+			if _, err := os.Lstat(kept); err != nil {
+				t.Errorf("the kept request at ts plus 86,430 seconds: %v, want it kept", err)
+			}
+			open(frozen.Add(ConfirmLife + time.Second))
+			if _, err := os.Lstat(kept); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the kept request a second after: %v, want it swept", err)
+			}
+			return open(frozen).Pin(pinID, pinJoin, end)
+		}},
 		{name: "a code that differs counts only with its invite's pin", wantErr: true, run: func(t *testing.T, owner string) error {
 			_, err := openPins(t, owner, frozen).Miss(pinID)
 			return err

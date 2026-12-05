@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,6 +30,9 @@ const (
 	// sweeps the temporary files that a crash left for the invite.
 	pinSkew    = 30 * time.Second
 	maxPinFile = 128
+	// maxKeptFile caps the read of a kept request: a signed join request of at most 2,048 bytes with its signature, the 2
+	// values that the run read and the sign-in identity.
+	maxKeptFile = 16 << 10
 )
 
 // ErrPinned is a join of an invite for which this device pinned another join. The approver refuses with it and cancels
@@ -44,16 +48,18 @@ type Pins struct{ dir string }
 // pin. It removes the temporary files of every pin whose invite's expires plus 30 seconds is before now, and keeps the
 // pin and its count.
 func OpenPins(owner string, now time.Time) (*Pins, error) {
-	return openPinsIn(filepath.Join(owner, localstate.InvitePinsDir), now)
+	return openPinsIn(filepath.Join(owner, localstate.InvitePinsDir), now, 0)
 }
 
 // OpenRequestPins is [OpenPins] for the join requests of device-signin, in a directory of its own. A request_id is chosen by
 // the new device, so 1 directory would let a joiner name its request after an invite whose pin and count this device keeps.
 func OpenRequestPins(owner string, now time.Time) (*Pins, error) {
-	return openPinsIn(filepath.Join(owner, localstate.JoinRequestPinsDir), now)
+	return openPinsIn(filepath.Join(owner, localstate.JoinRequestPinsDir), now, ConfirmLife-requestRun)
 }
 
-func openPinsIn(dir string, now time.Time) (*Pins, error) {
+// openPinsIn is the 1 body of [OpenPins] and [OpenRequestPins]. keptFor is how long past a pin's expires its kept request
+// stays, and 0 for a store that keeps none.
+func openPinsIn(dir string, now time.Time, keptFor time.Duration) (*Pins, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("join: the invite pins: %w", err)
 	}
@@ -77,6 +83,11 @@ func openPinsIn(dir string, now time.Time) (*Pins, error) {
 		if now.After(expires.Add(pinSkew)) {
 			if err := p.sweep(name, names); err != nil {
 				return nil, err
+			}
+		}
+		if keptFor > 0 && slices.Contains(names, keptName(name)) && now.After(expires.Add(keptFor)) {
+			if err := os.Remove(filepath.Join(dir, keptName(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("join: sweep the ended request's kept confirmation: %w", err)
 			}
 		}
 	}
@@ -330,7 +341,9 @@ func (p *Pins) create(name string, data []byte) error {
 
 // read returns the pin file name of the store. It opens the file with O_NOFOLLOW, so that a link is refused, and O_NONBLOCK,
 // so that a FIFO can't hang the open, and judges the Fstat by [localstate.PrivateFileFault] before a bounded read.
-func (p *Pins) read(name string) ([]byte, error) {
+func (p *Pins) read(name string) ([]byte, error) { return p.readUpTo(name, maxPinFile) }
+
+func (p *Pins) readUpTo(name string, limit int) ([]byte, error) {
 	path := filepath.Join(p.dir, name)
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: an invite_id that CheckID held to hex, in the store's directory
 	if err != nil {
@@ -344,12 +357,12 @@ func (p *Pins) read(name string) ([]byte, error) {
 	if why := localstate.PrivateFileFault(fi, os.Geteuid()); why != "" {
 		return nil, fmt.Errorf("join: the invite pin %s %s", path, why)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxPinFile+1))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("join: the invite pin: %w", err)
-	case len(raw) > maxPinFile:
-		return nil, fmt.Errorf("join: the invite pin %s is over %d bytes: %w", path, maxPinFile, localstate.ErrTooLarge)
+	case len(raw) > limit:
+		return nil, fmt.Errorf("join: the invite pin %s is over %d bytes: %w", path, limit, localstate.ErrTooLarge)
 	}
 	return raw, nil
 }

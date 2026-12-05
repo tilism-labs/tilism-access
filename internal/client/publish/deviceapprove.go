@@ -144,16 +144,16 @@ func (p Publisher) ApproveDevice(ctx context.Context, args DeviceArgs) (DeviceRe
 	return p.approveDevice(ctx, args)
 }
 
-// ApproveDeviceInTerminal is `tilism device approve LABEL` in a terminal. When exactly 1 live join request asks for label it
-// runs that request, and more than 1 is refused because the terminal can't tell which the owner means; otherwise it runs
-// [Publisher.ApproveDevice] on the invite that the first run finds. Everything is said on Admin.Err, and Admin.Out holds
-// nothing.
+// ApproveDeviceInTerminal is `tilism device approve LABEL` in a terminal. When exactly 1 live join request asks for label and
+// the head does not hold its device it runs that request, and more than 1 is refused because the terminal can't tell which the
+// owner means; otherwise it runs [Publisher.ApproveDevice] on the invite that the first run finds. Everything is said on
+// Admin.Err, and Admin.Out holds nothing.
 func (p Publisher) ApproveDeviceInTerminal(ctx context.Context, label string, wait time.Duration) error {
 	if err := p.needDeviceTerminal(deviceFlowWords.approve, label, ""); err != nil {
 		return err
 	}
 	p, in := p.atTerminal()
-	requests, err := p.requestsFor(ctx, label)
+	requests, published, err := p.requestsFor(ctx, label)
 	switch {
 	case err != nil:
 		return err
@@ -164,6 +164,8 @@ func (p Publisher) ApproveDeviceInTerminal(ctx context.Context, label string, wa
 			sayRequest(p.Admin.Err, r)
 		}
 		return fmt.Errorf("%w. Reject the ones that are not yours in the Tilism Access app, or wait until they end, 600 seconds after each was made", errRequestsForLabel)
+	case published != nil:
+		return p.showRequestAgainInTerminal(ctx, *published)
 	}
 	res, err := p.approveDevice(ctx, DeviceArgs{Label: label, Wait: wait})
 	if err != nil {

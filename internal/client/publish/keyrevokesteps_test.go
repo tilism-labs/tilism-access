@@ -108,6 +108,14 @@ func TestRemovalPhaseOfReadsTheFirstPhaseThatHolds(t *testing.T) {
 					t.Fatal(err)
 				}
 			}},
+		{name: "a kept console move that the head's recovery key signed is this device's, so the drops stay chosen", noYes: true, want: RemovalChosen,
+			after: func(t *testing.T, w *keyWorld) {
+				w.co.downPublish.Store(true)
+				if _, err := w.moveConsole(t, movedConsole, "y"); err == nil || !w.pendingExists(t) {
+					t.Fatalf("the move to a coordinator that is down = %v with a pair kept: %v, want an error and the pair", err, w.pendingExists(t))
+				}
+				w.co.downPublish.Store(false)
+			}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

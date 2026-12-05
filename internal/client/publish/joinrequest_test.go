@@ -3,7 +3,10 @@ package publish
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,6 +39,12 @@ func (j *joinRequestFake) edit(change func(*ownerv1.StoredJoinRequest)) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	change(j.stored)
+}
+
+func (j *joinRequestFake) drop() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.stored = nil
 }
 
 func (j *joinRequestFake) snapshot() (answers int, cancels []ownerv1.CancelReason, stored *ownerv1.StoredJoinRequest) {
@@ -204,6 +213,42 @@ func (w *inviteWorld) answeredAndRevealed(t *testing.T, j joiner, n []byte) {
 	w.joinerReveals(t, n)
 }
 
+func (w *inviteWorld) publishedRun(t *testing.T, j joiner) {
+	t.Helper()
+	w.answeredAndRevealed(t, j, j.nonce)
+	if res, err := w.approveRequest(t, j.req.Label, j, w.shownCode(t, j), typedRequestCode); err != nil || res.End != DeviceEndJoined {
+		t.Fatalf("the run that matches returned %+v, %v, want the end joined", res, err)
+	}
+}
+
+func (w *inviteWorld) confirmCodeOf(t *testing.T, j joiner) string {
+	t.Helper()
+	pins, err := join.OpenRequestPins(w.paths.Owner, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := pins.Answer(j.req.RequestID, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := agentdoc.ConfirmCode(tenant, j.req.RequestID, j.key, j.nonce, answer, j.req.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return want
+}
+
+func confirmed(t *testing.T, w *inviteWorld, j joiner, res RequestResult) {
+	t.Helper()
+	want := w.confirmCodeOf(t, j)
+	if res.Confirm == nil || res.Confirm.Text != join.FormatCode(want) || !strings.HasSuffix(res.Confirm.Payload, ":confirm:"+want) {
+		t.Errorf("the confirmation is %+v, want %s and its payload", res.Confirm, want)
+	}
+	if got := adminLine(w.headDoc(t), j.req.Label); got != j.req.Key {
+		t.Errorf("the head gives %s the admin key %q, want the request's", j.req.Label, got)
+	}
+}
+
 func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 	t.Parallel()
 	wrong := "AAAA-AAAA\n"
@@ -218,6 +263,7 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 		answers int
 		cancels []ownerv1.CancelReason
 		kept    bool
+		again   bool
 		blocked bool
 		check   func(t *testing.T, w *inviteWorld, j joiner, res RequestResult)
 	}{
@@ -307,12 +353,7 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 				return w.approveRequest(t, label, j, "", notMe)
 			}},
 		{name: "an I didn't do this after the device was published blocks nothing and says it was approved", wantErr: "approved already", answers: 1, kept: true,
-			before: func(t *testing.T, w *inviteWorld, j joiner) {
-				w.answeredAndRevealed(t, j, j.nonce)
-				if res, err := w.approveRequest(t, j.req.Label, j, w.shownCode(t, j), typedRequestCode); err != nil || res.End != DeviceEndJoined {
-					t.Fatalf("the run that matches returned %+v, %v, want the end joined", res, err)
-				}
-			},
+			before: func(t *testing.T, w *inviteWorld, j joiner) { w.publishedRun(t, j) },
 			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
 				return w.approveRequest(t, label, j, "", notMe)
 			}},
@@ -326,18 +367,60 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
 				return w.approveRequest(t, label, j, w.shownCode(t, j), typedRequestCode)
 			},
-			check: func(t *testing.T, w *inviteWorld, j joiner, res RequestResult) {
-				_, _, stored := w.co.joinRuns.snapshot()
-				want, err := agentdoc.ConfirmCode(tenant, j.req.RequestID, j.key, j.nonce, stored.GetAnswer(), j.req.Head)
+			check: confirmed},
+		{name: "a rerun after the run's 630 seconds shows the same confirmation code and signs nothing", wantEnd: DeviceEndJoined, again: true, answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.clock.advance(631 * time.Second)
+			},
+			check: confirmed},
+		{name: "a rerun after the service dropped the request shows it from what was kept", wantEnd: DeviceEndJoined, again: true, answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+			},
+			check: confirmed},
+		{name: "a rerun past 86,430 seconds finds nothing kept and ends as a request that the service dropped", wantErr: "could not be read", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(join.ConfirmLife)
+			},
+			check: func(t *testing.T, w *inviteWorld, j joiner, _ RequestResult) {
+				if _, err := os.Lstat(filepath.Join(w.paths.Owner, localstate.JoinRequestPinsDir, j.req.RequestID+".kept")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the kept request after ts plus 86,430 seconds: %v, want it swept", err)
+				}
+			}},
+		{name: "a rerun under another LABEL after the publish shows no code", label: "laptop", wantErr: "names another device", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+			}},
+		{name: "a kept request whose bytes are not the pinned ones is Stale and shows no code", wantErr: "not the one that this device answered", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+				other, _ := w.joinRequestOf(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.TS-- })
+				planted, err := proto.Marshal(&ownerv1.StoredJoinRequest{Request: other.GetRequest(), Reveal: j.nonce, Identity: other.GetIdentity()})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if res.Confirm == nil || res.Confirm.Text != join.FormatCode(want) || !strings.HasSuffix(res.Confirm.Payload, ":confirm:"+want) {
-					t.Errorf("the confirmation is %+v, want %s and its payload", res.Confirm, want)
+				if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.JoinRequestPinsDir, j.req.RequestID+".kept"), planted, 0o600); err != nil {
+					t.Fatal(err)
 				}
-				if got := adminLine(w.headDoc(t), j.req.Label); got != j.req.Key {
-					t.Errorf("the head gives %s the admin key %q, want the request's", j.req.Label, got)
+			}},
+		{name: "a rerun after a publish that never landed shows no code", wantErr: "outside the clock window", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.answeredAndRevealed(t, j, j.nonce)
+				w.co.downPublish.Store(true)
+				if res, err := w.approveRequest(t, j.req.Label, j, w.shownCode(t, j), typedRequestCode); err == nil {
+					t.Fatalf("the run whose publish fails returned %+v, want an error", res)
 				}
+				w.co.downPublish.Store(false)
+				w.clock.advance(631 * time.Second)
 			}},
 	}
 	for _, tc := range tests {
@@ -388,7 +471,7 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 			w.co.mu.Lock()
 			published = len(w.co.requests) - published
 			w.co.mu.Unlock()
-			if want := tc.wantEnd == DeviceEndJoined; (published > 0) != want {
+			if want := tc.wantEnd == DeviceEndJoined && !tc.again; (published > 0) != want {
 				t.Errorf("the run made %d publishes, want a publish %v", published, want)
 			}
 			if tc.check != nil {
@@ -404,6 +487,8 @@ func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 		name    string
 		typed   string
 		yes     bool
+		again   bool
+		live    bool
 		blocked bool
 		wantErr string
 		cancels []ownerv1.CancelReason
@@ -411,6 +496,8 @@ func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 		{name: "a no and a no reject the request", typed: "n\nn\n", wantErr: "is cancelled", cancels: []ownerv1.CancelReason{ownerv1.CancelReason_CANCEL_REASON_OWNER}},
 		{name: "a no and a yes to it was not me block the identity", typed: "n\ny\n", blocked: true},
 		{name: "a yes and the code publish the device and say the confirmation code", typed: "y\n", yes: true},
+		{name: "a run after the publish says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true},
+		{name: "a run after the publish within the request's 600 seconds says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true, live: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -443,6 +530,22 @@ func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 			}
 			if said := strings.Contains(w.out.String(), "Type this confirmation code on the new device"); said != tc.yes {
 				t.Errorf("the terminal said the confirmation code: %v, want %v\n%s", said, tc.yes, w.out)
+			}
+			if !tc.again {
+				return
+			}
+			w.out.Reset()
+			if !tc.live {
+				w.co.joinRequests = &ownerv1.ListJoinRequestsResponse{}
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+			}
+			if err := w.publisher().ApproveDeviceInTerminal(t.Context(), j.req.Label, time.Second); err != nil {
+				t.Fatalf("the terminal run after the publish returned %v\n%s", err, w.out)
+			}
+			want := "Type this confirmation code on the new device: " + join.FormatCode(w.confirmCodeOf(t, j))
+			if !strings.Contains(w.out.String(), want) || strings.Contains(w.out.String(), "Is this your new device") {
+				t.Errorf("the terminal run after the publish said %q, want %q and no question", w.out, want)
 			}
 		})
 	}

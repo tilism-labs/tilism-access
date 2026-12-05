@@ -1084,9 +1084,16 @@ fn a_root_that_is_wrapped_again_is_no_change_and_another_url_is() {
     );
 }
 
-/// The fields that no v0.2 device writes: a co-signer reads in the change sentence each revoked host key that comes in
-/// or goes out, that a drop needs the stored threshold, and that the console moves, from what to what, with the recovery
-/// key's signature that a move needs when the stored policy has a recovery key.
+/// What every move of the console to an address costs the owner, which the change sentence and the open values both end with.
+const MOVE_WARNING: &str = "Passkeys work only at the address where they were made, so every passkey must be added again at the new address. If you sign in with Google, GitHub or Apple, that sign-in works at the new address only once your coordination service has registered it with them.";
+
+/// What a move that drops the console costs the owner, in place of [`MOVE_WARNING`].
+const REMOVED_WARNING: &str = "Your account no longer names a Console, so every session in the Console ends. Passkeys work only at the address where they were made, so every passkey must be added again once your account names a Console again.";
+
+/// A co-signer reads in the change sentence each revoked host key that comes in or goes out, that a drop needs the
+/// stored threshold, and that the console moves, from what to what, with the recovery key's signature that a move needs
+/// when the stored policy has a recovery key. A move, a first console included, also shows both URLs and what the move
+/// costs in the open values, and a change of the services that keeps the console warns of nothing.
 #[test]
 fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sentence() {
     let base = base();
@@ -1098,12 +1105,16 @@ fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sente
         r#""kind":"sk","label":"backup-1""#,
         r#""kind":"recovery","label":"backup-1""#,
     );
+    let moved = format!(
+        "The console URL changes from https://console.example.test to https://console2.example.test. {MOVE_WARNING}"
+    );
     let cases = [
         (
             "an added revoked host key",
             &base,
             with_key.clone(),
             format!(". It adds revoked host key {revoked}. It needs {ONE}."),
+            None,
         ),
         (
             "a dropped revoked host key",
@@ -1112,30 +1123,68 @@ fn a_revoked_host_key_or_a_console_url_that_differs_is_shown_in_the_change_sente
             format!(
                 ". It stops revoking host key {revoked}, which needs the admin threshold of the stored version 1. It needs {QUORUM}."
             ),
+            None,
         ),
         (
             "a console URL that changes under a stored policy with no recovery key",
             &with_console,
             edit(&with_console, "console.example", "console2.example"),
             format!(
-                ". The console moves from https://console.example.test to https://console2.example.test. It needs {QUORUM}."
+                ". The console moves from https://console.example.test to https://console2.example.test. {MOVE_WARNING} It needs {QUORUM}."
             ),
+            Some(moved.clone()),
         ),
         (
             "a console URL that changes under a stored recovery key",
             &with_recovery,
             edit(&with_recovery, "console.example", "console2.example"),
             format!(
-                ". The console moves from https://console.example.test to https://console2.example.test, which needs a recovery key's signature. It needs {QUORUM}, a recovery key among them."
+                ". The console moves from https://console.example.test to https://console2.example.test, which needs a recovery key's signature. {MOVE_WARNING} It needs {QUORUM}, a recovery key among them."
             ),
+            Some(moved),
+        ),
+        (
+            "a first console URL under a stored policy that names none",
+            &base,
+            with_console.clone(),
+            format!(
+                ". The console moves from none to https://console.example.test. {MOVE_WARNING} It needs {QUORUM}."
+            ),
+            Some(format!(
+                "The console URL is now https://console.example.test, where none was named. {MOVE_WARNING}"
+            )),
+        ),
+        (
+            "a console URL that is dropped",
+            &with_console,
+            base.clone(),
+            format!(
+                ". The console moves from https://console.example.test to none. {REMOVED_WARNING} It needs {QUORUM}."
+            ),
+            Some(format!(
+                "The console URL https://console.example.test is no longer named. {REMOVED_WARNING}"
+            )),
+        ),
+        (
+            "a coordinator pin that changes under a console that stays",
+            &with_console,
+            edit(&with_console, "sha256:aaaa", "sha256:cccc"),
+            format!(
+                "Compared with the stored version 1, this changes the services (1 changed). It needs {ONE}."
+            ),
+            None,
         ),
     ];
     let failures: Vec<String> = cases
         .into_iter()
-        .filter_map(|(name, stored, next, says)| {
+        .filter_map(|(name, stored, next, says, open)| {
             let decoded = describe(Some(&head(1, stored)), FRESH, &next_of(&next, stored)).unwrap();
             let change = change_of(&decoded);
-            ensure(change.ends_with(&says), || format!("{name}: {change}")).err()
+            let shown = decoded.description().change();
+            ensure(change.ends_with(&says) && shown == open.as_deref(), || {
+                format!("{name}: {change} | open: {shown:?}")
+            })
+            .err()
         })
         .collect();
     all_rows_hold(&failures);

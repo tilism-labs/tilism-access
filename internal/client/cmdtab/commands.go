@@ -68,6 +68,7 @@ func Commands() Table {
 		signinAddEntry(),
 		signinRemoveEntry(),
 		signinProvidersEntry(),
+		consoleMoveEntry(),
 		{Name: "host add", Sets: Owner, Args: "NAME", Summary: "pin a server, install and enrol it, and publish the policy that names it, in 1 approval",
 			Flags: []Flag{
 				{Name: "target", Kind: String, Value: "USER@HOST", Help: "where to reach the server, for a name that policy.yaml does not have yet"},

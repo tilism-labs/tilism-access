@@ -137,7 +137,16 @@ func (e *Expected) Confirm(m Matched) (Confirmation, error) {
 	case m.flow != agentdoc.FlowDeviceSignin || m.requestID == "" || m.requestID != e.matched.requestID:
 		return Confirmation{}, ErrNoJoin
 	}
-	payload, err := agentdoc.Payload(agentdoc.FlowDeviceSignin, m.requestID, "", agentdoc.KindConfirm, string(e.confirm), nil)
+	return e.confirmation()
+}
+
+// confirmation is the confirmation code that e holds. [Expected.Confirm] holds it to a match, and [Request.ConfirmKept] to the
+// inputs that a match kept.
+func (e *Expected) confirmation() (Confirmation, error) {
+	if e == nil || e.confirm == nil {
+		return Confirmation{}, ErrNoJoin
+	}
+	payload, err := agentdoc.Payload(agentdoc.FlowDeviceSignin, e.matched.requestID, "", agentdoc.KindConfirm, string(e.confirm), nil)
 	if err != nil {
 		return Confirmation{}, err
 	}

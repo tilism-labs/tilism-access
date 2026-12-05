@@ -92,7 +92,9 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 		coordinatorKey   = ", which can delay or deny access and grants none"
 	)
 	consoleMove := func(from, to, cost string) string {
-		return "the console moves from " + from + " to " + to + ", which devices open to sign a browser in" + cost
+		return "the console moves from " + from + " to " + to + ", which devices open to sign a browser in" + cost +
+			". Passkeys work only at the address where they were made, so every passkey must be added again at the new address. " +
+			"If you sign in with Google, GitHub or Apple, that sign-in works at the new address only once your coordination service has registered it with them."
 	}
 	rootWords := func(pemText string) string { return " with the root " + Verbatim(policydoc.Hash([]byte(pemText))) }
 	coordPEM, coordPin := selfSignedRoot(t)
@@ -197,7 +199,10 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 			next: func(s *Sources) { s.Carried.ConsoleURL = "https://console2.example.test" }, widens: true},
 		{name: "a console URL where there was none", fields: []string{"Services"}, says: consoleMove("none", `"https://console.example.test"`, ""),
 			next: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" }, widens: true},
-		{name: "a console URL that is dropped", fields: []string{"Services"}, says: consoleMove(`"https://console.example.test"`, "none", ""),
+		{name: "a console URL that is dropped", fields: []string{"Services"},
+			says: `the console moves from "https://console.example.test" to none, which devices open to sign a browser in. ` +
+				"Your account no longer names a Console, so every session in the Console ends. " +
+				"Passkeys work only at the address where they were made, so every passkey must be added again once your account names a Console again.",
 			head: func(s *Sources) { s.Carried.ConsoleURL = "https://console.example.test" }},
 		{name: "another console URL under a head with a recovery key", fields: []string{"Services"},
 			says: consoleMove(`"https://console.example.test"`, `"https://console2.example.test"`, needsRecoveryKey),

@@ -125,15 +125,17 @@ type plan struct {
 	compile func() (compiled, error)
 	sign    func(g *gate.Gate, c compiled) (signatures, error)
 	// trusted are the keys whose signatures a kept change may carry and still be this device's, and nil means g's key alone.
-	trusted []ssh.PublicKey
+	trusted  []ssh.PublicKey
+	recovery []ssh.PublicKey
 	// complete gives a change the signatures it lacks, by asking the keys that have not signed, keeps what they signed before
-	// one that fails, and writes it back to file before anything is sent. It never signs the policy again.
+	// one that fails, and writes it back to file before anything is sent. It never signs the policy again with the device's
+	// key.
 	complete func(ctx context.Context, file string, kept changes.Change) (changes.Change, error)
 	check    func(ctx context.Context, kept changes.Change) error
-	// missing is how many more of the head's admin keys the change to doc needs once signers signed all of it, and the
-	// labels of those that have not. When that is none, it also returns the owner's words for the key still asked for, or
-	// "". The first policy needs 1 key and has none.
-	missing   func(doc policydoc.Doc, grants int, signers []ssh.PublicKey) (int, []string, string)
+	// missing is how many more of the head's admin keys the change to doc needs once signers signed all of it and
+	// policySigners its policy, and the labels of those that have not. When that is none, it also returns the owner's words
+	// for the key still asked for, or "". The first policy needs 1 key and has none.
+	missing   func(doc policydoc.Doc, grants int, signers, policySigners []ssh.PublicKey) (int, []string, string)
 	threshold uint64
 	// checkForeign holds a kept change that another key signed to what stays true on any device: it still follows the head and
 	// has not expired. It skips [Publisher.checkDropped] because the building device ran it.
@@ -544,13 +546,10 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 		return publication{}, err
 	}
 	signers := []ssh.PublicKey{g.PublicKey()}
-	trusted := signers
-	if pl.trusted != nil {
-		trusted = pl.trusted
-	}
 	doc, err := kept.Doc()
+	var policySigners []ssh.PublicKey
 	if err == nil {
-		err = changes.Classify(kept, doc, trusted)
+		policySigners, err = pl.classify(kept, doc, g.PublicKey())
 	}
 	foreign := errors.Is(err, changes.ErrForeign) && pl.checkForeign != nil
 	switch {
@@ -567,7 +566,7 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 	case foreign:
 		return publication{}, p.waitsFor(kept.ID(), doc)
 	}
-	if err := p.incomplete(pl, kept.ID(), doc, len(kept.Grants), signers); err != nil {
+	if err := p.incomplete(pl, kept.ID(), doc, len(kept.Grants), signers, policySigners); err != nil {
 		return publication{}, err
 	}
 	if pl.complete != nil {
@@ -581,6 +580,14 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 	}
 	say(p.Admin.Out, "Sending the policy that you signed earlier, which the coordination service has not accepted.\n")
 	return publication{pair: kept.Pair, grants: grants, records: kept.Records, stuck: unkept(doc, grants), keepsBaseline: g.KeepsBaseline, own: g.PublicKey()}, nil
+}
+
+func (pl plan) classify(kept changes.Change, doc policydoc.Doc, own ssh.PublicKey) ([]ssh.PublicKey, error) {
+	trusted := []ssh.PublicKey{own}
+	if pl.trusted != nil {
+		trusted = pl.trusted
+	}
+	return changes.Classify(kept, doc, trusted, pl.recovery)
 }
 
 // completeFirst asks the recovery keys that have not signed a first pair's key list and writes their signatures back before
@@ -697,17 +704,27 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 		// the rerun sends it and signs nothing new.
 		return publication{}, fmt.Errorf("signing %s: %w, and the signed policy is kept in %s, which tilism publish sends without the revocations that it would sign again, so those lapse", pl.name, signErr, file)
 	}
-	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), []ssh.PublicKey{g.PublicKey()}); err != nil {
-		return publication{}, err
-	}
 	// The pair is kept before the other keys are asked, so that a key that does not sign leaves the device's signature, which a
-	// signer that keeps a baseline can't give again, in the file.
+	// signer that keeps a baseline can't give again, in the file. What the change still needs is counted after, over the
+	// policy's signers that complete gave it.
+	signers := []ssh.PublicKey{g.PublicKey()}
+	policySigners := signers
 	if pl.complete != nil {
 		done, err := pl.complete(ctx, file, kept)
 		if err != nil {
 			return publication{}, err
 		}
+		doc, err := done.Doc()
+		if err != nil {
+			return publication{}, err
+		}
+		if policySigners, err = pl.classify(done, doc, g.PublicKey()); err != nil {
+			return publication{}, err
+		}
 		req = done.Pair
+	}
+	if err := p.incomplete(pl, changes.ID(c.policy), c.doc, len(sigs.grants), signers, policySigners); err != nil {
+		return publication{}, err
 	}
 	return publication{pair: req, grants: sigs.grants, records: kept.Records, hostKeys: sigs.hostKeys, declined: sigs.declined, stuck: c.stuck, keepsBaseline: g.KeepsBaseline, own: g.PublicKey(), approved: approvedByChange(c.carry)}, nil
 }
@@ -765,9 +782,10 @@ func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []s
 }
 
 // incomplete tells the owner what the change id waits for and returns the error that ends the publish when what signers
-// signed is not enough to send it ([plan.missing]). It is nil for a change that has every signature that it needs.
-func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int, signers []ssh.PublicKey) error {
-	switch missing, unsigned, awaits := pl.missing(doc, grants, signers); {
+// signed of all of it, and policySigners of its policy, is not enough to send it ([plan.missing]). It is nil for a change
+// that has every signature that it needs.
+func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int, signers, policySigners []ssh.PublicKey) error {
+	switch missing, unsigned, awaits := pl.missing(doc, grants, signers, policySigners); {
 	case missing > 0:
 		return p.waits(id, doc, missing, unsigned, pl.takeBack(doc))
 	case awaits != "":
@@ -976,7 +994,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 			return p.completeFirst(ctx, at, *s, signers, kept)
 		},
 		check:        func(_ context.Context, kept changes.Change) error { return p.checkSavedFirst(kept.Pair, *s, root) },
-		missing:      func(policydoc.Doc, int, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
+		missing:      func(policydoc.Doc, int, []ssh.PublicKey, []ssh.PublicKey) (int, []string, string) { return 0, nil, "" },
 		resign:       firstResign,
 		invalidWay:   replacedKeysAdvice(*s),
 		call:         readKey.Call,

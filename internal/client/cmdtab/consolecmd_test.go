@@ -3,6 +3,7 @@ package cmdtab
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -13,9 +14,13 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/console"
+	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/client/recovery"
+	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
 const consoleSite = "https://console.example.com"
@@ -145,4 +150,88 @@ func TestSIGTERMCancelsBeforeTheTouchAndEndsTheWaitAfterIt(t *testing.T) {
 func lastOf(s string) string {
 	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 	return lines[len(lines)-1]
+}
+
+const consoleMoveHeading = "`tilism console move URL --json [--recovery LABEL] [--recovery-key FILE] [--recovery-passphrase-file PATH] [--confirm-move HASH]`"
+
+const spareLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJWEDTLDPBpZc8FO8vpSLSvl8BoK4CxXlSKJ5zH2k+Z1"
+
+func runConsoleMove(ctx context.Context, run consoleMoveRun, args []string, flags map[string][]string) (int, string, error) {
+	var out bytes.Buffer
+	c := &Call{Stdout: &out, Stderr: io.Discard, Args: args, flags: flags}
+	err := consoleMoveOver(run)(ctx, c)
+	code := 0
+	var exit *ExitError
+	switch {
+	case errors.As(err, &exit):
+		code = exit.Code
+	case err != nil:
+		code = ExitFailed
+	}
+	return code, out.String(), err
+}
+
+func TestConsoleMoveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
+	examples := jsondoctest.Examples(t, consoleMoveHeading)
+	if len(examples) != 2 {
+		t.Fatalf("the console move section holds %d json examples, want the confirm-move stop and the move", len(examples))
+	}
+	const from, to = "https://console.example.com", "https://console2.example.com"
+	stop := publish.ConfirmMoveStop{Err: publish.ErrConfirmMove, Hash: "sha256:5f0b2a14a6c0b0b2b5d6e0f0d68e4b8f4e3f7d7c4b4f0a3a9b6c2e1d0c9b8a7f",
+		Keys: []recovery.Key{{Kind: recovery.Admin, Line: spareLine, Name: "spare"}}}
+	head := &keys.Head{Version: 8, Hash: "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658", Threshold: 1}
+	tests := []struct {
+		name    string
+		moved   publish.ConsoleMoved
+		err     error
+		example int
+		code    int
+	}{
+		{"the owner's yes is asked", publish.ConsoleMoved{From: from}, stop, 0, ExitFailed},
+		{"the move is published", publish.ConsoleMoved{From: from, Published: head}, nil, 1, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(context.Context, publish.ConsoleMoveArgs) (publish.ConsoleMoved, error) { return tc.moved, tc.err }
+			code, out, _ := runConsoleMove(t.Context(), run, []string{to}, map[string][]string{"json": nil})
+			if code != tc.code || out != examples[tc.example] {
+				t.Errorf("console move --json exited %d with %q, want %d and %q", code, out, tc.code, examples[tc.example])
+			}
+		})
+	}
+}
+
+func TestConsoleMoveHoldsItsCommandLineToStep1(t *testing.T) {
+	const url = "https://console2.example.com"
+	hash := "sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name   string
+		args   []string
+		flags  map[string][]string
+		inCall bool
+		says   string
+	}{
+		{"no URL", nil, map[string][]string{}, false, "takes 1 URL"},
+		{"a URL outside the 1 spelling of a console_url", []string{"https://Console.example.com"}, map[string][]string{}, false, "console_url"},
+		{"--confirm-move without --json", []string{url}, map[string][]string{"confirm-move": {hash}}, false, "flag of console move --json"},
+		{"--confirm-move that is no hash", []string{url}, map[string][]string{"json": nil, "confirm-move": {"yes"}}, false, "sha256:"},
+		{"the terminal's form in a call", []string{url}, map[string][]string{}, true, "runs only console move --json"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := false
+			run := func(context.Context, publish.ConsoleMoveArgs) (publish.ConsoleMoved, error) {
+				ran = true
+				return publish.ConsoleMoved{}, nil
+			}
+			ctx := t.Context()
+			if tc.inCall {
+				ctx = signer.WithCallbacks(ctx, nil, nil)
+			}
+			code, out, err := runConsoleMove(ctx, run, tc.args, tc.flags)
+			if code != ExitUsage || ran || out != "" || err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("console move exited %d with %v and %q, and ran: %v, want exit 2 saying %q before the move", code, err, out, ran, tc.says)
+			}
+		})
+	}
 }

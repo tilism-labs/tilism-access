@@ -33,7 +33,7 @@ type Sources struct {
 	HeadUnknown bool
 }
 
-// Carried are the fields that every reader accepts and that this version of tilism never changes. The policy after a head
+// Carried are the fields that every reader accepts and that a publish of policy.yaml never changes. The policy after a head
 // takes them from the head byte for byte, so that a device that can't change them never drops what a newer device wrote.
 type Carried struct {
 	RevokedHostKeys policydoc.List[string]

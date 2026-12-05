@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::headlines::field;
 use super::keys::read_view;
 use super::owner::moves;
+use super::services::console_moves;
 use crate::KeyLine;
 use crate::change::{identities, identity_view};
 use crate::headline::Line;
@@ -225,8 +226,8 @@ const HELD: [&str; 7] = [
 /// headlines"), so that the fold never hides what the quorum guards. Each field is compared as the section says: the
 /// admin keys as triples of encoding, label and kind, the read keys as triples of identity, device and seal key, the
 /// break-glass keys by identity, the revoked host keys by whether 1 of `head`'s is gone, the grants by whether the
-/// owner's grants move, and the services by `console_url`. A field that the section doesn't name is held to 1
-/// signature.
+/// owner's grants move, and the services by whether the console moves ([`console_moves`]). A field that the section
+/// doesn't name is held to 1 signature.
 pub(crate) fn held_to_threshold(field: &str, head: &Doc, next: &Doc) -> bool {
     match field {
         field::ADMIN_KEYS => admin_encodings(head) != admin_encodings(next),
@@ -239,7 +240,7 @@ pub(crate) fn held_to_threshold(field: &str, head: &Doc, next: &Doc) -> bool {
         field::REVOKED_HOST_KEYS => {
             !identities(&head.revoked_host_keys).is_subset(&identities(&next.revoked_host_keys))
         }
-        field::SERVICES => head.console_url() != next.console_url(),
+        field::SERVICES => console_moves(head, next),
         _ => false,
     }
 }

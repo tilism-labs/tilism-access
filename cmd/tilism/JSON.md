@@ -5251,19 +5251,22 @@ beside `--request-id`, because a join request's code crosses only by typing in t
 without `--request-id` is exit 2 too, as are the 2 of them together, since a run takes at most 1 act flag. The run goes by pairing.md's "The approver's steps", and each refusal below ends it with nothing on stdout and 1
 `tilism:` line on stderr, at exit 1.
 
-1. It follows its head under the owner lock, as step 3 does, and reads the request with `GetJoinRequest`. The request is
+1. It follows its head under the owner lock, as step 3 does, and reads the request with `GetJoinRequest`, or, when the
+   service answers `not_found`, takes the request that step 9 kept, if this device kept one. The request is
    verified by pairing.md's "Verifying a join request" for this device's tenant, so another tenant's is refused with `Scope`
    and a signature that fails with its reason. A request whose `label` is not LABEL is refused, and the line names the
    request's label, because the owner typed the name of the device that they mean, and the device that a match publishes
    then has that name. None of these keeps, answers or asks anything.
 2. It keeps the request's `request_id` with the SHA-256 of its bytes in `join-request-pins/`, beside `invite-pins/` and apart
-   from it, until 630 seconds after the request's `ts`. Other bytes under a kept `request_id` are refused with `Stale`.
-3. A `ts` more than 630 seconds behind this device's clock, or more than 30 ahead of it, is refused with `Window`.
+   from it, until 630 seconds after the request's `ts`. Other bytes under a kept `request_id` are refused with `Stale`. A run
+   that matches its code also keeps the signed request, the new device's reveal and the sign-in identity there, which are what
+   its confirmation code is computed from with its answer, until 86,430 seconds after the request's `ts` (step 9).
+3. A `ts` more than 630 seconds behind this device's clock, or more than 30 ahead of it, is refused with `Window`, except
+   for a rerun of a request whose device this device published, which step 9 shows again.
 4. A request whose `version` and `head` are not those of the head that this device follows is refused with `Head`, and the
    line says that this device sees another policy.
 5. A device that the head does not take, a 16th admin key, a label that an admin key holds or a key that the head holds
-   already, is refused with the head's own reason. A head that holds the request's device already, from an earlier run's
-   publish, skips this step, so that a rerun still shows the confirmation code.
+   already, is refused with the head's own reason.
 6. It draws its answer once, keeps it beside the pin, and posts it with `AnswerJoinRequest`. A request that holds the answer
    of another device ends `approve-elsewhere`, with a `tilism:` line that says to approve it there.
 7. It waits up to N seconds for the new device's reveal with `GetJoinRequest`, and with none prints the document that waits
@@ -5275,7 +5278,16 @@ without `--request-id` is exit 2 too, as are the 2 of them together, since a run
    differs in `join-request-pins/`, across runs. The 3rd cancels the request with `MISMATCH` and ends `mismatch`.
 9. On a match it publishes the device that the request carries, its admin key with the request's `key`, `label` and
    `kind`, and its read key with its `read_key` and `seal_key`, as 1 unit, as step 12 of `device add` publishes a device,
-   and ends `joined` with the confirmation code.
+   and ends `joined` with the confirmation code. It keeps what the confirmation code is computed from, as step 2 says, before
+   it publishes.
+
+A rerun for a request whose device this device published, with the same LABEL and ID, ends `joined` with the same
+confirmation code until 86,430 seconds after the request's `ts`, as long as the head that this device follows holds the
+device. It runs steps 1 and 2 and then no more, so it posts nothing, signs nothing and counts nothing, whatever step 3 says
+of the clock and whatever the service says of the request, and it still reads the request kept in `join-request-pins/` when
+the service no longer holds it (`not_found`). A LABEL other than the kept request's is refused at step 1 as before. Once
+86,430 seconds have passed the kept request is gone, and the run ends as a run of a request that ended: with `Window`
+when the service still serves the request, and with step 1's refusal to read it when it does not.
 
 `--reject` is the owner's Reject. After step 1 it cancels the request at once with `CancelJoinRequest` and the reason
 `OWNER`, and ends `cancelled`, or `expired` when the service says that the request had ended. A request that the service
@@ -5317,13 +5329,15 @@ same LABEL and ID, because each step takes the result of the run before it: the 
 
 In a terminal, the form is `tilism device approve LABEL`, with no `--json` and none of these flags, which waits for the join
 until it ends, asks `y/N` at the warning, says which device made the invite and when, and asks for the code on the
-terminal. From the build of #908 on, when exactly 1 live join request of the tenant verifies and has the `label` LABEL, it
+terminal. From the build of #908 on, when exactly 1 live join request of the tenant verifies, has the `label` LABEL and has a device that the head does not hold yet, it
 approves that request in place of an invite: it says the device's `kind`, when it signed, and the sign-in identity that
 made it, as the coordination service's word, asks `y/N` whether it is the owner's new device, of which a no is the Reject
 and is asked once more `y/N` whether it was not the owner who signed in, of which a yes is `--not-me` and ends at exit 0 with
 a line that says the sign-in is blocked, waits for the reveal, asks for the code, and on a match says the confirmation code for the owner to type on the new
 device. More than 1 such request is exit 1, with each one said and a line that says to reject the others in the Tilism
-Access app.
+Access app. When the head that this device follows holds the device of exactly 1 request that asks for LABEL, whether the
+service still lists that request or this device published it and kept it, the form says that request's confirmation code
+again and asks nothing, until 86,430 seconds after the request's `ts`.
 
 The examples are the invite of `device add`'s examples, which `laptop` made, approved on `phone`. The document once `phone`
 has revealed first, and the app asks the owner for the code that `desktop` shows:
@@ -6127,3 +6141,111 @@ The rules, each of which holds for version 1:
    method ends at `not-listed`, and a switch to the state the account has already applies and changes nothing
    (spec/signin.md, "Checking the document", step 6(c)).
 8. The examples in this section are real output, because a test of the CLI compares each to what the forms print.
+
+## `tilism console move URL --json [--recovery LABEL] [--recovery-key FILE] [--recovery-passphrase-file PATH] [--confirm-move HASH]`
+
+This moves the account's Console to URL, for the Mac app's Move (access-apps#483), from #1714. It publishes the policy that
+follows the head with `console_url` set to URL and nothing else changed (spec/policydoc.md, "The console's origin"), and a
+policy that moves the console needs the signature of a recovery key of the head as well as the head's threshold (its
+"Recovery keys"). The Mac app runs it as a child process, and it is also marked to run in a call. The terminal's form,
+`tilism console move URL`, shows the same keys and asks y/N where this form stops at `confirm-move`. The app passes `--`
+before URL, so that no URL is read as a flag.
+
+The run goes in these steps.
+
+1. It holds the flags to their rules before it opens anything: 1 URL, which is a `console_url` in its 1 spelling, so
+   `https://Console.example.com` is refused, each flag at most once, and HASH as `sha256:` and 64 lower-case hexadecimal
+   digits. `--confirm-move` without `--json` is exit 2, and so is the form without `--json` in a call. In a call,
+   `--recovery-key FILE` and `--recovery-passphrase-file PATH` come together, both as absolute paths, and either without
+   the other is exit 2, as is `--recovery-passphrase-file` outside a call. PATH is held to the checks of `device add
+   --json`'s PATH: opened without following a symbolic link, a regular file owned by the user that Tilism Access runs as,
+   with no permission bit for its group or for others. Its bytes as they are, with no line ending stripped, are the
+   passphrase, which is UTF-8 of 1 to 1,024 bytes with no NUL, or the run is exit 2. Tilism Access reads PATH and removes
+   it before it opens anything else, so the app writes a fresh one for each run. The passphrase never goes on the command
+   line, because a call's `args` can reach a log.
+2. Under the owner lock it follows the head, as `tilism publish` does. A state that never published, a pair that an
+   earlier run kept, which is the `console-pair-first` stop, a head that has lapsed and a head whose `admin_threshold` is
+   above 1 end the run before anything is signed, because co-signing is not built (spec/signer.md, #801). A URL that is
+   the head's `console_url` signs nothing and is exit 0 with `policy` null.
+3. It compiles the policy, which must differ from the head in `console_url` alone, so staged keys, a raised threshold or
+   an edit of policy.yaml end the run before anything is signed, and the owner publishes those first.
+4. Under a head that holds a recovery key, it lists each key of the policy that a recovery today would not keep, which
+   the recovery key's signature keeps (spec/signer.md, step 2 of "What is kept"), and the run with no `--confirm-move`,
+   or with a HASH that is not the one of this policy and list, stops at `confirm-move` with `confirm_move` set to the
+   fresh hash and `keeps` set to that list. The app shows the owner `keeps` and the move, and on the owner's yes runs the
+   form again with `--confirm-move` set to `confirm_move`. HASH is over the policy with no `expires`, which each run sets
+   from its own clock, and over the list, so the rerun's policy of the same move on the same head matches, and a head
+   that moved or a list that changed stops again with a new hash and signs nothing. `chain_reached` is the lowest
+   version that the coordination service served when the chain reached no base, and a recovery then keeps only this
+   device's keys, and null when a base was found.
+5. On a matching HASH the recovery key signs the policy: `--recovery LABEL` names it by its label in the head, and
+   `--recovery-key FILE` names its file, as `init --recover --key FILE` takes one, in a call and outside one. With
+   neither, it is the first recovery key of the head whose file this device records. Outside a call a file is asked its
+   passphrase through the `SSH_ASKPASS` program with the prompt `Enter passphrase for recovery key LABEL (PATH): `, up to
+   3 times, and in a call the passphrase is PATH's. A key that is not a recovery key of the head, or not the one that
+   LABEL names, is the stop `other-key`, a passphrase that does not open the file, PATH's or 3 wrong answers, is the stop
+   `not-signed`, and a file that is gone is the stop `other`. Each ends the run before the admin key is asked, so nothing
+   is signed or kept.
+6. The admin key then signs through its helper's approval, or in a call through the call's callback with `--key admin`,
+   as in `publish --json`, the pair is kept with both signatures, and it is sent. A pair whose upload fails stays kept,
+   and the next `publish --json` or `tilism publish` sends it with no new approval, as a move and as this device's.
+
+The document of the run that stops for the owner's yes, on the device `mac`, whose head added the admin key `spare` after
+the chain's base:
+
+```json
+{
+  "v": 1,
+  "from": "https://console.example.com",
+  "to": "https://console2.example.com",
+  "policy": null,
+  "confirm_move": "sha256:5f0b2a14a6c0b0b2b5d6e0f0d68e4b8f4e3f7d7c4b4f0a3a9b6c2e1d0c9b8a7f",
+  "keeps": [{"role": "admin", "name": "spare", "fingerprint": "SHA256:tzYM0qXEnYSluFPRX8nQaJFLs1hbRlsk+7p4f0k/1xA"}],
+  "chain_reached": null,
+  "stop": "confirm-move"
+}
+```
+
+The document of the rerun with that `--confirm-move`, once the coordination service holds the move:
+
+```json
+{
+  "v": 1,
+  "from": "https://console.example.com",
+  "to": "https://console2.example.com",
+  "policy": {"version": 8, "hash": "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"},
+  "confirm_move": null,
+  "keeps": [],
+  "chain_reached": null,
+  "stop": null
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new `stop` id. A reader
+   refuses a `v` that it doesn't know. Every key is always present, and `keeps` is `[]` when empty.
+2. `from` is the `console_url` of the head that the run followed, and null when it has none or the run ended before it
+   followed one. `to` is URL. `policy` is the version and hash of the policy that the coordination service holds once it
+   took the move, spelled as in `status --json`, and null when the run published nothing. `keeps` is each key that the
+   recovery key's signature keeps, in the policy's order, as `role` (`admin`, `read`, `agent` or `break-glass`), `name`,
+   which is the key's label, the device of a read key or the agent, and null for a break-glass key, and `fingerprint`,
+   its SHA256 fingerprint. `confirm_move`, `keeps` and `chain_reached` are filled only at `confirm-move`.
+3. Exit 0 is a move that the coordination service holds, or a URL that the head names already, and exit 1 is a stop,
+   and both print the document, the stop's with 1 `tilism:` line on stderr that says why. Exit 2 is a flag that breaks its
+   rule (step 1), and exit 75 and 77 are as for `pending --json`, and they print nothing on stdout. `stop` is null at
+   exit 0 and 1 of these ids at exit 1:
+   - `confirm-move`: the owner has not approved the keys that the recovery key's signature keeps, or HASH was for
+     another policy or list (step 4).
+   - `console-pair-first`: a signed pair waits, which `publish --json` sends or `tilism change cancel` drops first.
+   - `declined`: the owner's no at the helper's approval.
+   - `other-key`: the recovery key that would sign is not a recovery key of the head, or not the one that `--recovery`
+     names (step 5).
+   - `not-signed`: the recovery key's file did not open with the passphrase given, PATH's in a call or 3 wrong answers
+     outside one (step 5).
+   - `other`: any other end, whose `tilism:` line says why.
+4. Nothing is signed before the stops of steps 1 to 5, so a rerun after any of them starts over. A stop after the admin
+   key signed leaves the pair kept with both signatures, which `status --json`'s `kept_change` names.
+5. It never holds a passphrase, a private key or a token.
+6. The examples in this section are real output, because a test of the CLI compares each to what `console move --json`
+   prints, from the build of this form on (#1714).
