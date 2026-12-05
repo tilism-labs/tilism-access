@@ -42,7 +42,8 @@ mod stored;
 mod tie;
 
 use self::explain::{Against, Facts, NoBase, description};
-use self::headlines::{Under, headlines};
+pub(crate) use self::headlines::Under;
+use self::headlines::headlines;
 use self::report::Report;
 use self::stored::Stored;
 use super::{Fault, Grants, NAMESPACE};
@@ -50,9 +51,9 @@ use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Fault as DocumentFault, decoded};
 use crate::head::BundleHead;
-use crate::headline::order;
+use crate::headline::{Headline, order};
 use crate::names::hash_text;
-use crate::policy::{Doc as PolicyDoc, Stored as StoredPolicy};
+use crate::policy::Stored as StoredPolicy;
 use crate::refusal::{BundleChainFault, Refusal, TiedPolicy};
 use crate::request::Context;
 use crate::sshsig::Request;
@@ -75,8 +76,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         context,
         next,
         request.message,
-        StoredPolicy::open(policy)?.doc(),
-        TiedPolicy::Stored,
+        Under::Head(StoredPolicy::open(policy)?.doc()),
     )?;
     let server = described.grants.doc().server.clone();
     Ok(
@@ -118,30 +118,36 @@ pub(crate) struct Described {
     /// The rows of the document and its comparison, without the rows that the description adds before them, which the
     /// publish batches read as the bundle's details.
     pub(crate) rows: Vec<Detail>,
+    /// The headlines of the document's change, before they are ordered, which a publish batch orders with those of its
+    /// other documents.
+    pub(crate) headlines: Vec<Headline>,
     /// The head that the app stores for the document's server once it is signed.
     pub(crate) head: BundleHead,
     /// Whether the description shows the document in full, because the app holds no base that it follows or replaces.
     pub(crate) in_full: bool,
 }
 
-/// Ties `next`, which was read from `message`, to `policy`, which is the policy that the document is the compile of,
-/// and describes it against the base that the context's store holds for its server, or in full when it has none that
-/// the document follows or replaces. `tied` says which policy `policy` is, for the refusal: [`describe`] is this for the
-/// stored policy of the context, and a request that signs a policy beside its grants documents calls it for the policy
-/// of the same request.
+/// Ties `next`, which was read from `message`, to the policy of `under`, which is the policy that the document is the
+/// compile of, and describes it against the base that the context's store holds for its server, or in full when it has
+/// none that the document follows or replaces. [`describe`] is this for the stored policy of the context, and a request
+/// that signs a policy beside its grants documents calls it for the policy of the same request after its baseline, so
+/// that a login that the policy's change brings is told once, by the policy (signer.md, "Approval headlines").
 ///
 /// # Errors
 ///
-/// [`Refusal::BundleTie`] for a document that is not `policy`'s, [`Refusal::BundleChain`] for one that has expired,
+/// [`Refusal::BundleTie`] for a document that is not the policy's, [`Refusal::BundleChain`] for one that has expired,
 /// [`Refusal::StoredBundle`] for a base that is not what its head says, and the refusal that the context's store gives
 /// when it fails.
 pub(crate) fn describe_under(
     context: &Context,
     next: Grants,
     message: &[u8],
-    policy: &PolicyDoc,
-    tied: TiedPolicy,
+    under: Under<'_>,
 ) -> Result<Described, Refusal> {
+    let (policy, tied) = match under {
+        Under::Head(policy) => (policy, TiedPolicy::Stored),
+        Under::Change { next: policy, .. } => (policy, TiedPolicy::Request),
+    };
     let doc = next.doc();
     tie::check(doc, policy).map_err(|fault| Refusal::BundleTie(tied, fault))?;
     if doc.expires <= context.now {
@@ -161,23 +167,13 @@ pub(crate) fn describe_under(
 
     let report = Report::between(against.base(), doc);
     let signed = BundleHead::of_signed(doc.version, message);
-    // A request that carries the policy holds its baseline apart, so the document's own description judges it as a
-    // first policy's compile, and a publish batch, which reads that description only for its change, judges its
-    // bundles' headlines under its own baseline.
-    let under = match tied {
-        TiedPolicy::Stored => Under::Head(policy),
-        TiedPolicy::Request => Under::Change {
-            next: policy,
-            baseline: None,
-        },
-    };
     let lines = headlines(doc, against, &report, under)?;
     let told = description(&Facts {
         doc,
         hash: hash_text(signed.hash()),
         against,
         report: &report,
-        headlines: order(Vec::new(), vec![lines], Vec::new()),
+        headlines: order(Vec::new(), vec![lines.clone()], Vec::new()),
     })?;
     let in_full = matches!(against, Against::InFull(_));
     Ok(Described {
@@ -185,6 +181,7 @@ pub(crate) fn describe_under(
         description: told.description,
         sentence: told.sentence,
         rows: told.rows,
+        headlines: lines,
         head: signed,
         in_full,
     })

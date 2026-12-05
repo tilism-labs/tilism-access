@@ -2462,7 +2462,9 @@ form alone, and it takes no app code.
    and the closure lacks its signature. The key is opened after the owner's yes. Its signature is kept only when it
    verifies under the head's keys as that key's. The same key signs the post's call token, so a security key takes 2
    touches, the closure's and the token's, and 1 more for the token of rule 7's resend. The run says on stderr what each
-   touch is for before it, as the other commands that sign do.
+   touch is for before it, as the other commands that sign do. A run with `--confirm-head` has no question that shows what
+   the closure deletes, so it writes the same screen to stderr before the first touch, which the terminal's form shows with
+   its question (spec/signin.md, "Signing a closure").
 7. A post that gets no answer is sent once more with the same bytes while the closure's `exp` is ahead, and the
    coordination service answers that repeat of a closure that applied with `deleted`, from the row that it keeps. This
    device keeps no closure after the run, so a rerun builds a new one or fetches the candidate, and after a closure whose

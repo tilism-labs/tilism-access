@@ -6,17 +6,17 @@
 use std::collections::BTreeSet;
 
 use crate::batch::Pair;
-use crate::grants::{self, Described};
+use crate::grants::{self, Described, Under};
 use crate::host_cert::HostCert;
 use crate::policy::Doc as PolicyDoc;
-use crate::refusal::{Refusal, TiedPolicy};
+use crate::refusal::Refusal;
 use crate::request::Context;
 use crate::sign_publish::PublishFault;
 use crate::sshsig;
 use crate::text::Quoted;
 
-/// Checks `pairs`, the bundle pairs of a `sign-publish`, against `policy`, the policy of the same request, and holds each
-/// `host_cert` to the certificate record of the context.
+/// Checks `pairs`, the bundle pairs of a `sign-publish`, against `policy`, the policy of the same request after
+/// `baseline`, and holds each `host_cert` to the certificate record of the context.
 ///
 /// # Errors
 ///
@@ -26,9 +26,10 @@ pub(super) fn check(
     context: &Context,
     pairs: &[Pair<'_>],
     policy: &PolicyDoc,
+    baseline: Option<&PolicyDoc>,
 ) -> Result<Vec<Described>, Refusal> {
     let messages: Vec<&[u8]> = pairs.iter().map(|pair| pair.message).collect();
-    let bundles = decode_all(context, &messages, policy)?;
+    let bundles = decode_all(context, &messages, policy, baseline)?;
     for bundle in &bundles {
         if let Some(cert) = &bundle.grants.doc().host_cert {
             held_to_record(context, &bundle.grants.doc().server, cert)?;
@@ -37,8 +38,10 @@ pub(super) fn check(
     Ok(bundles)
 }
 
-/// Decodes `messages`, the bundles of a request, and ties each to `policy`, the policy of the same request. The count
-/// comes first, so that a request of more bundles than the policy has servers costs no decoding.
+/// Decodes `messages`, the bundles of a request, and ties each to `policy`, the policy of the same request, which
+/// follows `baseline`, or none for a first publish. Each is described under that change, so that a login that the
+/// policy's change brings is the policy's headline alone. The count comes first, so that a request of more bundles than
+/// the policy has servers costs no decoding.
 ///
 /// # Errors
 ///
@@ -48,6 +51,7 @@ pub(crate) fn decode_all(
     context: &Context,
     messages: &[&[u8]],
     policy: &PolicyDoc,
+    baseline: Option<&PolicyDoc>,
 ) -> Result<Vec<Described>, Refusal> {
     let servers = policy.hosts.len();
     if messages.len() > servers {
@@ -66,13 +70,11 @@ pub(crate) fn decode_all(
                 server: Quoted::new(&server),
             }));
         }
-        bundles.push(grants::describe_under(
-            context,
-            grants,
-            message,
-            policy,
-            TiedPolicy::Request,
-        )?);
+        let under = Under::Change {
+            next: policy,
+            baseline,
+        };
+        bundles.push(grants::describe_under(context, grants, message, under)?);
     }
     Ok(bundles)
 }

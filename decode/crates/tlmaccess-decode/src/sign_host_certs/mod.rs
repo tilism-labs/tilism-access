@@ -108,7 +108,8 @@ pub(crate) fn decode(context: &Context, stdin: &[u8]) -> Result<Decoded, Refusal
             fault,
         })?;
     let host_keys = host_keys::check(&request.publish.host_keys, doc).map_err(refuse)?;
-    let bundles = bundles::decode_all(context, &request.bundles, doc).map_err(refuse)?;
+    let bundles = bundles::decode_all(context, &request.bundles, doc, Some(baseline.doc()))
+        .map_err(refuse)?;
     let checked = certificates::check(context, &request.certificates).map_err(refuse)?;
     ties::check(doc, &bundles, &checked).map_err(|fault| refuse(Refusal::HostCerts(fault)))?;
 

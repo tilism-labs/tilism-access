@@ -42,7 +42,7 @@ mod services;
 pub(crate) use self::explain::FIRST_VERSION;
 use self::explain::{Against, Facts, changes, description};
 use self::follow::follow;
-use self::headlines::headlines;
+pub(crate) use self::headlines::headlines;
 pub(crate) use self::keys::{confirmed as confirmed_keys, listed_apart};
 use self::need::{Need, need};
 use self::report::Report;
@@ -50,12 +50,12 @@ use crate::decoded::{AgentKey, Decoded};
 use crate::description::{Description, Detail};
 use crate::document::decoded;
 use crate::head::{PolicyHead, Step};
-use crate::headline::order;
+use crate::headline::{Headline, order};
 use crate::names::hash_text;
 use crate::policy::{Doc, NAMESPACE, Policy, Stored};
 use crate::refusal::Refusal;
 use crate::request::Context;
-use crate::show::number;
+use crate::show::{TenantHold, number};
 use crate::sshsig::Request;
 use crate::text::Text;
 
@@ -97,7 +97,13 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         context.refuse_held_tenant(&next.doc().tenant)?;
     }
     let stored = context.policy.as_ref().map(Stored::open).transpose()?;
-    let described = describe_against(context, &next, request.message, stored.as_ref())?;
+    let described = describe_against(
+        context,
+        &next,
+        request.message,
+        stored.as_ref(),
+        Approval::Signs,
+    )?;
     Ok(decoded(NAMESPACE, request, described.description)
         .with_policy_head(described.head, &next.doc().tenant)
         .with_agent_keys(described.agent_keys))
@@ -110,9 +116,15 @@ pub(crate) struct Described {
     /// The change sentence of the comparison, which the description holds in its details, and which the publish
     /// batches read as the policy's change.
     pub(crate) sentence: Option<Text>,
+    /// The values that the owner compares, such as a moved console's 2 origins, which the description holds open and
+    /// the publish batches hold open too.
+    pub(crate) open: Option<Text>,
     /// The rows of the document and its comparison, without the rows that the description adds before them, which the
     /// publish batches read as the policy's details.
     pub(crate) rows: Vec<Detail>,
+    /// The headlines of the document's change, before they are ordered, which a publish batch orders with those of its
+    /// other documents.
+    pub(crate) headlines: Vec<Headline>,
     /// The head that the app stores once the document is signed.
     pub(crate) head: PolicyHead,
     /// The agent keys that the document adds or replaces against the stored policy, or all of them when none is stored.
@@ -123,9 +135,19 @@ pub(crate) struct Described {
     pub(crate) need: Option<Need>,
 }
 
-/// Describes `next`, which was read from `message`, against `stored`, by the steps above from step 3 on. [`describe`] is
-/// this for the policy of the request and the stored policy of the context, and a request that signs a policy beside
-/// other documents calls it for the same policy.
+/// The approval that shows a policy, as far as its tenant goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Approval {
+    /// A plain `sign`, a `sign-publish` or a recovery publish, which opens the tenant only when nothing held it. A
+    /// recovery publish names the tenant in its own check and shows none of the policy's open values.
+    Signs,
+    /// A first publish or a move publish, which opens the tenant whatever held it ([`TenantHold::Baseline`]).
+    SetsBaseline,
+}
+
+/// Describes `next`, which was read from `message`, against `stored`, by the steps above from step 3 on, for the
+/// `approval` that shows it. [`describe`] is this for the policy of the request and the stored policy of the context,
+/// and a request that signs a policy beside other documents calls it for the same policy.
 ///
 /// # Errors
 ///
@@ -136,10 +158,15 @@ pub(crate) fn describe_against(
     next: &Policy,
     message: &[u8],
     stored: Option<&Stored<'_>>,
+    approval: Approval,
 ) -> Result<Described, Refusal> {
     let doc = next.doc();
     let followed = follow(stored, doc, context)?;
     let step = followed.step;
+    let tenant = match approval {
+        Approval::Signs => followed.tenant,
+        Approval::SetsBaseline => TenantHold::Baseline,
+    };
 
     let (report, agent_keys) = Report::between(stored.map(Stored::doc), doc);
     let against = stored.zip(step).map(|(stored, standing)| Against {
@@ -155,15 +182,17 @@ pub(crate) fn describe_against(
         doc,
         hash: hash_text(signed.hash()),
         stored,
-        tenant: followed.tenant,
+        tenant,
         against,
         report: &report,
-        headlines: order(Vec::new(), vec![lines], Vec::new()),
+        headlines: order(Vec::new(), vec![lines.clone()], Vec::new()),
     })?;
     Ok(Described {
         description: told.description,
         sentence: told.sentence,
+        open: told.open,
         rows: told.rows,
+        headlines: lines,
         head: signed,
         agent_keys,
         step,

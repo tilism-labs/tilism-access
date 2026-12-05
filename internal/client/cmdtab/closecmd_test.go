@@ -27,12 +27,16 @@ func TestAccountCloseExitsByItsFormBeforeAnythingIsSigned(t *testing.T) {
 		args []string
 		code int
 		says string
+		call bool
 	}{
-		{"no --confirm-tenant", nil, []string{"account", "close", "--json"}, ExitUsage, "takes --confirm-tenant T"},
-		{"a --confirm-head in the terminal's form", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--confirm-head", head}, ExitUsage, "--confirm-head is the yes"},
-		{"another account's T", nil, []string{"account", "close", "--confirm-tenant", "223e4567-e89b-42d3-a456-426614174000", "--json"}, ExitUsage, "of another account"},
-		{"an account with no published policy", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Publish the account's first policy first"},
-		{"a key file that signs for this device", keyFile, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Close the account from the Tilism Access app"},
+		{"no --confirm-tenant", nil, []string{"account", "close", "--json"}, ExitUsage, "takes --confirm-tenant T", false},
+		{"an argument", nil, []string{"account", "close", "extra", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitUsage, "and no argument", false},
+		{"a --confirm-head in the terminal's form", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--confirm-head", head}, ExitUsage, "--confirm-head is the yes", false},
+		{"a --confirm-head that is no hash", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json", "--confirm-head", "abc"}, ExitUsage, "--confirm-head takes the head's hash", false},
+		{"the terminal's form in a call into the app", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant}, ExitUsage, "runs account close --json alone", true},
+		{"another account's T", nil, []string{"account", "close", "--confirm-tenant", "223e4567-e89b-42d3-a456-426614174000", "--json"}, ExitUsage, "of another account", false},
+		{"an account with no published policy", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Publish the account's first policy first", false},
+		{"a key file that signs for this device", keyFile, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Close the account from the Tilism Access app", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,8 +45,12 @@ func TestAccountCloseExitsByItsFormBeforeAnythingIsSigned(t *testing.T) {
 				editOwnerState(t, c, tc.edit)
 			}
 			var out, errOut bytes.Buffer
-			env := Env{Admin: c.Admin, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
-			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || out.Len() != 0 || !strings.Contains(errOut.String(), tc.says) {
+			env := Env{Admin: c.Admin, Machine: c.Machine, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
+			ctx := t.Context()
+			if tc.call {
+				ctx = signer.WithCallbacks(ctx, func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
+			}
+			if code := Dispatch(ctx, Commands(), env, tc.args); code != tc.code || out.Len() != 0 || !strings.Contains(errOut.String(), tc.says) {
 				t.Errorf("%q = %d with stdout %q and stderr %q, want %d, no stdout and %q", tc.args, code, out.String(), errOut.String(), tc.code, tc.says)
 			}
 		})

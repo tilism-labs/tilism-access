@@ -294,6 +294,8 @@ func (r *run) tally() {
 	r.res.Met = policydoc.ClosureShortfall(r.head, r.signers) == nil
 }
 
+// ask ends the preview, and the terminal asks once. The `--json` form has no question to show the screen with, so the run
+// writes it, because every device that signs shows the owner all of it before the touch.
 func (r *run) ask(context.Context) error {
 	switch {
 	case r.in.Preview:
@@ -301,14 +303,23 @@ func (r *run) ask(context.Context) error {
 	case r.in.Ask != nil:
 		return r.in.Ask(r.res)
 	}
+	for _, line := range Screen(r.res) {
+		_, _ = fmt.Fprintln(r.f.Err, line)
+	}
 	return nil
 }
 
+func (r *run) lapsed() bool { return !r.f.Now().Before(r.exp) }
+
 // sign keeps this device's signature only when it verifies under the head's closure keys as that key's, so that no other
-// key, a read key included, adds a signature.
+// key, a read key included, adds a signature. A yes after the closure's life spends no touch, because the service refuses
+// it as `Expired`.
 func (r *run) sign(ctx context.Context) error {
 	if r.key == nil {
 		return errDone
+	}
+	if r.lapsed() {
+		return ErrExpired
 	}
 	r.say(askSign)
 	s, err := r.h.Open(ctx)
@@ -340,7 +351,7 @@ func (r *run) post(ctx context.Context) error {
 	r.say(askPost)
 	resp, err := r.h.Post(ctx, entry)
 	if coordinator.NoReply(err) {
-		if !r.f.Now().Before(r.exp) {
+		if r.lapsed() {
 			return fmt.Errorf("%w: %w", ErrExpired, err)
 		}
 		r.say(askResend)
@@ -349,7 +360,7 @@ func (r *run) post(ctx context.Context) error {
 		}
 	}
 	if err != nil {
-		return postFailure(err)
+		return r.postFailure(err)
 	}
 	if resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED {
 		return refusalOf(resp.GetRefusal())
@@ -361,20 +372,21 @@ func (r *run) post(ctx context.Context) error {
 }
 
 func (r *run) resendFailure(err error) error {
-	switch {
-	case coordinator.NoReply(err):
+	if coordinator.NoReply(err) {
 		return fmt.Errorf("%w: %w", ErrService, err)
-	case coordinator.NotKnown(err):
-		return fmt.Errorf("%w: %w", notKnown(r.in.Tenant), err)
 	}
-	return postFailure(err)
+	return r.postFailure(err)
 }
 
-// postFailure is a post that the service refused with a Connect code of its own, which is the stop `refused`, and any other
-// error as it is.
-func postFailure(err error) error {
+// postFailure maps a post that failed with an answer. An `unauthenticated` of an unknown tenant ([coordinator.NotKnown])
+// means another device closed the account first, and it is asked before the remote check, because it is a remote code too.
+// Any other Connect code of the service's own is the stop `refused`, and any other error is as it is.
+func (r *run) postFailure(err error) error {
 	var ce *connect.Error
-	if errors.As(err, &ce) && ce.IsRemote() {
+	switch {
+	case coordinator.NotKnown(err):
+		return fmt.Errorf("%w: %w", notKnown(r.in.Tenant), err)
+	case errors.As(err, &ce) && ce.IsRemote():
 		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	return err

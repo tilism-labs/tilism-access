@@ -168,8 +168,13 @@ func (k keySigner) SignClosure(doc []byte) ([]byte, error) {
 }
 
 type answer struct {
-	resp *ownerv1.PostClosureResponse
-	err  error
+	resp  *ownerv1.PostClosureResponse
+	err   error
+	lapse time.Duration
+}
+
+func refusedAs(reason ownerv1.Refusal) answer {
+	return answer{resp: &ownerv1.PostClosureResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: reason.Enum()}}
 }
 
 var (
@@ -177,6 +182,7 @@ var (
 	deleted   = answer{resp: &ownerv1.PostClosureResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Deleted: true}}
 	repeated  = answer{resp: &ownerv1.PostClosureResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, Deleted: true}}
 	noReply   = answer{err: connect.NewError(connect.CodeUnavailable, "down")}
+	noReplyAt = answer{err: noReply.err, lapse: 301 * time.Second} // the closure's life is 300 seconds
 	notKnownA = answer{err: fmt.Errorf("the closure could not be sent again: %w", coordinator.ErrNotKnown)}
 	stale     = answer{resp: &ownerv1.PostClosureResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, Refusal: ownerv1.Refusal_REFUSAL_STALE.Enum()}}
 )
@@ -193,6 +199,7 @@ type fakeHeld struct {
 	file       bool
 	signer     Signer
 	answers    []answer
+	now        time.Time
 
 	signs    atomic.Int32
 	calls    []string
@@ -260,6 +267,7 @@ func (h *fakeHeld) Post(_ context.Context, closure *commonv1.Entry) (*ownerv1.Po
 	}
 	a := h.answers[0]
 	h.answers = h.answers[1:]
+	h.now = h.now.Add(a.lapse)
 	return a.resp, a.err
 }
 
@@ -298,6 +306,8 @@ func TestCloseSignsAndErasesOnlyWhatTheNeedAndTheServiceSupport(t *testing.T) {
 		ends    int
 		deleted bool
 		touches touchLog
+		lateYes time.Duration
+		screen  bool
 	}{
 		{name: "a closure that this device's signature completes is posted, and the account is ended once",
 			head: one.head, in: Input{Ask: yes}, answers: []answer{deleted}, signs: 1, posts: 1, ends: 1, deleted: true},
@@ -317,11 +327,22 @@ func TestCloseSignsAndErasesOnlyWhatTheNeedAndTheServiceSupport(t *testing.T) {
 			wantErr: ErrEndFailed, signs: 1, posts: 1, ends: 1, deleted: true},
 		{name: "a refusal as Head is the stop head-moved",
 			head: one.head, in: Input{Ask: yes}, answers: []answer{stale}, wantErr: ErrHeadMoved, signs: 1, posts: 1},
+		{name: "a refusal as Expired is the stop expired",
+			head: one.head, in: Input{Ask: yes}, answers: []answer{refusedAs(ownerv1.Refusal_REFUSAL_EXPIRED)}, wantErr: ErrExpired, signs: 1, posts: 1},
+		{name: "a refusal as Window is the stop clock-off",
+			head: one.head, in: Input{Ask: yes}, answers: []answer{refusedAs(ownerv1.Refusal_REFUSAL_WINDOW)}, wantErr: ErrClockOff, signs: 1, posts: 1},
+		{name: "a refusal of a reason that this build doesn't know is the stop refused",
+			head: one.head, in: Input{Ask: yes}, answers: []answer{refusedAs(ownerv1.Refusal(1 << 20))}, wantErr: ErrRefused, signs: 1, posts: 1},
+		{name: "a run with no question shows the screen before the key opens",
+			head: one.head, in: Input{ConfirmHead: one.head.Hash()}, answers: []answer{deleted}, signs: 1, posts: 1, ends: 1, deleted: true, screen: true},
 
 		{name: "nothing is signed for a head that can't close",
 			head: short.head, in: Input{Ask: yes}, wantErr: ErrTooFewDevices},
 		{name: "a candidate of another account, signed by a device key that both accounts hold, is refused and nothing is signed",
 			head: one.head, edit: func(t *testing.T, h *fakeHeld) { h.candidate = candidateOf(t, otherTenant, namedOf(other.head), phone) },
+			in: Input{Ask: yes}, wantErr: ErrCandidateRefused},
+		{name: "a candidate that only a recovery key signed is refused, because a recovery key is no closure key",
+			head: one.head, edit: func(t *testing.T, h *fakeHeld) { h.candidate = candidateOf(t, tenant, namedOf(one.head), backup) },
 			in: Input{Ask: yes}, wantErr: ErrCandidateRefused},
 		{name: "a candidate of the previous head is refused and nothing is signed",
 			head: two.head, edit: func(t *testing.T, h *fakeHeld) { h.candidate = candidateOf(t, tenant, namedOf(two.previous), phone) },
@@ -332,6 +353,12 @@ func TestCloseSignsAndErasesOnlyWhatTheNeedAndTheServiceSupport(t *testing.T) {
 			head: one.head, edit: func(_ *testing.T, h *fakeHeld) { h.signer = keySigner{read} }, in: Input{Ask: yes}, wantErr: errNotOwnKey},
 		{name: "a recovery key that signs for this device never stands for a device, so nothing is signed",
 			head: one.head, edit: func(_ *testing.T, h *fakeHeld) { h.label, h.key = "backup", backup }, in: Input{Ask: yes}},
+		{name: "a yes that comes after the closure's life ends the run before the key opens",
+			head: one.head, in: Input{Ask: yes}, lateYes: 301 * time.Second, wantErr: ErrExpired},
+		{name: "a post that gets no answer past the closure's life is not sent again",
+			head: one.head, in: Input{Ask: yes}, answers: []answer{noReplyAt}, wantErr: ErrExpired, signs: 1, posts: 1},
+		{name: "a first post that the service no longer knows says so and erases nothing",
+			head: one.head, in: Input{Ask: yes}, answers: []answer{notKnownA}, wantErr: ErrNotKnown, signs: 1, posts: 1},
 		{name: "a post that gets no verdict twice erases nothing",
 			head: one.head, in: Input{Ask: yes}, answers: []answer{noReply, noReply}, wantErr: ErrService, signs: 1, posts: 2},
 		{name: "a resend that the service no longer knows erases nothing",
@@ -346,14 +373,17 @@ func TestCloseSignsAndErasesOnlyWhatTheNeedAndTheServiceSupport(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &fakeHeld{tenant: tenant, service: testService(t), head: tt.head, verifier: v, label: "mac", key: mac, answers: tt.answers}
+			h := &fakeHeld{tenant: tenant, service: testService(t), head: tt.head, verifier: v, label: "mac", key: mac, answers: tt.answers, now: epoch}
 			if tt.edit != nil {
 				tt.edit(t, h)
 			}
 			e := &ender{err: tt.endErr}
-			flow := Flow{Hold: func(context.Context) (Held, error) { return h, nil }, End: e.End, Now: func() time.Time { return epoch }, Err: &h.touches}
+			flow := Flow{Hold: func(context.Context) (Held, error) { return h, nil }, End: e.End, Now: func() time.Time { return h.now }, Err: &h.touches}
 			in := tt.in
 			in.Tenant = tenant
+			if tt.lateYes > 0 {
+				in.Ask = func(Result) error { h.now = h.now.Add(tt.lateYes); return nil }
+			}
 			res, err := flow.Run(t.Context(), in)
 			if !errors.Is(err, tt.wantErr) || (err == nil) != (tt.wantErr == nil) {
 				t.Fatalf("Run = %v, want %v", err, tt.wantErr)
@@ -366,6 +396,12 @@ func TestCloseSignsAndErasesOnlyWhatTheNeedAndTheServiceSupport(t *testing.T) {
 			}
 			if tt.touches != nil && !slices.Equal(h.touches, tt.touches) {
 				t.Errorf("the run said and touched in the order %q, want %q", []string(h.touches), []string(tt.touches))
+			}
+			if tt.screen {
+				open := slices.Index(h.touches, "<open>")
+				if shown := slices.Index(h.touches, warning); shown < 0 || open < 0 || shown > open || !strings.HasPrefix(h.touches[0], "This closes your Tilism Access account") {
+					t.Errorf("the run said and touched in the order %q, want the screen, with its warning, before the key opens", []string(h.touches))
+				}
 			}
 			if !h.released {
 				t.Error("the run kept the owner locks")

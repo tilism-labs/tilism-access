@@ -1,7 +1,13 @@
-reason: apply the first policy, version 1
+reason: let laptop's admin key approve changes (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs)
 kind: Apply
-headline: This starts a new account with version 1 of its policy, and no policy is stored here before it.
-change: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs. Your account's tenant is 0b9c7a0e. The key list names the admin keys laptop (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs) and tablet (SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE) and the read keys of the devices tablet (SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs, no seal key).
+headline: Let laptop's admin key approve changes (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs)
+headline: Add tablet to your account (admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE, read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs)
+headline: Let 1 of 2 admin keys approve changes
+headline: Keep this policy in force until 2025-06-15 15:06:40 UTC
+headline: Add server db1
+change: Your account's tenant is 0b9c7a0e. The key list names the admin keys laptop (SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs) and tablet (SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE) and the read keys of the devices tablet (SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs, no seal key).
+detail: what changed = Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs.
+detail: what this applies = This starts a new account with version 1 of its policy, and no policy is stored here before it.
 detail: tenant = 0b9c7a0e
 detail: version = 1
 detail: expires = 2025-06-15 15:06:40 UTC

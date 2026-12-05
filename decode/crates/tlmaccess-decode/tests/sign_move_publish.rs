@@ -364,22 +364,28 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
     );
     rows.is("the kind", &description.kind(), &"Move");
     let old = fingerprint(&kit.old.line());
+    let detail = |label: &str| {
+        description
+            .details()
+            .iter()
+            .find(|detail| detail.label() == label)
+            .map(|detail| detail.value().to_owned())
+    };
     rows.is(
-        "the headline",
-        &description.headlines()[0].to_owned(),
-        &format!(
+        "what it applies",
+        &detail("what this applies"),
+        &Some(format!(
             "This moves this device's signing onto its own key, which the move adds as mac in version 2 of the policy. The old key phone ({old}) stays an admin key of the account until you remove it."
-        ),
+        )),
     );
     let mac = fingerprint(&kit.helper.line);
-    // signer.md's step 4: every key, then the added key as the only change, then the version that it follows.
-    let change = format!(
+    // signer.md's step 4: the tenant and every key are open, and the added key as the only change and the version
+    // that it follows are what changed.
+    let open = format!(
         concat!(
             "Your account's tenant is {tenant}. ",
             "The key list names the admin keys laptop ({laptop}), phone ({old}), backup-1 ({backup}) and mac ({mac}) ",
-            "and the read keys of the devices mac ({read}, no seal key) and laptop ({other}, no seal key). The move adds ",
-            "this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes effect ",
-            "only on top of version 1."
+            "and the read keys of the devices mac ({read}, no seal key) and laptop ({other}, no seal key)."
         ),
         tenant = ACCOUNT_NAME,
         mac = mac,
@@ -390,9 +396,17 @@ fn a_move_publish_is_described_once_as_the_move_onto_this_key_and_signs_the_pair
         other = fingerprint(&generated_key(60)),
     );
     rows.is(
-        "the change, in the order of the step",
+        "the open values, in the order of the step",
         &description.change().map(str::to_owned),
-        &Some(change),
+        &Some(open),
+    );
+    rows.is(
+        "what changed",
+        &detail("what changed"),
+        &Some(format!(
+            "The move adds this device's key as mac ({mac}) and moves the read key {read} from phone to it. This change takes effect only on top of version 1.",
+            read = fingerprint(READ_KEY),
+        )),
     );
     rows.end();
 }

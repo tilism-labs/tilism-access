@@ -1,8 +1,9 @@
 //! The 1 description of a `sign-host-certs` request (signer.md, "`sign-host-certs`", step 6): what `sign-publish`'s would
 //! say of the pair, the bundles and the host keys, and every certificate with every name it carries.
 //!
-//! The pair and the host keys are worded by `sign_publish::describe`, and each certificate's headline and rows by
-//! `certificate_describe`, so this module only puts them side by side and words what no document says.
+//! The headlines, open values and rows of the publish that follows are `sign_publish::describe`'s for the same documents,
+//! and each certificate's headline and rows are `certificate_describe`'s, so this module only puts them side by side and
+//! words what no document says.
 
 use super::certificates::Checked;
 use crate::certificate_describe;
@@ -26,12 +27,17 @@ pub(super) fn describe(
     baseline: &Doc,
     certificates: &Checked,
 ) -> Result<Description, Refusal> {
+    let mut rows = vec![
+        Detail::labelled("what changed", publish::what_changed(parts)),
+        Detail::labelled("what this applies", applies(parts, baseline)?.text()),
+    ];
+    rows.extend(details(parts, certificates));
     Description::new(
         reason(parts, certificates),
         Text::fixed("Host certificates"),
         headlines(parts, baseline, certificates)?,
-        Some(publish::change(parts)),
-        details(parts, certificates),
+        publish::open(parts),
+        rows,
     )
 }
 
@@ -48,15 +54,26 @@ fn reason(parts: &Parts<'_>, certificates: &Checked) -> Text {
     ])
 }
 
-/// What the approval lets happen, in the order of the request's chunks: the publish that follows it and signs with no
-/// second prompt, the grants that publish carries and the host keys that it registers, and then 1 headline for each
-/// certificate with every name and address that it vouches under (signer.md, "`sign-host-certs`", step 6), so that
-/// none is only counted.
+/// What the approval lets happen, in the order of the request's chunks: the headlines of the publish that follows it,
+/// which are `sign-publish`'s for its documents, and then 1 headline for each certificate with every name and address
+/// that it vouches under (signer.md, "`sign-host-certs`", step 6), so that none is only counted.
 fn headlines(
     parts: &Parts<'_>,
     baseline: &Doc,
     certificates: &Checked,
 ) -> Result<Vec<Line>, Refusal> {
+    let mut documents = publish::documents(parts)?;
+    for certificate in &certificates.certificates {
+        documents.push(vec![certificate_describe::headline(
+            certificate,
+            Some(baseline),
+        )?]);
+    }
+    Ok(order(Vec::new(), documents, Vec::new()).into_lines())
+}
+
+/// That the publish that follows signs with no second prompt, and what it signs.
+fn applies(parts: &Parts<'_>, baseline: &Doc) -> Result<Line, Refusal> {
     let mut sentences = vec![Line::join([
         Line::fixed("It approves applying version "),
         Line::number(parts.policy().version),
@@ -66,16 +83,7 @@ fn headlines(
     ])];
     sentences.extend(publish::grants(parts)?);
     sentences.extend(publish::registers(parts)?);
-    let documents = certificates
-        .certificates
-        .iter()
-        .map(|certificate| {
-            certificate_describe::headline(certificate, Some(baseline)).map(|one| vec![one])
-        })
-        .collect::<Result<Vec<_>, Refusal>>()?;
-    let mut lines = vec![Line::joined(" ", sentences)];
-    lines.extend(order(Vec::new(), documents, Vec::new()).into_lines());
-    Ok(lines)
+    Ok(Line::joined(" ", sentences))
 }
 
 /// The rows of the pair, the bundles and the host keys, then every certificate's rows with its key ID before the label, so

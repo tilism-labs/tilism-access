@@ -45,7 +45,7 @@ pub use document::{Account, Agent, BoundedLine, Delegation, Doc, Entries, Role, 
 pub use fault::Fault;
 pub use schema::FIELDS;
 
-pub(crate) use describe::{Described, describe, describe_under, open_base, read_bundle};
+pub(crate) use describe::{Described, Under, describe, describe_under, open_base, read_bundle};
 pub(crate) use rules::check_delegated;
 
 pub use crate::document::Reason;

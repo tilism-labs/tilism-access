@@ -1,8 +1,10 @@
 reason: sign 1 host certificate and approve policy version 2
 kind: Host certificates
-headline: It approves applying version 2 of the policy, which follows the stored version 1 and is then signed with no second prompt. It signs the grants of 1 server: db1. It shows the grants of db1 in full, because nothing stored here is what they follow or replace.
+headline: Apply the access rules of server db1 in full, because none for it are stored here
 headline: Vouch for the key SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q as db1, until 2025-06-15 15:06:40 UTC
-change: Nothing differs from the stored version 1. It needs 1 of 2 admin keys. The key list confirms the admin keys and the read keys of the stored policy, unchanged. Grants for server db1: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs.
+change: (none)
+detail: what changed = Nothing differs from the stored version 1. It needs 1 of 2 admin keys. The key list confirms the admin keys and the read keys of the stored policy, unchanged. Grants for server db1: Nothing is stored on this Mac to compare it with, so everything in it is new. It brings in 3 keys: admin key SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs, admin key SHA256:+/EazwYsgzww+aM3eqXOWB0UqN1bRHirpLRmkPscrFE and read key SHA256:4b2cAwP0clQuXI7N55Mbj/gM25/u5l1swIa/MZC00hs.
+detail: what this applies = It approves applying version 2 of the policy, which follows the stored version 1 and is then signed with no second prompt. It signs the grants of 1 server: db1. It shows the grants of db1 in full, because nothing stored here is what they follow or replace.
 detail: tenant = 0b9c7a0e
 detail: version = 2
 detail: stored version = 1

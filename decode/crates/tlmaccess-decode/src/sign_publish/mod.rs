@@ -169,7 +169,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     require_ordered(request)?;
 
     let pair = pair::check(context, &baseline, request)?;
-    let rest = Rest::check(context, request, pair.policy.doc())?;
+    let rest = Rest::check(context, request, pair.policy.doc(), Some(baseline.doc()))?;
     let carried = if request.entries.is_empty() && request.record_pairs.is_empty() {
         None
     } else {
@@ -242,14 +242,15 @@ struct Rest {
 
 impl Rest {
     /// Checks the bundles, the host-key pairs and the login certificate of `request` against `policy`, the policy of the
-    /// same request.
+    /// same request, which follows `baseline`, or none for a first publish.
     fn check(
         context: &Context,
         request: &Publish<'_>,
         policy: &PolicyDoc,
+        baseline: Option<&PolicyDoc>,
     ) -> Result<Self, Refusal> {
         Ok(Self {
-            bundles: bundles::check(context, &request.bundles, policy)?,
+            bundles: bundles::check(context, &request.bundles, policy, baseline)?,
             host_keys: host_keys::check(&request.host_keys, policy)?,
             login: request
                 .login

@@ -6,7 +6,7 @@
 use crate::batch::{Pair, Publish};
 use crate::head::{PolicyHead, Step};
 use crate::key_line::KeyLine;
-use crate::policy::describe::{Described, FIRST_VERSION, describe_against};
+use crate::policy::describe::{Approval, Described, FIRST_VERSION, describe_against};
 use crate::policy::{AdminKey, Doc, Policy, Stored};
 use crate::refusal::{ChainFault, OwnKeyFault, Refusal, TiedPolicy};
 use crate::request::{Context, SealRule};
@@ -43,8 +43,13 @@ pub(crate) fn check(
 ) -> Result<Checked, Refusal> {
     let policy = read_policy(&request.policy)?;
     let held = baseline.head().version();
-    let described = match describe_against(context, &policy, request.policy.message, Some(baseline))
-    {
+    let described = match describe_against(
+        context,
+        &policy,
+        request.policy.message,
+        Some(baseline),
+        Approval::Signs,
+    ) {
         // A version more than 1 ahead is a gap that this machine has not followed.
         Err(Refusal::Chain(ChainFault::Gap)) => {
             return Err(Refusal::Publish(PublishFault::NotNext { baseline: held }));
@@ -92,7 +97,13 @@ pub(super) fn check_first(context: &Context, request: &Publish<'_>) -> Result<Ch
     }
     context.refuse_held_tenant(&policy.doc().tenant)?;
     hold_not_recovery_key(context, policy.doc())?;
-    let described = describe_against(context, &policy, request.policy.message, None)?;
+    let described = describe_against(
+        context,
+        &policy,
+        request.policy.message,
+        None,
+        Approval::SetsBaseline,
+    )?;
     hold_seal_key(context, None, policy.doc())?;
     let key_list = read_key_list(&request.key_list, &policy, described.head.hash())?;
     Ok(Checked {

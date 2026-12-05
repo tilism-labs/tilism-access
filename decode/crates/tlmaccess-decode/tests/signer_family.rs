@@ -305,6 +305,7 @@ fn hold_accept(
             decoded.policy_tenant()
         ));
     }
+    hold_tenant_open(argv, decoded, head_tenant.as_deref())?;
     let digest = case.string("digest").map_err(|err| err.to_string())?;
     let answered = decoded
         .host_certs()
@@ -317,6 +318,44 @@ fn hold_accept(
             "it answers the digest line {answered:?}, and Go's is {wanted:?}"
         ))
     }
+}
+
+/// The publish calls, each with whether its approval shows the tenant open (signer.md, "Approval headlines", item 5).
+/// A first, recovery or move publish does, because the tenant tells an account that lists the owner's keys from the
+/// owner's own, and `sign-publish` holds the tenant to its baseline's and shows it in no open value.
+const PUBLISHES: [(&str, bool); 4] = [
+    ("sign-first-publish", true),
+    ("sign-recovery-publish", true),
+    ("sign-move-publish", true),
+    ("sign-publish", false),
+];
+
+/// Holds a publish's account, the first 8 hexadecimal digits of `tenant`, out of every headline, and open in the change
+/// exactly for the calls of [`PUBLISHES`] that show it.
+fn hold_tenant_open(argv: &[&str], decoded: &Decoded, tenant: Option<&str>) -> Result<(), String> {
+    let Some(&(_, open)) = PUBLISHES.iter().find(|(call, _)| argv.contains(call)) else {
+        return Ok(());
+    };
+    let account = tenant
+        .and_then(|tenant| tenant.get(..8))
+        .ok_or("a publish answers no policy head")?;
+    let description = decoded.description();
+    if let Some(line) = description
+        .headlines()
+        .into_iter()
+        .find(|line| line.contains(account))
+    {
+        return Err(format!("a headline names the account {account}: {line}"));
+    }
+    let shown = description
+        .change()
+        .is_some_and(|change| change.contains(account));
+    if shown != open {
+        return Err(format!(
+            "the open values name the account {account}: {shown}, and they should: {open}"
+        ));
+    }
+    Ok(())
 }
 
 /// The failure of the [`UNSTORED_POLICY`] row, if any. The case is looked up by its id, so the row fails when the case

@@ -50,7 +50,7 @@ pub(crate) mod field {
 ///
 /// [`Refusal::Description`] for a name of either document outside its grammar, which their reader refused already, so
 /// it is a bug of the caller.
-pub(super) fn headlines(stored: Option<&Doc>, new: &Doc) -> Result<Vec<Headline>, Refusal> {
+pub(crate) fn headlines(stored: Option<&Doc>, new: &Doc) -> Result<Vec<Headline>, Refusal> {
     let nothing = nothing();
     let old = stored.unwrap_or(&nothing);
     let mut lines = Lines {

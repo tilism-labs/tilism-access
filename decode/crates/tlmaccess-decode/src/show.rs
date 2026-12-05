@@ -49,14 +49,23 @@ pub(crate) fn tenant_sentence(tenant: &str) -> Text {
 pub(crate) enum TenantHold {
     Held,
     Unheld,
+    /// The tenant of an approval that sets or moves the helper's baseline, which is a first publish or a move publish,
+    /// and which shows it open whether or not a hold held it. signer.md shows the policy's `tenant` in step 3 of
+    /// "`sign-first-publish`" and step 4 of "`sign-move-publish`" with no condition, because the baseline that each
+    /// approval stores rests on the owner's reading of it (signer.md:115), and a hold to the enrolled tenant is a check
+    /// that the owner does not see.
+    Baseline,
 }
 
 impl TenantHold {
-    /// [`tenant_sentence`] of `tenant` when nothing held it, and `None` when the hold did. It comes first of the
-    /// approval's open values, because the tenant is item 5 of signer.md's list and no approval that can leave it unheld
-    /// holds an earlier item.
+    /// [`tenant_sentence`] of `tenant` when nothing held it or the approval sets the baseline, and `None` when the hold
+    /// did. It comes first of the approval's open values, because the tenant is item 5 of signer.md's list and no
+    /// approval that can show it holds an earlier item.
     pub(crate) fn open(self, tenant: &str) -> Option<Text> {
-        (self == Self::Unheld).then(|| tenant_sentence(tenant))
+        match self {
+            Self::Held => None,
+            Self::Unheld | Self::Baseline => Some(tenant_sentence(tenant)),
+        }
     }
 }
 

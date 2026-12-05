@@ -43,7 +43,7 @@ var (
 	ErrClockOff = errors.New("the coordination service says that the closure was made in its future, so this device's clock is ahead of the service's. Set this device's clock right and run tilism account close again")
 	// ErrService is a post and its 1 resend that got no verdict. The closure may have landed, and nothing was erased. It
 	// is the stop `service`.
-	ErrService = errors.New("the coordination service did not answer the closure, so this device can't tell whether it closed the account, and nothing was erased. Run tilism account close again within 5 minutes to send the same closure")
+	ErrService = errors.New("the coordination service did not answer the closure, so this device can't tell whether it closed the account, and nothing was erased. Run tilism status --json, which reports an account that closed, and if it reports none, run tilism account close again")
 	// ErrRefused is any other refusal of the closure by the coordination service. It is the stop `refused`.
 	ErrRefused = errors.New("the coordination service refused the closure, so it closed nothing")
 	// ErrNotKnown is a resend that the coordination service answered `unauthenticated`, or a `deleted` that the posted

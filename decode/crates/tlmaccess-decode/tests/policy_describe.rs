@@ -666,6 +666,32 @@ fn kinds() -> Vec<Row> {
             "Give agent-m access to s1 as logs, up to 15 minutes a login, with a forced command, with no approval, without an envelope"
                 .to_owned(),
             "Take agent-m's access as logs on s2".to_owned(),
+            "Take 1 of agent-m's grants as logs on s1, which leaves other access as logs there".to_owned(),
+        ]),
+        // Terms that change on the same servers are a grant that comes and 1 that goes, and each is told.
+        row(
+            "a grant has another lifetime on the same servers",
+            vec![swap(
+                r#""on":"tag:web","ttl_s":1800"#,
+                r#""on":"tag:web","ttl_s":900"#,
+            )],
+            "the grants",
+            ONE,
+            vec![
+                (
+                    "grant",
+                    "added who agent-m, as logs, on tag:web, lifetime in seconds 900".to_owned(),
+                ),
+                (
+                    "grant",
+                    "removed who agent-m, as logs, on tag:web, lifetime in seconds 1800".to_owned(),
+                ),
+            ],
+        )
+        .heads(&[
+            "Give agent-m access to s1, s2 as logs, up to 15 minutes a login, with a forced command, with no approval, without an envelope"
+                .to_owned(),
+            "Take 1 of agent-m's grants as logs on s1, s2, which leaves other access as logs there".to_owned(),
         ]),
         row(
             "a host has another port",
@@ -1143,7 +1169,7 @@ fn a_policy_with_nothing_stored_names_no_revoked_host_key_among_the_keys_it_brin
 fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
     // The rows that change a field that another row changes, or that would break a rule next to the others. A row against
     // another stored policy is left out too, because its edits are those of a next policy that follows that one.
-    const LEFT_OUT: [&str; 11] = [
+    const LEFT_OUT: [&str; 12] = [
         "an admin key has another kind",
         "the threshold is lowered",
         "a read key moves to another device",
@@ -1155,6 +1181,7 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
         "an agent's key is replaced",
         "a device comes in with its admin key and its read key",
         "a read key comes in alone",
+        "a grant has another lifetime on the same servers",
     ];
     let base = base();
     let all: Vec<(String, String)> = kinds()

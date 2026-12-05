@@ -216,10 +216,14 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     );
     rows.is("the kind", &description.kind(), &"Recovery");
     rows.is(
-        "the headline",
-        &description.headlines()[0].to_owned(),
-        &"This recovers your account onto this device under the label phone of this device's key, with version 2 of the policy."
-            .to_owned(),
+        "what it applies",
+        &description
+            .details()
+            .iter()
+            .find(|detail| detail.label() == "what this applies")
+            .map(|detail| detail.value().to_owned()),
+        &Some("This recovers your account onto this device under the label phone of this device's key, with version 2 of the policy."
+            .to_owned()),
     );
     let read = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP";
     let keys = format!(
@@ -238,9 +242,9 @@ fn a_recovery_publish_is_described_once_and_signs_the_pair_alone() {
     );
     let change = description.change().unwrap_or_default();
     rows.is(
-        &format!("the change ends with the keys, and reads {change}"),
-        &change.ends_with(&format!(" {keys}")),
-        &true,
+        &format!("the open values are the keys and the checks, and read {change}"),
+        &change,
+        &keys.as_str(),
     );
     rows.end();
 }

@@ -20,7 +20,8 @@ use super::{PublishFault, RecoveryCall, hold_replaceable, require_signers, run_f
 use crate::batch::{Recovery, SIGN_RECOVERY_PUBLISH, read_recovery};
 use crate::decoded::Decoded;
 use crate::key_line::KeyLine;
-use crate::policy::{self, describe::describe_against};
+use crate::policy;
+use crate::policy::describe::{Approval, describe_against};
 use crate::refusal::Refusal;
 use crate::request::Context;
 use crate::signed_entry::{Signed, Verdict};
@@ -59,7 +60,13 @@ fn check(context: &Context, request: &Recovery<'_>) -> Result<Decoded, Refusal> 
     .map_err(|fault| Refusal::Publish(PublishFault::RecoverySignature(fault)))?;
 
     pair::hold_seal_key(context, None, policy.doc())?;
-    let described = describe_against(context, &policy, publish.policy.message, None)?;
+    let described = describe_against(
+        context,
+        &policy,
+        publish.policy.message,
+        None,
+        Approval::Signs,
+    )?;
     let pair = Checked {
         policy,
         described,

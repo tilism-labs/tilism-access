@@ -30,7 +30,8 @@ pub(super) struct Facts<'a> {
     pub(super) hash: String,
     /// The stored policy, or `None` when none is stored.
     pub(super) stored: Option<&'a Doc>,
-    /// Whether `follow` held the document's tenant to the stored or the enrolled one.
+    /// Whether `follow` held the document's tenant to the stored or the enrolled one, or [`TenantHold::Baseline`] for
+    /// an approval that opens it whatever held it.
     pub(super) tenant: TenantHold,
     /// `None` when no policy is stored.
     pub(super) against: Option<Against>,
@@ -44,21 +45,24 @@ pub(super) struct Facts<'a> {
 pub(super) struct Told {
     pub(super) description: Description,
     pub(super) sentence: Option<Text>,
+    /// The open values ([`open`]), which the description holds as its change.
+    pub(super) open: Option<Text>,
     pub(super) rows: Vec<Detail>,
 }
 
 /// Builds the description of a policy.
 ///
 /// It opens with the headlines, and the reason is the first of them that widens power ([`Ordered::reason`]). The open
-/// values are the tenant when nothing held it and the console URLs of a move ([`open`]). The details start with the
-/// change sentence ([`change`]) and where the document stands against the stored policy ([`applies`]), and then hold
-/// what the document is and every row of the comparison.
+/// values are the tenant when [`TenantHold::open`] opens it and the console URLs of a move ([`open`]). The details
+/// start with the change sentence ([`change`]) and where the document stands against the stored policy ([`applies`]),
+/// and then hold what the document is and every row of the comparison.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
 pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
     let sentence = change(facts);
+    let open = open(facts);
     let rows = details(facts);
     let told = sentence
         .iter()
@@ -70,19 +74,20 @@ pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
         facts.headlines.reason(),
         Text::fixed("Policy"),
         facts.headlines.lines().to_vec(),
-        open(facts),
+        open.clone(),
         told,
     )?;
     Ok(Told {
         description,
         sentence,
+        open,
         rows,
     })
 }
 
 /// The values of a policy that the owner compares (signer.md, "Approval headlines", items 5 and 6 of the open values):
-/// its tenant when nothing held it, and the old and the new `console_url` when the console changes. `None` when it holds
-/// neither.
+/// its tenant when [`TenantHold::open`] opens it, and the old and the new `console_url` when the console changes.
+/// `None` when it holds neither.
 fn open(facts: &Facts<'_>) -> Option<Text> {
     let values: Vec<Text> = facts
         .tenant

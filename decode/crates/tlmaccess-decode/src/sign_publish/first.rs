@@ -38,7 +38,7 @@ fn check(context: &Context, request: &Publish<'_>) -> Result<Decoded, Refusal> {
     require_ordered(request)?;
 
     let pair = pair::check_first(context, request)?;
-    let rest = Rest::check(&context.without_bundles(), request, pair.policy.doc())?;
+    let rest = Rest::check(&context.without_bundles(), request, pair.policy.doc(), None)?;
     hold_first_bundles(&rest.bundles)?;
     let description = describe::describe(&Parts {
         baseline: None,

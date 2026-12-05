@@ -268,12 +268,28 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     rows.is("what is signed, in the order of the answer", &signed, &want);
 
     let description = decoded.description();
-    rows.is(
-        "the reason",
-        &description.reason(),
-        &"apply policy version 2 with 2 bundles, the host key of 1 server and a login certificate",
-    );
     rows.is("the kind", &description.kind(), &"Apply");
+    let headlines = description.headlines();
+    for (name, phrase) in [
+        (
+            "the bundle in full",
+            "Apply the access rules of server s2 in full, because none for it are stored here",
+        ),
+        (
+            "the host key",
+            "Trust reports from s1 signed by its host key (",
+        ),
+        (
+            "the login certificate",
+            "Log you in as deploy@s1 and deploy@s2 for 12 hours, with any command, from any address, with permit-pty (",
+        ),
+    ] {
+        rows.holds(
+            &format!("a headline has {name}: {headlines:?}"),
+            headlines.iter().any(|line| line.starts_with(phrase)),
+        );
+    }
+    let applies = text(&decoded, "what this applies").concat();
     for (name, phrase) in [
         (
             "the policy and what it follows",
@@ -291,11 +307,16 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
         ),
     ] {
         rows.holds(
-            &format!("the headline has {name}"),
-            description.headlines()[0].contains(phrase),
+            &format!("what it applies has {name}"),
+            applies.contains(phrase),
         );
     }
-    let change = description.change().expect("a change sentence");
+    rows.is(
+        "a later publish holds no open value",
+        &description.change(),
+        &None,
+    );
+    let change = text(&decoded, "what changed").concat();
     for (name, phrase) in [
         (
             "the policy change",
@@ -391,24 +412,69 @@ fn a_publish_is_described_once_and_signs_every_document_in_the_order_of_the_answ
     rows.end();
 }
 
+/// A login that a grant of the policy brings to the servers that its bundles carry it to is 1 headline, the policy's,
+/// because each bundle is judged by the policy's change against the baseline and not by headlines (signer.md, "Approval
+/// headlines").
 #[test]
-fn the_reason_counts_the_servers_that_the_host_key_pairs_register_keys_for() {
+fn a_grant_that_the_policy_adds_and_its_bundles_carry_is_1_headline() {
     let world = World::new();
-    let (_, pair) = world.pair(&[]);
-    let s1 = Doc::of(&world.admin).text();
-    let s2 = Doc::s2(&world.admin).text();
+    // At threshold 1 this device's 1 signature meets a change of the grants.
+    let lone = at_threshold_1(&world.v1);
+    let v2 = next(
+        &lone,
+        &lone,
+        2,
+        &[(
+            r#""grants":[{"as":"deploy","on":"*","who":"owner"},"#,
+            r#""grants":[{"as":"deploy","on":"*","who":"owner"},{"as":"ops","on":"*","who":"owner"},"#,
+        )],
+    );
+    let pair = Request::pair(&v2, 2, &world.admin);
+    let at_1 = |doc: Doc| doc.with("admin_threshold", "1");
+    let (s1_stored, s2_stored) = (
+        at_1(Doc::of(&world.admin)).text(),
+        at_1(Doc::s2(&world.admin)).text(),
+    );
+    let gains = |doc: Doc, stored: &str, server: &str| {
+        at_1(doc).after(stored, 2).with(
+            "accounts",
+            format!(r#"{{"ops":{{"admin_principals":["ops@{server}"]}}}}"#),
+        )
+    };
     let request = pair.with([
-        part(GRANTS, &s1),
-        part(GRANTS, &s2),
-        part(HOST_KEY, &host_key("s1", TENANT)),
-        part(HOST_KEY, &host_key("s2", TENANT)),
+        bundle_part(&gains(Doc::of(&world.admin), &s1_stored, "s1")),
+        bundle_part(&gains(Doc::s2(&world.admin), &s2_stored, "s2")),
     ]);
+    let stored = move |server: &str| -> Result<Option<BundleHead>, Refusal> {
+        let text = match server {
+            "s1" => &s1_stored,
+            "s2" => &s2_stored,
+            _ => return Ok(None),
+        };
+        Ok(Some(
+            BundleHead::new(
+                1,
+                &Sha256::digest(text.as_bytes()),
+                text.clone().into_bytes(),
+            )
+            .expect("a hash of 32 bytes"),
+        ))
+    };
+    let context = Context::new(KeyRole::Admin, &world.admin.key(), NOW)
+        .with_policy(head(&lone, 1))
+        .with_bundles(Arc::new(stored));
 
-    let decoded = run(&world.context(), &request).expect("a publish with 2 host-key pairs");
+    let decoded = run(&context, &request).expect("a publish whose bundles carry the grant");
 
+    let ops: Vec<&str> = decoded
+        .description()
+        .headlines()
+        .into_iter()
+        .filter(|line| line.contains("ops"))
+        .collect();
     assert_eq!(
-        decoded.description().reason(),
-        "apply policy version 2 with 2 bundles and the host keys of 2 servers",
+        ops,
+        ["Give you access to every server of the tenant as ops"]
     );
 }
 
@@ -521,11 +587,7 @@ fn the_key_list_names_a_key_that_it_adds_or_removes_and_one_that_it_changes_by_i
         };
         match run(&context, &request) {
             Ok(decoded) => {
-                let change = decoded
-                    .description()
-                    .change()
-                    .unwrap_or_default()
-                    .to_owned();
+                let change = text(&decoded, "what changed").concat();
                 rows.holds(
                     &format!("{name}: the change reads {change}"),
                     change.contains(&format!(
@@ -1246,11 +1308,7 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
     rows.is("what is signed, in the order of the answer", &signed, &want);
 
     let description = decoded.description();
-    rows.is(
-        "the reason",
-        &description.reason(),
-        &"apply the first policy, version 1 with 2 bundles, the host key of 1 server and a login certificate",
-    );
+    let applies = text(&decoded, "what this applies").concat();
     for (name, phrase) in [
         (
             "the new account",
@@ -1268,11 +1326,12 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
         ),
     ] {
         rows.holds(
-            &format!("the headline has {name}"),
-            description.headlines()[0].contains(phrase),
+            &format!("what it applies has {name}"),
+            applies.contains(phrase),
         );
     }
-    let change = description.change().expect("a change sentence");
+    let open = description.change().unwrap_or_default();
+    let change = text(&decoded, "what changed").concat();
     let keys = format!(
         "The key list names the admin keys laptop ({}) and phone ({}) and the read keys of the devices phone ({}, no seal key). It also names the recovery keys backup-1 ({}).",
         fingerprint(ADMIN_1),
@@ -1286,10 +1345,6 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
             "Nothing is stored on this Mac to compare it with, so everything in it is new.",
         ),
         (
-            "every key by its label, the recovery keys apart",
-            keys.as_str(),
-        ),
-        (
             "a bundle in full",
             "Grants for server s1: Nothing is stored on this Mac to compare it with",
         ),
@@ -1299,6 +1354,10 @@ fn a_first_publish_is_described_once_as_a_new_account_with_its_recovery_keys_apa
             change.contains(phrase),
         );
     }
+    rows.holds(
+        &format!("the open values hold every key by its label, the recovery keys apart: {open}"),
+        open.contains(keys.as_str()),
+    );
     rows.is(
         "the policy head",
         &decoded.policy_head().map(PolicyHead::version),
@@ -1643,7 +1702,8 @@ fn a_first_publish_names_the_seal_key_of_each_read_key_in_the_change_sentence() 
 }
 
 #[test]
-fn a_first_publish_is_held_to_the_enrolled_tenant_only_when_the_device_has_one() {
+fn a_first_publish_is_held_to_the_enrolled_tenant_only_when_the_device_has_one_and_shows_it_when_held()
+ {
     let world = World::new();
     let request = world.first_pair();
     let enrolled = |tenant: &str| {
@@ -1659,13 +1719,25 @@ fn a_first_publish_is_held_to_the_enrolled_tenant_only_when_the_device_has_one()
         run_first(&enrolled("0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b75"), &request),
         Want::Cause(Refusal::Chain(ChainFault::EnrolledTenant)),
     );
-    for (name, context) in [
-        ("a policy of the enrolled tenant", enrolled(TENANT)),
-        ("a device with no enrolled tenant", world.first_context()),
-    ] {
-        let got = run_first(&context, &request);
-        rows.holds(&format!("{name}: refused as {got:?}"), got.is_ok());
-    }
+    // signer.md's step 3 shows the policy's tenant with no condition, so a hold to the enrolled tenant keeps it open.
+    // The fixture sign-first-publish-accept-pair pins it open on a device with no enrolled tenant.
+    let tenant = format!("Your account's tenant is {ACCOUNT_NAME}.");
+    let held = run_first(&enrolled(TENANT), &request).map(|decoded| {
+        decoded
+            .description()
+            .change()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    rows.holds(
+        &format!("a policy of the enrolled tenant: opens {held:?}"),
+        held.is_ok_and(|open| open.contains(&tenant)),
+    );
+    let unheld = run_first(&world.first_context(), &request);
+    rows.holds(
+        &format!("a device with no enrolled tenant: refused as {unheld:?}"),
+        unheld.is_ok(),
+    );
     rows.end();
 }
 

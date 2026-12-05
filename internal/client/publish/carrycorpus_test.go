@@ -19,6 +19,8 @@ import (
 
 const fixtureDir = "../../../decode/crates/tlmaccess-decode/tests/fixtures/signer/"
 
+const ownHeadlines = 2
+
 func framedChunks(t *testing.T, stream []byte) [][]byte {
 	t.Helper()
 	var chunks [][]byte
@@ -178,11 +180,11 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := text.lead
-			if len(got) >= len(want) || !strings.HasPrefix(want[len(got)], "This applies version 2 of the policy") {
-				t.Fatalf("the fixture's headlines are\n%s\nwant the publish's own after the %d lines of Go's lead\n%s", strings.Join(want, "\n"), len(got), strings.Join(got, "\n"))
+			if len(want) <= ownHeadlines {
+				t.Fatalf("the fixture's headlines are\n%s\nwant the carry's before the publish's own %d", strings.Join(want, "\n"), ownHeadlines)
 			}
-			if want = want[:len(got)]; !slices.Equal(got, want) {
+			got := text.lead
+			if want = want[:len(want)-ownHeadlines]; !slices.Equal(got, want) {
 				t.Errorf("the lines are\n%s\nthe decoder's are\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 			if text.kept != kept {

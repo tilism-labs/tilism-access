@@ -142,11 +142,6 @@ impl Description {
         self.change.as_ref().map(Text::as_str)
     }
 
-    /// The open values as [`Text`], for a describer that puts them into a larger description.
-    pub(crate) fn change_text(&self) -> Option<&Text> {
-        self.change.as_ref()
-    }
-
     /// The raw fields, in the order the details view lists them.
     #[must_use]
     pub fn details(&self) -> &[Detail] {

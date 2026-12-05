@@ -91,12 +91,7 @@ impl<'a> Subject<'_, 'a> {
             Ok(Line::join([Line::fixed(verb), whose(self.who)?]))
         };
         let lost = self.lost();
-        let removed: Vec<&Grant> = self
-            .was
-            .iter()
-            .filter(|(content, _)| !self.now.contains_key(*content))
-            .map(|(_, grant)| *grant)
-            .collect();
+        let (taken, removed) = self.taken(&lost);
         let gives = !clauses.is_empty();
         if gives {
             let line = Line::join([
@@ -111,34 +106,29 @@ impl<'a> Subject<'_, 'a> {
             let line = Line::join([
                 start("Take ")?,
                 Line::fixed(" access as "),
-                as_name,
+                as_name.clone(),
                 Line::fixed(" on "),
                 lost.line(self.doc)?,
             ]);
-            out.push(change(subject, Class::Narrows, line));
-        } else if !gives && !removed.is_empty() {
-            // A grant that goes while others of the subject still cover its servers takes its terms there and no
-            // server.
-            let mut kept = Servers::default();
-            for grant in &removed {
-                for (server, _) in covered(self.doc, &grant.on) {
-                    kept.add(server, &grant.on);
-                }
-            }
+            out.push(change(subject.clone(), Class::Narrows, line));
+        }
+        if removed > 0 {
+            // A grant that goes takes its terms from the servers that its subject keeps, which is a change of its own
+            // beside the widening of a grant that comes in there with other terms.
             let line = Line::join([
                 Line::fixed("Take "),
-                Line::number(removed.len()),
+                Line::number(removed),
                 start(" of ")?,
                 Line::fixed(" grants as "),
                 as_name.clone(),
                 Line::fixed(" on "),
-                kept.line(self.doc)?,
+                taken.line(self.doc)?,
                 Line::fixed(", which leaves other access as "),
                 as_name,
                 Line::fixed(" there"),
             ]);
             out.push(change(subject, Class::Narrows, line));
-        } else if !gives && !again.is_empty() {
+        } else if !gives && lost.is_empty() && !again.is_empty() {
             // A grant that gives what the subject's other grants give already lets nothing do more or less.
             let line = Line::join([
                 start("Add a grant of ")?,
@@ -155,26 +145,60 @@ impl<'a> Subject<'_, 'a> {
 
     /// The servers where `grant`, which the change adds, gives what no old grant of the subject with its terms gave.
     fn gained(&self, content: &Content<'a>, grant: &'a Grant) -> Servers<'a> {
-        let terms = content.terms();
-        let same: Vec<&Grant> = self
+        self.unmatched(content, grant, self.was)
+    }
+
+    /// The servers that the subject keeps but where a grant that the change removes gave terms that no new grant of the
+    /// subject gives, and how many removed grants did so. `lost`, the servers that the subject loses, are told apart.
+    fn taken(&self, lost: &Servers<'a>) -> (Servers<'a>, usize) {
+        let mut taken = Servers::default();
+        let mut removed = 0;
+        for (content, grant) in self
             .was
             .iter()
-            .filter(|(old, _)| old.terms() == terms)
-            .map(|(_, old)| *old)
+            .filter(|(content, _)| !self.now.contains_key(*content))
+        {
+            let mut gone = self.unmatched(content, grant, self.now);
+            gone.named.retain(|server| !lost.named.contains(server));
+            gone.later &= !lost.later;
+            if gone.is_empty() {
+                continue;
+            }
+            removed += 1;
+            taken.named.extend(gone.named);
+            taken.later |= gone.later;
+            taken.through.extend(gone.through);
+        }
+        (taken, removed)
+    }
+
+    /// The servers of the new document that `grant` covers and where no grant of `others` with its terms does, with
+    /// every server enrolled later when it is on `*` and none of those is.
+    fn unmatched(
+        &self,
+        content: &Content<'a>,
+        grant: &'a Grant,
+        others: &Granted<'a>,
+    ) -> Servers<'a> {
+        let terms = content.terms();
+        let same: Vec<&Grant> = others
+            .iter()
+            .filter(|(other, _)| other.terms() == terms)
+            .map(|(_, other)| *other)
             .collect();
-        let mut gained = Servers::default();
+        let mut unmatched = Servers::default();
         for (server, host) in covered(self.doc, &grant.on) {
             if !same
                 .iter()
-                .any(|old| Target::of(&old.on).covers(server, host))
+                .any(|other| Target::of(&other.on).covers(server, host))
             {
-                gained.add(server, &grant.on);
+                unmatched.add(server, &grant.on);
             }
         }
-        if is_any(&grant.on) && !same.iter().any(|old| is_any(&old.on)) {
-            gained.add_later(&grant.on);
+        if is_any(&grant.on) && !same.iter().any(|other| is_any(&other.on)) {
+            unmatched.add_later(&grant.on);
         }
-        gained
+        unmatched
     }
 
     /// The servers that the old grants of the subject covered and its new ones don't.

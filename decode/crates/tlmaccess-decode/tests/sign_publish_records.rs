@@ -1257,7 +1257,9 @@ fn a_flood_past_the_floor_that_carries_nothing_is_described_in_the_short_form() 
         "{} revocations that only {tablet} signed stop when this takes effect",
         records * FLOODED_KEYS + 1
     );
-    assert_eq!(headlines.len(), 4, "{headlines:?}");
+    // The 3 lines of the short form lead, and the policy's 2 headlines follow them.
+    assert_eq!(headlines.len(), 5, "{headlines:?}");
+    assert_eq!(headlines[3], "Remove tablet's admin key");
     assert!(
         headlines[0].starts_with("This change carries more than 16,777,216 bytes after the policy"),
         "{}",

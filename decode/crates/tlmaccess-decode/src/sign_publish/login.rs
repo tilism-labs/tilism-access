@@ -4,7 +4,7 @@
 use crate::certificate::Certificate;
 use crate::certificate_describe;
 use crate::certificate_rules::check_publish_login;
-use crate::headline::Line;
+use crate::headline::{Headline, Line};
 use crate::policy::Doc as PolicyDoc;
 use crate::refusal::Refusal;
 use crate::request::Context;
@@ -16,6 +16,8 @@ pub(super) struct Login {
     pub(super) lifetime: u64,
     /// Its whole reach, in the words of a plain `sign` of the same certificate.
     pub(super) reach: Line,
+    /// Its headline, which is a plain `sign`'s of the same certificate.
+    pub(super) headline: Headline,
 }
 
 /// Checks `to_sign`, the bytes to sign of the login certificate of a request, against its whole profile for `policy`,
@@ -35,9 +37,10 @@ pub(super) fn check(
     let certificate = Certificate::parse(to_sign).map_err(Refusal::Certificate)?;
     check_publish_login(&certificate, &context.key, policy, context.now)
         .map_err(Refusal::Certificate)?;
+    // The login certificate names no key of the policy, so no head is needed to word it.
     Ok(Login {
         lifetime: certificate.lifetime(),
-        // The login certificate names no key of the policy, so no head is needed to word it.
         reach: certificate_describe::reach(&certificate, None)?,
+        headline: certificate_describe::headline(&certificate, None)?,
     })
 }

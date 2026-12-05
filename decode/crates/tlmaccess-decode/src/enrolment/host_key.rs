@@ -79,15 +79,14 @@ pub(crate) fn read(message: &[u8]) -> Result<HostKey, Refusal> {
     })
 }
 
-/// Describes a host key document by the 1 headline of what it widens: the coordinator trusts the server's reports
-/// signed by this key, whose fingerprint is open beside it so that the owner compares it with what `enroll` printed
-/// (signer.md, "Approval headlines", item 2 of the open values).
+/// The 1 headline of a host key document, alone or in a publish, which is what it widens: the coordinator trusts the
+/// server's reports signed by this key, whose fingerprint is open beside it so that the owner compares it with what
+/// `enroll` printed (signer.md, "Approval headlines", item 2 of the open values).
 ///
 /// # Errors
 ///
-/// [`Refusal::Malformed`] for a message that is not 1 document of the schema or has a field outside its grammar.
-pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
-    let document = read(request.message)?;
+/// [`Refusal::Description`] for a server that is not a server name, which [`read`] refused already.
+pub(crate) fn headline(document: &HostKey) -> Result<Headline, Refusal> {
     let server = Name::server(&document.host)?;
     let line = Line::join([
         Line::fixed("Trust reports from "),
@@ -96,8 +95,23 @@ pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Deco
         Line::fingerprint(&document.key),
         Line::fixed(")"),
     ]);
-    let headline = Headline::new("key", Line::name(&server), 0, Some(Class::Widens), line);
-    let headlines = order(Vec::new(), vec![vec![headline]], Vec::new());
+    Ok(Headline::new(
+        "key",
+        Line::name(&server),
+        0,
+        Some(Class::Widens),
+        line,
+    ))
+}
+
+/// Describes a host key document by its [`headline`].
+///
+/// # Errors
+///
+/// [`Refusal::Malformed`] for a message that is not 1 document of the schema or has a field outside its grammar.
+pub(crate) fn describe(_context: &Context, request: &Request<'_>) -> Result<Decoded, Refusal> {
+    let document = read(request.message)?;
+    let headlines = order(Vec::new(), vec![vec![headline(&document)?]], Vec::new());
     let description = Description::new(
         headlines.reason(),
         Text::fixed("Host key"),

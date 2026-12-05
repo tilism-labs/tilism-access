@@ -31,7 +31,8 @@ use crate::canonical;
 use crate::decoded::Decoded;
 use crate::follow::SignatureFault;
 use crate::head::{PolicyHead, Step};
-use crate::policy::{self, AdminKey, Doc, Policy, ReadKey, describe::describe_against};
+use crate::policy::describe::{Approval, describe_against};
+use crate::policy::{self, AdminKey, Doc, Policy, ReadKey};
 use crate::refusal::{ChainFault, Refusal};
 use crate::request::Context;
 use crate::seal_key::SealKey;
@@ -149,7 +150,13 @@ fn check(context: &Context, request: &Move<'_>) -> Result<Decoded, Refusal> {
     .verified(std::slice::from_ref(&change.old.key), 1)
     .map_err(MoveFault::Signature)?;
 
-    let described = describe_against(context, &policy, publish.policy.message, None)?;
+    let described = describe_against(
+        context,
+        &policy,
+        publish.policy.message,
+        None,
+        Approval::SetsBaseline,
+    )?;
     let pair = Checked {
         policy,
         described,

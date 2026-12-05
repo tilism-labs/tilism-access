@@ -216,15 +216,15 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
         &true,
     );
 
-    let headline = decoded.description().headlines()[0];
+    let applies = detail(&decoded, "what this applies").concat();
     rows.is(
-        "the headline names the grants of every bundle",
-        &headline.contains("It signs the grants of 2 servers: s1, s2."),
+        "what it applies names the grants of every bundle",
+        &applies.contains("It signs the grants of 2 servers: s1, s2."),
         &true,
     );
     rows.is(
-        "the headline names the version that the stored policy is at, and not the policy's",
-        &headline.contains("of the policy, which follows the stored version 1 and is then signed"),
+        "what it applies names the version that the stored policy is at, and not the policy's",
+        &applies.contains("of the policy, which follows the stored version 1 and is then signed"),
         &true,
     );
     rows.is(
@@ -232,16 +232,15 @@ fn a_request_is_described_once_and_signs_the_certificates_in_the_order_of_the_ch
         &detail(&decoded, "s2 grants server"),
         &vec!["s2"],
     );
-    // After the publish's line, 1 headline for each certificate in the order of the chunks, with every name of it.
+    // After the publish's headlines, 1 headline for each certificate in the order of the chunks, with every name of it.
     let headlines = decoded.description().headlines();
-    rows.is(
-        "1 headline for the publish and 1 for each certificate",
-        &headlines.len(),
-        &3,
-    );
+    let first = headlines.len().saturating_sub(2);
     for (at, names) in [
-        (1, " as s1, s1-alias, 192.0.2.10 and 2001:db8::10, until "),
-        (2, " as s2 and 192.0.2.11, until "),
+        (
+            first,
+            " as s1, s1-alias, 192.0.2.10 and 2001:db8::10, until ",
+        ),
+        (first + 1, " as s2 and 192.0.2.11, until "),
     ] {
         rows.is(
             &format!("headline {at} vouches for its certificate's key under every name"),
@@ -331,6 +330,39 @@ fn signatures(world: &World, request: &HostCerts) -> Vec<Vec<u8>> {
         .iter()
         .map(|to_sign| der_of(&world.admin.sign_field(to_sign)))
         .collect()
+}
+
+/// The approval opens with what `sign-publish`'s says of the same pair, bundles and host keys, and then names each
+/// certificate, so the owner reads the publish that follows in the words of its own approval (signer.md, "`sign-host-certs`").
+#[test]
+fn the_approval_opens_with_the_headlines_that_sign_publish_gives_the_same_documents() {
+    let world = World::new();
+    let request = HostCerts::of(&world);
+    let certs = run(&world.context(), &request).expect("a request that decodes");
+    let same = Request {
+        documents: vec![
+            bundle_part(&Doc::of(&world.admin)),
+            bundle_part(&Doc::s2(&world.admin)),
+            part(HOST_KEY, &host_key("s1", TENANT)),
+        ],
+        ..request.publish.clone()
+    };
+    let publish = decode(Subcommand::SignPublish, &world.context(), &same.bytes())
+        .expect("the same documents as a publish");
+    let (published, approved) = (
+        publish.description().headlines(),
+        certs.description().headlines(),
+    );
+    assert_eq!(
+        approved.get(..published.len()),
+        Some(&published[..]),
+        "the approval opens as the publish does"
+    );
+    assert_eq!(
+        approved.len(),
+        published.len() + 2,
+        "1 headline for each certificate follows"
+    );
 }
 
 #[test]
