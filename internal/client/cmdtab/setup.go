@@ -34,12 +34,12 @@ func (c *Call) refusal(err error) error {
 	return err
 }
 
-// In a call into the app, initHandler removes at the end of the run the passphrase's file that the app wrote
-// ([keys.DropPassphraseFile]), because no end may leave it on disk beside the key file that it unlocks.
+// In a call into the app, initHandler removes at the end of the run every passphrase file that the app wrote
+// ([keys.DropPassphraseFiles]), because no end may leave them on disk beside the key file that they unlock.
 func initHandler(ctx context.Context, c *Call) error {
 	err := c.machineFor().Init(ctx, c.Raw)
 	if signer.InProcess(ctx) {
-		keys.DropPassphraseFile(machine.PassphraseFileArg(c.Raw))
+		keys.DropPassphraseFiles(machine.PassphraseFileArgs(c.Raw))
 	}
 	return c.refusal(err)
 }

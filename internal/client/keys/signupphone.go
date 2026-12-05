@@ -55,15 +55,35 @@ func takePassphraseFile(path string) ([]byte, error) {
 	return pass, nil
 }
 
-// DropPassphraseFile takes the passphrase file at path as [takePassphraseFile] does and keeps nothing of it, for a run that
-// ended before its own take, so that no refusal leaves the passphrase beside the key file that it unlocks.
-func DropPassphraseFile(path string) {
-	if path == "" {
-		return
+// takePassphraseFiles takes each path in paths through [takePassphraseFile], whatever the others hold, before it holds the
+// paths to their rule, so that a repeat leaves no file on disk. A "" is skipped, and more than 1 path is
+// [errCallRecoveryPassFiles] with every passphrase cleared. The caller clears the bytes.
+func takePassphraseFiles(paths []string) ([]byte, error) {
+	var pass []byte
+	var err error
+	for i, path := range paths {
+		if path == "" {
+			continue
+		}
+		taken, takeErr := takePassphraseFile(path)
+		if i > 0 {
+			clear(taken)
+			continue
+		}
+		pass, err = taken, takeErr
 	}
-	if pass, err := takePassphraseFile(path); err == nil {
+	if len(paths) > 1 {
 		clear(pass)
+		return nil, errCallRecoveryPassFiles
 	}
+	return pass, err
+}
+
+// DropPassphraseFiles takes every passphrase file in paths as [takePassphraseFiles] does and keeps nothing of them, for a run
+// that ended before its own take, so that no refusal leaves a passphrase beside the key file that it unlocks.
+func DropPassphraseFiles(paths []string) {
+	pass, _ := takePassphraseFiles(paths)
+	clear(pass)
 }
 
 // removeOpened removes path only while it still names the file that f holds open, judged by comparing their identities

@@ -2740,9 +2740,11 @@ The flags:
   goes on the command line.
 - `--recovery-passphrase-file PATH`, in a call only, is the passphrase of the phone's recovery key file: the exact bytes
   of a file of the user's at mode 0600 at an absolute PATH, which is no link, UTF-8, 1 to 1,024 bytes, with no newline
-  stripped and no NUL. The run reads it and removes it before anything else, and a run that exits 2 removes it too. What
-  it removes is a regular file of this user, which it opened: a link, a directory or another user's file is refused and
-  stays where it is. So the app writes a fresh file for each run that takes it, which are the first begin, the finish and the first `tilism publish --json` (its step
+  stripped and no NUL. The run reads it and removes it before anything else, and a run that exits 2 removes it too. The
+  flag comes at most once, and a repeat is exit 2 as it is for `console move --json`, with the line `--recovery-passphrase-file
+  comes at most once, so each file that it named was removed and no key was opened` on stderr. The run reads every PATH and removes it before it opens anything
+  else, so no file stays. What it removes is a regular file of this user, which it opened: a link, a directory or another
+  user's file is refused and stays where it is. So the app writes a fresh file for each run that takes it, which are the first begin, the finish and the first `tilism publish --json` (its step
   5), keeps the passphrase in memory only until that publish answers, and never sends it over the callback.
 - `--label LABEL` and `--recovery-key-out PATH`, in a call only, come with `--recovery-passphrase-file` on the first
   begin, which makes the keys. LABEL is the phone's admin key's name, and PATH, absolute, is where the recovery key file
@@ -5469,13 +5471,15 @@ from the build of this form on (#764).
 
 This lists what waits for one of the owner's devices to approve a new device, for a program that shows it, such as the
 Tilism Access app: the open device invites that any of the owner's devices made, and the join requests of new devices that
-signed in. The app calls it on each push and each poll, and starts the run that an entry names: `device approve LABEL
+signed in, and the join requests whose device this device published already and whose confirmation code it can show again. The
+app calls it on each push and each poll, and starts the run that an entry names: `device approve LABEL
 --invite-id ID --json` for an invite, and for a request the approver of a join request (`device approve LABEL --request-id
-ID --json`). It has no terminal form. It signs nothing, keeps no record or pin and reveals nothing, so any number of calls
-leaves this device as it was, except that it follows its head as every command that reads the owner's policy does.
+ID --json`), which also shows the code of a kept request again. It has no terminal form. It signs nothing, keeps no record or
+pin and reveals nothing, so any number of calls leaves this device as it was, except that it follows its head as every command
+that reads the owner's policy does, and that it removes a kept request past its `until`, as every run that opens the store does.
 
-The document of a device with 1 open invite and 2 join requests, and a third entry of the service's list that this device
-refused:
+The document of a device with 1 open invite, 2 join requests, 1 kept request whose confirmation code it can show again, and a
+third entry of the service's list of requests that this device refused:
 
 ```json
 {
@@ -5496,6 +5500,9 @@ refused:
       "identity": {"method_id": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b", "method": "passkey", "email": null, "login": null, "passkey_label": "Ada's iPad"}
     }
   ],
+  "kept": [
+    {"request_id": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d", "label": "tablet", "ts": "2023-11-14T21:50:00Z", "until": "2023-11-15T21:50:30Z"}
+  ],
   "refused": [{"of": "request", "n": 3, "why": "invalid"}]
 }
 ```
@@ -5503,7 +5510,7 @@ refused:
 The document when nothing waits:
 
 ```json
-{"v": 1, "read_at": "2023-11-14T22:14:00Z", "invites": [], "requests": [], "refused": []}
+{"v": 1, "read_at": "2023-11-14T22:14:00Z", "invites": [], "requests": [], "kept": [], "refused": []}
 ```
 
 The rules, each of which holds for version 1:
@@ -5511,11 +5518,11 @@ The rules, each of which holds for version 1:
 1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
 2. Every key is always present and every list is `[]` when empty. `read_at` is this device's clock, in RFC 3339 and UTC to the second, as is every other time here.
 3. `invites` holds each open or joined device invite of the tenant, in the coordination service's order, which is newest first. Each is read with `GetInvite` and verified under this device's own head by step 4 of `device approve`, which is what the entry's keys come from and not from the service's list. `id` is the invite's `invite_id` in 32 lower-case hexadecimal digits, `label` is the new device's label, an account name and so a plain JSON string, and `expires` is the invite's own time. `invited_by` is the device whose read key of this device's head signed the invite, and `invited_at` is the invite's `ts`, the same facts that `device approve` shows before it asks for the code. An agent's invite is never listed. An invite that is joined and not yet approved is listed as an open one, because the run that approves it is the same.
-4. `requests` holds each live join request of the tenant that verified, in the service's order, which is newest first by `ts`. Each is verified by spec/pairing.md, "Verifying a join request", for this device's tenant, and the keys that follow come from its signed bytes except `identity`. `request_id` is the request's `request_id` in 32 lower-case hexadecimal digits, which the run that answers it names. `label` is the label that the new device asks for, which is the device's own claim: the owner types it as LABEL, and a run whose LABEL differs from it is refused. `kind` is how the new device says that it holds its admin key, `se`, `sk`, `software` or `device`, which is also the device's own report, and nothing here relies on it. `ts` is the time at which the new device signed. `version` and `head` are the version and the hash that the request names as the policy head that its new device holds.
+4. `requests` holds each live join request of the tenant that verified, in the service's order, which is newest first by `ts`. Each is verified by spec/pairing.md, "Verifying a join request", for this device's tenant, and the keys that follow come from its signed bytes except `identity`. `request_id` is the request's `request_id` in 32 lower-case hexadecimal digits, which the run that answers it names. `label` is the label that the new device asks for, which is the device's own claim: the owner types it as LABEL, and a run whose LABEL differs from it is refused. `kind` is how the new device says that it holds its admin key, `se`, `sk`, `software` or `device`, which is also the device's own report, and nothing here relies on it. `ts` is the time at which the new device signed. `version` and `head` are the version and the hash that the request names as the policy head that its new device holds. `kept` holds each join request whose device this device published and whose confirmation code `device approve LABEL --request-id ID` shows again from what this device kept, newest first by `ts`, and an app offers "Show the code again" on exactly these. Each is read from the kept file by the code that the rerun reads it with, and listed only while this device's head holds the device that the request asks to add, so that a device that a revoke removed is not. `request_id`, `label` and `ts` are those of the request, and `until` is `ts` plus 86,430 seconds, after which this device removes the kept file and a rerun shows no code. A request that is still live, which is the 600 seconds after the publish, is in `requests` and in `kept` under 1 `request_id`. A kept file that does not decode is not listed, and the command says 1 line of it on stderr, as the terminal form of `device approve` does, and still exits 0.
 5. `own_head` is true when `version` and `head` are both those of the head that this device follows, and false otherwise, which includes a request that names the same `version` with another `head`. A request with `own_head` false is not one that this device approves, because it sees another policy (spec/pairing.md, "The approver's steps", step 4), and the app says so and offers no Approve.
 6. `identity` is the sign-in identity that made the request, and it is the coordination service's word, which no signature backs. The app shows it as that. `method_id` is the method's ID in 32 lower-case hexadecimal digits, and `method` is `apple`, `github`, `google` or `passkey`. `email` is set for `apple` and `google` only, `login` for `github` only and `passkey_label` for `passkey` only and always for it, and each is null otherwise. All 3 are the service's text, shown as it is and never run. They are plain JSON strings, as status's identity fields are (its rules 18 and 19), because their grammars are printable ASCII checked on the wire, and they become Go-quoted if a grammar ever admits more.
 7. `refused` holds each entry of the service's lists that this device did not offer, and nothing of it but where it was and why. `of` is `invite` or `request`, `n` is the entry's position, from 1, in the service's list of that kind, an invite counted among every row of the invite list, and `why` is `tenant` for a request of another tenant and `invalid` for an invite that does not verify under this device's head and for a request whose bytes or signature fail their check. A refused entry has no `id` or `request_id` that an app could act on, and an app that shows `refused` says only that the service listed something that this device did not accept.
-8. No key, nonce, commitment or seal key of a request appears here, and no code. `head` is the hash of a public policy, and the keys of rule 4 and rule 6 are all that a request shows.
+8. No key, nonce, commitment or seal key of a request appears here, and no code. `head` is the hash of a public policy, and the keys of rule 4 and rule 6 are all that a request shows. Nothing that a kept file holds appears but the `request_id`, `label` and `ts` of its request, so the new device's reveal that the confirmation code is computed from is never shown, and the stderr line for a kept file that does not decode names the file and nothing of what is in it.
 9. Exit 0 prints the document. A list that can't be read, a signature check that could not run and a request that the service lists with no identity are each an error and never an empty list. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, as for `pending --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The `json` examples in this section are real output, because a test of the CLI compares each to what `device pending --json` prints.
 

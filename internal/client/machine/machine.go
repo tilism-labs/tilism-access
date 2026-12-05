@@ -88,15 +88,22 @@ var SigninJoinConfirmFlags = localstate.CodeFlags{Stdin: "code-stdin", File: "co
 
 // SignUpFlags are the flags of the sign-up's forms, as typed, which the parser has held to the form and the setting
 // ([signUpFormRefusal]), each PATH absolute and unopened. Form is [SignUpBegin] or [SignUpFinish] for the app's forms, and
-// "" for the terminal's.
+// "" for the terminal's. PassphraseFiles is every --recovery-passphrase-file PATH in the order given, kept whole so that the
+// setup takes each file before it refuses a repeat.
 type SignUpFlags struct {
 	Service, Pin, Console string
 	Form                  SignUpForm
 	CodeStdin             bool
 	CodeFile              string
-	PassphraseFile        string
+	PassphraseFiles       []string
 	KeyOut                string
 	RecoveryKey           string
+}
+
+// appFlagsGiven is whether f holds a flag that only the app's forms take. SignUpFlags holds a slice, so it can't be
+// compared with a struct literal.
+func (f SignUpFlags) appFlagsGiven() bool {
+	return f.CodeStdin || f.CodeFile != "" || len(f.PassphraseFiles) > 0 || f.KeyOut != "" || f.RecoveryKey != ""
 }
 
 type SignUpForm string
@@ -139,6 +146,10 @@ const (
 
 const PassphraseFileFlag = "recovery-passphrase-file"
 
+func isSignUpFlag(name string) bool {
+	return name == PassphraseFileFlag || (&SignUpFlags{}).flag(name) != nil
+}
+
 func (f *SignUpFlags) flag(name string) *string {
 	switch name {
 	case "service":
@@ -149,8 +160,6 @@ func (f *SignUpFlags) flag(name string) *string {
 		return &f.Console
 	case localstate.AppCodeFlags.File:
 		return &f.CodeFile
-	case PassphraseFileFlag:
-		return &f.PassphraseFile
 	case "recovery-key-out":
 		return &f.KeyOut
 	case "recovery-key":

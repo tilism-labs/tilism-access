@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,6 +50,9 @@ func TestInitAndModeAnswerAtTheExitCodeOfTheirRefusal(t *testing.T) {
 		{"a begin in a call that the parser refuses at exit 2 leaves no passphrase file behind",
 			[]string{"init", "owner", "--begin", "--service", "https://s.example", "--pin", "p", "--console", "https://c.example", "--json", "--label", "phone", "--recovery-passphrase-file", passphraseFileWord},
 			ExitUsage, "", "tilism: init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms\n"},
+		{"a begin in a call that the parser refuses at exit 2 leaves neither of 2 passphrase files behind",
+			[]string{"init", "owner", "--begin", "--service", "https://s.example", "--pin", "p", "--console", "https://c.example", "--json", "--label", "phone", "--recovery-passphrase-file", passphraseFileWord, "--recovery-passphrase-file", passphraseFileWord},
+			ExitUsage, "", "tilism: init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms\n"},
 		{"init with a mode whose setup is not built exits 1", []string{"init", "owner"}, ExitFailed, "", "tilism: owner setup is not built yet\n"},
 		{"mode add of a word that is no mode is a usage error", []string{"mode", "add", "root"}, ExitUsage, "", "tilism: mode add needs 1 mode: owner, agent or server\n"},
 		{"mode remove with no mode is a usage error", []string{"mode", "remove"}, ExitUsage, "", "tilism: mode remove needs 1 mode: owner, agent or server\n"},
@@ -67,20 +71,28 @@ func TestInitAndModeAnswerAtTheExitCodeOfTheirRefusal(t *testing.T) {
 			}
 			var out, errOut bytes.Buffer
 			env := Env{Machine: machine.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
-			ctx, args, pass := t.Context(), slices.Clone(tc.args), filepath.Join(dir, "passphrase")
-			if i := slices.Index(args, passphraseFileWord); i >= 0 {
-				// The app passes the passphrase's file in a call, and a refusal of the run must not leave it.
+			ctx, args := t.Context(), slices.Clone(tc.args)
+			var passFiles []string
+			for i, word := range args {
+				if word != passphraseFileWord {
+					continue
+				}
+				// The app passes each passphrase's file in a call, and a refusal of the run must not leave one.
+				pass := filepath.Join(dir, fmt.Sprintf("passphrase-%d", len(passFiles)))
 				if err := os.WriteFile(pass, []byte("a passphrase"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				args[i], ctx = pass, signer.WithCallbacks(ctx, nil, nil)
+				passFiles = append(passFiles, pass)
 			}
 			code := Dispatch(ctx, Commands(), env, args)
 			if code != tc.code || !strings.Contains(out.String(), tc.stdout) || errOut.String() != tc.stderr {
 				t.Errorf("%q = %d, stdout %q, stderr %q; want %d, stdout with %q, stderr %q", tc.args, code, out.String(), errOut.String(), tc.code, tc.stdout, tc.stderr)
 			}
-			if _, err := os.Lstat(pass); slices.Contains(args, pass) && !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the passphrase file after the run: %v, want it removed by a refusal", err)
+			for _, pass := range passFiles {
+				if _, err := os.Lstat(pass); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the passphrase file %s after the run: %v, want it removed by a refusal", filepath.Base(pass), err)
+				}
 			}
 		})
 	}

@@ -130,6 +130,7 @@ func TestInit(t *testing.T) {
 		{name: "the app's finish names no service", args: []string{"owner", "--finish", "--service", "U", "--app-code-stdin", "--json"}, err: ErrUsage, errSays: "takes no --service"},
 		{name: "the app's finish outside a call takes no code file", args: []string{"owner", "--finish", "--app-code-file", "/run/code", "--json"}, err: ErrUsage, errSays: "--app-code-file is for a call"},
 		{name: "a call runs the phone's begin", args: append(slices.Clone(appBeginFlags), append(phoneKeyFlags, "--json")...), call: true, calls: []Mode{Owner}},
+		{name: "a begin in a call refuses a repeated --recovery-passphrase-file whose 2nd PATH is relative", args: append(slices.Clone(appBeginFlags), append(slices.Clone(phoneKeyFlags), "--recovery-passphrase-file", "rel", "--json")...), call: true, err: ErrUsage, errSays: "take an absolute path"},
 		{name: "a call's first begin needs the passphrase file", args: append(slices.Clone(appBeginFlags), "--label", "phone", "--recovery-key-out", "/k", "--json"), call: true, err: ErrUsage, errSays: "together"},
 		{name: "a call's finish needs the recovery key file", args: []string{"owner", "--finish", "--app-code-file", "/c", "--recovery-passphrase-file", "/p", "--json"}, call: true, err: ErrUsage, errSays: "--recovery-key FILE"},
 		{name: "the phone's flags are refused outside a call", args: append(slices.Clone(appBeginFlags), append(phoneKeyFlags[2:], "--json")...), err: ErrUsage, errSays: "are the iPhone's"},

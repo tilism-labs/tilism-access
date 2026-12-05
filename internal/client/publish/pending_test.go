@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -76,6 +77,7 @@ func TestDevicePendingListsWhatAnAppMayActOn(t *testing.T) {
 	otherHead := "sha256:" + strings.Repeat("2f", 32)
 	tests := []struct {
 		name    string
+		world   func(t *testing.T) *inviteWorld
 		prepare func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending
 		wantErr string
 	}{
@@ -142,6 +144,25 @@ func TestDevicePendingListsWhatAnAppMayActOn(t *testing.T) {
 					Identity: PendingIdentity{MethodID: strings.Repeat("4a", 16), Method: names.MethodApple, Email: &email},
 				}}}
 			}},
+		{name: "a request that this device published is listed as kept, with its ts and the end of its life",
+			world: func(t *testing.T) *inviteWorld { return inviteWorldOn(t, sealedWorld(t)) },
+			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
+				stored, j := w.joinRequestOf(t, head, nil)
+				w.co.joinRuns, w.co.joinBlocks = &joinRequestFake{stored: stored}, &joinBlockFake{}
+				w.publishedRun(t, j)
+				w.clock.advance(631 * time.Second)
+				ts := time.Unix(int64(j.req.TS), 0) //nolint:gosec // G115: the test clock is after 1970
+				return Pending{Kept: []PendingKept{{RequestID: j.req.RequestID, Label: j.req.Label, TS: ts, Until: ts.Add(join.ConfirmLife)}}}
+			}},
+		{name: "a kept request of a device that the head does not hold is not listed",
+			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
+				stranger, j := w.joinRequestOf(t, head, nil)
+				if _, err := join.OpenRequestPins(w.paths.Owner, w.clock.Now()); err != nil {
+					t.Fatal(err)
+				}
+				w.plantKeptRequest(t, otherRequestID, &ownerv1.StoredJoinRequest{Request: stranger.GetRequest(), Reveal: j.nonce, Identity: stranger.GetIdentity()})
+				return Pending{}
+			}},
 		{name: "an invite listing with a next page", wantErr: "lists more than the",
 			prepare: func(t *testing.T, w *inviteWorld, head policydoc.Parsed) Pending {
 				w.holdDeviceInvite(t, head, "", "")
@@ -160,7 +181,11 @@ func TestDevicePendingListsWhatAnAppMayActOn(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newInviteWorld(t)
+			newWorld := tc.world
+			if newWorld == nil {
+				newWorld = newInviteWorld
+			}
+			w := newWorld(t)
 			want := tc.prepare(t, w, w.followed(t))
 			got, err := w.publisher().DevicePending(w.context(t))
 			if tc.wantErr != "" {

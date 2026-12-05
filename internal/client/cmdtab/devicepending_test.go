@@ -39,6 +39,10 @@ func TestDevicePendingPrintsTheExamplesOfJSONMdAndNothingOnAFailedRead(t *testin
 				Identity: publish.PendingIdentity{MethodID: "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b", Method: "passkey", PasskeyLabel: &label},
 			},
 		},
+		Kept: []publish.PendingKept{{
+			RequestID: "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d", Label: "tablet",
+			TS: time.Date(2023, 11, 14, 21, 50, 0, 0, time.UTC), Until: time.Date(2023, 11, 15, 21, 50, 30, 0, time.UTC),
+		}},
 		Refused: []publish.PendingRefused{{Of: "request", N: 3, Why: "invalid"}},
 	}
 	tests := []struct {

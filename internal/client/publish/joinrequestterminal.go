@@ -14,6 +14,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
 var errRequestsForLabel = errors.New("more than 1 new device asks to join under this name, so nothing was answered or asked")
@@ -52,39 +53,26 @@ func (p Publisher) requestsFor(ctx context.Context, label string) (open []Pendin
 	return nil, published, err
 }
 
-// publishedRequestFor is the request of label whose device the followed head holds, from the live ones and the kept ones, or
-// nil. A request that is both live and kept counts once, and one whose device is not in the head, such as one a revoke removed,
-// is not offered.
+// publishedRequestFor is the request of label whose device the followed head holds, from the live ones and the kept ones
+// ([Approval.heldKeptRequests]), or nil. A request that is both live and kept counts once.
 func (a *Approval) publishedRequestFor(ctx context.Context, label string, held []PendingRequest) (*PendingRequest, error) {
-	pins, err := join.OpenRequestPins(a.paths.Owner, a.p.Admin.Now())
+	kept, err := a.heldKeptRequests(ctx)
 	if err != nil {
 		return nil, err
-	}
-	kept, undecoded, err := pins.KeptRequests()
-	if err != nil {
-		return nil, err
-	}
-	for _, bad := range undecoded {
-		say(a.p.Admin.Err, "A kept join request was skipped: %v\n", bad)
 	}
 	found := slices.Clone(held)
-	for _, stored := range kept {
-		req, err := join.VerifyRequest(ctx, a.v, a.sess.tenant, stored)
+	for _, k := range kept {
 		switch {
-		case didNotRun(ctx, err):
-			return nil, fmt.Errorf("a kept join request could not be checked, so nothing was shown: %w", err)
-		case err != nil || req.Decoded().Label != label:
+		case k.req.Decoded().Label != label:
 			continue
-		case !requestDeviceHeld(a.head, req.Decoded()):
-			continue
-		case slices.ContainsFunc(found, func(f PendingRequest) bool { return f.RequestID == req.ID() }):
+		case slices.ContainsFunc(found, func(f PendingRequest) bool { return f.RequestID == k.req.ID() }):
 			continue
 		}
-		identity, err := pendingIdentity(stored)
+		identity, err := pendingIdentity(k.stored)
 		if err != nil {
 			return nil, err
 		}
-		found = append(found, pendingRequestOf(req.Decoded(), a.head, identity))
+		found = append(found, pendingRequestOf(k.req.Decoded(), a.head, identity))
 	}
 	switch len(found) {
 	case 0:
@@ -93,6 +81,40 @@ func (a *Approval) publishedRequestFor(ctx context.Context, label string, held [
 		return &found[0], nil
 	}
 	return nil, errKeptRequestsForLabel
+}
+
+type keptRequest struct {
+	stored *ownerv1.StoredJoinRequest
+	req    *join.Request
+}
+
+// heldKeptRequests is every kept request that verifies for this device's tenant and whose device the followed head holds, so
+// one that a revoke removed is left out. A kept request that does not decode or verify is said in 1 line and skipped, so
+// that it stops no other request.
+func (a *Approval) heldKeptRequests(ctx context.Context) ([]keptRequest, error) {
+	pins, err := join.OpenRequestPins(a.paths.Owner, a.p.Admin.Now())
+	if err != nil {
+		return nil, err
+	}
+	stored, undecoded, err := pins.KeptRequests()
+	if err != nil {
+		return nil, err
+	}
+	for _, bad := range undecoded {
+		say(a.p.Admin.Err, "A kept join request was skipped: %v\n", bad)
+	}
+	var held []keptRequest
+	for _, s := range stored {
+		req, err := join.VerifyRequest(ctx, a.v, a.sess.tenant, s)
+		switch {
+		case didNotRun(ctx, err):
+			return nil, fmt.Errorf("a kept join request could not be checked, so none was offered: %w", err)
+		case err != nil || !requestDeviceHeld(a.head, req.Decoded()):
+			continue
+		}
+		held = append(held, keptRequest{stored: s, req: req})
+	}
+	return held, nil
 }
 
 func (p Publisher) showRequestAgainInTerminal(ctx context.Context, req PendingRequest) error {

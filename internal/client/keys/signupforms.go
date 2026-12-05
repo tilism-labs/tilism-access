@@ -199,20 +199,18 @@ func (a Admin) claimSignerOf(s State, key CallRecoveryKey, inCall bool) (claimSi
 	return a.deviceKeySigns(s, anchor), nil
 }
 
-// signUpPassphrase returns nil with no --recovery-passphrase-file. The caller clears the passphrase.
+// signUpPassphrase takes every PATH ([takePassphraseFiles]), so that a repeated flag is [errCallRecoveryPassFiles] with every
+// file removed. The caller clears the passphrase.
 func (a Admin) signUpPassphrase(f machine.SignUpFlags) ([]byte, error) {
-	if f.PassphraseFile == "" {
-		return nil, nil
-	}
-	return takePassphraseFile(f.PassphraseFile)
+	return takePassphraseFiles(f.PassphraseFiles)
 }
 
 // finishRecoveryKey is the finish's --recovery-key FILE with its --recovery-passphrase-file ([TakeCallRecoveryKey]), which only
 // a call gives, and the zero key with neither. The caller clears it.
 func finishRecoveryKey(f machine.SignUpFlags) (CallRecoveryKey, error) {
 	switch {
-	case f.PassphraseFile != "":
-		return TakeCallRecoveryKey(f.RecoveryKey, f.PassphraseFile)
+	case len(f.PassphraseFiles) > 0:
+		return TakeCallRecoveryKey(f.RecoveryKey, f.PassphraseFiles...)
 	case f.RecoveryKey != "":
 		return TakeCallRecoveryKey(f.RecoveryKey)
 	}

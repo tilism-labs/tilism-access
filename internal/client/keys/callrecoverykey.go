@@ -43,32 +43,17 @@ type CallRecoveryKey struct {
 	pass []byte
 }
 
-var errCallRecoveryPassFiles = machine.Usage("--recovery-passphrase-file comes at most once, so nothing was opened")
+var errCallRecoveryPassFiles = machine.Usage("--recovery-passphrase-file comes at most once, so each file that it named was removed and no key was opened")
 
 // TakeCallRecoveryKey reads and removes every path of passFiles before it checks them, and reads nothing at file, so no
 // refusal, a repeated --recovery-passphrase-file's included, leaves a passphrase file on disk. More than 1 path, and a file
 // without a path or a path without a file, are usage errors. The caller calls [CallRecoveryKey.Clear] once the run ends.
 func TakeCallRecoveryKey(file string, passFiles ...string) (CallRecoveryKey, error) {
-	var pass []byte
-	var err error
-	for i, path := range passFiles {
-		if path == "" {
-			continue
-		}
-		taken, terr := takePassphraseFile(path)
-		if i == 0 {
-			pass, err = taken, terr
-			continue
-		}
-		clear(taken)
-	}
+	pass, err := takePassphraseFiles(passFiles)
 	switch {
 	case len(passFiles) == 0 || slices.Contains(passFiles, ""):
 		clear(pass)
 		return CallRecoveryKey{}, errCallRecoveryFlags
-	case len(passFiles) > 1:
-		clear(pass)
-		return CallRecoveryKey{}, errCallRecoveryPassFiles
 	case err != nil:
 		return CallRecoveryKey{}, err
 	case file == "":

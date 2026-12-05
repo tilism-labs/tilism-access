@@ -53,6 +53,15 @@ func (w *world) passphraseFile(t *testing.T, content string) string {
 	return path
 }
 
+const secondPassphraseName = "passphrase-2"
+
+func (w *world) secondPassphraseFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(w.phoneDir(), secondPassphraseName)
+	writeFile(t, path, phonePassphrase)
+	return path
+}
+
 func (w *world) phoneBeginArgs(t *testing.T, f *signUpFake, out string) []string {
 	t.Helper()
 	return append(beginArgs(f), "--label", "phone", "--recovery-passphrase-file", w.passphraseFile(t, phonePassphrase), "--recovery-key-out", out)
@@ -174,6 +183,16 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 				}
 				return args
 			}},
+		{name: "a begin in a call with --recovery-passphrase-file twice removes both files and is refused", usage: true, noKeys: true, noFiles: true, is: errCallRecoveryPassFiles,
+			args: func(t *testing.T, w *world, f *signUpFake) []string {
+				args := w.phoneBeginArgs(t, f, filepath.Join(w.phoneDir(), "recovery-1"))
+				return append(args, "--recovery-passphrase-file", w.secondPassphraseFile(t))
+			}},
+		{name: "a finish in a call with --recovery-passphrase-file twice removes both files and is refused", usage: true, noKeys: true, is: errCallRecoveryPassFiles,
+			args: func(t *testing.T, w *world, _ *signUpFake) []string {
+				args := w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
+				return append(args, "--recovery-passphrase-file", w.secondPassphraseFile(t))
+			}},
 		{name: "a finish in a call with an empty code file resumes the account that it recorded", keeps: true,
 			prepare: func(t *testing.T, w *world, f *signUpFake) {
 				firstBegin(t, w, f)
@@ -292,6 +311,9 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 			}
 			if _, err := os.Lstat(filepath.Join(w.phoneDir(), "passphrase")); errors.Is(err, os.ErrNotExist) == tc.keepsPass {
 				t.Errorf("the passphrase file after the run: %v, want it there: %v", err, tc.keepsPass)
+			}
+			if _, err := os.Lstat(filepath.Join(w.phoneDir(), secondPassphraseName)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the 2nd passphrase file after the run: %v, want it removed", err)
 			}
 			for _, p := range []string{"recovery-1", "recovery-1.pub"} {
 				if _, err := os.Lstat(filepath.Join(w.phoneDir(), p)); tc.noFiles && !errors.Is(err, os.ErrNotExist) {

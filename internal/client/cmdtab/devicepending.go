@@ -17,7 +17,15 @@ type devicePendingDoc struct {
 	ReadAt   string              `json:"read_at"`
 	Invites  []pendingInviteDoc  `json:"invites"`
 	Requests []pendingRequestDoc `json:"requests"`
+	Kept     []pendingKeptDoc    `json:"kept"`
 	Refused  []pendingRefusedDoc `json:"refused"`
+}
+
+type pendingKeptDoc struct {
+	RequestID string `json:"request_id"`
+	Label     string `json:"label"`
+	TS        string `json:"ts"`
+	Until     string `json:"until"`
 }
 
 type pendingInviteDoc struct {
@@ -58,7 +66,7 @@ type pendingRefusedDoc struct {
 func newDevicePendingDoc(p publish.Pending) devicePendingDoc {
 	doc := devicePendingDoc{
 		V: devicePendingVersion, ReadAt: jsondoc.Time(p.ReadAt),
-		Invites: []pendingInviteDoc{}, Requests: []pendingRequestDoc{}, Refused: []pendingRefusedDoc{},
+		Invites: []pendingInviteDoc{}, Requests: []pendingRequestDoc{}, Kept: []pendingKeptDoc{}, Refused: []pendingRefusedDoc{},
 	}
 	for _, i := range p.Invites {
 		doc.Invites = append(doc.Invites, pendingInviteDoc{
@@ -67,6 +75,9 @@ func newDevicePendingDoc(p publish.Pending) devicePendingDoc {
 	}
 	for _, r := range p.Requests {
 		doc.Requests = append(doc.Requests, newPendingRequestDoc(r))
+	}
+	for _, k := range p.Kept {
+		doc.Kept = append(doc.Kept, pendingKeptDoc{RequestID: k.RequestID, Label: k.Label, TS: jsondoc.Time(k.TS), Until: jsondoc.Time(k.Until)})
 	}
 	for _, r := range p.Refused {
 		doc.Refused = append(doc.Refused, pendingRefusedDoc{Of: r.Of, N: r.N, Why: r.Why})

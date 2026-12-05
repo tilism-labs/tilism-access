@@ -1,10 +1,13 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
@@ -52,6 +55,15 @@ type PendingRequest struct {
 	held bool
 }
 
+// PendingKept is a join request whose device this device published and whose confirmation code it can show again. Until is ts
+// plus [join.ConfirmLife], and it holds nothing that the code is computed from.
+type PendingKept struct {
+	RequestID string
+	Label     string
+	TS        time.Time
+	Until     time.Time
+}
+
 // PendingIdentity is the sign-in identity that made a join request, which no signature backs.
 type PendingIdentity struct {
 	MethodID     string
@@ -90,11 +102,13 @@ type Pending struct {
 	ReadAt   time.Time
 	Invites  []PendingInvite
 	Requests []PendingRequest
+	Kept     []PendingKept
 	Refused  []PendingRefused
 }
 
-// DevicePending lists the open or joined device invites and the live join requests of the tenant, and signs nothing. A listing
-// that can't be read, or a signature check that did not run to a verdict, is an error and never an empty list.
+// DevicePending lists the open or joined device invites, the live join requests of the tenant, and the join requests that this
+// device kept ([PendingKept]), and signs nothing. A listing that can't be read, or a signature check that did not run to a
+// verdict, is an error and never an empty list.
 func (p Publisher) DevicePending(ctx context.Context) (Pending, error) {
 	p.Admin.Out, p.Admin.Terminal = io.Discard, false
 	a := &Approval{p: p, rules: deviceRules}
@@ -109,7 +123,26 @@ func (p Publisher) DevicePending(ctx context.Context) (Pending, error) {
 	if err := a.listRequests(ctx, &out); err != nil {
 		return Pending{}, err
 	}
+	if err := a.listKept(ctx, &out); err != nil {
+		return Pending{}, err
+	}
 	return out, nil
+}
+
+func (a *Approval) listKept(ctx context.Context, out *Pending) error {
+	kept, err := a.heldKeptRequests(ctx)
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		req := k.req.Decoded()
+		ts := time.Unix(int64(req.TS), 0) //nolint:gosec // G115: DecodeJoinRequest's grammar bounds ts
+		out.Kept = append(out.Kept, PendingKept{RequestID: req.RequestID, Label: req.Label, TS: ts, Until: ts.Add(join.ConfirmLife)})
+	}
+	slices.SortFunc(out.Kept, func(x, y PendingKept) int {
+		return cmp.Or(y.TS.Compare(x.TS), strings.Compare(x.RequestID, y.RequestID))
+	})
+	return nil
 }
 
 // listInvites adds to out the device invites of the listing, each verified by [Approval.verifyDeviceInvite] under the head that a

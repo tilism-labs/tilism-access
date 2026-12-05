@@ -144,9 +144,10 @@ func SplitFlag(word string) (name, value string, hasValue bool) {
 	return strings.Cut(strings.TrimPrefix(strings.TrimPrefix(word, "-"), "-"), "=")
 }
 
-// PassphraseFileArg is the PATH that the first --recovery-passphrase-file of args names, and "" for none or for a value
-// that is no absolute path. It judges no rule of the flag: [parseInit] holds those.
-func PassphraseFileArg(args []string) string {
+// PassphraseFileArgs is the PATH of every --recovery-passphrase-file of args, in the order given, leaving out a value that
+// is no absolute path. It judges no rule of the flag: [parseInit] holds those.
+func PassphraseFileArgs(args []string) []string {
+	var paths []string
 	for i, a := range args {
 		name, value, hasValue := SplitFlag(a)
 		if name != PassphraseFileFlag || !strings.HasPrefix(a, "-") {
@@ -156,11 +157,10 @@ func PassphraseFileArg(args []string) string {
 			value = args[i+1]
 		}
 		if filepath.IsAbs(value) {
-			return value
+			paths = append(paths, value)
 		}
-		return ""
 	}
-	return ""
+	return paths
 }
 
 const maxFlagName = 20
@@ -379,7 +379,7 @@ func (f *initFlags) takeSigninSignUpFlags() error {
 		return nil
 	}
 	s := *f.signUp
-	if s.Service != "" || s.Pin != "" || s.PassphraseFile != "" || s.KeyOut != "" || s.RecoveryKey != "" {
+	if s.Service != "" || s.Pin != "" || len(s.PassphraseFiles) > 0 || s.KeyOut != "" || s.RecoveryKey != "" {
 		return errSigninJoinForm
 	}
 	f.signin.Begin, f.signin.Finish = s.Form == SignUpBegin, s.Form == SignUpFinish
@@ -465,8 +465,9 @@ var (
 	errSignUpPathRelative = usageError("--app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key take an absolute path. Run tilism help init for the forms")
 )
 
-// signUpFlag reads a sign-up flag that takes a value at args[i]. Each comes once, and a PATH is absolute, because the app's
-// working directory is not this run's; its refusals repeat no value.
+// signUpFlag reads a sign-up flag that takes a value at args[i]. Each comes once but --recovery-passphrase-file, whose every
+// PATH is kept in the order given, because the setup that takes the files refuses a repeat after it has removed each of them.
+// A PATH is absolute, because the app's working directory is not this run's, and its refusals repeat no value.
 func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
 	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
 	if err != nil {
@@ -474,12 +475,15 @@ func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValu
 	}
 	field := f.signUpFlags().flag(name)
 	switch {
-	case field == nil:
+	case field == nil && name != PassphraseFileFlag:
 		return i, usageError(fmt.Sprintf("unknown flag %s. Run tilism help init to list the flags", ShownFlag("--"+name)))
-	case *field != "":
+	case field != nil && *field != "":
 		return i, errRepeatedSignUp
 	case pathFlag(name) && !filepath.IsAbs(value):
 		return i, errSignUpPathRelative
+	case field == nil:
+		f.signUp.PassphraseFiles = append(f.signUp.PassphraseFiles, value)
+		return i, nil
 	}
 	*field = value
 	return i, nil
@@ -594,7 +598,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			fl.signUp.Form = SignUpForm(name)
 		case name == localstate.AppCodeFlags.Stdin && !hasValue:
 			fl.signUpFlags().CodeStdin = true
-		case (&SignUpFlags{}).flag(name) != nil:
+		case isSignUpFlag(name):
 			if i, err = fl.signUpFlag(args, i, name, value, hasValue); err != nil {
 				return nil, initFlags{}, err
 			}
@@ -719,7 +723,7 @@ func signUpFormRefusal(modes []Mode, fl initFlags) error {
 		return appSignUpRefusal(modes, fl, false)
 	}
 	switch {
-	case f != (SignUpFlags{Service: f.Service, Pin: f.Pin, Console: f.Console}):
+	case f.appFlagsGiven():
 		return usageError("--app-code-stdin, --app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key go with --begin or --finish. Run tilism help init for the forms")
 	case f.Service == "" || f.Pin == "" || f.Console == "":
 		return usageError("--service, --pin and --console come together. Run tilism help init for the forms")
@@ -777,16 +781,19 @@ func PhoneRecoveryFlagsRefusal(given, inCall bool) error {
 // begin's --label, --recovery-passphrase-file and --recovery-key-out together or none, and the finish's --recovery-key and
 // --recovery-passphrase-file together.
 func appPhoneRefusal(f SignUpFlags, label, inCall bool) error {
-	begin := countGiven(f.PassphraseFile, f.KeyOut)
-	if label {
-		begin++
+	passGiven := len(f.PassphraseFiles) > 0
+	begin := countGiven(f.KeyOut)
+	for _, given := range []bool{passGiven, label} {
+		if given {
+			begin++
+		}
 	}
 	switch {
 	case !inCall:
-		return PhoneRecoveryFlagsRefusal(f.PassphraseFile != "" || f.KeyOut != "" || f.RecoveryKey != "", false)
+		return PhoneRecoveryFlagsRefusal(passGiven || f.KeyOut != "" || f.RecoveryKey != "", false)
 	case f.Form == SignUpBegin && (f.RecoveryKey != "" || (begin != 0 && begin != 3)):
 		return usageError("init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms")
-	case f.Form == SignUpFinish && (f.KeyOut != "" || f.RecoveryKey == "" || f.PassphraseFile == ""):
+	case f.Form == SignUpFinish && (f.KeyOut != "" || f.RecoveryKey == "" || !passGiven):
 		return usageError("init owner --finish in a call takes --recovery-key FILE and --recovery-passphrase-file PATH, because the recovery key signs the sign-up. Run tilism help init for the forms")
 	}
 	return nil
