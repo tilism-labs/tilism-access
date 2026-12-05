@@ -472,6 +472,8 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		{name: "status --json on a finished owner setup, which reads the head as pending does", args: []string{"status", "--json"}, cfg: callbackCfg, finishedOwner: true, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "approve", args: []string{"approve", id, "--yes"}, cfg: callbackCfg, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "deny, which reads no head and stops at the unreachable service", args: []string{"deny", id}, cfg: callbackCfg, exit: 1, stderr: "the denial could not be sent", asksTheSigner: true},
+		{name: "signin blocks, whose read token the admin key signs while the read key is staged", args: []string{"signin", "blocks", "--json"}, cfg: callbackCfg, exit: 1, stderr: "the sign-in blocks could not be read", asksTheSigner: true},
+		{name: "signin unblock, whose call token the admin key signs", args: []string{"signin", "unblock", strings.Repeat("3c", 16), "--json"}, cfg: callbackCfg, exit: 1, stderr: "the coordination service did not take the call about a sign-in block", asksTheSigner: true},
 		{name: "pending with a key file, which is not opened", args: []string{"pending", "--json"}, cfg: signer.Config{Kind: signer.KindFile, Path: "/no/such/key"}, exit: 1, stderr: refused},
 		{name: "pending with a helper command", args: []string{"pending", "--json"}, cfg: signer.Config{Kind: signer.KindExec, Cmd: []string{"/no/such/helper"}, Pub: signertest.Pub()}, exit: 1, stderr: refused},
 		{name: "pending with a read key of its own", args: []string{"pending", "--json"}, cfg: callbackCfg, ownReadKey: true, exit: 1, stderr: "this device's tokens are signed by its read key, which a call does not open"},

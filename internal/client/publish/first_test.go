@@ -135,6 +135,7 @@ type coordinatorFake struct {
 	page           int
 	listedIDs      map[*commonv1.Entry]string
 	hides          map[string][]string
+	anyScope       bool
 	approved       []*ownerv1.AccessRequest
 	timeouts       []string
 	chains         map[string][]*commonv1.Entry
@@ -483,7 +484,7 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 	}
 	listed := slices.SortedFunc(slices.Values(f.listed), func(a, b *commonv1.Entry) int { return strings.Compare(f.listedIDs[a], f.listedIDs[b]) })
 	listed = slices.DeleteFunc(listed, func(e *commonv1.Entry) bool {
-		return (req.Server != nil && !kept.ScopeHolds(listedScope(e), req.GetServer())) || slices.Contains(f.hides[req.GetServer()], f.listedIDs[e])
+		return (req.Server != nil && !f.anyScope && !kept.ScopeHolds(listedScope(e), req.GetServer())) || slices.Contains(f.hides[req.GetServer()], f.listedIDs[e])
 	})
 	from, _ := strconv.Atoi(strings.TrimPrefix(req.GetAfter(), "at"))
 	from = min(from, len(listed))
@@ -778,6 +779,7 @@ type world struct {
 	verifier          *sshsig.OpenSSHVerifier
 	phone             ssh.Signer
 	read              ssh.Signer
+	narrowing         ssh.Signer
 	countLife         time.Duration
 	backupFile        string
 	backupPub         ssh.PublicKey

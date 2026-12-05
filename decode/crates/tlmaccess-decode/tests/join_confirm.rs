@@ -6,6 +6,8 @@
 //! The corpus holds no join request case (pairing.md, "Verifying a join request"), so the run is built here: a signed
 //! join request of the helper's key over the corpus policy at version 2, with N, E and that head. The commitment and the
 //! confirmation code are pairing.md's formulas, which the corpus's `pairing` family pins.
+// A table of refused runs is 1 list of rows, which rustfmt spreads over several lines each.
+#![allow(clippy::too_many_lines)]
 
 mod common;
 mod signing;
@@ -16,6 +18,7 @@ use sha2::{Digest, Sha256};
 use signing::{Signer, entry, policy};
 use stdin::string;
 use tlmaccess_decode::pairing::{Flow, Inputs, PayloadRefusal, Typo, commitment, confirmation};
+use tlmaccess_decode::policy::{NAMESPACE, Policy};
 use tlmaccess_decode::sshsig::Reason;
 use tlmaccess_decode::{
     ConfirmInput, ConfirmVerdict, FramingFault, JoinConfirmFault, Refusal, check_join_confirmation,
@@ -25,6 +28,10 @@ use tlmaccess_decode::{
 const JOIN_REQUEST: &str = "tlmaccess-join-request";
 /// The tenant of the corpus policy.
 const TENANT: &str = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74";
+/// A tenant of no policy of the corpus.
+const OTHER_TENANT: &str = "123e4567-e89b-42d3-a456-426614174000";
+/// Head bytes that hash to the request's `head` when it names them, and that are no policy.
+const NO_POLICY: &str = "not a policy";
 const REQUEST_ID: &str = "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f";
 /// The read key and the seal key of pairing.md's worked join request.
 const READ_KEY: &str =
@@ -201,6 +208,7 @@ fn join_head_refuses_a_run_that_breaks_a_check_of_steps_1_to_3() {
         other.version = 3;
         other.request()
     };
+    let other_tenant = head(2).replace(TENANT, OTHER_TENANT);
     let mut chunks_4 = honest.stdin();
     chunks_4.truncate(chunks_4.len() - 4 - honest.carried.len());
     let rows: Vec<(&str, Vec<u8>, Refusal)> = vec![
@@ -280,6 +288,28 @@ fn join_head_refuses_a_run_that_breaks_a_check_of_steps_1_to_3() {
             .stdin(),
             refused(Refusal::JoinConfirm(JoinConfirmFault::HeadScope)),
         ),
+        (
+            "a head of another tenant than the request",
+            Run {
+                named: other_tenant.clone(),
+                carried: other_tenant,
+                ..honest.clone()
+            }
+            .stdin(),
+            refused(Refusal::JoinConfirm(JoinConfirmFault::HeadScope)),
+        ),
+        (
+            "head bytes that are no policy",
+            Run {
+                named: NO_POLICY.to_owned(),
+                carried: NO_POLICY.to_owned(),
+                ..honest.clone()
+            }
+            .stdin(),
+            refused(Refusal::JoinConfirm(JoinConfirmFault::Head(
+                Policy::parse(NAMESPACE, NO_POLICY.as_bytes()).expect_err("no policy"),
+            ))),
+        ),
     ];
     for (name, stdin, want) in rows {
         assert_eq!(join_head(&helper_key(), &stdin).err(), Some(want), "{name}");
@@ -294,6 +324,8 @@ fn check_join_confirmation_answers_the_code_on_a_match_and_judges_every_other_in
     let other = if code.starts_with('0') { "1" } else { "0" }.to_owned() + &code[1..];
     let code_payload =
         format!("tlmaccess-pair:1:device-signin:{REQUEST_ID}::code:{code}").into_bytes();
+    let confirm_payload =
+        format!("tlmaccess-pair:1:device-signin:{REQUEST_ID}::confirm:{code}").into_bytes();
     let rows = [
         (
             "the run's code, lower case with its hyphen",
@@ -308,6 +340,10 @@ fn check_join_confirmation_answers_the_code_on_a_match_and_judges_every_other_in
             "a scanned pairing code",
             ConfirmInput::Scanned(&code_payload),
         ),
+        (
+            "the run's scanned confirmation",
+            ConfirmInput::Scanned(&confirm_payload),
+        ),
     ];
     let verdicts: Vec<(&str, ConfirmVerdict)> = rows
         .into_iter()
@@ -317,12 +353,14 @@ fn check_join_confirmation_answers_the_code_on_a_match_and_judges_every_other_in
             (name, verdict)
         })
         .collect();
-    let [matched, differs, typo, payload] = &verdicts[..] else {
-        unreachable!("4 rows");
+    let [matched, differs, typo, payload, scanned] = &verdicts[..] else {
+        unreachable!("5 rows");
     };
-    match &matched.1 {
-        ConfirmVerdict::Matches(answered) => assert_eq!(answered.as_str(), code),
-        verdict => panic!("{}: {verdict:?}", matched.0),
+    for (name, verdict) in [matched, scanned] {
+        match verdict {
+            ConfirmVerdict::Matches(answered) => assert_eq!(answered.as_str(), code),
+            verdict => panic!("{name}: {verdict:?}"),
+        }
     }
     assert_eq!(differs.1, ConfirmVerdict::Differs, "{}", differs.0);
     assert_eq!(typo.1, ConfirmVerdict::Typo(Typo), "{}", typo.0);

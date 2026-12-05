@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -250,15 +251,19 @@ func TestTheHeadlinesOfADroppedKeyPrintBeforeTheVersionLine(t *testing.T) {
 		name      string
 		headlines []string
 		device    string
+		diff      []policy.Change
+		counted   string
 	}{
-		{"a change that gives access back", headlines, ""},
-		{"a change that gives none", nil, ""},
-		{"a change that gives access back and adds a device", headlines, device},
+		{"a change that gives access back", headlines, "", nil, ""},
+		{"a change that gives none", nil, "", nil, ""},
+		{"a change that gives access back and adds a device", headlines, device, nil, ""},
+		{"a change that gives access back over a policy that widens nothing", headlines, "", []policy.Change{{Words: "the host db1"}},
+			"0 of the policy's changes widen access."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var out strings.Builder
-			showChange(&out, policydoc.Doc{Version: 1}, policydoc.Doc{Version: 2}, nil, true, 1, tc.headlines, tc.device)
+			showChange(&out, policydoc.Doc{Version: 1}, policydoc.Doc{Version: 2}, tc.diff, true, 1, tc.headlines, tc.device)
 			want := slices.Clone(tc.headlines)
 			if tc.device != "" {
 				want = append(want, tc.device)
@@ -266,6 +271,9 @@ func TestTheHeadlinesOfADroppedKeyPrintBeforeTheVersionLine(t *testing.T) {
 			lines := strings.Split(out.String(), "\n")
 			if !slices.Equal(lines[:len(want)], want) || !strings.HasPrefix(lines[len(want)], "This policy expires ") {
 				t.Errorf("the change prints\n%s\nwant the lines %q, and then the version line", out.String(), want)
+			}
+			if got := strings.Contains(out.String(), "widen access."); got != (tc.counted != "") || (got && !strings.HasSuffix(out.String(), tc.counted+"\n")) {
+				t.Errorf("the change prints\n%s\nwant the count %q as its last line", out.String(), tc.counted)
 			}
 		})
 	}

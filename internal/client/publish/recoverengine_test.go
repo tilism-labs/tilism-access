@@ -50,11 +50,13 @@ func (f *routeFront) device() deviceSigner {
 
 func (*routeFront) done(recoveryDone) error { return nil }
 
-func (*routeFront) chooseMethods(context.Context, keys.State, []*ownerv1.SignInMethod) ([]string, error) {
+func (*routeFront) chooseMethods(context.Context, keys.State, []*ownerv1.SignInMethod) ([]keys.ShownMethod, error) {
 	return nil, nil
 }
 
 func (*routeFront) holdRecorded(keys.RecordedMethods) error { return nil }
+
+func (*routeFront) changedPick(keys.State, []*ownerv1.SignInMethod) error { return nil }
 
 func TestTheEngineTakesTheStepOfEachPhase(t *testing.T) {
 	t.Parallel()

@@ -51,12 +51,33 @@ type Recovery struct {
 	Methods *RecordedMethods `json:"methods,omitempty"`
 }
 
-// RecordedMethods is the owner's choice of the sign-in methods that a recovery drops, and only the IDs are kept, because
-// only the coordination service's list says which removals it applied. Removal is kept so that a rerun sends those bytes
-// again and never signs a second document under 1 change ID.
+// RecordedMethods is the owner's choice of the sign-in methods that a recovery drops, each pick as it was shown. A removal
+// is built from its pick alone, because the recovery key signs only what the owner saw, and Removal is kept so that a rerun
+// resends those bytes and never signs a second document under 1 change ID.
 type RecordedMethods struct {
-	Drop    []string         `json:"drop,omitempty"`
+	Picks   []ShownMethod    `json:"picks,omitempty"`
 	Removal *RecordedRemoval `json:"removal,omitempty"`
+}
+
+// ShownMethod is a sign-in method as the owner is shown it before a pick. Its fields are what the `--confirm-methods` hash
+// covers, and the JSON keys and their order are fixed by that hash's rule.
+type ShownMethod struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Email        string `json:"email"`
+	Login        string `json:"login"`
+	PasskeyLabel string `json:"passkey_label"`
+	Subject      string `json:"subject"`
+	Credential   string `json:"credential"`
+	KeyHash      string `json:"key_hash"`
+}
+
+func (m RecordedMethods) IDs() []string {
+	ids := make([]string, 0, len(m.Picks))
+	for _, p := range m.Picks {
+		ids = append(ids, p.ID)
+	}
+	return ids
 }
 
 // RecordedRemoval is a signed `remove` of the method whose ID is Method: the canonical document and the recovery key's
@@ -80,13 +101,13 @@ func (s State) RecordedMethods() *RecordedMethods {
 	return s.Recovery.Methods
 }
 
-// RecordMethods records drop, the IDs of the methods that the owner picked, as the recovery's choice of methods, which
-// [ErrMethodsChosen] refuses while one is recorded. The caller saves.
-func (s *State) RecordMethods(drop []string) error {
+// RecordMethods records picks, the methods that the owner picked as they were shown, as the recovery's choice of methods,
+// which [ErrMethodsChosen] refuses while one is recorded. The caller saves.
+func (s *State) RecordMethods(picks []ShownMethod) error {
 	if s.RecordedMethods() != nil {
 		return ErrMethodsChosen
 	}
-	next := s.recordWithMethods(&RecordedMethods{Drop: slices.Clone(drop)})
+	next := s.recordWithMethods(&RecordedMethods{Picks: slices.Clone(picks)})
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
@@ -101,7 +122,7 @@ func (s *State) RecordRemoval(r RecordedRemoval) error {
 	if held == nil {
 		return errors.New("the recovery record holds no choice of sign-in methods, so no removal is recorded")
 	}
-	next := s.recordWithMethods(&RecordedMethods{Drop: held.Drop, Removal: &r})
+	next := s.recordWithMethods(&RecordedMethods{Picks: held.Picks, Removal: &r})
 	if err := s.checkNext(next); err != nil {
 		return err
 	}
@@ -116,13 +137,6 @@ func (s State) recordWithMethods(m *RecordedMethods) *Recovery {
 	}
 	next.Methods = m
 	return next
-}
-
-// LetGoRemoval lets go of the recorded removal and keeps the choice. The caller saves.
-func (s *State) LetGoRemoval() {
-	if held := s.RecordedMethods(); held != nil {
-		s.Recovery.Methods = &RecordedMethods{Drop: held.Drop}
-	}
 }
 
 // LetGoMethods lets go of the choice of methods and its removal. The caller saves.
@@ -149,11 +163,12 @@ func (s State) publish() *RecordedPublish {
 }
 
 func (m *RecordedMethods) validate() error {
-	for i, id := range m.Drop {
+	ids := m.IDs()
+	for i, id := range ids {
 		switch {
 		case !names.ValidHex16(id):
 			return errors.New("an ID of the chosen sign-in methods is not 32 lower-case hexadecimal digits")
-		case slices.Contains(m.Drop[:i], id):
+		case slices.Contains(ids[:i], id):
 			return errors.New("the chosen sign-in methods name 1 method twice")
 		}
 	}
@@ -161,7 +176,7 @@ func (m *RecordedMethods) validate() error {
 	if r == nil {
 		return nil
 	}
-	if !slices.Contains(m.Drop, r.Method) {
+	if !slices.Contains(ids, r.Method) {
 		return errors.New("the recorded removal is of a sign-in method that the choice doesn't drop")
 	}
 	c, err := readauth.ParseMethodChange(r.Doc)

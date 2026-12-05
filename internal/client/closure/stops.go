@@ -21,8 +21,9 @@ var (
 	// passphrase typed in a terminal is not, so the run ends before anything is read or signed.
 	ErrKeyFile = errors.New("this device signs with a key file, and closing an account takes a device's own approval, such as its biometric prompt or a security key's touch, which a key file can't give, so nothing was read or signed. Close the account from the Tilism Access app, or from a device whose admin key is a security key")
 
-	// ErrTooFewDevices is a head whose admin keys that are not recovery keys number fewer than its threshold, so no set
-	// of signers meets the need. It is the stop `too-few-devices`.
+	// ErrTooFewDevices is a head whose closing keys ([policydoc.ClosureKeys]), its admin keys that are neither recovery
+	// keys nor key files, number fewer than its threshold, so no set of signers meets the need. It is the stop
+	// `too-few-devices`.
 	ErrTooFewDevices = errors.New("this account has fewer devices than closing it needs, so it can't be closed and nothing was signed. Add a device first")
 	// ErrCandidateRefused is a live candidate closure that fails its check or a signature, so the run builds none of its
 	// own over it. It is the stop `candidate-refused`.

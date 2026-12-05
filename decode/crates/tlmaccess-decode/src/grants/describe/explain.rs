@@ -1,11 +1,12 @@
 //! The words of the description: what the owner reads at the top of the prompt, in the change sentence and in the details.
 
+use super::Described;
 use super::host_cert::kept;
 use super::report::Report;
 use crate::change::{Action, operator_name};
 use crate::description::{Description, Detail};
 use crate::grants::Doc;
-use crate::headline::{Line, Name, Ordered};
+use crate::headline::{Line, Name, Ordered, order};
 use crate::refusal::Refusal;
 use crate::show::{account_name, key, number, sentence_list};
 use crate::text::{Text, escape};
@@ -61,52 +62,60 @@ pub(super) struct Facts<'a> {
     pub(super) hash: String,
     pub(super) against: Against<'a>,
     pub(super) report: &'a Report,
-    /// The headlines in signer.md's order, and which of them the OS prompt's reason names.
-    pub(super) headlines: Ordered,
 }
 
-/// The description of a grants document, with the parts of it that a publish batch reads.
+/// The texts of a grants document's description apart from its headlines, which a publish batch reads of each bundle
+/// that it signs, and which [`description`] puts together for a document alone.
 pub(super) struct Told {
-    pub(super) description: Description,
-    /// The change sentence ([`change`]), which the description holds in its details.
+    /// The change sentence ([`change`]).
     pub(super) sentence: Text,
-    /// The rows of the document and its comparison, without the rows that the description adds before them.
+    /// The rows of the document and its comparison.
     pub(super) rows: Vec<Detail>,
+    /// Where the document stands against the stored one ([`applies`]).
+    pub(super) applies: Text,
 }
 
-/// Builds the description of a grants document.
+/// The texts of the description of a grants document.
 ///
-/// It opens with the headlines (`headlines`), and the reason names the first that widens ([`Ordered::reason`]). A
-/// grants document holds no open value of its own: the fingerprint of a host key that it vouches for is beside its
-/// headline, and the keys that it copies are the policy's, whose own approval shows them. The details start with the change sentence
-/// ([`change`]) and where the document stands against the stored one ([`applies`]), and then hold what the document is
-/// and every row of the comparison.
+/// # Errors
+///
+/// [`Refusal::Description`] for a server that is not a server name, which the grants reader refused already.
+pub(super) fn told(facts: &Facts<'_>) -> Result<Told, Refusal> {
+    Ok(Told {
+        sentence: change(facts),
+        rows: details(facts),
+        applies: applies(facts)?.text(),
+    })
+}
+
+/// Builds the description of a grants document alone, which a plain `sign` shows. A publish batch builds its own from
+/// the same parts, so a refusal of this one never refuses a batch.
+///
+/// It opens with the headlines, and the reason names the first that widens
+/// ([`Ordered::reason`]). A grants document holds no open value of its own: the
+/// fingerprint of a host key that it vouches for is beside its headline, and the keys that it copies are the policy's,
+/// whose own approval shows them. The details start with the change sentence and where the document stands against
+/// the stored one, and then hold what the document is and every row of the comparison.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
-pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
-    let sentence = change(facts);
-    let rows = details(facts);
-    let told = [
-        Detail::labelled("what changed", sentence.clone()),
-        Detail::labelled("what this applies", applies(facts)?.text()),
+pub(super) fn description(described: &Described) -> Result<Description, Refusal> {
+    let headlines: Ordered = order(Vec::new(), vec![described.headlines.clone()], Vec::new());
+    let details = [
+        Detail::labelled("what changed", described.sentence.clone()),
+        Detail::labelled("what this applies", described.applies.clone()),
     ]
     .into_iter()
-    .chain(rows.iter().cloned())
+    .chain(described.rows.iter().cloned())
     .collect();
-    let description = Description::new(
-        facts.headlines.reason(),
+    Description::new(
+        headlines.reason(),
         Text::fixed("Grants"),
-        facts.headlines.lines().to_vec(),
+        headlines.into_lines(),
         None,
-        told,
-    )?;
-    Ok(Told {
-        description,
-        sentence,
-        rows,
-    })
+        details,
+    )
 }
 
 /// What the document is and where it stands against the stored one, in the owner's words for a server's grants

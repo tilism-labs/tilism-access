@@ -198,7 +198,7 @@ func (b newDeviceBaseline) sendKeyList(ctx context.Context, s *keys.State, walk 
 	pl := plan{
 		name: nameLater, call: walk.call, head: w.head, tokenRefused: keyListKept,
 		keptInRecord: &recordWords{notSent: keyListNotSent, kept: keyListHeld, again: keyListAgain, final: keyListFinal},
-		resign:       func(string) string { return joinAdvice(!b.held.None(), b.key.Label) },
+		resign:       func(string) string { return joinAdvice(signerFollowsFrom(b.held), b.key.Label) },
 	}
 	quiet := b.p
 	quiet.Admin.Out = io.Discard

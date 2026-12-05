@@ -764,6 +764,13 @@ impl Lines<'_> {
     }
 }
 
+/// How many owner devices `doc` holds, each an admin key and the read key that [`Devices`] pairs with it.
+pub(crate) fn owner_devices(doc: &Doc) -> usize {
+    Devices::of(doc.admin_keys.iter(), doc.read_keys.iter())
+        .both
+        .len()
+}
+
 /// The admin keys and the read keys that come in, or that go out, with those of 1 device apart. A recovery key is the
 /// recovery keys' own, so it is in none of them.
 struct Devices<'d> {

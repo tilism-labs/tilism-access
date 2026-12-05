@@ -1,10 +1,12 @@
 package publish
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,6 +41,7 @@ type methodsFake struct {
 	refuses       map[string]bool
 	dropAfter     bool
 	keepsListed   bool
+	relisted      *ownerv1.SignInMethod
 	tries         int
 	spent         map[string][]byte
 	applied       [][]byte
@@ -92,6 +95,12 @@ func (f *coordinatorFake) ApplyMethodChange(_ context.Context, req *ownerv1.Appl
 	if !m.keepsListed {
 		m.listed = slices.Delete(slices.Clone(m.listed), i, i+1)
 	}
+	if r := m.relisted; r != nil {
+		m.relisted = nil
+		if j := slices.IndexFunc(m.listed, func(l *ownerv1.SignInMethod) bool { return l.GetId() == r.GetId() }); j >= 0 {
+			m.listed[j] = r
+		}
+	}
 	if m.dropAfter {
 		m.dropAfter = false
 		return nil, connect.NewError(connect.CodeUnavailable, "the connection dropped")
@@ -130,11 +139,16 @@ func (testRemover) BuildRemove(m *ownerv1.SignInMethod, aud string, now time.Tim
 	if _, err := rand.Read(b[:]); err != nil {
 		return readauth.MethodChange{}, err
 	}
-	return readauth.MethodChange{
+	email, _ := readauth.MethodEmail(m.GetEmail())
+	c := readauth.MethodChange{
 		Aud: aud, Change: hex.EncodeToString(b[:]), Op: readauth.OpRemove, Provider: m.GetKind(), Subject: m.GetSubject(),
-		Email: m.GetEmail(), Login: m.GetLogin(), Credential: m.GetCredential(), KeyHash: m.GetKeyHash(),
+		Email: email, Login: m.GetLogin(), Credential: m.GetCredential(), KeyHash: m.GetKeyHash(),
 		Iat: now.Unix(), Exp: now.Unix() + int64(readauth.Life/time.Second),
-	}, nil
+	}
+	if _, err := c.Encode(); err != nil {
+		return readauth.MethodChange{}, err
+	}
+	return c, nil
 }
 
 func (testRemover) Apply(ctx context.Context, s MethodSender, doc, sig []byte) error {
@@ -177,6 +191,12 @@ func passkeyMethod() *ownerv1.SignInMethod {
 
 func signUpMethod() *ownerv1.SignInMethod {
 	return &ownerv1.SignInMethod{Id: methodID("5"), AddedAt: methodAddedAt, Kind: names.MethodGoogle, Email: proto.String("first@example.com"), Subject: proto.String("100000000001")}
+}
+
+func (f *coordinatorFake) relistThePasskey() {
+	changed := passkeyMethod()
+	changed.Credential = proto.String("thief-credential")
+	f.withMethods(func(m *methodsFake) { m.relisted = changed })
 }
 
 func methodIDs(methods ...*ownerv1.SignInMethod) []string {
@@ -287,6 +307,80 @@ func TestTheDropsOfSignInMethodsEndTheRunWithNoDoneMarkUntilEveryPickIsGone(t *t
 				a.old.co.withMethods(func(m *methodsFake) { m.listFails = true })
 			},
 			wantErr: errRecoverMethodsUnlisted},
+		{name: "a pick that the service lists with another credential after the first apply",
+			prepare: func(t *testing.T, a *appRecovery) {
+				a.pick(t, methodIDs(both...)...)
+				a.old.co.relistThePasskey()
+			},
+			wantErr: machine.ErrSetupWaiting, wantApplied: 1,
+			check: func(t *testing.T, a *appRecovery, _ error) {
+				checkLetGoAfterTheGoogleRemoval(t, a.old.co, a.state(t))
+				var doc recoverAppDoc
+				if err := json.Unmarshal(a.stdout.Bytes(), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if len(doc.Methods) != 1 || doc.Methods[0].Credential != "thief-credential" || doc.Methods[0].Dropped || doc.ConfirmMethods != nil ||
+					!slices.Equal(doc.WaitingFor, []string{appRecoverWaitMethods}) {
+					t.Errorf("the run printed\n%s\nwant the sign-in-methods wait with the passkey that the service lists now, not dropped, and a null hash", a.stdout)
+				}
+				a.dropMethods = methodIDs(passkeyMethod())
+				var err error
+				if a.confirmMethods, err = methodsHash(methodDocsOf([]*ownerv1.SignInMethod{passkeyMethod()}, a.dropMethods)); err != nil {
+					t.Fatal(err)
+				}
+				a.stdout.Reset()
+				if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) || json.Unmarshal(a.stdout.Bytes(), &doc) != nil {
+					t.Fatalf("the rerun = %v printing\n%s\nwant the sign-in-methods wait", err, a.stdout)
+				}
+				if len(doc.Methods) != 1 || doc.Methods[0].Credential != "thief-credential" || doc.ConfirmMethods == nil || *doc.ConfirmMethods == a.confirmMethods {
+					t.Errorf("the rerun printed\n%s\nwant the passkey with the credential that the service lists now and a fresh hash", a.stdout)
+				}
+				checkLetGoAfterTheGoogleRemoval(t, a.old.co, a.state(t))
+			}},
+		{name: "a Publisher with no remover",
+			prepare: func(t *testing.T, a *appRecovery) {
+				a.pick(t, methodIDs(googleMethod())...)
+				a.tune = nil
+			},
+			wantErr: errRecoverNoRemover,
+			check: func(t *testing.T, a *appRecovery, _ error) {
+				var doc recoverAppDoc
+				if err := json.Unmarshal(a.stdout.Bytes(), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if doc.Stop == nil || *doc.Stop != stopMethodKept {
+					t.Errorf("the run printed\n%s\nwant the stop %s", a.stdout, stopMethodKept)
+				}
+			}},
+		{name: "a held removal that another key than the recovery key signed",
+			prepare: func(t *testing.T, a *appRecovery) {
+				if err := a.writeStep5(t); err != nil {
+					t.Fatal(err)
+				}
+				s := a.state(t)
+				if err := s.RecordMethods([]keys.ShownMethod{shownOf(googleMethod())}); err != nil {
+					t.Fatal(err)
+				}
+				c, err := testRemover{}.BuildRemove(googleMethod(), removalAud, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := c.Encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sig, err := sshsig.Sign(newSigner(t), readauth.SignInMethodNamespace, doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.RecordRemoval(keys.RecordedRemoval{Method: googleMethod().GetId(), Doc: doc, Sig: sig}); err != nil {
+					t.Fatal(err)
+				}
+				if err := keys.Save(a.paths.Owner, s); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: errRecoverRemovalSigner},
 		{name: "a --drop-method of an ID that the list doesn't hold",
 			prepare: func(_ *testing.T, a *appRecovery) { a.dropMethods = []string{methodID("9")} },
 			wantErr: machine.ErrUsage},
@@ -341,6 +435,30 @@ func TestTheDropsOfSignInMethodsEndTheRunWithNoDoneMarkUntilEveryPickIsGone(t *t
 	}
 }
 
+func TestTheTerminalSignsNoRemovalOfAPickThatTheServiceListsWithOtherAttributes(t *testing.T) {
+	t.Parallel()
+	r := newRecovery(t, staleReadKeys)
+	r.old.co.serveMethods([]*ownerv1.SignInMethod{googleMethod(), passkeyMethod()})
+	r.old.co.relistThePasskey()
+	if err := r.recoverAll(t); !errors.Is(err, machine.ErrUsage) || r.mode(t) != machine.Started {
+		t.Fatalf("the run = %v with the mode %v, want exit 2 and a started mode", err, r.mode(t))
+	}
+	checkLetGoAfterTheGoogleRemoval(t, r.old.co, r.state(t))
+	r.out.Reset()
+	if err := r.recoverAll(t); err != nil || !strings.Contains(r.out.String(), `Credential ID: "thief-credential"`) {
+		t.Errorf("the rerun = %v printing\n%s\nwant exit 0 after the owner was asked over the passkey with the credential that the service lists now", err, r.out)
+	}
+}
+
+func checkLetGoAfterTheGoogleRemoval(t *testing.T, co *coordinatorFake, s keys.State) {
+	t.Helper()
+	var tries, applied int
+	co.withMethods(func(m *methodsFake) { tries, applied = m.tries, len(m.applied) })
+	if r := s.RecordedMethods(); tries != 1 || applied != 1 || r != nil {
+		t.Errorf("the service took %d of %d removals and the record holds %+v, want 1 of 1 and no choice", applied, tries, r)
+	}
+}
+
 func TestARerunOfTheDropsOfSignInMethodsFinishesThemFromTheList(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -385,7 +503,7 @@ func TestARerunOfTheDropsOfSignInMethodsFinishesThemFromTheList(t *testing.T) {
 		{name: "a choice recorded and no removal signed",
 			first: func(t *testing.T, a *appRecovery) {
 				s := a.state(t)
-				if err := s.RecordMethods(methodIDs(googleMethod())); err != nil {
+				if err := s.RecordMethods([]keys.ShownMethod{shownOf(googleMethod())}); err != nil {
 					t.Fatal(err)
 				}
 				if err := keys.Save(a.paths.Owner, s); err != nil {
@@ -472,22 +590,25 @@ func TestTheDropsOfSignInMethodsComeOnlyOnceTheRecoveryIsTheHeadAndNeverOverADon
 	})
 }
 
+var removalAud = tenant + " https://coordinator.example.com:8443 sha256:" + strings.Repeat("9f", 32)
+
+func newSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func TestARemovalThatTheRecoveryKeyDidNotSignIsNeverReturned(t *testing.T) {
 	t.Parallel()
-	newSigner := func() ssh.Signer {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := ssh.NewSignerFromKey(priv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	recovery, device := newSigner(), newSigner()
-	aud := tenant + " https://coordinator.example.com:8443 sha256:" + strings.Repeat("9f", 32)
-	c, err := testRemover{}.BuildRemove(googleMethod(), aud, time.Now())
+	recovery, device := newSigner(t), newSigner(t)
+	c, err := testRemover{}.BuildRemove(googleMethod(), removalAud, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,12 +620,109 @@ func TestARemovalThatTheRecoveryKeyDidNotSignIsNeverReturned(t *testing.T) {
 	}
 }
 
-func TestTheTerminalShowsEveryAttributeOfAMethodAsTheServicesWordBeforeItAsks(t *testing.T) {
+func TestTheTerminalShowsWhatTheRecoveryKeySignsAsTheServicesWordBeforeItAsks(t *testing.T) {
 	t.Parallel()
-	got := methodScreen(githubMethod())
-	for _, want := range []string{"GitHub", "Subject: 583231", "GitHub login: octo-owner", methodVerified, methodStarted} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the screen\n%s\ndoes not hold %q", got, want)
-		}
+	forged := passkeyMethod()
+	forged.PasskeyLabel = proto.String("iCloud\n  Sign-in method: Google")
+	outside := googleMethod()
+	outside.Email = proto.String("not an email")
+	tests := []struct {
+		name         string
+		method       *ownerv1.SignInMethod
+		want, absent []string
+	}{
+		{"a GitHub identity", githubMethod(), []string{"GitHub", `Subject: "583231"`, `GitHub login: "octo-owner"`, methodVerified, methodStarted}, nil},
+		{"a passkey label that holds a newline", forged, []string{`Passkey label: "iCloud\n  Sign-in method: Google"`}, []string{"\n  Sign-in method: Google"}},
+		{"an email that a removal can't hold", outside, []string{`Subject: "109876543210"`}, []string{"Email:"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			chooser := terminalMethods{
+				a: keys.Admin{Err: &out}, in: bufio.NewReader(strings.NewReader("n\n")),
+				build: func(m *ownerv1.SignInMethod) (readauth.MethodChange, error) {
+					return testRemover{}.BuildRemove(m, removalAud, time.Now())
+				},
+			}
+			if _, err := chooser.chooseMethods(t.Context(), keys.State{}, []*ownerv1.SignInMethod{tc.method}); err != nil {
+				t.Fatal(err)
+			}
+			got := out.String()
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("the screen\n%s\ndoes not hold %q", got, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(got, absent) {
+					t.Errorf("the screen\n%s\nholds %q", got, absent)
+				}
+			}
+		})
+	}
+}
+
+func TestTheTerminalKeepsAMethodThatNoRemovalCanHoldAndAsksAboutTheOthers(t *testing.T) {
+	t.Parallel()
+	unknown := &ownerv1.SignInMethod{Id: methodID("6"), AddedAt: methodAddedAt, Kind: "pas\nskey", Subject: proto.String("abc")}
+	tests := []struct {
+		name     string
+		remover  MethodRemover
+		wantErr  error
+		wantPick []string
+		wantOut  []string
+	}{
+		{"an unknown kind beside a Google one", testRemover{}, nil, methodIDs(googleMethod()),
+			[]string{`Sign-in method: "pas\nskey"`, `Subject: "abc"`, methodKept, "Sign-in method: Google"}},
+		{"a Publisher with no remover", nil, errRecoverNoRemover, nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			p := Publisher{Admin: keys.Admin{Now: time.Now}, Methods: tc.remover}
+			chooser := terminalMethods{
+				a: keys.Admin{Err: &out}, in: bufio.NewReader(strings.NewReader("y\n")),
+				build: func(m *ownerv1.SignInMethod) (readauth.MethodChange, error) { return p.buildRemoval(m, removalAud) },
+			}
+			picks, err := chooser.chooseMethods(t.Context(), keys.State{}, []*ownerv1.SignInMethod{unknown, googleMethod()})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("the chooser = %v, want %v", err, tc.wantErr)
+			}
+			if got := pickIDs(picks); !slices.Equal(got, tc.wantPick) {
+				t.Errorf("the picks = %v, want %v", got, tc.wantPick)
+			}
+			for _, want := range tc.wantOut {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("the screen\n%s\ndoes not hold %q", out.String(), want)
+				}
+			}
+			if n := strings.Count(out.String(), "Drop this sign-in method?"); tc.wantErr == nil && n != 1 {
+				t.Errorf("the chooser asked %d times, want 1, about the Google method alone", n)
+			}
+		})
+	}
+}
+
+func pickIDs(picks []keys.ShownMethod) []string {
+	var ids []string
+	for _, p := range picks {
+		ids = append(ids, p.ID)
+	}
+	return ids
+}
+
+func TestTheConfirmMethodsHashIsOverTheJSONThatRule18Gives(t *testing.T) {
+	t.Parallel()
+	m := passkeyMethod()
+	m.PasskeyLabel = proto.String("Tom & Jerry's <keys>")
+	got, err := methodsHash(methodDocsOf([]*ownerv1.SignInMethod{googleMethod(), m}, methodIDs(m)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"id":"` + m.GetId() + `","kind":"passkey","email":"","login":"","passkey_label":"Tom & Jerry's <keys>","subject":"","credential":"q83vEjRWeJA","key_hash":"` + m.GetKeyHash() + `","dropped":true}]`
+	if sum := sha256.Sum256([]byte(want)); got != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Errorf("the hash = %s, want the SHA-256 of %s", got, want)
 	}
 }

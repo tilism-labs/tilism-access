@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -76,7 +77,7 @@ func (w *world) holds(t *testing.T, host string, recs ...*commonv1.Entry) bundle
 	for _, e := range recs {
 		ns, _ := namespaceOf(e)
 		obj := e.GetObject()
-		sts = append(sts, bundle.Stored{ID: bundle.RecordID(obj), Namespace: ns, Signers: []ssh.PublicKey{w.read.PublicKey(), w.phone.PublicKey()}, Load: func() ([]byte, error) { return obj, nil }})
+		sts = append(sts, bundle.Stored{ID: bundle.RecordID(obj), Namespace: ns, Signers: []ssh.PublicKey{w.read.PublicKey(), w.phone.PublicKey(), w.narrowing.PublicKey()}, Load: func() ([]byte, error) { return obj, nil }})
 	}
 	set, err := bundle.DigestOf(g, storedSeq(sts), w.admin.Now())
 	if err != nil {
@@ -128,15 +129,20 @@ func keptHolds(t *testing.T, owner string, e *commonv1.Entry) bool {
 	return ok
 }
 
+var worldServers = []string{"web1", "web2"}
+
 func (w *world) fillsKept(t *testing.T) {
 	t.Helper()
 	set, err := kept.Load(w.paths.Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := set.Len(); i < kept.MaxRecords; i++ {
-		if !set.Put(kept.Record{ID: bundle.RecordID(fmt.Appendf(nil, "web7's record %d", i)), Scope: names.ScopeServerPrefix + "web7"}) {
-			t.Fatalf("the kept set refused its record %d, under its bound of %d", i, kept.MaxRecords)
+	for i := 0; ; i++ {
+		obj := fmt.Appendf(nil, "web2's record %d", i)
+		id := bundle.RecordID(obj)
+		if !set.Put(kept.Record{ID: id, Scope: names.ScopeServerPrefix + "web2", Namespace: bundle.NamespaceRevokeNarrowing, Object: obj}, worldServers) {
+			set.Drop(id)
+			break
 		}
 	}
 	if err := kept.Save(w.paths.Owner, set); err != nil {
@@ -144,15 +150,207 @@ func (w *world) fillsKept(t *testing.T) {
 	}
 }
 
-func foreignCopy(t *testing.T, e *commonv1.Entry) *commonv1.Entry {
+func bigRevocation(t *testing.T, kind bundle.Kind, scope string, ts uint64, entry func(j int) bundle.Target) (bundle.Revocation, []byte) {
 	t.Helper()
-	ns, _ := namespaceOf(e)
-	stranger, _ := ed25519Signer(t)
-	sig, err := sshsig.Sign(stranger, ns, e.GetObject())
+	role := map[bundle.Kind]string{bundle.KindRevokeOwner: "owner", bundle.KindRevokeNarrowing: "narrowing", bundle.KindRevokeAgent: "agent"}[kind]
+	draft := func(n int) (bundle.Revocation, []byte) {
+		targets := make([]bundle.Target, n)
+		for j := range targets {
+			targets[j] = entry(j)
+		}
+		rev := bundle.Revocation{Tenant: tenant, Role: role, Scope: scope, TS: ts, Add: bundle.NewList(targets...)}
+		_, msg, err := bundle.NewRevocationDraft(kind, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev, msg
+	}
+	_, one := draft(1)
+	_, two := draft(2)
+	return draft(1 + (commonv1.MaxRecordObject-len(one))/(len(two)-len(one)))
+}
+
+func bigRecords(t *testing.T, kind bundle.Kind, ns, scope string, n int, signer ssh.Signer) []*commonv1.Entry {
+	t.Helper()
+	ca := keyLineOf(t)
+	out := make([]*commonv1.Entry, n)
+	for i := range out {
+		rev, _ := bigRevocation(t, kind, scope, 1, func(j int) bundle.Target { return bundle.Target{CA: ca, ID: fmt.Sprintf("big-%06d-%03d", i, j)} })
+		out[i] = signedRecord(t, kind, ns, rev, signer)
+	}
+	return out
+}
+
+func (w *world) narrowingFlood(t *testing.T, scope string, n int) []*commonv1.Entry {
+	t.Helper()
+	return bigRecords(t, bundle.KindRevokeNarrowing, bundle.NamespaceRevokeNarrowing, scope, n, w.narrowing)
+}
+
+func (w *world) quorumRecordAbove(t *testing.T, flood []*commonv1.Entry) *commonv1.Entry {
+	t.Helper()
+	highest := ""
+	for _, e := range flood {
+		highest = max(highest, bundle.RecordID(e.GetObject()))
+	}
+	var keys []bundle.Target
+	key := func(j int) bundle.Target {
+		for len(keys) <= j {
+			keys = append(keys, bundle.Target{Key: keyLineOf(t)})
+		}
+		return keys[j]
+	}
+	for ts := uint64(1); ; ts++ {
+		if rev, msg := bigRevocation(t, bundle.KindRevokeOwner, names.ScopeTenant, ts, key); bundle.RecordID(msg) > highest {
+			if len(msg) < len(flood[0].GetObject()) {
+				t.Fatalf("the quorum's record is %d bytes, under the %d of a flood record", len(msg), len(flood[0].GetObject()))
+			}
+			return signedRecord(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, w.phone)
+		}
+	}
+}
+
+func (w *world) limitedRecord(t *testing.T, scope string) *commonv1.Entry {
+	t.Helper()
+	rev := bundle.Revocation{
+		Tenant: tenant, Role: "agent", Scope: scope, TS: 1,
+		Add: bundle.NewList(bundle.Target{CA: keyLineOf(t), ID: "bot", NotAfter: w.admin.Now().Add(time.Hour).Unix()}),
+	}
+	return signedRecord(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, rev, w.read)
+}
+
+func (w *world) marksAhead(host string, d time.Duration) {
+	w.co.reportsAs(host, func(r *hostreport.AppliedReport) { r.TimeMark = r.TS + uint64(d/time.Second) }) //nolint:gosec // G115: d is positive
+}
+
+func (w *world) onList(change func()) { w.co.onList.Store(&change) }
+
+func (w *world) ballastKept(t *testing.T, free int) {
+	t.Helper()
+	set, err := kept.Load(w.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for i := 0; ; i++ {
+		obj := make([]byte, commonv1.MaxRecordObject)
+		copy(obj, fmt.Appendf(nil, "ballast %d", i))
+		id := bundle.RecordID(obj)
+		if !set.Put(kept.Record{ID: id, Scope: names.ScopeServerPrefix + "web2", Namespace: bundle.NamespaceRevokeNarrowing, Object: obj}, worldServers) {
+			set.Drop(id)
+			break
+		}
+		ids = append(ids, id)
+	}
+	for _, id := range ids[:free] {
+		set.Drop(id)
+	}
+	if err := kept.Save(w.paths.Owner, set); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) rebuilds(host string) {
+	w.later(time.Hour)
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	delete(w.co.reportKeys, host)
+	delete(w.co.hostKeys, host)
+}
+
+func (w *world) keptAtItsFileBound(t *testing.T) {
+	t.Helper()
+	type record struct {
+		ID        string `json:"id"`
+		Scope     string `json:"scope"`
+		Namespace string `json:"namespace"`
+		Object    []byte `json:"object"`
+	}
+	var recs []record
+	add := func(n int) {
+		obj := make([]byte, n)
+		copy(obj, fmt.Appendf(nil, "ballast %d", len(recs)))
+		recs = append(recs, record{ID: bundle.RecordID(obj), Scope: names.ScopeServerPrefix + "web2", Namespace: bundle.NamespaceRevokeNarrowing, Object: obj})
+	}
+	encoded := func(v any) int {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(raw)
+	}
+	write := func() int {
+		slices.SortFunc(recs, func(a, b record) int { return strings.Compare(a.ID, b.ID) })
+		raw, err := json.Marshal(map[string]any{"v": 1, "records": recs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.KeptFile), append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return len(raw) + 1
+	}
+	b64 := func(n int) int { return (n + 2) / 3 * 4 }
+	fields := encoded(record{ID: bundle.RecordID(nil), Scope: names.ScopeServerPrefix + "web2", Namespace: bundle.NamespaceRevokeNarrowing, Object: []byte{}}) - len(`""`) + 1
+	whole := commonv1.MaxRecordObject
+	for range kept.MaxFile/(fields+b64(whole)) - 1 {
+		add(whole)
+	}
+	rest := kept.MaxFile - write() - 2*fields - 50
+	first := min(whole/3*4, rest) / 4 * 4
+	add(first / 4 * 3)
+	add((rest - first) / 4 * 3)
+	if room := kept.MaxFile - write(); room < 0 || room >= 64 {
+		t.Fatalf("the kept file has %d bytes of room, want fewer than 64", room)
+	}
+}
+
+func (w *world) listsInPages(page int, anyScope bool) {
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	w.co.page, w.co.anyScope = page, anyScope
+}
+
+func (w *world) listsApart(page int, lists map[string][]*commonv1.Entry) {
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	var all []*commonv1.Entry
+	for _, l := range lists {
+		all = append(all, l...)
+	}
+	w.co.listed, w.co.page, w.co.anyScope, w.co.hides = all, page, true, map[string][]string{}
+	for server, l := range lists {
+		for _, e := range all {
+			if !slices.Contains(l, e) {
+				w.co.hides[server] = append(w.co.hides[server], bundle.RecordID(e.GetObject()))
+			}
+		}
+	}
+}
+
+func copyIn(t *testing.T, e *commonv1.Entry, ns string, signer ssh.Signer) *commonv1.Entry {
+	t.Helper()
+	sig, err := sshsig.Sign(signer, ns, e.GetObject())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &commonv1.Entry{Object: e.GetObject(), Sigs: [][]byte{sig}}
+}
+
+func (w *world) keptAlsoVerified(t *testing.T, e *commonv1.Entry, key ssh.PublicKey) {
+	t.Helper()
+	set, err := kept.Load(w.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := set.Get(bundle.RecordID(e.GetObject()))
+	if !ok || !r.Whole() {
+		t.Fatalf("the kept set holds the record whole %v, want it whole", ok)
+	}
+	r.Keys = append(r.Keys, lineOf(key))
+	set.Put(r, worldServers)
+	if err := kept.Save(w.paths.Owner, set); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *coordinatorFake) ListActivity(ctx context.Context, req *ownerv1.ListActivityRequest) (*ownerv1.ListActivityResponse, error) {
@@ -388,7 +586,7 @@ func TestStatusLines(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, applied: "version 2", expected: "2", looks: []string{"stayed behind"}},
-		{name: "a record that the list shows when the kept set is at its bound, 405 s after the host fell behind", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+		{name: "a record that the list shows when the kept set is at its bound, which is kept by its ID, 405 s after the host fell behind", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			w.fillsKept(t)
 			r := agentRecord(t, "", w.read)
 			w.lists(r)
@@ -397,11 +595,94 @@ func TestStatusLines(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, has := set.Get(bundle.RecordID(r.GetObject())); has || set.Len() != kept.MaxRecords {
-				t.Fatalf("the kept set holds %d records and the listed one is kept %v, want %d and not the listed one", set.Len(), has, kept.MaxRecords)
+			if got, has := set.Get(bundle.RecordID(r.GetObject())); !has || got.Whole() || !got.Refused {
+				t.Fatalf("the kept set holds the listed record as %+v, kept %v, want it kept by its ID as refused", got, has)
 			}
 			w.later(behindShown)
 		}, looks: []string{"stayed behind"}, info: []string{"can't be checked, because the records that you have seen are more than this device keeps"}},
+		{name: "a time-limited record that the kept set's bound refused, once the host reports a mark that spends it", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			w.fillsKept(t)
+			w.lists(w.limitedRecord(t, names.ScopeServerPrefix+"web1"))
+			w.statusOf(t, "web1")
+			w.marksAhead("web1", 8*24*time.Hour)
+			w.statusOf(t, "web1")
+			w.lists()
+		}},
+		{name: "a quorum's record that the kept set's bound refused behind a flood of the server's own, which the server's room then shrinks, and a later list lacks", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			flood := w.narrowingFlood(t, names.ScopeServerPrefix+"web1", 40)
+			r := w.quorumRecordAbove(t, flood)
+			w.ballastKept(t, 35)
+			w.listsInPages(5, false)
+			w.lists(append(flood, r)...)
+			w.statusOf(t, "web1")
+			w.lists(flood...)
+		}, looks: []string{"withholds the record"}, info: []string{"fill a room of its revocations", "not caught up"}},
+		{name: "a time-limited record that a later list lacks, of a host rebuilt under its name after its old key reported a mark 60 days ahead", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.marksAhead("web1", 60*24*time.Hour)
+			w.statusOf(t, "web1")
+			w.rebuilds("web1")
+			r := w.limitedRecord(t, names.ScopeServerPrefix+"web1")
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.lists()
+		}, looks: []string{"withholds the record"}},
+		{name: "a time-limited record that the tenant's whole list showed and a later list lacks, of a host rebuilt after its old key reported a mark 60 days ahead, whose list failed in the run after the rebuild", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.marksAhead("web1", 60*24*time.Hour)
+			w.statusOf(t, "web1")
+			w.rebuilds("web1")
+			r := w.limitedRecord(t, names.ScopeServerPrefix+"web1")
+			w.lists(r)
+			posted := w.revokesAgent(t, false)
+			w.holds(t, "web1", append(posted, r)...)
+			w.co.listFails.Store(true)
+			w.statusOf(t, "web1")
+			w.co.listFails.Store(false)
+			w.lists(posted...)
+		}, looks: []string{"withholds the record"}},
+		{name: "a kept set whose file the run can't save", state: StateCurrent, prepare: func(t *testing.T, w *world) { w.keptAtItsFileBound(t) },
+			info: []string{"can't be checked, because this device could not keep what this check of it found"}},
+		{name: "the lists of 4 servers in 1 run of 110 narrowing records of 64 KiB each for a server that the head does not name, the last before a record of the tenant", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			servers := []string{"web1", "web2", "web3", "web4"}
+			if _, err := w.publishFile(t, "hosts: {web1: {}, web2: {}, web3: {}, web4: {}}\nroutine_sync_hours: 24\n"); err != nil {
+				t.Fatal(err)
+			}
+			flood := w.narrowingFlood(t, names.ScopeServerPrefix+"ghost", 110*len(servers))
+			if size := len(flood[0].GetObject()); size < commonv1.MaxRecordObject-1<<10 {
+				t.Fatalf("a flood record is %d bytes, want about the %d that a record holds", size, commonv1.MaxRecordObject)
+			}
+			r := w.quorumRecordAbove(t, flood)
+			lists := map[string][]*commonv1.Entry{}
+			for i, batch := range slices.Collect(slices.Chunk(flood, 110)) {
+				lists[servers[i]] = batch
+			}
+			lists["web4"] = append(lists["web4"], r)
+			w.listsApart(5, lists)
+			st, err := w.publisher().Status(t.Context(), StatusAsk{Hosts: servers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range st.Servers {
+				if said := strings.Join(line.Info, "\n"); strings.Contains(said, "can't be checked") {
+					t.Errorf("%s says %q, want it checked", line.Name, said)
+				}
+			}
+			set, err := kept.Load(w.paths.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := set.Get(bundle.RecordID(r.GetObject())); !ok || !got.Whole() || set.Len() != 1 {
+				t.Fatalf("the kept set holds %d records and the tenant's as %+v, kept %v, want only the tenant's, whole", set.Len(), got, ok)
+			}
+			for _, host := range servers {
+				if set.PastBound(host) {
+					t.Fatalf("%s is past the kept set's bound, want no host past it", host)
+				}
+			}
+			w.listsApart(0, nil)
+			w.lists(r)
+			w.holds(t, "web1", r)
+		}},
 		{name: "a list of 1 agent record past the agent role's safety net room", state: StateCurrent, prepare: func(t *testing.T, w *world) {
 			_, records, _ := bundle.SafetyNetRoom("agent")
 			flood := make([]*commonv1.Entry, records+1)
@@ -413,12 +694,85 @@ func TestStatusLines(t *testing.T) {
 		{name: "a record that the host has not caught up with yet", state: StateCurrent, prepare: func(t *testing.T, w *world) {
 			w.lists(agentRecord(t, "", w.read))
 		}, info: []string{"not caught up"}},
-		{name: "a record that a later list shows signed only by a key that no document holds", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+		{name: "a report that can't be read again after the server's list", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			w.onList(func() {
+				says := "the store is down"
+				w.co.reportSays.Store(&says)
+			})
+		}, info: []string{"can't be checked, because its report could not be read again", "not caught up"}},
+		{name: "a report after the server's list that is stale by the clock at that read and not by the clock at the run's start", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			var on atomic.Int64
+			start := w.admin.Now
+			w.admin.Now = func() time.Time { return start().Add(time.Duration(on.Load())) }
+			w.co.now = w.admin.Now
+			w.onList(func() {
+				on.Store(int64(10 * time.Second))
+				w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.TS -= uint64((enrol.MaxReportAge + time.Second) / time.Second) })
+			})
+		}, info: []string{"can't be checked, because its report could not be read again", "not caught up"}},
+		{name: "a report that names other access rules after the server's list, 405 s after the host fell behind", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			w.lists(agentRecord(t, "", w.read))
+			w.statusOf(t, "web1")
+			w.later(behindShown)
+			w.onList(func() { w.co.reportsAs("web1", func(r *hostreport.AppliedReport) { r.Hash = other }) })
+		}, looks: []string{"stayed behind"}, info: []string{"can't be checked, because it applied other access rules"}},
+		{name: "records of 2 roles that each fit their own role's room and not 1 room together", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			recs := append(bigRecords(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, names.ScopeTenant, 20, w.read),
+				bigRecords(t, bundle.KindRevokeNarrowing, bundle.NamespaceRevokeNarrowing, names.ScopeTenant, 20, w.narrowing)...)
+			w.listsInPages(5, false)
+			w.lists(recs...)
+			w.holds(t, "web1", recs...)
+		}},
+		{name: "owner records past 1 owner room and inside the 2 owner rooms together", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			recs := bigRecords(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, names.ScopeTenant, 40, w.phone)
+			w.listsInPages(5, false)
+			w.lists(recs...)
+			w.holds(t, "web1", recs...)
+		}},
+		{name: "a kept record that a later list lacks and that the mark of the report after it spends", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			r := w.limitedRecord(t, names.ScopeServerPrefix+"web1")
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.lists()
+			w.marksAhead("web1", 8*24*time.Hour)
+		}},
+		{name: "a kept record that the mark of its 1 host spends, which leaves the kept set", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			r := w.limitedRecord(t, names.ScopeServerPrefix+"web1")
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.marksAhead("web1", 8*24*time.Hour)
+			w.statusOf(t, "web1")
+			if keptHolds(t, w.paths.Owner, r) {
+				t.Fatal("the kept set holds the record that web1's mark spends")
+			}
+		}},
+		{name: "a host that falls behind again 405 s after a run that passed", state: StateCurrent, prepare: func(t *testing.T, w *world) {
+			r := agentRecord(t, "", w.read)
+			w.lists(r)
+			w.statusOf(t, "web1")
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.later(behindShown)
+			w.lists(r, agentRecord(t, "", w.read))
+		}, info: []string{"not caught up"}},
+		{name: "a record that a later list shows signed only by a key that verified on it before and that the host's access rules do not hold", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			r := agentRecord(t, "", w.read)
 			w.lists(r)
 			w.holds(t, "web1", r)
 			w.statusOf(t, "web1")
-			w.lists(foreignCopy(t, r))
+			stranger, _ := ed25519Signer(t)
+			w.keptAlsoVerified(t, r, stranger.PublicKey())
+			w.lists(copyIn(t, r, bundle.NamespaceRevokeAgent, stranger))
+		}, looks: []string{"withholds the record"}},
+		{name: "a quorum's record that a later list shows only as its bytes that the narrowing key signs in its own namespace", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
+			r := ownerRecordOf(t, nil, w.phone)
+			w.lists(r)
+			w.holds(t, "web1", r)
+			w.statusOf(t, "web1")
+			w.listsInPages(0, true)
+			w.lists(copyIn(t, r, bundle.NamespaceRevokeNarrowing, w.narrowing))
 		}, looks: []string{"withholds the record"}},
 		{name: "a record that this device posted and the service took and lists for no server", state: StateNeedsLook, prepare: func(t *testing.T, w *world) {
 			if err := held.KeepRecord(w.paths.Owner, agentRecord(t, "", w.read)); err != nil {

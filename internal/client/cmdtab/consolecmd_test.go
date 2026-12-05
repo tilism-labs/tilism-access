@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -201,6 +203,34 @@ func TestConsoleMoveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	}
 }
 
+const passPlaceholder = "PASS"
+
+func placePassFiles(t *testing.T, values []string) []string {
+	t.Helper()
+	var paths []string
+	for i, v := range values {
+		if v != passPlaceholder {
+			continue
+		}
+		path := filepath.Join(t.TempDir(), "passphrase")
+		if err := os.WriteFile(path, []byte("the phone's recovery passphrase"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		values[i] = path
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+func wantPassFilesGone(t *testing.T, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the passphrase file %s: %v, want it removed", path, err)
+		}
+	}
+}
+
 func TestConsoleMoveHoldsItsCommandLineToStep1(t *testing.T) {
 	const url = "https://console2.example.com"
 	hash := "sha256:" + strings.Repeat("a", 64)
@@ -216,9 +246,19 @@ func TestConsoleMoveHoldsItsCommandLineToStep1(t *testing.T) {
 		{"--confirm-move without --json", []string{url}, map[string][]string{"confirm-move": {hash}}, false, "flag of console move --json"},
 		{"--confirm-move that is no hash", []string{url}, map[string][]string{"json": nil, "confirm-move": {"yes"}}, false, "sha256:"},
 		{"the terminal's form in a call", []string{url}, map[string][]string{}, true, "runs only console move --json"},
+		{"--recovery-passphrase-file outside a call", []string{url},
+			map[string][]string{"json": nil, "recovery-key": {"/k"}, "recovery-passphrase-file": {"/p"}}, false, "only in a call"},
+		{"--recovery-key without its passphrase file in a call", []string{url},
+			map[string][]string{"json": nil, "recovery-key": {"/k"}}, true, "come together"},
+		{"a bad URL in a call that passes a passphrase file", []string{"https://Console.example.com"},
+			map[string][]string{"json": nil, "recovery-key": {"/k"}, "recovery-passphrase-file": {passPlaceholder}}, true, "console_url"},
+		{"a call with neither --recovery nor --recovery-key", []string{url},
+			map[string][]string{"json": nil}, true, "takes --recovery-key FILE and --recovery-passphrase-file PATH"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			passFiles := placePassFiles(t, tc.flags["recovery-passphrase-file"])
+			defer wantPassFilesGone(t, passFiles)
 			ran := false
 			run := func(context.Context, publish.ConsoleMoveArgs) (publish.ConsoleMoved, error) {
 				ran = true
@@ -233,5 +273,27 @@ func TestConsoleMoveHoldsItsCommandLineToStep1(t *testing.T) {
 				t.Errorf("console move exited %d with %v and %q, and ran: %v, want exit 2 saying %q before the move", code, err, out, ran, tc.says)
 			}
 		})
+	}
+}
+
+func TestConsoleMoveInACallHandsTheMoveTheRecoveryKeyWithItsPassphrase(t *testing.T) {
+	passFile := filepath.Join(t.TempDir(), "passphrase")
+	if err := os.WriteFile(passFile, []byte("the phone's recovery passphrase"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got keys.RecoveryChoice
+	run := func(_ context.Context, a publish.ConsoleMoveArgs) (publish.ConsoleMoved, error) {
+		got = a.Recovery
+		if _, err := os.Lstat(passFile); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the passphrase file at the move: %v, want it removed", err)
+		}
+		return publish.ConsoleMoved{}, nil
+	}
+	flags := map[string][]string{"json": nil, "recovery-key": {filepath.Join(t.TempDir(), "recovery-1")}, "recovery-passphrase-file": {passFile}}
+	if code, _, err := runConsoleMove(signer.WithCallbacks(t.Context(), nil, nil), run, []string{"https://console2.example.com"}, flags); code != 0 {
+		t.Fatalf("console move --json in a call exited %d with %v, want 0", code, err)
+	}
+	if !got.Call.Given() || got.File != "" {
+		t.Errorf("the move's choice holds a call key: %v and the file %q, want the call key alone", got.Call.Given(), got.File)
 	}
 }

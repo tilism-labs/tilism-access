@@ -47,15 +47,15 @@ pub(super) fn changes(old: &Doc, new: &Doc, out: &mut Vec<Change>) -> Result<(),
             out.push(change(agent_name.clone(), Some(Class::Widens), line));
         }
         if was.from != now.from {
-            let (verb, class) = if from_widens(was.from.as_deref(), now.from.as_deref()) {
-                ("Let agent ", Class::Widens)
+            let (verb, sign_in, class) = if from_widens(was.from.as_deref(), now.from.as_deref()) {
+                ("Let agent ", " sign in ", Class::Widens)
             } else {
-                ("Limit agent ", Class::Narrows)
+                ("Limit agent ", " to signing in ", Class::Narrows)
             };
             let line = Line::join([
                 Line::fixed(verb),
                 agent_name.clone(),
-                Line::fixed(" to signing in "),
+                Line::fixed(sign_in),
                 Line::from_addresses(now.from.as_deref())?,
             ]);
             out.push(change(agent_name, Some(class), line));

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 
 	"golang.org/x/crypto/ssh"
 
@@ -23,13 +24,14 @@ type callRun string
 const (
 	runFinish       callRun = "the finish"
 	runFirstPublish callRun = "the first publish"
+	runConsoleMove  callRun = "the console move"
 )
 
 func (r callRun) way() string {
 	return "Run " + string(r) + " again with the recovery key file that the first begin wrote, with its public file beside it"
 }
 
-var errCallRecoveryPassphrase = errors.New("the recovery key's passphrase does not open its file, so nothing was signed")
+var ErrCallRecoveryPassphrase = errors.New("the recovery key's passphrase does not open its file, so nothing was signed")
 
 var errCallRecoveryFlags = machine.Usage("--recovery-key FILE and --recovery-passphrase-file PATH come together, so nothing was opened")
 
@@ -41,15 +43,32 @@ type CallRecoveryKey struct {
 	pass []byte
 }
 
-// TakeCallRecoveryKey reads and removes the passphrase file at passFile, whatever it holds, and reads nothing at file, so a run
-// takes it before any other check and no refusal leaves a passphrase file on disk that the reader could open. The caller calls
-// [CallRecoveryKey.Clear] once the run ends.
-func TakeCallRecoveryKey(file, passFile string) (CallRecoveryKey, error) {
-	if passFile == "" {
-		return CallRecoveryKey{}, errCallRecoveryFlags
+var errCallRecoveryPassFiles = machine.Usage("--recovery-passphrase-file comes at most once, so nothing was opened")
+
+// TakeCallRecoveryKey reads and removes every path of passFiles before it checks them, and reads nothing at file, so no
+// refusal, a repeated --recovery-passphrase-file's included, leaves a passphrase file on disk. More than 1 path, and a file
+// without a path or a path without a file, are usage errors. The caller calls [CallRecoveryKey.Clear] once the run ends.
+func TakeCallRecoveryKey(file string, passFiles ...string) (CallRecoveryKey, error) {
+	var pass []byte
+	var err error
+	for i, path := range passFiles {
+		if path == "" {
+			continue
+		}
+		taken, terr := takePassphraseFile(path)
+		if i == 0 {
+			pass, err = taken, terr
+			continue
+		}
+		clear(taken)
 	}
-	pass, err := takePassphraseFile(passFile)
 	switch {
+	case len(passFiles) == 0 || slices.Contains(passFiles, ""):
+		clear(pass)
+		return CallRecoveryKey{}, errCallRecoveryFlags
+	case len(passFiles) > 1:
+		clear(pass)
+		return CallRecoveryKey{}, errCallRecoveryPassFiles
 	case err != nil:
 		return CallRecoveryKey{}, err
 	case file == "":
@@ -65,7 +84,7 @@ func (k CallRecoveryKey) Clear() { clear(k.pass) }
 
 // Open returns the gate over the key of k's file, opened under its passphrase once that key is want, so a file that changed
 // after the first read signs nothing. It fails, repeating no byte of either file or the passphrase, with [errOtherRecoveryKey]
-// for another key, [errCallRecoveryPassphrase] for a wrong passphrase, or the error of [ReadRecoveryFile].
+// for another key, [ErrCallRecoveryPassphrase] for a wrong passphrase, or the error of [ReadRecoveryFile].
 func (k CallRecoveryKey) Open(want ssh.PublicKey, run callRun) (*gate.Gate, error) {
 	otherKey := withWay(errOtherRecoveryKey, run.way())
 	found, err := ReadRecoveryFile(k.file, run.way())
@@ -85,7 +104,7 @@ func (k CallRecoveryKey) Open(want ssh.PublicKey, run callRun) (*gate.Gate, erro
 	}
 	key, err := ssh.ParseRawPrivateKeyWithPassphrase(raw, k.pass)
 	if err != nil {
-		return nil, errCallRecoveryPassphrase
+		return nil, ErrCallRecoveryPassphrase
 	}
 	s, err := ssh.NewSignerFromKey(key)
 	if err != nil {

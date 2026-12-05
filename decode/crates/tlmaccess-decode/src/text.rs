@@ -98,6 +98,14 @@ impl Text {
         Self(parts.into_iter().map(|part| part.0).collect())
     }
 
+    /// The words of the text that end within `limit` bytes, cut at the last space there, or `None` when no space is.
+    /// An escape holds no space, so the cut never splits one.
+    pub(crate) fn words_within(&self, limit: usize) -> Option<Self> {
+        let room = self.0.get(..=limit).unwrap_or(&self.0);
+        let end = room.rfind(' ')?;
+        Some(Self(room[..end].to_owned()))
+    }
+
     /// The text, which is printable ASCII unless a describer's own phrase says otherwise (which
     /// [`crate::Description::new`] refuses).
     #[must_use]

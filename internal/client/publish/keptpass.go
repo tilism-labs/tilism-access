@@ -9,7 +9,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/kept"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
@@ -89,14 +91,21 @@ func feedKept(ctx context.Context, owner, tenant string, v sigdoc.Verifier, head
 	if err != nil {
 		return err
 	}
-	in := newKeptIntake(set, v, tenant)
+	store, err := hosts.Load(owner)
+	if err != nil {
+		return err
+	}
+	s, err := keys.Load(owner)
+	if err != nil {
+		return err
+	}
+	in := newKeptIntake(set, v, tenant, reportKeysOf(keyDocsOf(store, s.HostKeyDocs)))
 	role := func(ns string) []ssh.PublicKey {
 		keys, _ := policydoc.RecordKeys(head, ns)
 		return keys
 	}
-	fresh := map[string]bool{}
-	ranErr := in.feed(ctx, seen, role, fresh)
-	in.bound(grants, fresh)
+	ranErr := in.feed(ctx, seen, role, serversOf(grants))
+	in.bound(grants)
 	if in.changed {
 		if err := kept.Save(owner, set); err != nil {
 			return err
@@ -108,24 +117,24 @@ func feedKept(ctx context.Context, owner, tenant string, v sigdoc.Verifier, head
 	return nil
 }
 
-// feed is the intake of every pass of seen, and the note of what each complete one lacked of the records that the set held
-// before it.
-func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns string) []ssh.PublicKey, fresh map[string]bool) error {
+// feed is the intake of every pass of seen for servers, the servers of the head, and the note of what each complete one lacked
+// of the records that the set held before it.
+func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns string) []ssh.PublicKey, servers []string) error {
 	for _, run := range seen.runs {
 		credited := map[string]bool{}
 		for _, e := range run.listed {
-			id, ok, first, err := in.take(ctx, e, role)
+			id, ok, err := in.take(ctx, e, role, servers)
 			if err != nil {
 				return err
 			}
-			credited[id], fresh[id] = ok, fresh[id] || first
+			credited[id] = ok
 		}
 		if !run.complete || seen.before == nil {
 			continue
 		}
 		before := slices.DeleteFunc(in.set.All(), func(r kept.Record) bool { return !seen.before[r.ID] })
 		var lacked []string
-		for _, r := range lackedBy(before, credited) {
+		for _, r := range lackedBy(before, credited, role) {
 			lacked = append(lacked, r.ID)
 		}
 		if len(lacked) > 0 {
@@ -136,17 +145,14 @@ func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns s
 	return nil
 }
 
-// bound holds the records of fresh, which this feed first kept, to the bounds for the servers of grants: a record for no server
-// of them is not kept, and the rest take the rooms of each server after the records that were there ([keptIntake.rooms]).
-func (in *keptIntake) bound(grants []policy.HostGrants, fresh map[string]bool) {
-	for id, first := range fresh {
-		r, ok := in.set.Get(id)
-		if first && ok && !slices.ContainsFunc(grants, func(g policy.HostGrants) bool { return r.For(g.Server) }) {
-			in.set.Drop(id)
-		}
+// bound is the bound of the kept set that every intake's keep goes through, so that no pass keeps a record past it. A record
+// for no server of grants is not kept ([kept.Set.Retain]), because no host is judged by it.
+func (in *keptIntake) bound(grants []policy.HostGrants) {
+	if in.set.Retain(serversOf(grants)) {
+		in.changed = true
 	}
 	for _, g := range grants {
-		mark := hostreport.AppliedReport{TimeMark: in.set.Host(g.Server).Mark}
-		in.rooms(&hostRun{name: g.Server, g: g.Grants, before: mark, fresh: fresh, past: map[string]bool{}})
+		mark := hostreport.AppliedReport{TimeMark: in.mark(g.Server)}
+		in.rooms(&hostRun{name: g.Server, g: g.Grants, before: mark, past: map[string]bool{}})
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 var errRequestsForLabel = errors.New("more than 1 new device asks to join under this name, so nothing was answered or asked")
 
-var errKeptRequestsForLabel = errors.New("this device kept more than 1 published request under this name, so no confirmation code was shown")
+var errKeptRequestsForLabel = errors.New("more than 1 request of a device that this device published has this name, so no confirmation code was shown")
 
 // requestsFor is the live join requests that verified and ask for label and whose device the head does not hold yet. When
 // none is left it also gives the request, if there is 1, whose device the head holds already, so that the terminal shows its
@@ -60,9 +60,12 @@ func (a *Approval) publishedRequestFor(ctx context.Context, label string, held [
 	if err != nil {
 		return nil, err
 	}
-	kept, err := pins.KeptRequests()
+	kept, undecoded, err := pins.KeptRequests()
 	if err != nil {
 		return nil, err
+	}
+	for _, bad := range undecoded {
+		say(a.p.Admin.Err, "A kept join request was skipped: %v\n", bad)
 	}
 	found := slices.Clone(held)
 	for _, stored := range kept {

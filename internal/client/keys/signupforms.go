@@ -46,7 +46,7 @@ var signUpStops = []formStop{
 	{errSignUpLimited, "limited"},
 	{errSignUpUnavailable, "unchecked"},
 	{errSignUpNotSigned, "not-signed"},
-	{errCallRecoveryPassphrase, "not-signed"},
+	{ErrCallRecoveryPassphrase, "not-signed"},
 	{errSignUpOperator, "operator"},
 	{errSignUpAnchorRefused, "refused"},
 	{errSignUpRefused, "refused"},
@@ -210,10 +210,13 @@ func (a Admin) signUpPassphrase(f machine.SignUpFlags) ([]byte, error) {
 // finishRecoveryKey is the finish's --recovery-key FILE with its --recovery-passphrase-file ([TakeCallRecoveryKey]), which only
 // a call gives, and the zero key with neither. The caller clears it.
 func finishRecoveryKey(f machine.SignUpFlags) (CallRecoveryKey, error) {
-	if f.RecoveryKey == "" && f.PassphraseFile == "" {
-		return CallRecoveryKey{}, nil
+	switch {
+	case f.PassphraseFile != "":
+		return TakeCallRecoveryKey(f.RecoveryKey, f.PassphraseFile)
+	case f.RecoveryKey != "":
+		return TakeCallRecoveryKey(f.RecoveryKey)
 	}
-	return TakeCallRecoveryKey(f.RecoveryKey, f.PassphraseFile)
+	return CallRecoveryKey{}, nil
 }
 
 // finishForm keeps the run on an end before the run is spent that is no stop, such as a signer that can't be opened, and

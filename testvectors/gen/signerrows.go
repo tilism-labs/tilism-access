@@ -117,6 +117,22 @@ func (k *signerKit) policyDoc(version uint64, previous string) policydoc.Doc {
 	}
 }
 
+// hostRoleRemoval builds a sign whose change only removes a server's own deploy role and yet widens power. A host's role
+// replaces the global one whole, so dropping it gives deploy the global root shell on the server again.
+func (k *signerKit) hostRoleRemoval() (baseline, stdin []byte) {
+	global := ents(canon.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy", Sudo: policydoc.NewList("/bin/sh")}})
+	held := k.policyDoc(1, "")
+	held.Roles = global
+	held.Hosts = ents(canon.Entry[policydoc.Host]{Name: signerServer, Value: policydoc.Host{
+		Roles: ents(canon.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}}),
+	}})
+	first, _ := k.pair(held)
+	dropped := k.policyDoc(2, policydoc.Hash(first.Msg))
+	dropped.Roles = global
+	next, _ := k.pair(dropped)
+	return first.Msg, signer.MessageStdin(next.Data, next.Msg)
+}
+
 func (k *signerKit) pair(d policydoc.Doc) (policy, keyList signer.Document) {
 	raw, err := policydoc.Encode(&d)
 	k.keep(err)
@@ -222,6 +238,7 @@ func (g *gen) signerRows() ([]signerRow, error) {
 
 	acceptCerts := accepted("sign-host-certs-accept-one-cert", []string{"sign-host-certs"}, certsStdin(reissue), baseline)
 	acceptCerts.digest = signer.HostCertDigest(tbs)
+	roleBaseline, roleStdin := k.hostRoleRemoval()
 
 	otherNamespace := variant(later, func(p *signer.Publish) { p.Policy.Data = sshsig.Preimage(policydoc.KeyListNamespace, p.Policy.Msg) })
 	notAPolicy := variant(later, func(p *signer.Publish) { p.Policy = document(policydoc.Namespace, []byte(`{"tenant":"x"}`)) })
@@ -243,6 +260,7 @@ func (g *gen) signerRows() ([]signerRow, error) {
 	rows := []signerRow{
 		accepted("sign-accept-host-cert", []string{"sign"}, tbs[0], nil),
 		accepted("sign-message-accept-policy-next", []string{"sign", "--message-stdin"}, signer.MessageStdin(policy2.Data, policy2.Msg), baseline),
+		accepted("sign-message-accept-host-role-removal-widens", []string{"sign", "--message-stdin"}, roleStdin, roleBaseline),
 		accepted("sign-first-publish-accept-pair", []string{"sign-first-publish"}, first.Stdin(), nil),
 		accepted("sign-publish-accept-bundle-host-key", []string{"sign-publish"}, later.Stdin(), baseline),
 		acceptCerts,

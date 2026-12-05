@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -19,7 +20,9 @@ import (
 
 const fixtureDir = "../../../decode/crates/tlmaccess-decode/tests/fixtures/signer/"
 
-const ownHeadlines = 2
+const ownFirst = "Remove tablet's admin key"
+
+const reasonCut = " [...]"
 
 func framedChunks(t *testing.T, stream []byte) [][]byte {
 	t.Helper()
@@ -142,11 +145,18 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{
-		"sign-publish-accept-carry-headline-dropped-carried-entry",
-		"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry",
-		"sign-publish-accept-carry-headline-lapsing-retire",
+	for _, tc := range []struct {
+		id       string
+		reasonAt int
+	}{
+		{"sign-publish-accept-carry-agents-pair-after-entry-pair", -1},
+		{"sign-publish-accept-carry-headline-dropped-carried-entry", 0},
+		{"sign-publish-accept-carry-headline-kept-narrowed-tenant-entry", 0},
+		{"sign-publish-accept-carry-headline-lapsing-retire", 0},
+		{"sign-publish-accept-carry-listed-record-entry-and-retire-pairs", -1},
+		{"sign-publish-accept-carry-server-pair-for-listed-entry", 0},
 	} {
+		id := tc.id
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			at := slices.IndexFunc(cases, func(c testvectors.SignerCase) bool { return c.ID == id })
@@ -159,7 +169,7 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 				t.Fatal(err)
 			}
 			var want []string
-			var kept string
+			var kept, reason string
 			for _, line := range strings.Split(string(fixture), "\n") {
 				if headline, ok := strings.CutPrefix(line, "headline: "); ok {
 					want = append(want, headline)
@@ -167,12 +177,15 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 				if row, ok := strings.CutPrefix(line, "detail: kept = "); ok {
 					kept = row
 				}
+				if r, ok := strings.CutPrefix(line, "reason: "); ok {
+					reason = r
+				}
 			}
 			if len(want) == 0 {
 				t.Fatalf("the fixture of %s holds no headline", id)
 			}
 			req := readRequest(t, c)
-			cr := &carry{change: req.change, plan: req.plan, entries: req.served, keep: keepEvery(nil), held: req.pairs}
+			cr := &carry{change: req.change, plan: req.plan, entries: req.served, keep: keepEvery(nil), held: req.pairs, agents: agentsEnded(req)}
 			for id, signers := range req.signers {
 				cr.records = append(cr.records, bundle.Stored{ID: id, Signers: signers})
 			}
@@ -180,16 +193,68 @@ func TestTheGoLinesOfADroppedKeysRecordsAreThoseOfTheDecoderForTheSameRequest(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(want) <= ownHeadlines {
-				t.Fatalf("the fixture's headlines are\n%s\nwant the carry's before the publish's own %d", strings.Join(want, "\n"), ownHeadlines)
-			}
 			got := text.lead
-			if want = want[:len(want)-ownHeadlines]; !slices.Equal(got, want) {
+			if len(want) <= len(got) || want[len(got)] != ownFirst {
+				t.Fatalf("the fixture's headlines are\n%s\nwant %d of the carry's and then %q", strings.Join(want, "\n"), len(got), ownFirst)
+			}
+			own := want[len(got):]
+			if want = want[:len(got)]; !slices.Equal(got, want) {
 				t.Errorf("the lines are\n%s\nthe decoder's are\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			leads := own
+			if tc.reasonAt >= 0 {
+				leads = []string{asVerbPhrase(got[tc.reasonAt])}
+			}
+			if !slices.ContainsFunc(leads, func(line string) bool { return reasonNames(reason, line) }) {
+				t.Errorf("the decoder's reason %q names none of\n%s", reason, strings.Join(leads, "\n"))
 			}
 			if text.kept != kept {
 				t.Errorf("the count of what is kept is %q, the decoder's row is %q", text.kept, kept)
 			}
 		})
 	}
+}
+
+func agentsEnded(req requestOfCase) []string {
+	if len(req.pairs) == 0 {
+		return nil
+	}
+	byKey := map[string]string{}
+	for a := range req.change.HeadKeys.Agents.All() {
+		for _, line := range a.Value.Keys.All() {
+			if k, err := names.KeyLine(line); err == nil {
+				byKey[string(k.Marshal())] = a.Name
+			}
+		}
+	}
+	var ended []string
+	for _, e := range req.pairs[len(req.pairs)-1].Add.All() {
+		k, err := names.KeyLine(e.Key)
+		if err != nil {
+			return nil
+		}
+		name, ok := byKey[string(k.Marshal())]
+		if !ok {
+			return nil
+		}
+		ended = append(ended, name)
+	}
+	slices.Sort(ended)
+	return ended
+}
+
+func asVerbPhrase(line string) string {
+	line = strings.Replace(line, " regains ", " regain ", 1)
+	return "let " + strings.Replace(line, " may regain ", " possibly regain ", 1)
+}
+
+func reasonNames(reason, line string) bool {
+	if line == "" {
+		return false
+	}
+	phrase := strings.ToLower(line[:1]) + strings.TrimSuffix(line[1:], ".")
+	if head, cut := strings.CutSuffix(reason, reasonCut); cut {
+		return strings.HasPrefix(phrase, head+" ")
+	}
+	return phrase == reason
 }

@@ -23,7 +23,7 @@ var (
 	errSignerFork        = errors.New("this device's last join ended off the owner's chain at a version that its signer refused as a fork, so this token was not used")
 	errPublishedOwner    = errors.New("this device is already an owner device with a published policy, and a device token joins a new one, so nothing was written. Use another state directory (tilism --state DIR) to join with this token")
 	errNewAccountOwner   = errors.New("this device is setting up a new account as its owner, and a device token joins an account that exists, so nothing was written. Use another state directory (tilism --state DIR) to join with this token")
-	errAnchorOfAnother   = errors.New("the signer holds the anchor of another device token, so nothing was joined. Compare this token on the inviting device and run the join again")
+	errAnchorOfAnother   = errors.New("the signer holds the anchor of another join than this one, so nothing was joined. Run the join again from its start on this device")
 	errSignerFollows     = errors.New("the signer already follows a policy, and the key of a new device follows none, so nothing was joined. Use a signer that has not followed a chain")
 	errReadTokenOther    = errors.New("the signer read another device token than the one in the token file, so nothing was joined. Give the app the token that the inviting device shows")
 )
@@ -100,7 +100,9 @@ type deviceJoinStart struct {
 	show     func(doc deviceJoinDoc, refusal error) error
 }
 
-func (s deviceJoinStart) signerFollows() bool { return !s.held.None() }
+func (s deviceJoinStart) signerFollows() bool { return signerFollowsFrom(s.held) }
+
+func signerFollowsFrom(held signer.Held) bool { return !held.None() }
 
 func (s deviceJoinStart) close() {
 	s.token.Forget()
@@ -249,7 +251,7 @@ func signerAnchor(g *gate.Gate, tok join.DeviceToken, rerun bool) (signer.Held, 
 	if err != nil {
 		return signer.Held{}, err
 	}
-	return heldFor(held, tok, rerun)
+	return heldFor(held, tok.JoinAnchor(), rerun)
 }
 
 func heldOfToken(g *gate.Gate, tok join.DeviceToken) (signer.Held, error) {
@@ -276,12 +278,13 @@ func askHeld(g *gate.Gate) (held signer.Held, follows bool, err error) {
 	return held, true, nil
 }
 
-// heldFor refuses an anchor that is not tok's, because the owner compared another token. A recovery baseline is refused on every
-// run and a policy on any run but a rerun, because a key that already follows a chain is no new device's.
-func heldFor(held signer.Held, tok join.DeviceToken, rerun bool) (signer.Held, error) {
+// heldFor refuses an anchor that is not anchor, the head that a device token names or that a sign-in join's request committed to, because the
+// owner compared another token or confirmed another run. A recovery baseline is refused on every run and a policy on any run but a rerun,
+// because a key that already follows a chain is no new device's.
+func heldFor(held signer.Held, anchor join.Anchor, rerun bool) (signer.Held, error) {
 	switch {
 	case held.Anchor:
-		if version, hash := tok.Anchor(); held.Version != version || held.Hash != hash {
+		if held.Version != anchor.Version || held.Hash != anchor.Hash {
 			return signer.Held{}, errAnchorOfAnother
 		}
 	case held.Recovery || (!held.None() && !rerun):

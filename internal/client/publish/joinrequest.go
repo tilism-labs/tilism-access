@@ -78,17 +78,19 @@ func (p Publisher) ApproveJoinRequest(ctx context.Context, args RequestArgs) (Re
 }
 
 func (p Publisher) approveJoinRequest(ctx context.Context, args RequestArgs) (RequestResult, error) {
-	r, err := p.ApproveRequest(ctx, args.Label, args.RequestID)
+	// A Reject and a NotMe act on the service's request, which a kept request is not.
+	r, err := p.ApproveRequest(ctx, args.Label, args.RequestID, !args.Reject && !args.NotMe)
 	if err != nil {
 		return RequestResult{}, err
 	}
 	return r.Run(ctx, args)
 }
 
-// ApproveRequest reads the join request requestID under the owner lock and verifies it for this device's tenant: another
-// tenant's is [bundle.ErrScope], and one whose `label` is not label is [ErrOtherDevice]. Each refusal comes before anything
-// is kept, answered or asked.
-func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string) (*RequestApproval, error) {
+// ApproveRequest reads the join request requestID and verifies it for this device's tenant: another tenant's is
+// [bundle.ErrScope], and one whose `label` is not label is [ErrOtherDevice]. Each refusal comes before anything is kept,
+// answered or asked. fromKept lets a request that the service no longer holds be read from the one this device kept, which
+// only the run that approves may do.
+func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string, fromKept bool) (*RequestApproval, error) {
 	if !names.ValidAccount(label) {
 		return nil, &UsageError{fmt.Errorf("%s is not an account name, which a device label is", canon.Quote([]byte(label)))}
 	}
@@ -99,7 +101,7 @@ func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string) 
 	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error { return a.open(ctx, paths, s) }); err != nil {
 		return nil, err
 	}
-	stored, err := a.readJoinRequest(ctx, requestID)
+	stored, err := a.readJoinRequest(ctx, requestID, fromKept)
 	if err != nil {
 		return nil, err
 	}
@@ -122,16 +124,16 @@ func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string) 
 }
 
 // readJoinRequest answers a not_found from the request that this device kept when it published the request's device
-// ([join.Pins.KeptRequest]), and from nothing else. Any other failure of the service, and a request that nothing kept, are the
-// errors that a first run gets.
-func (a *Approval) readJoinRequest(ctx context.Context, requestID string) (*ownerv1.StoredJoinRequest, error) {
+// ([join.Pins.KeptRequest]), and from nothing else. Any other failure of the service, a request that nothing kept, and a
+// read that is not fromKept are the errors that a first run gets.
+func (a *Approval) readJoinRequest(ctx context.Context, requestID string, fromKept bool) (*ownerv1.StoredJoinRequest, error) {
 	stored, err := coordinator.GetJoinRequest(ctx, a.sess.service, a.sess.tenant, a.sess.read, requestID)
 	switch {
 	case err == nil:
 		return stored, nil
 	case coordinator.Unauthenticated(err):
 		return nil, coordinator.RefusedReadToken("the read of the join request", "Nothing was answered", err)
-	case coordinator.NotFound(err):
+	case fromKept && coordinator.NotFound(err):
 		pins, perr := join.OpenRequestPins(a.paths.Owner, a.p.Admin.Now())
 		if perr != nil {
 			return nil, perr

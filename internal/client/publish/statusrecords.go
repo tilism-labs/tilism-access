@@ -12,11 +12,14 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/enrol"
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/kept"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -29,9 +32,6 @@ const (
 	// total that it equals ([bundle.MaxHostRecords]).
 	maxIDOnly = 7_500
 )
-
-// never is a mark past any record's spend, at which [bundle.Spent] is false only for a record that no mark spends.
-var never = time.Unix(1<<40, 0)
 
 // The words of a check that can't run are this device's own, because no word of the coordination service may reach them.
 const (
@@ -47,36 +47,79 @@ const (
 	cantIDs      = "more records than it may hold are listed past its rooms"
 	cantBound    = "the records that you have seen are more than this device keeps"
 	cantJudge    = "the records that you have seen could not be judged under its access rules"
+	cantKeep     = "this device could not keep what this check of it found"
 )
 
 // keptIntake is step 3's kept set of the tenant across the passes of 1 run, so that every pass counts a record by the same
-// signatures ([keptIntake.take]), shows what it lacks by the same rule ([lackedBy]) and is held to the same rooms
-// ([keptIntake.rooms]).
+// signatures ([keptIntake.take]), shows what it lacks by the same rule ([lackedBy]) and is held to the same bound
+// ([keptIntake.bound]).
 type keptIntake struct {
-	set      *kept.Set
-	changed  bool
-	verifier sigdoc.Verifier
-	tenant   string
-	counted  map[string]bool
-	revs     map[string]bundle.Revocation
+	set        *kept.Set
+	changed    bool
+	verifier   sigdoc.Verifier
+	tenant     string
+	counted    map[string]bool
+	fresh      map[string]bool
+	revs       map[string]bundle.Revocation
+	reportKeys map[string]string
 }
 
-func newKeptIntake(set *kept.Set, v sigdoc.Verifier, tenant string) keptIntake {
-	return keptIntake{set: set, verifier: v, tenant: tenant, counted: map[string]bool{}, revs: map[string]bundle.Revocation{}}
+func newKeptIntake(set *kept.Set, v sigdoc.Verifier, tenant string, reportKeys map[string]string) keptIntake {
+	return keptIntake{
+		set: set, verifier: v, tenant: tenant, counted: map[string]bool{}, fresh: map[string]bool{}, revs: map[string]bundle.Revocation{},
+		reportKeys: reportKeys,
+	}
+}
+
+// reportKeysOf is the report key that each of docs names, by host. A document that does not read names none, so no mark of
+// its host counts.
+func reportKeysOf(docs map[string]*hosts.KeptKeyDoc) map[string]string {
+	out := make(map[string]string, len(docs))
+	for host, doc := range docs {
+		if doc == nil {
+			continue
+		}
+		if d, err := hostreport.DecodeKeyDoc([]byte(doc.Doc)); err == nil {
+			out[host] = d.Key
+		}
+	}
+	return out
+}
+
+// mark is the latest counting mark of the host called name, in Unix seconds, or 0 when its report key is not that of the host
+// key document this device holds now. A host rebuilt under its name thus spends nothing by its old key's mark.
+func (in *keptIntake) mark(name string) uint64 {
+	h := in.set.Host(name)
+	if h.Key == "" || h.Key != in.reportKeys[name] {
+		return 0
+	}
+	return h.Mark
 }
 
 // recordsCheck is the check of 1 status run over every host it reads. set is nil when the kept set can't be read, and then
 // nothing is judged or kept.
 type recordsCheck struct {
 	keptIntake
-	service *svc.Service
-	read    coordinator.Signer
-	listCap int
-	now     time.Time
+	service    *svc.Service
+	read       coordinator.Signer
+	listCap    int
+	now        time.Time
+	clock      func() time.Time
+	docs       map[string]bundle.Grants
+	judged     map[string]bool
+	keepFailed bool
 }
 
-func newRecordsCheck(set *kept.Set, v sigdoc.Verifier, service *svc.Service, tenant string, read coordinator.Signer, listCap int, now time.Time) *recordsCheck {
-	return &recordsCheck{keptIntake: newKeptIntake(set, v, tenant), service: service, read: read, listCap: listCap, now: now}
+func newRecordsCheck(set *kept.Set, v sigdoc.Verifier, service *svc.Service, tenant string, read coordinator.Signer, listCap int, now time.Time, clock func() time.Time, keyDocs map[string]*hosts.KeptKeyDoc) *recordsCheck {
+	return &recordsCheck{
+		keptIntake: newKeptIntake(set, v, tenant, reportKeysOf(keyDocs)), service: service, read: read, listCap: listCap, now: now, clock: clock,
+		docs: map[string]bundle.Grants{}, judged: map[string]bool{},
+	}
+}
+
+func (rc *recordsCheck) readKeyDoc(name string, doc *hosts.KeptKeyDoc) {
+	delete(rc.reportKeys, name)
+	maps.Copy(rc.reportKeys, reportKeysOf(map[string]*hosts.KeptKeyDoc{name: doc}))
 }
 
 type hostRun struct {
@@ -84,7 +127,6 @@ type hostRun struct {
 	g             bundle.Grants
 	before, after hostreport.AppliedReport
 	credited      map[string]bool
-	fresh         map[string]bool
 	past          map[string]bool
 }
 
@@ -94,8 +136,9 @@ func (rc *recordsCheck) judge(ctx context.Context, f statusRead, name string, re
 	if rc.set == nil {
 		return nil, []enrol.Finding{enrol.RecordsCantRun(cantKept)}
 	}
+	rc.judged[name] = true
 	lacked := rc.lackedSince(name, before)
-	h := &hostRun{name: name, before: before, credited: map[string]bool{}, fresh: map[string]bool{}, past: map[string]bool{}}
+	h := &hostRun{name: name, before: before, credited: map[string]bool{}, past: map[string]bool{}}
 	withheld, why := rc.run(ctx, f, h, read)
 	passed := why == "" && rc.passes(h)
 	if why != "" {
@@ -146,7 +189,7 @@ func (rc *recordsCheck) run(ctx context.Context, f statusRead, h *hostRun, read 
 	if !ok {
 		return nil, cantDocument
 	}
-	h.g = g
+	h.g, rc.docs[h.name] = g, g
 	listed, err := rc.pass(ctx, h.name)
 	switch {
 	case errors.Is(err, errListPastHostTotal):
@@ -154,14 +197,15 @@ func (rc *recordsCheck) run(ctx context.Context, f statusRead, h *hostRun, read 
 	case err != nil:
 		return nil, cantList
 	}
-	if h.after, why = rc.reportAfter(ctx, h.before, read); why != "" {
+	var key string
+	if h.after, key, why = rc.reportAfter(ctx, h.before, read); why != "" {
 		return nil, why
 	}
 	if err := rc.intake(ctx, h, listed); err != nil {
 		return nil, cantVerify
 	}
-	withheld = rc.withheld(lackedBy(rc.set.Of(h.name), h.credited), markOf(h.after))
-	rc.noteMark(h.name, h.after.TimeMark)
+	withheld = rc.withheld(lackedBy(rc.set.Of(h.name), h.credited, docRole(h.g)), markOf(h.after))
+	rc.noteMark(h.name, key, h.after.TimeMark)
 	if why = rc.rooms(h); why == "" && rc.set.PastBound(h.name) {
 		why = cantBound
 	}
@@ -188,79 +232,110 @@ func (rc *recordsCheck) pass(ctx context.Context, name string) ([]*commonv1.Entr
 }
 
 // reportAfter reads the host's report after the list, which must verify, be fresh, name the document that the report before it
-// named, and carry a mark no lower, because step 3's bound was judged under that document and a host's mark never falls. why
-// is "" when it does.
-func (rc *recordsCheck) reportAfter(ctx context.Context, before hostreport.AppliedReport, read enrol.KeyDocRead) (hostreport.AppliedReport, string) {
-	after, _, err := enrol.ReadReport(ctx, read)
-	switch {
-	case err != nil, enrol.Fresh(after, rc.now) != nil:
-		return hostreport.AppliedReport{}, cantAfter
-	case after.Hash != before.Hash || after.TimeMark < before.TimeMark:
-		return hostreport.AppliedReport{}, cantMoved
+// named, and carry a mark no lower, because step 3's bound was judged under that document and a host's mark never falls. key
+// is the report key it verified under, and why is "" when it does.
+func (rc *recordsCheck) reportAfter(ctx context.Context, before hostreport.AppliedReport, read enrol.KeyDocRead) (after hostreport.AppliedReport, key, why string) {
+	after, doc, err := enrol.ReadReport(ctx, read)
+	if err != nil || enrol.Fresh(after, rc.clock()) != nil {
+		return hostreport.AppliedReport{}, "", cantAfter
 	}
-	return after, ""
+	keyDoc, err := hostreport.DecodeKeyDoc([]byte(doc.Doc))
+	switch {
+	case err != nil:
+		return hostreport.AppliedReport{}, "", cantAfter
+	case after.Hash != before.Hash || after.TimeMark < before.TimeMark:
+		return hostreport.AppliedReport{}, "", cantMoved
+	}
+	return after, keyDoc.Key, ""
 }
 
 // intake takes each listed copy of the pass of h by [keptIntake.take] under the keys of its role in h's document. An error
 // is a signature check that did not run to a verdict.
 func (rc *recordsCheck) intake(ctx context.Context, h *hostRun, listed []*commonv1.Entry) error {
-	role := func(ns string) []ssh.PublicKey {
-		keys, _ := bundle.NamespaceKeys(h.g, ns)
-		return keys
-	}
 	for _, e := range listed {
-		id, credited, fresh, err := rc.take(ctx, e, role)
+		id, credited, err := rc.take(ctx, e, docRole(h.g), []string{h.name})
 		if err != nil {
 			return err
 		}
-		h.credited[id], h.fresh[id] = credited, fresh
+		h.credited[id] = credited
 	}
 	return nil
 }
 
-// take is step 3's intake of e, verified only under role's keys and the keys its kept copy verified under, so that a signature
-// by any other key, which the coordinator can add, gives no credit. An error is a signature check that did not run to a verdict.
-func (in *keptIntake) take(ctx context.Context, e *commonv1.Entry, role func(ns string) []ssh.PublicKey) (id string, credited, fresh bool, err error) {
-	id, raw := bundle.RecordID(e.GetObject()), e.GetObject()
-	ns, ok := namespaceOf(e)
-	if oneNamespace := sameNamespace(e) == nil; !ok || !oneNamespace {
-		return id, false, false, nil
+func docRole(g bundle.Grants) func(ns string) []ssh.PublicKey {
+	return func(ns string) []ssh.PublicKey {
+		keys, _ := bundle.NamespaceKeys(g, ns)
+		return keys
 	}
-	prev, had := in.set.Get(id)
-	byRole := role(ns)
-	trusted := append(slices.Clone(byRole), keysOf(prev.Keys)...)
-	signers, err := verifiedSigners(ctx, in.verifier, &commonv1.Entry{Object: raw, Sigs: entrySigs(ns, raw, e.GetSigs(), trusted)}, ns, trusted)
-	if err != nil || len(signers) == 0 {
-		return id, false, false, err
-	}
-	signers = slices.DeleteFunc(signers, func(k ssh.PublicKey) bool { return !slices.ContainsFunc(byRole, sameKeyAs(k)) })
-	if len(signers) == 0 {
-		return id, true, false, nil
-	}
-	rec := prev
-	if !had || !prev.Whole() {
-		k, readErr := bundle.KeptOf(bundle.Stored{ID: id, Namespace: ns, Load: func() ([]byte, error) { return raw, nil }})
-		if parses := readErr == nil; !parses || k.Rev.Tenant != in.tenant {
-			return id, true, false, nil
-		}
-		rec = kept.Record{ID: id, Scope: k.Rev.Scope, Namespace: ns, Object: raw, Lacked: prev.Lacked}
-		in.revs[id] = k.Rev
-		fresh = !had
-	}
-	keys := withKeys(rec.Keys, signers)
-	if had && prev.Whole() && len(keys) == len(prev.Keys) {
-		return id, true, false, nil
-	}
-	rec.Keys = keys
-	added := in.set.Put(rec)
-	in.changed = true
-	return id, true, fresh && added, nil
 }
 
-// lackedBy is each of recs, kept records, that a pass completed in ascending ID order listed no credited copy of
-// ([keptIntake.take]). recs is the caller's own slice, which it reuses.
-func lackedBy(recs []kept.Record, credited map[string]bool) []kept.Record {
-	return slices.DeleteFunc(recs, func(r kept.Record) bool { return credited[r.ID] })
+type acceptedCopy struct {
+	ns      string
+	rev     bundle.Revocation
+	signers []ssh.PublicKey
+}
+
+// accepted is the 1 owner of whether a host whose document gives role's keys would accept e: its signatures name 1 namespace, at
+// least 1 verifies under a key of that namespace's role, and its bytes parse there as a record of the tenant. Any other copy
+// gives step 4 no credit, and an error is a signature check that did not run to a verdict.
+func (in *keptIntake) accepted(ctx context.Context, e *commonv1.Entry, role func(ns string) []ssh.PublicKey) (acceptedCopy, bool, error) {
+	ns, ok := namespaceOf(e)
+	if oneNamespace := sameNamespace(e) == nil; !ok || !oneNamespace {
+		return acceptedCopy{}, false, nil
+	}
+	raw, keys := e.GetObject(), role(ns)
+	signers, err := verifiedSigners(ctx, in.verifier, &commonv1.Entry{Object: raw, Sigs: entrySigs(ns, raw, e.GetSigs(), keys)}, ns, keys)
+	if err != nil || len(signers) == 0 {
+		return acceptedCopy{}, false, err
+	}
+	k, readErr := bundle.KeptOf(bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Load: func() ([]byte, error) { return raw, nil }})
+	if parses := readErr == nil; !parses || k.Rev.Tenant != in.tenant {
+		return acceptedCopy{}, false, nil
+	}
+	return acceptedCopy{ns: ns, rev: k.Rev, signers: signers}, true, nil
+}
+
+// take is step 3's intake of e: only a copy that the host would accept ([keptIntake.accepted]) is credited, and only such a
+// copy of a scope for 1 of hosts is kept. An error is a signature check that did not run to a verdict.
+func (in *keptIntake) take(ctx context.Context, e *commonv1.Entry, role func(ns string) []ssh.PublicKey, hosts []string) (id string, credited bool, err error) {
+	id = bundle.RecordID(e.GetObject())
+	c, ok, err := in.accepted(ctx, e, role)
+	if !ok || err != nil {
+		return id, false, err
+	}
+	in.revs[id] = c.rev
+	prev, had := in.set.Get(id)
+	rec := prev
+	if !had || !prev.Whole() {
+		rec = kept.Record{ID: id, Scope: c.rev.Scope, Posted: prev.Posted, Namespace: c.ns, Object: e.GetObject(), Lacked: prev.Lacked}
+	}
+	keys := withKeys(rec.Keys, c.signers)
+	if had && prev.Whole() && len(keys) == len(prev.Keys) {
+		return id, true, nil
+	}
+	rec.Keys = keys
+	if in.set.Put(rec, hosts) && !had {
+		in.fresh[id] = true
+	}
+	in.changed = true
+	return id, true, nil
+}
+
+// lackedBy returns each of recs that a host whose document gives role's keys counts and that the pass listed no accepted copy
+// of. It reuses recs, the caller's own slice.
+func lackedBy(recs []kept.Record, credited map[string]bool, role func(ns string) []ssh.PublicKey) []kept.Record {
+	return slices.DeleteFunc(recs, func(r kept.Record) bool { return credited[r.ID] || !countedUnder(r, role) })
+}
+
+// countedUnder reports whether a host whose document gives role's keys counts r: by a key of its role whose signature verified
+// on a listed copy. A record kept by its ID, and one this device posted that no list has shown yet, count, so that neither is
+// passed over.
+func countedUnder(r kept.Record, role func(ns string) []ssh.PublicKey) bool {
+	if !r.Whole() || (r.Posted && len(r.Keys) == 0) {
+		return true
+	}
+	keys := role(r.Namespace)
+	return slices.ContainsFunc(keysOf(r.Keys), func(k ssh.PublicKey) bool { return slices.ContainsFunc(keys, sameKeyAs(k)) })
 }
 
 // withheld is each of lacked that mark, of the first verified report after the pass, does not spend. The coordinator deletes a
@@ -282,7 +357,7 @@ func (in *keptIntake) rooms(h *hostRun) string {
 	for id := range set.Retired() {
 		retired[id] = true
 	}
-	slices.SortStableFunc(whole, func(a, b kept.Record) int { return boolOrder(h.fresh[a.ID], h.fresh[b.ID]) })
+	slices.SortStableFunc(whole, func(a, b kept.Record) int { return boolOrder(in.fresh[a.ID], in.fresh[b.ID]) })
 	type fill struct{ records, bytes int }
 	filled := map[string]fill{}
 	for _, r := range whole {
@@ -320,13 +395,13 @@ func (in *keptIntake) byID(h *hostRun) bool {
 			continue
 		}
 		rev, _ := in.rev(r)
-		in.set.Put(kept.Record{ID: id, Scope: r.Scope, Spends: spendsAt(rev), Lacked: r.Lacked})
+		in.set.Put(kept.Record{ID: id, Scope: r.Scope, Spends: kept.SpendsOf(rev), Lacked: r.Lacked}, []string{h.name})
 		in.changed = true
 	}
 	byID := slices.DeleteFunc(in.set.Of(h.name), func(r kept.Record) bool { return r.Whole() })
-	slices.SortStableFunc(byID, func(a, b kept.Record) int { return boolOrder(h.fresh[a.ID], h.fresh[b.ID]) })
+	slices.SortStableFunc(byID, func(a, b kept.Record) int { return boolOrder(in.fresh[a.ID], in.fresh[b.ID]) })
 	for i, r := range byID {
-		if i >= maxIDOnly && h.fresh[r.ID] {
+		if i >= maxIDOnly && in.fresh[r.ID] {
 			in.set.Drop(r.ID)
 		}
 	}
@@ -362,10 +437,16 @@ func (rc *recordsCheck) behind(name string, passed bool) (looks, info []enrol.Fi
 	return nil, []enrol.Finding{enrol.NotCaughtUp()}
 }
 
-// noteMark keeps mark as the latest of the host called name, which a host's marks never lower.
-func (rc *recordsCheck) noteMark(name string, mark uint64) {
-	if h := rc.set.Host(name); mark > h.Mark {
-		h.Mark = mark
+// noteMark keeps mark, of a report of the host called name that verified under key, as the host's latest. A mark belongs to the
+// key that signed it, so a host rebuilt under its name starts over and an earlier install's mark spends nothing the new one
+// holds.
+func (rc *recordsCheck) noteMark(name, key string, mark uint64) {
+	was := rc.set.Host(name)
+	h := was
+	if h.Key != key {
+		h.Key, h.Mark = key, 0
+	}
+	if h.Mark = max(h.Mark, mark); h != was {
 		rc.setHost(name, h)
 	}
 }
@@ -375,32 +456,61 @@ func (rc *recordsCheck) setHost(name string, h kept.Host) {
 	rc.changed = true
 }
 
-// keep writes the kept set under the run's second hold, pruned by the head's servers. A run that read no kept set, or checked
-// no host, writes nothing, so a file that [kept.Load] refused stays as it is.
-func (rc *recordsCheck) keep(owner string, servers []string) error {
+// keep writes the kept set under the run's second hold: it holds the set to step 3's bound for head's servers, prunes it and
+// saves it when the run changed it. A run that read no kept set writes nothing, so a file that [kept.Load] refused stays as it
+// is.
+func (rc *recordsCheck) keep(owner string, head policydoc.Doc) error {
 	if rc == nil || rc.set == nil {
 		return nil
 	}
-	rc.prune(servers)
+	grants, err := policy.HeadGrants(head)
+	if err != nil {
+		return err
+	}
+	for i, g := range grants {
+		if judged, ok := rc.docs[g.Server]; ok {
+			grants[i].Grants = judged
+		}
+	}
+	rc.bound(grants)
+	rc.prune(serversOf(grants))
 	if !rc.changed {
 		return nil
 	}
 	return kept.Save(owner, rc.set)
 }
 
+// unkept marks each host that the run judged as one that can't be checked, because what its check found is not kept. The next run
+// judges it again by the set as it was.
+func (rc *recordsCheck) unkept(lines []ServerLine) {
+	if rc == nil || !rc.keepFailed {
+		return
+	}
+	for i := range lines {
+		if rc.judged[lines[i].Name] {
+			lines[i].inform(enrol.RecordsCantRun(cantKeep))
+		}
+	}
+}
+
+func serversOf(grants []policy.HostGrants) []string {
+	out := make([]string, len(grants))
+	for i, g := range grants {
+		out[i] = g.Server
+	}
+	return out
+}
+
 // prune drops each kept record that the latest counted mark of every host of its scope spends. A host with no such mark
 // spends nothing.
 func (rc *recordsCheck) prune(servers []string) {
-	if rc.set == nil {
-		return
-	}
 	for _, r := range rc.set.All() {
 		hosts := servers
 		if host, ok := strings.CutPrefix(r.Scope, names.ScopeServerPrefix); ok {
 			hosts = []string{host}
 		}
 		if len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool {
-			m := rc.set.Host(h).Mark
+			m := rc.mark(h)
 			return m == 0 || !rc.spent(r, time.Unix(int64(m), 0)) //nolint:gosec // G115: the decoder holds a mark to 2^53-1
 		}) {
 			rc.set.Drop(r.ID)
@@ -416,18 +526,6 @@ func (in *keptIntake) spent(r kept.Record, mark time.Time) bool {
 	}
 	rev, ok := in.rev(r)
 	return ok && bundle.Spent(rev, mark)
-}
-
-// spendsAt is [kept.Record.Spends] for rev: the latest `not_after` of its entries, or 0 for a record that no mark spends.
-func spendsAt(rev bundle.Revocation) int64 {
-	if !bundle.Spent(rev, never) {
-		return 0
-	}
-	var latest int64
-	for _, t := range rev.Add.All() {
-		latest = max(latest, t.NotAfter)
-	}
-	return latest
 }
 
 func (in *keptIntake) rev(r kept.Record) (bundle.Revocation, bool) {

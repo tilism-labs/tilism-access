@@ -78,7 +78,7 @@ func takeSigninJoinHandle(owner, confirmed string) (h signinJoinHandle, found bo
 		return signinJoinHandle{}, false, err
 	}
 	defer func() { _ = f.Close() }()
-	if err := decodeStrict(io.LimitReader(f, maxSigninJoinFile), &h); err != nil || h.V != 1 || !names.ValidTenant(h.Tenant) {
+	if err := decodeStrict(io.LimitReader(f, maxSigninRunFile), &h); err != nil || h.V != 1 || !names.ValidTenant(h.Tenant) {
 		return signinJoinHandle{}, false, fmt.Errorf("the sign-in join's handle file %s is not one that tilism init --join-signin --finish wrote. Move it away", path)
 	}
 	if confirmed != h.Tenant {

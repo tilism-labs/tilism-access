@@ -30,12 +30,20 @@ var (
 // shows the keys that the signature keeps.
 func signsByRecoveryKey(namespace string) bool { return namespace == policydoc.Namespace }
 
-// RecoveryChoice names the recovery key that signs: Label, a recovery key that the state records, or File, a recovery key
-// file with its public file beside it. Both empty is the first recovery key of the head that the state records, and both
-// given must name 1 key.
+// RecoveryChoice names the recovery key that signs by Label, File (a key file with its public file beside it) or Call, a
+// call's file and passphrase in place of File, because a call asks no passphrase. Both empty is the head's first recovery
+// key that the state records, and both given must name 1 key.
 type RecoveryChoice struct {
 	Label string
 	File  string
+	Call  CallRecoveryKey
+}
+
+func (c RecoveryChoice) file() string {
+	if c.Call.Given() {
+		return c.Call.file
+	}
+	return c.File
 }
 
 // HeadRecoveryKey is a recovery key of the verified head, chosen for 1 namespace. Only [ChooseRecoveryKey] makes one, so a key
@@ -44,6 +52,7 @@ type HeadRecoveryKey struct {
 	k         Key
 	pub       ssh.PublicKey
 	namespace string
+	call      CallRecoveryKey
 }
 
 func (r HeadRecoveryKey) Label() string { return r.k.Label }
@@ -66,13 +75,13 @@ func ChooseRecoveryKey(s State, head *policydoc.Doc, namespace string, c Recover
 	if !ok {
 		return HeadRecoveryKey{}, fmt.Errorf("%w: %s", ErrNotHeadRecoveryKey, canon.Quote([]byte(k.Label)))
 	}
-	return HeadRecoveryKey{k: k, pub: pub, namespace: namespace}, nil
+	return HeadRecoveryKey{k: k, pub: pub, namespace: namespace, call: c.Call}, nil
 }
 
 // recoveryKeyNamed is the key that c names, before it is held to the head: the file's, else the state's recovery key under
 // c.Label, else the first in the head's order whose file this device records.
 func recoveryKeyNamed(s State, head policydoc.Doc, c RecoveryChoice) (Key, error) {
-	if c.File != "" {
+	if c.file() != "" {
 		return recoveryFileKey(head, c)
 	}
 	recorded := slices.DeleteFunc(slices.Clone(s.Keys), func(k Key) bool { return k.Kind != kindRecovery })
@@ -94,14 +103,14 @@ func recoveryKeyNamed(s State, head policydoc.Doc, c RecoveryChoice) (Key, error
 // recovery, so it never says to run tilism init --recover.
 const recoverySignWay = "Run the command again with --recovery-key and the file of a recovery key of your account, with its public file beside it"
 
-// recoveryFileKey is the recovery key of c.File under the label that head gives it. A c.Label that is not that label is
+// recoveryFileKey is the recovery key of c's file under the label that head gives it. A c.Label that is not that label is
 // refused, because the 2 would name 2 keys.
 func recoveryFileKey(head policydoc.Doc, c RecoveryChoice) (Key, error) {
-	found, err := ReadRecoveryFile(c.File, recoverySignWay)
+	path := c.file()
+	found, err := ReadRecoveryFile(path, recoverySignWay)
 	if err != nil {
 		return Key{}, err
 	}
-	path := c.File
 	line := keyLine(found.Pub)
 	label := ""
 	for _, ak := range head.AdminKeys.All() {
@@ -134,16 +143,27 @@ type RecoverySigner struct {
 }
 
 // OpenRecoverySigner opens k: a file is asked its passphrase as "recovery key LABEL", up to [recoveryPassphraseTries] times,
-// and is held to the key that it was chosen as. Package publish is its 1 caller, which asks the owner first for a policy.
+// and is held to the key that it was chosen as. A call's file opens under the call's passphrase ([CallRecoveryKey.Open]),
+// refusing with [errOtherRecoveryKey] or [ErrCallRecoveryPassphrase]. The passphrase is cleared once it has opened or
+// failed.
 func (a Admin) OpenRecoverySigner(ctx context.Context, k HeadRecoveryKey) (*RecoverySigner, error) {
 	if k.namespace == "" {
 		return nil, errRecoveryKeyUnchosen
 	}
-	g, _, err := a.openKeyListSigner(ctx, k.k, "recovery key "+k.Label())
+	g, err := a.openHeadRecoveryKey(ctx, k)
 	if err != nil {
 		return nil, fmt.Errorf("your recovery key %s did not open, so nothing was signed: %w", canon.Quote([]byte(k.Label())), err)
 	}
 	return &RecoverySigner{g: g.WithBaseline(gate.Baseline{Published: true}), key: k}, nil
+}
+
+func (a Admin) openHeadRecoveryKey(ctx context.Context, k HeadRecoveryKey) (*gate.Gate, error) {
+	if !k.call.Given() {
+		g, _, err := a.openKeyListSigner(ctx, k.k, "recovery key "+k.Label())
+		return g, err
+	}
+	defer k.call.Clear()
+	return k.call.Open(k.pub, runConsoleMove)
 }
 
 func (r *RecoverySigner) Label() string { return r.key.Label() }

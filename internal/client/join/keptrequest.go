@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -18,9 +17,9 @@ import (
 // keptSuffix ends the name of a kept request, `<request_id>.kept`, which no pin, count, answer, way mark or record has.
 const keptSuffix = ".kept"
 
-// ConfirmLife is how long after its ts an approver that published a join request's device shows the confirmation code
-// again: the 86,400 seconds a new device may wait for the publish, plus 30 seconds of skew.
-const ConfirmLife = 86400*time.Second + pinSkew
+// ConfirmLife is how long after its ts an approver that published a join request's device shows the confirmation code again:
+// the [ConfirmWindow] a new device may wait for the publish, plus 30 seconds of skew.
+const ConfirmLife = ConfirmWindow + pinSkew
 
 func keptName(id string) string { return id + keptSuffix }
 
@@ -109,33 +108,42 @@ func (p *Pins) KeptRequest(id string) (*ownerv1.StoredJoinRequest, error) {
 	}
 	kept := &ownerv1.StoredJoinRequest{}
 	if err := proto.Unmarshal(raw, kept); err != nil || kept.GetRequest() == nil {
-		return nil, fmt.Errorf("join: the kept request %s is not one that a run writes. Move it away", filepath.Join(p.dir, keptName(id)))
+		return nil, &undecodedKeptError{path: filepath.Join(p.dir, keptName(id))}
 	}
 	return kept, nil
 }
 
+type undecodedKeptError struct{ path string }
+
+func (e *undecodedKeptError) Error() string {
+	return fmt.Sprintf("join: the kept request %s is not one that a run writes. Move it away", e.path)
+}
+
 // KeptRequests is every request that the store keeps ([Pins.KeptRequest]), for a caller that knows a device's label and not its
-// request_id.
-func (p *Pins) KeptRequests() ([]*ownerv1.StoredJoinRequest, error) {
+// request_id. A file that does not decode is left out of kept, with its error in undecoded, so 1 stray file can't stop the
+// caller; any other failure is err, with nothing returned.
+func (p *Pins) KeptRequests() (kept []*ownerv1.StoredJoinRequest, undecoded []error, err error) {
 	names, err := privateDirNames(p.dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var all []*ownerv1.StoredJoinRequest
 	for _, name := range names {
 		id, ok := strings.CutSuffix(name, keptSuffix)
 		if !ok || ownerv1.CheckID(id) != nil {
 			continue
 		}
-		kept, err := p.KeptRequest(id)
-		if err != nil {
-			return nil, err
-		}
-		if kept != nil {
-			all = append(all, kept)
+		one, err := p.KeptRequest(id)
+		var bad *undecodedKeptError
+		switch {
+		case errors.As(err, &bad):
+			undecoded = append(undecoded, err)
+		case err != nil:
+			return nil, nil, err
+		case one != nil:
+			kept = append(kept, one)
 		}
 	}
-	return all, nil
+	return kept, undecoded, nil
 }
 
 // pinned is nil when id is a well-formed request_id with a pin in the store, which every file beside a pin needs.

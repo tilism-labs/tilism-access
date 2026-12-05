@@ -14,6 +14,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/console"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/loopback"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/client/recovery"
@@ -97,6 +98,7 @@ func consoleMoveEntry() Entry {
 		Flags: []Flag{
 			{Name: "recovery", Kind: String, Value: "LABEL", Help: "the recovery key of your policy that signs the move, and the first one that this device has the file of when it is not given"},
 			{Name: "recovery-key", Kind: String, Value: "FILE", Help: "the recovery key file that signs the move, as tilism init --recover --key takes one"},
+			recoveryPassphraseFileFlag("the app"),
 			{Name: "confirm-move", Kind: String, Value: "HASH", Help: "with --json, the owner's yes to the keys that the recovery key's signature keeps, by the hash that the run before printed"},
 		},
 		Output:  "console move --json (cmd/tilism/JSON.md)",
@@ -120,10 +122,18 @@ func consoleMoveHandler(ctx context.Context, c *Call) error {
 // command line as a usage error before anything is opened.
 func consoleMoveOver(run consoleMoveRun) Handler {
 	return func(ctx context.Context, c *Call) error {
-		a, err := c.consoleMoveArgs(signer.InProcess(ctx))
+		inCall := signer.InProcess(ctx)
+		// The passphrase's file is removed first, so that no refusal leaves it on disk.
+		key, err := c.consoleMoveRecoveryKey(inCall)
 		if err != nil {
 			return &ExitError{ExitUsage, err}
 		}
+		defer key.Clear()
+		a, err := c.consoleMoveArgs(inCall)
+		if err != nil {
+			return &ExitError{ExitUsage, err}
+		}
+		a.Recovery.Call = key
 		moved, err := run(ctx, a)
 		if a.JSON {
 			return endConsoleMove(c.Stdout, a.URL, moved, err)
@@ -152,7 +162,8 @@ func (c *Call) consoleMoveArgs(inCall bool) (publish.ConsoleMoveArgs, error) {
 	if err := publish.CheckConsoleMoveURL(a.URL); err != nil {
 		return a, err
 	}
-	for _, name := range []string{"recovery", "recovery-key", "confirm-move"} {
+	// A repeated --recovery-passphrase-file is refused where its every PATH is taken.
+	for _, name := range []string{"recovery", publishRecoveryFlags[0], "confirm-move"} {
 		if c.Repeated(name) {
 			return a, fmt.Errorf("--%s comes at most once", name)
 		}
@@ -160,7 +171,7 @@ func (c *Call) consoleMoveArgs(inCall bool) (publish.ConsoleMoveArgs, error) {
 	if given := c.Values("recovery"); len(given) > 0 {
 		a.Recovery.Label = given[0]
 	}
-	if given := c.Values("recovery-key"); len(given) > 0 {
+	if given := c.Values(publishRecoveryFlags[0]); len(given) > 0 && !inCall {
 		a.Recovery.File = given[0]
 	}
 	if given := c.Values("confirm-move"); len(given) > 0 {
@@ -169,12 +180,27 @@ func (c *Call) consoleMoveArgs(inCall bool) (publish.ConsoleMoveArgs, error) {
 	switch {
 	case inCall && !a.JSON:
 		return a, errors.New("a call into the app runs only console move --json, because the form with no --json asks its questions at a terminal")
+	// The pair comes together in a call, so --recovery-key stands for both.
+	case inCall && !c.Has(publishRecoveryFlags[0]):
+		return a, errors.New("in a call from the app, console move --json takes --recovery-key FILE and --recovery-passphrase-file PATH, because a recovery key file that this device records would ask its passphrase inside the app")
 	case c.Has("confirm-move") && !a.JSON:
 		return a, errors.New("--confirm-move is a flag of console move --json. Run tilism help console move for its forms")
 	case c.Has("confirm-move") && !names.ValidPreviousHash(a.ConfirmMove):
 		return a, errors.New("--confirm-move takes the hash that the confirm-move stop printed, which is sha256: and 64 lower-case hexadecimal digits")
 	}
 	return a, nil
+}
+
+// consoleMoveRecoveryKey is the recovery key file and passphrase that a call passes, and the zero key outside a call,
+// where a key file asks its own passphrase, so --recovery-passphrase-file there is refused.
+func (c *Call) consoleMoveRecoveryKey(inCall bool) (keys.CallRecoveryKey, error) {
+	switch {
+	case inCall:
+		return c.callRecoveryKey()
+	case c.Has(publishRecoveryFlags[1]):
+		return keys.CallRecoveryKey{}, errors.New("--recovery-passphrase-file comes only in a call from the app, and outside one the recovery key file asks its passphrase. Run tilism help console move for its forms")
+	}
+	return keys.CallRecoveryKey{}, nil
 }
 
 const consoleMoveVersion = 1

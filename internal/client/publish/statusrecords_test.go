@@ -17,12 +17,13 @@ func TestAHostThatHoldsItsBoundOfRecordsByIDKeepsNoNewOneAndCantRun(t *testing.T
 		t.Fatal(err)
 	}
 	for i := range maxIDOnly {
-		set.Put(kept.Record{ID: bundle.RecordID(fmt.Appendf(nil, "held %d", i)), Scope: names.ScopeTenant})
+		set.Put(kept.Record{ID: bundle.RecordID(fmt.Appendf(nil, "held %d", i)), Scope: names.ScopeTenant}, []string{"web1"})
 	}
 	flood := bundle.RecordID([]byte("a new record past every room"))
-	set.Put(kept.Record{ID: flood, Scope: names.ScopeTenant, Namespace: bundle.NamespaceRevokeNarrowing, Object: []byte("a new record past every room")})
-	rc := newRecordsCheck(set, nil, nil, tenant, nil, 0, time.Unix(1_700_000_000, 0))
-	h := &hostRun{name: "web1", fresh: map[string]bool{flood: true}, past: map[string]bool{flood: true}}
+	set.Put(kept.Record{ID: flood, Scope: names.ScopeTenant, Namespace: bundle.NamespaceRevokeNarrowing, Object: []byte("a new record past every room")}, []string{"web1"})
+	rc := newRecordsCheck(set, nil, nil, tenant, nil, 0, time.Unix(1_700_000_000, 0), time.Now, nil)
+	rc.fresh[flood] = true
+	h := &hostRun{name: "web1", past: map[string]bool{flood: true}}
 	if rc.byID(h) {
 		t.Error("a host past its bound of records kept by their ID can run")
 	}

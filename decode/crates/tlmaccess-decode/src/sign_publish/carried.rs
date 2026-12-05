@@ -62,7 +62,7 @@ use crate::carry::{
     CarryCase, CarryInput, CarryReason, Counted, DroppedRecord, Held, Judge, Skip, Target, Verdict,
 };
 use crate::description::Detail;
-use crate::headline::{KeyName, Line, Name};
+use crate::headline::{Class, DropLine, KeyName, Line, Name};
 use crate::names::RevocationScope;
 use crate::policy::Doc;
 use crate::refusal::Refusal;
@@ -86,8 +86,8 @@ pub(super) const NO_RECORDS: &str = "This drops a key that signs records and car
 
 /// The texts that the dropped keys' records add to the publish's description.
 pub(crate) struct Carried {
-    /// The lines that come before the publish's own headline, in their order.
-    pub(super) headlines: Vec<Line>,
+    /// The lines that come before the publish's own headline, in their order, each classed by what it does to access.
+    pub(super) headlines: Vec<DropLine>,
     /// The sentences that the change lists after the policy's and the bundles'.
     pub(super) change: Vec<Text>,
     pub(super) details: Vec<Detail>,
@@ -262,7 +262,7 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Result<Carried, Refusal> {
             .is_grouped()
             .then(|| describer.count_headline(&tally))
             .transpose()?,
-        headlines: joined_line(headlines),
+        headlines: joined_giving(headlines),
     };
     let kept = describer.kept_row(&counts)?;
     // The size leaves out the floor's headline, the sentences of the dropped roles and the row of what the pairs
@@ -277,8 +277,7 @@ pub(super) fn describe(request: &Request<'_, '_>) -> Result<Carried, Refusal> {
         return describer.shortened(&records, &tally, &sums, lead, kept, roles);
     }
     let (listings, details) = describer.listed(&records)?;
-    let freed = endings.room_line();
-    let lines = lead.into_lines().chain(freed);
+    let lines = lead.into_lines().chain(losing(endings.room_line()));
     let mut change = listings;
     change.extend(roles);
     change.extend(room);
@@ -304,28 +303,95 @@ fn bytes_of<'t>(lines: impl IntoIterator<Item = &'t str>) -> usize {
 struct Lead {
     flood: Option<Line>,
     /// The count headline, built only past 16 headlines, where the full form shows it.
-    count: Option<Line>,
+    count: Option<DropLine>,
     /// The line that joins the headlines of entries.
-    headlines: Option<Line>,
+    headlines: Option<DropLine>,
 }
 
 impl Lead {
     /// The bytes that the size of a description counts of these lines, which leave out the floor's headline.
     fn bytes(&self) -> usize {
-        bytes_of(self.count.iter().chain(&self.headlines).map(Line::as_str))
+        bytes_of(
+            self.count
+                .iter()
+                .chain(&self.headlines)
+                .map(DropLine::as_str),
+        )
     }
 
-    fn into_lines(self) -> impl Iterator<Item = Line> {
-        [self.flood, self.count, self.headlines]
-            .into_iter()
-            .flatten()
+    /// The lines with their classes: the count headline and the line of entries widen, because each counts or names
+    /// an entry that regains or may regain access (step 4 for "may"), and the floor's headline names no change of
+    /// access.
+    fn into_lines(self) -> impl Iterator<Item = DropLine> {
+        let floor = self.flood.map(|line| DropLine::new(Class::Neutral, line));
+        floor.into_iter().chain(self.count).chain(self.headlines)
     }
+}
+
+/// How a headline of an entry that gives access back says it, as the batch lists it and as the OS prompt's reason leads
+/// with it, which is a verb phrase after "Tilism Access is trying to".
+struct Verb {
+    listed: &'static str,
+    reason: &'static str,
+}
+
+/// An entry that acted under head and lapses.
+const REGAINS: Verb = Verb {
+    listed: " regains ",
+    reason: " regain ",
+};
+
+/// An entry on servers that the carry did not judge, which may give access back, so the reason says "possibly".
+const MAY_REGAIN: Verb = Verb {
+    listed: " may regain ",
+    reason: " possibly regain ",
+};
+
+/// The headline of 1 entry that gives access back, in both of its forms.
+struct Giving {
+    listed: Line,
+    reason: Line,
+}
+
+impl Giving {
+    /// "<who><verb> <what> on <reach><end>", and as the reason "let <who> ... <end>".
+    fn of(verb: &Verb, who: &Line, what: &Line, reach: &Line, end: &'static str) -> Self {
+        let form = |lead, verb| {
+            Line::join([
+                lead,
+                who.clone(),
+                Line::fixed(verb),
+                what.clone(),
+                Line::fixed(" on "),
+                reach.clone(),
+                Line::fixed(end),
+            ])
+        };
+        Self {
+            listed: form(Line::fixed(""), verb.listed),
+            reason: form(Line::fixed("let "), verb.reason),
+        }
+    }
+}
+
+/// The line of "loses ... again" lines, which narrows: each retire that it names gave access back under head and stops
+/// acting, so its target's revocations act again.
+fn losing(line: Option<Line>) -> Option<DropLine> {
+    line.map(|line| DropLine::new(Class::Narrows, line))
 }
 
 /// `headlines` as 1 line, joined by [`JOIN`] and ended by 1 full stop, so that a flood of them stays 1 line, or `None`
 /// when there are none.
 fn joined_line(headlines: Vec<Line>) -> Option<Line> {
     (!headlines.is_empty()).then(|| Line::join([Line::joined(JOIN, headlines), Line::fixed(STOP)]))
+}
+
+/// The [`joined_line`] of the headlines of entries that give access back, which leads the reason with the first
+/// headline's verb phrase, because a reason names 1 change.
+fn joined_giving(headlines: Vec<Giving>) -> Option<DropLine> {
+    let reason = headlines.first()?.reason.clone();
+    let listed = headlines.into_iter().map(|giving| giving.listed).collect();
+    Some(DropLine::giving(joined_line(listed)?, reason))
 }
 
 /// Whether the short form keeps the line of headlines and the line of room lines: the `required` bytes of the lines that
@@ -679,7 +745,7 @@ impl<'r, 'a> Describer<'r, 'a> {
     }
 
     /// The count headline of revocation.md: how many headlines follow, what they name, where, and who signed them.
-    fn count_headline(&self, tally: &Tally<'a>) -> Result<Line, Refusal> {
+    fn count_headline(&self, tally: &Tally<'a>) -> Result<DropLine, Refusal> {
         let (judged, unjudged) = self.judged_servers();
         let scope = Scope {
             judged: &judged,
@@ -690,13 +756,15 @@ impl<'r, 'a> Describer<'r, 'a> {
         } else {
             " revocations that only "
         };
-        Ok(Line::join([
+        let line = Line::join([
             Line::number(tally.headlines.count()),
             Line::fixed(only),
             self.signers_line(&tally.keys)?,
             Line::fixed(" signed stop when this takes effect"),
             tally.headlines.giving_back(scope)?,
-        ]))
+        ]);
+        let reason = Line::join([Line::fixed("let "), line.clone()]);
+        Ok(DropLine::giving(line, reason))
     }
 
     /// The dropped keys `keys` as the count headline and the short form's line of records name them: each as head
@@ -740,7 +808,7 @@ impl<'r, 'a> Describer<'r, 'a> {
         entry: &'a Entry,
         item: &Item<'r, 'a>,
         tally: &mut Tally<'a>,
-    ) -> Result<Vec<Line>, Refusal> {
+    ) -> Result<Vec<Giving>, Refusal> {
         let mut headlines = Vec::new();
         if item.expired {
             return Ok(headlines);
@@ -752,25 +820,20 @@ impl<'r, 'a> Describer<'r, 'a> {
         let (who, what) = self.namer.who_and_what(&entry.shape, place)?;
         let shape = &entry.shape;
         if item.gives_back() {
-            headlines.push(Line::join([
-                who.clone(),
-                Line::fixed(" regains "),
-                what.clone(),
-                Line::fixed(" on "),
-                item.reach().line()?,
-                Line::fixed(" when this takes effect"),
-            ]));
+            let reach = item.reach().line()?;
+            headlines.push(Giving::of(
+                &REGAINS,
+                &who,
+                &what,
+                &reach,
+                " when this takes effect",
+            ));
             self.note(tally, shape, &item.lapses, item.later, item.record);
         }
         let unjudged = &item.record.unjudged;
         if !unjudged.is_empty() {
-            headlines.push(Line::join([
-                who.clone(),
-                Line::fixed(" may regain "),
-                what,
-                Line::fixed(" on "),
-                Reach::may_regain(unjudged).line()?,
-            ]));
+            let reach = Reach::may_regain(unjudged).line()?;
+            headlines.push(Giving::of(&MAY_REGAIN, &who, &what, &reach, ""));
             self.note(tally, shape, unjudged, false, item.record);
         }
         Ok(headlines)
@@ -906,19 +969,27 @@ impl<'r, 'a> Describer<'r, 'a> {
         }
         let unlisted = self.unlisted(records, sums.lapsing_retires)?;
         let mut cases = case_lines(records);
-        let required = bytes_of(count.iter().map(Line::as_str))
+        let required = bytes_of(count.iter().map(DropLine::as_str))
             + bytes_of([unlisted.as_str()])
             + bytes_of(cases.iter().map(Text::as_str));
-        let headline_bytes = bytes_of(lead.headlines.iter().map(Line::as_str));
+        let headline_bytes = bytes_of(lead.headlines.iter().map(DropLine::as_str));
         let (headlines, freed) = if fits(required, headline_bytes, &sums.freed) {
             (lead.headlines, self.endings()?.room_line())
         } else {
             (None, None)
         };
-        let lines = [lead.flood, count, headlines, freed, Some(unlisted)];
+        let lead = Lead {
+            flood: lead.flood,
+            count,
+            headlines,
+        };
+        // The count of the records left out says that their retires stop acting, which narrows, and its entries are
+        // in the count headline, which widens.
+        let unlisted = DropLine::new(Class::Narrows, unlisted);
+        let lines = lead.into_lines().chain(losing(freed)).chain([unlisted]);
         cases.extend(roles);
         Ok(Carried {
-            headlines: lines.into_iter().flatten().collect(),
+            headlines: lines.collect(),
             change: cases,
             details: kept.into_iter().collect(),
         })
@@ -1580,6 +1651,32 @@ fn reason_text(reason: CarryReason<'_>) -> Text {
 mod tests {
     use super::*;
     use crate::carry::RetireVerdict;
+
+    /// The reason follows "Tilism Access is trying to", so it is a verb phrase, and the batch's list keeps its statement.
+    #[test]
+    fn a_headline_that_gives_access_back_leads_the_reason_as_a_verb_phrase() {
+        let who = Line::fixed("the key K");
+        let what = Line::fixed("every login it gives");
+        let web1 = Line::fixed("web1");
+        let rows = [
+            (
+                "an entry that lapses",
+                Giving::of(&REGAINS, &who, &what, &web1, " when this takes effect"),
+                "the key K regains every login it gives on web1 when this takes effect",
+                "let the key K regain every login it gives on web1 when this takes effect",
+            ),
+            (
+                "an entry on a server that was not judged",
+                Giving::of(&MAY_REGAIN, &who, &what, &web1, ""),
+                "the key K may regain every login it gives on web1",
+                "let the key K possibly regain every login it gives on web1",
+            ),
+        ];
+        for (name, giving, listed, reason) in rows {
+            assert_eq!(giving.listed.as_str(), listed, "{name}");
+            assert_eq!(giving.reason.as_str(), reason, "{name}");
+        }
+    }
 
     /// A record of case 2 is below its need only when next's threshold is above 1, and a `sign-publish` that changes the
     /// admin keys then needs that many of the new policy's own signatures, which the helper's 1 never meets

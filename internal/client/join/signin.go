@@ -17,13 +17,18 @@ import (
 // it.
 const SigninLife = 600 * time.Second
 
+// ConfirmWindow is how long after its join request's `ts` the confirmation step alone may run for a signer that keeps a
+// baseline, past the run's [SigninLife]. The signer can read the confirmation only once the approver's publish has landed,
+// and co-signers may sign that publish late.
+const ConfirmWindow = 86400 * time.Second
+
 var (
 	// ErrConfirmDiffers is a well-formed confirmation code that is not the one that this device computes. It counts for
 	// nothing, because the new device lets the owner try again until the run ends.
 	ErrConfirmDiffers = errors.New("that is not the confirmation code that the other device shows")
-	// ErrSigninEnded is an input read once the run of the join request has ended by this device's clock, its `ts` plus
-	// [SigninLife], after which no confirmation is taken.
-	ErrSigninEnded = errors.New("the 600 seconds of this sign-in join have passed")
+	// ErrSigninEnded is an input read at or after the end that its [ConfirmReader] was made with, by this device's clock,
+	// after which no confirmation is taken.
+	ErrSigninEnded = errors.New("the time of this sign-in join's confirmation has passed")
 )
 
 // SigninView is the new device's own view of 1 run of device-signin. Every code, payload and proof of the run is computed from
@@ -76,8 +81,9 @@ type ConfirmReader struct {
 	end       time.Time
 }
 
-// ConfirmReader is the reader of the confirmation code of v, which takes no input at or after end, the request's `ts`
-// plus [SigninLife].
+// ConfirmReader is the reader of the confirmation code of v, which takes no input at or after end: the run's end
+// ([SigninJoinRecord.End]) for the owner's input, and the end of the confirmation's window
+// ([SigninJoinRecord.ConfirmEnd]) for a signer's answer.
 func (v SigninView) ConfirmReader(end time.Time) (*ConfirmReader, error) {
 	code, err := agentdoc.ConfirmCode(v.Tenant, v.RequestID, v.Key, v.N, v.E, v.Head)
 	if err != nil {

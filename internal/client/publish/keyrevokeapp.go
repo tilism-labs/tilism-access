@@ -379,7 +379,11 @@ func keptKeyDocs(paths localstate.Paths, s keys.State) (map[string]*hosts.KeptKe
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read, so nothing was recorded: %w", hosts.File, err)
 	}
-	kept := maps.Clone(s.HostKeyDocs)
+	return keyDocsOf(store, s.HostKeyDocs), nil
+}
+
+func keyDocsOf(store hosts.Hosts, unrecorded map[string]*hosts.KeptKeyDoc) map[string]*hosts.KeptKeyDoc {
+	kept := maps.Clone(unrecorded)
 	if kept == nil {
 		kept = map[string]*hosts.KeptKeyDoc{}
 	}
@@ -388,7 +392,7 @@ func keptKeyDocs(paths localstate.Paths, s keys.State) (map[string]*hosts.KeptKe
 			kept[name] = h.KeyDoc
 		}
 	}
-	return kept, nil
+	return kept
 }
 
 func revouchedDocs(rv recovery.Revouches) ([]revouchedDoc, []string) {

@@ -23,6 +23,7 @@ var (
 	errSigninJoinPublished  = errors.New("this device is already an owner device with a published policy, and a sign-in join adds a new one, so nothing was written. Use another state directory (tilism --state DIR) to join by sign-in")
 	errSigninJoinNewAccount = errors.New("this device is setting up a new account as its owner, and a sign-in join joins an account that exists, so nothing was written. Use another state directory (tilism --state DIR) to join by sign-in")
 	errSigninJoinInvite     = errors.New("this device's join of a device invite has not ended, and a sign-in join never cuts across it, so nothing was written. Run that join again until it ends, or cancel that invite on the inviting device")
+	errSigninJoinLive       = errors.New("this device's sign-in join has not ended, and a second one never replaces it, so nothing was written. Run that sign-in's finish again until it ends")
 )
 
 const signinJoinRunVersion = 1
@@ -109,10 +110,15 @@ func (p Publisher) beginSigninJoin(ctx context.Context, in machine.SetupInput) e
 	return p.writeSigninJoinRun(owner, signinJoinRun{URL: service.URL(), Pin: service.Pin().String(), Console: in.SigninJoin.Console, Label: in.Owner.Label}, in.Owner.App)
 }
 
-// signinJoinState refuses a published state, the setup of a new account, and a device invite's join that has not ended,
-// because a device joins 1 account by 1 way at a time.
+// signinJoinState refuses a published state, the setup of a new account, and a device invite's join or an earlier sign-in join
+// that has not ended. A device joins 1 account by 1 way at a time, and a live record holds the N and the anchor that its
+// request committed to.
 func signinJoinState(owner string) (keys.State, error) {
 	rec, found, err := join.ReadDeviceJoin(owner)
+	if err != nil {
+		return keys.State{}, err
+	}
+	signin, signinFound, err := join.ReadSigninJoin(owner)
 	if err != nil {
 		return keys.State{}, err
 	}
@@ -126,6 +132,8 @@ func signinJoinState(owner string) (keys.State, error) {
 		return keys.State{}, errSigninJoinNewAccount
 	case found && rec.End == "":
 		return keys.State{}, errSigninJoinInvite
+	case signinFound && signin.Ended == "":
+		return keys.State{}, errSigninJoinLive
 	}
 	return s, nil
 }

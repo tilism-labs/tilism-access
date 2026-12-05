@@ -127,8 +127,14 @@ func NewSigninJoin(k DeviceKeys, label, tenant string, version uint64, head stri
 	return SigninJoinRecord{Tenant: tenant, RequestID: requestID, Label: label, TS: ts, HeadHash: head, Request: doc, N: n}, nil
 }
 
-func (r SigninJoinRecord) End() time.Time {
-	return time.Unix(int64(r.TS), 0).Add(SigninLife) //nolint:gosec // G115: check holds ts to the request's 2^53-1
+func (r SigninJoinRecord) End() time.Time { return r.signed().Add(SigninLife) }
+
+// ConfirmEnd is the end of the confirmation's window by this device's clock, its `ts` plus [ConfirmWindow], until which a
+// signer that keeps a baseline may read the confirmation.
+func (r SigninJoinRecord) ConfirmEnd() time.Time { return r.signed().Add(ConfirmWindow) }
+
+func (r SigninJoinRecord) signed() time.Time {
+	return time.Unix(int64(r.TS), 0) //nolint:gosec // G115: check holds ts to the request's 2^53-1
 }
 
 // ReadSigninJoin returns the sign-in join's record in the owner state directory owner, and false when there is none. It
@@ -159,13 +165,22 @@ func WriteSigninJoin(owner string, rec SigninJoinRecord) error {
 
 func signinJoinPath(owner string) string { return filepath.Join(owner, localstate.SigninJoinFile) }
 
-// check holds the record at path to what [NewSigninJoin] writes, and is the 1 judge on read and on write.
+// check holds the record at path to what [NewSigninJoin] writes, and is the 1 judge on read and on write. The request bytes
+// must carry the record's own tenant, request_id and head, because the code is computed over the record's fields and the
+// anchor is read from the bytes.
 func (r SigninJoinRecord) check(path string) error {
 	switch {
 	case !names.ValidTenant(r.Tenant), ownerv1.CheckID(r.RequestID) != nil, !names.ValidAccount(r.Label),
-		!names.ValidPreviousHash(r.HeadHash), len(r.N) != agentdoc.NonceSize, len(r.Request) == 0,
+		!names.ValidPreviousHash(r.HeadHash), len(r.N) != agentdoc.NonceSize, !r.requestIsOwn(),
 		r.E != nil && len(r.E) != agentdoc.NonceSize, !slices.Contains(signinEnds, r.Ended):
 		return fmt.Errorf("join: the %s %s is not one that tilism init --join-signin wrote. Move it away", signinJoinName, path)
 	}
 	return nil
+}
+
+// requestIsOwn reports whether the request's bytes decode and name the tenant, the request_id and the head that the record
+// keeps beside them, so that the view and the anchor of 1 record never come from 2 requests.
+func (r SigninJoinRecord) requestIsOwn() bool {
+	req, err := agentdoc.DecodeJoinRequest(r.Request)
+	return err == nil && req.Tenant == r.Tenant && req.RequestID == r.RequestID && req.Head == r.HeadHash
 }

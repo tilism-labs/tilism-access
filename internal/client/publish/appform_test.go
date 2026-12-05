@@ -528,13 +528,18 @@ func writePhoneRecoveryFile(t *testing.T, path, name string) ssh.PublicKey {
 	return pub
 }
 
-// takePhoneRecoveryKey is the recovery key that a call passes to the first publish, with a new passphrase file holding
-// [phoneRecoveryPassphrase] that the take removes. It returns the passphrase file's path, so that a test can look that it is
+// takePhoneRecoveryKey is the recovery key that a call passes to the first publish, the file at file under
+// [phoneRecoveryPassphrase] ([takeCallRecoveryKey]). It returns the passphrase file's path, so that a test can look that it is
 // gone.
 func takePhoneRecoveryKey(t *testing.T, file string) (keys.CallRecoveryKey, string) {
 	t.Helper()
+	return takeCallRecoveryKey(t, file, phoneRecoveryPassphrase)
+}
+
+func takeCallRecoveryKey(t *testing.T, file, pass string) (keys.CallRecoveryKey, string) {
+	t.Helper()
 	passFile := filepath.Join(t.TempDir(), "passphrase")
-	if err := os.WriteFile(passFile, []byte(phoneRecoveryPassphrase), 0o600); err != nil {
+	if err := os.WriteFile(passFile, []byte(pass), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	key, err := keys.TakeCallRecoveryKey(file, passFile)

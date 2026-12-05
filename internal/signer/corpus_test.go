@@ -28,6 +28,7 @@ var signerCorpusIDs = []string{
 	"sign-first-publish-refuse-version-2",
 	"sign-host-certs-accept-one-cert",
 	"sign-host-certs-refuse-bundle-has-host-cert",
+	"sign-message-accept-host-role-removal-widens",
 	"sign-message-accept-policy-next",
 	"sign-message-refuse-held-tenant-version-1",
 	"sign-move-publish-accept-old-key-signs",

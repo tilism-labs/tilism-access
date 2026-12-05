@@ -425,7 +425,7 @@ func (r revocation) post(ctx context.Context, rec record) error {
 	if err != nil {
 		sayKeepFailed(r.p.Admin.Err, "this record", err)
 	}
-	verdicts, err := r.p.postEntries(ctx, r.service, r.s.Tenant, r.read.Call, r.owner, []*commonv1.Entry{rec.entry})
+	verdicts, err := r.p.postEntries(ctx, r.service, r.s.Tenant, r.read.Call, r.owner, hostNames(r.head.Doc()), []*commonv1.Entry{rec.entry})
 	switch {
 	case err != nil && kept:
 		return &notSent{err}

@@ -57,7 +57,7 @@ func Commands() Table {
 				{Name: "change", Kind: String, Value: "ID", Help: "with --json, publish only the staged change with this change_id"},
 				{Name: "drop-refused-records", Kind: Bool, Help: "publish a kept change without the records that the coordination service refused, after you confirm"},
 				{Name: "recovery-key", Kind: String, Value: "FILE", Help: "in a call from the iPhone app, the recovery key file that signs the first key list"},
-				{Name: "recovery-passphrase-file", Kind: String, Value: "PATH", Help: "in a call from the iPhone app, the private file that holds the passphrase of --recovery-key, which the run removes"},
+				recoveryPassphraseFileFlag("the iPhone app"),
 			},
 			Output:  "publish --json (cmd/tilism/JSON.md)",
 			Example: "tilism publish", InCall: true, Handler: publishHandler},

@@ -243,8 +243,11 @@ fn an_agents_request_certificate_is_described_field_by_field_and_signs_the_bytes
     );
 
     let description = decoded.description();
-    // The headline is longer than a prompt's reason, which then counts it.
-    assert_eq!(description.reason(), "approve 1 change");
+    // The headline is longer than a prompt's reason, which then cuts it at a word.
+    assert_eq!(
+        description.reason(),
+        format!("let the key {certified} log in as root@s2 for 11 minutes, with a forced [...]")
+    );
     assert_eq!(description.kind(), "Agent certificate");
     assert_eq!(
         description.headlines(),
@@ -282,7 +285,11 @@ fn the_owners_login_certificate_is_described_by_its_principals_and_its_window() 
     let certified = key("ed25519-other").fingerprint();
 
     let description = decoded.description();
-    assert_eq!(description.reason(), "approve 1 change");
+    assert_eq!(
+        description.reason(),
+        "log you in as owner@s1 and owner@s2 for 12 hours, with any command, from any address, with \
+         permit-pty [...]"
+    );
     assert_eq!(description.kind(), "Login certificate");
     assert_eq!(
         description.headlines(),
@@ -316,7 +323,10 @@ fn a_host_certificate_is_described_by_its_names_and_says_when_it_has_no_option_o
     let certified = key("ecdsa-p256").fingerprint();
 
     let description = decoded.description();
-    assert_eq!(description.reason(), "approve 1 change");
+    assert_eq!(
+        description.reason(),
+        format!("vouch for the key {certified} as s2, s2.example.org and 192.0.2.7, until [...]")
+    );
     assert_eq!(description.kind(), "Host certificate");
     assert_eq!(
         description.headlines(),

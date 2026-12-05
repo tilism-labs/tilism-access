@@ -260,7 +260,7 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
-	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.read, p.listCap(), now)
+	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.read, p.listCap(), now, p.Admin.Now, keyDocsOf(f.store, f.keyDocs))
 	st.SignIns, st.SignInsUnlisted = signInsOf(ctx, f.service, f.tenant, f.read)
 	st.SignIn = signInListOf(ctx, f.service, f.tenant, f.read, f.head)
 	st.SignOuts, st.SignOutsListed = signOutsOf(ctx, f.service, f.tenant, f.read)
@@ -286,6 +286,7 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if err := p.keepStatus(ctx, snap, f, keeps, checked); err != nil {
 		return Status{}, err
 	}
+	f.records.unkept(st.Servers)
 	return st, nil
 }
 
@@ -451,6 +452,7 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) (line 
 		return line, nil
 	}
 	keep = f.keepOf(name, recorded, kept, doc)
+	f.records.readKeyDoc(name, doc)
 	at := time.Unix(int64(report.TS), 0).UTC() //nolint:gosec // G115: the decoder holds ts to 2^53-1
 	line.Applied, line.Reported = appliedText(report), ago(now.Sub(at))
 	line.Report = &ReportFact{At: at}
@@ -500,8 +502,9 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 // keepAfterReads pins no host, even one whose grants document carries a certificate: a pin is a plain known_hosts line that
 // nothing drops, so a certificate that a stolen admin key signed before its revoke would outlive the revoke as a pin.
 func (p Publisher) keepAfterReads(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
-	if err := f.records.keep(paths.Owner, hostNames(f.head)); err != nil {
-		return err
+	if err := f.records.keep(paths.Owner, f.head); err != nil {
+		say(p.Admin.Err, "this device could not keep what tilism status found of the records that it checks each server by, so those servers can't be checked this time: %v\n", err)
+		f.records.keepFailed = true
 	}
 	changed := checked != nil && checked.apply(s)
 	kept, err := keepGuarded(paths, s, f, keeps)
@@ -603,9 +606,9 @@ func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation
 		l.Look = append(l.Look, f.Line())
 	}
 	for _, f := range info {
-		l.Info = append(l.Info, f.Line())
+		l.inform(f)
 	}
-	l.LookFindings, l.InfoFindings = looks, info
+	l.LookFindings = looks
 	if len(looks) > 0 {
 		l.holds(StateNeedsLook)
 	}
@@ -626,6 +629,11 @@ func (l ServerLine) withReport(report hostreport.AppliedReport, want expectation
 		l.look(StateOtherDocument, fmt.Sprintf("runs another document at version %d than the one that is expected", want.version))
 	}
 	return l
+}
+
+// inform adds f to the information of l, which never makes l need a look.
+func (l *ServerLine) inform(f enrol.Finding) {
+	l.Info, l.InfoFindings = append(l.Info, f.Line()), append(l.InfoFindings, f)
 }
 
 // unreadLook clips and quotes what the service said and the cause of a document that did not verify, because words that are not

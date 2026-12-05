@@ -19,4 +19,4 @@ pub use key::KeyName;
 pub use line::Line;
 pub use name::Name;
 pub use order::{Class, Headline};
-pub(crate) use order::{Ordered, order, reason_from};
+pub(crate) use order::{DropLine, Ordered, order, reason_from};

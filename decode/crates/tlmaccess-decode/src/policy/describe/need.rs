@@ -185,11 +185,11 @@ pub(crate) fn need(head: &Doc, next: &Doc) -> Need {
     }
 }
 
-/// What a closure of `head` needs (signin.md, "What a closure needs"): `admin_threshold` signatures by admin keys of
-/// `head` that are not recovery keys, and nothing else, so `of` counts those keys alone and `recovery` is `false`. A
-/// key and its FIDO twin are 1 signer, and an admin key that shares its identity with a recovery key is a recovery
-/// key, as Go's `policydoc.ClosureKeys` leaves it out. This is the decoder's 1 count of closure signers, the twin of
-/// `policydoc.ClosureShortfall`.
+/// What a closure of `head` needs (signin.md, "What a closure needs"): `admin_threshold` signatures by the closing keys
+/// of `head`, its admin keys that are neither recovery keys nor key files, and nothing else, so `of` counts those keys
+/// alone and `recovery` is `false`. A key and its FIDO twin are 1 signer, and an admin key that shares its identity with
+/// a recovery key or a key file is left out, as Go's `policydoc.ClosureKeys` leaves it out by identity. This is the
+/// decoder's 1 count of closure signers, the twin of `policydoc.ClosureShortfall`.
 ///
 /// `None` when the head can't close, because those keys number fewer than its threshold, so no set of signers meets
 /// the need and the coordinator refuses every closure of it with `CannotClose`.
@@ -197,11 +197,13 @@ pub(crate) fn closure_need(head: &Doc) -> Option<Need> {
     let mut closers: Vec<&KeyLine> = Vec::new();
     for admin in &head.admin_keys {
         let key = &admin.key;
-        let recovery = head
-            .recovery_keys()
-            .any(|recovery| same_identity(recovery, key));
+        let left_out = head
+            .admin_keys
+            .iter()
+            .filter(|other| other.is_recovery() || other.is_key_file())
+            .any(|other| same_identity(&other.key, key));
         let counted = closers.iter().any(|closer| same_identity(closer, key));
-        if !recovery && !counted {
+        if !left_out && !counted {
             closers.push(key);
         }
     }

@@ -131,6 +131,35 @@ func TestPublishWithNoJSONIsRefusedInACall(t *testing.T) {
 	}
 }
 
+func TestACallRemovesEveryPassphraseFileBeforeItRefusesTheRecoveryFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		says string
+	}{
+		{"publish --json with a relative --recovery-key", []string{"publish", "--json", "--recovery-key", "recovery-1", "--recovery-passphrase-file", passPlaceholder},
+			"--recovery-key takes an absolute path"},
+		{"console move --json with --recovery-passphrase-file twice",
+			[]string{"console", "move", "--json", "--recovery-key", "/k", "--recovery-passphrase-file", passPlaceholder, "--recovery-passphrase-file", passPlaceholder, "--", "https://console2.example.com"},
+			"comes at most once"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			args := slices.Clone(tc.args)
+			passFiles := placePassFiles(t, args)
+			getenv := func(k string) string { return map[string]string{"XDG_CONFIG_HOME": filepath.Join(dir, "config")}[k] }
+			var out, errOut bytes.Buffer
+			env := Env{Admin: keys.New(getenv), Machine: machine.New(getenv), Stdout: &out, Stderr: &errOut}
+			code := Dispatch(signer.WithCallbacks(t.Context(), nil, nil), Commands(), env, args)
+			if code != ExitUsage || out.Len() != 0 || !bytes.Contains(errOut.Bytes(), []byte(tc.says)) {
+				t.Errorf("%v in a call exited %d with stdout %q and stderr %q, want exit 2 saying %q", args, code, out.String(), errOut.String(), tc.says)
+			}
+			wantPassFilesGone(t, passFiles)
+		})
+	}
+}
+
 func TestPublishRefusesThePhonesRecoveryKeyOutsideACall(t *testing.T) {
 	dir := t.TempDir()
 	pass := filepath.Join(dir, "passphrase")

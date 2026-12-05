@@ -144,7 +144,7 @@ func (p Publisher) pinTerminalKeys(in machine.SetupInput, input *bufio.Reader, h
 		if err != nil || helper == nil {
 			return err
 		}
-		start.held, err = heldFor(held, start.token, start.ours)
+		start.held, err = heldFor(held, start.token.JoinAnchor(), start.ours)
 		return err
 	}
 }
@@ -167,7 +167,7 @@ type deviceJoinTerminal struct {
 }
 
 func (t *deviceJoinTerminal) sayNoBaseline(start deviceJoinStart) {
-	if start.keys.Admin.Kind == signer.KindExec && !start.signerFollows() {
+	if start.keys.Admin.IsExecHelper() && !start.signerFollows() {
 		say(t.out, "%s.\n", signerKeepsNoBaseline)
 	}
 }

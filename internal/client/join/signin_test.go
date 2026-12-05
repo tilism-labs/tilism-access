@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,53 @@ func TestASecondAnswerEndsTheRun(t *testing.T) {
 		if !bytes.Equal(got, row.want) || !errors.Is(err, row.err) {
 			t.Fatalf("%s: FirstAnswer = %x, %v, want %x, %v", row.name, got, err, row.want, row.err)
 		}
+	}
+}
+
+func TestASigninRecordThatDiffersFromItsRequestIsRefused(t *testing.T) {
+	device := newDeviceOf(t)
+	keys := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: edSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
+	head := "sha256:" + strings.Repeat("ab", 32)
+	for _, row := range []struct {
+		name    string
+		edit    func(*SigninJoinRecord)
+		refused bool
+	}{
+		{"the record that the join wrote", func(*SigninJoinRecord) {}, false},
+		{"another tenant", func(r *SigninJoinRecord) { r.Tenant = "123e4567-e89b-42d3-a456-426614174000" }, true},
+		{"another request_id", func(r *SigninJoinRecord) { r.RequestID = strings.Repeat("3f", 16) }, true},
+		{"another head", func(r *SigninJoinRecord) { r.HeadHash = "sha256:" + strings.Repeat("cd", 32) }, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			rec, err := NewSigninJoin(keys, "desktop", "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", 7, head, time.Unix(1_000_000, 0), bytes.NewReader(bytes.Repeat([]byte{9}, 64)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.edit(&rec)
+			if err := rec.check("record"); (err != nil) != row.refused {
+				t.Fatalf("check = %v, want refused %t", err, row.refused)
+			}
+		})
+	}
+}
+
+func TestTheConfirmationCodeIsShownOnlyForThisRunsMatch(t *testing.T) {
+	const id, otherID = "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f", "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+	for _, row := range []struct {
+		name    string
+		matched Matched
+		want    error
+	}{
+		{"the match of this run", Matched{flow: agentdoc.FlowDeviceSignin, requestID: id}, nil},
+		{"a match of another run", Matched{flow: agentdoc.FlowDeviceSignin, requestID: otherID}, ErrNoJoin},
+		{"the zero match", Matched{}, ErrNoJoin},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			e := &Expected{confirm: []byte("1FVDK9QF"), matched: Matched{flow: agentdoc.FlowDeviceSignin, requestID: id}}
+			got, err := e.Confirm(row.matched)
+			if !errors.Is(err, row.want) || (row.want != nil && got != Confirmation{}) || (row.want == nil && got.Text != "1FVD-K9QF") {
+				t.Fatalf("Confirm = %+v, %v, want %v", got, err, row.want)
+			}
+		})
 	}
 }

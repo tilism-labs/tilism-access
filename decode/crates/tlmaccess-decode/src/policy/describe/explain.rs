@@ -1,12 +1,13 @@
 //! The words of the description: what the owner reads at the top of the prompt, in the change sentence and in the details.
 
+use super::Described;
 use super::need::Need;
 use super::report::{Action, Kind, Report};
 use super::services::{console_moves, warned};
 use crate::change::operator_name;
 use crate::description::{Description, Detail};
 use crate::head::Step;
-use crate::headline::{Line, Ordered};
+use crate::headline::{Line, Ordered, order};
 use crate::policy::Doc;
 use crate::refusal::Refusal;
 use crate::show::{TenantHold, account_name, joined, number, sentence_list};
@@ -37,53 +38,61 @@ pub(super) struct Facts<'a> {
     /// `None` when no policy is stored.
     pub(super) against: Option<Against>,
     pub(super) report: &'a Report,
-    /// The headlines in signer.md's order.
-    pub(super) headlines: Ordered,
 }
 
-/// The description of a policy, and the change sentence and the rows of its comparison apart from it, which a publish
-/// batch shows of the policy that it signs.
+/// The texts of a policy's description apart from its headlines, which a publish batch shows of the policy that it
+/// signs beside its other documents, and which [`description`] puts together for a policy alone.
 pub(super) struct Told {
-    pub(super) description: Description,
+    /// The change sentence ([`change`]).
     pub(super) sentence: Option<Text>,
     /// The open values ([`open`]), which the description holds as its change.
     pub(super) open: Option<Text>,
+    /// The rows of the document and its comparison.
     pub(super) rows: Vec<Detail>,
+    /// Where the document stands against the stored policy ([`applies`]).
+    pub(super) applies: Text,
 }
 
-/// Builds the description of a policy.
+/// The texts of the description of a policy. The open values are the tenant when [`TenantHold::open`] opens it and
+/// the console URLs of a move ([`open`]).
+pub(super) fn told(facts: &Facts<'_>) -> Told {
+    Told {
+        sentence: change(facts),
+        open: open(facts),
+        rows: details(facts),
+        applies: applies(facts).text(),
+    }
+}
+
+/// Builds the description of a policy alone, which a plain `sign` shows. A publish batch builds its own from the same
+/// parts, so a refusal of this one never refuses a batch.
 ///
-/// It opens with the headlines, and the reason is the first of them that widens power ([`Ordered::reason`]). The open
-/// values are the tenant when [`TenantHold::open`] opens it and the console URLs of a move ([`open`]). The details
-/// start with the change sentence ([`change`]) and where the document stands against the stored policy ([`applies`]),
-/// and then hold what the document is and every row of the comparison.
+/// It opens with the headlines, and the reason is the first of them that widens power
+/// ([`Ordered::reason`]). The details start with the change sentence and where the
+/// document stands against the stored policy, and then hold what the document is and every row of the comparison.
 ///
 /// # Errors
 ///
 /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
-pub(super) fn description(facts: &Facts<'_>) -> Result<Told, Refusal> {
-    let sentence = change(facts);
-    let open = open(facts);
-    let rows = details(facts);
-    let told = sentence
+pub(super) fn description(described: &Described) -> Result<Description, Refusal> {
+    let headlines: Ordered = order(Vec::new(), vec![described.headlines.clone()], Vec::new());
+    let details = described
+        .sentence
         .iter()
         .map(|sentence| Detail::labelled("what changed", sentence.clone()))
-        .chain([Detail::labelled("what this applies", applies(facts).text())])
-        .chain(rows.iter().cloned())
+        .chain([Detail::labelled(
+            "what this applies",
+            described.applies.clone(),
+        )])
+        .chain(described.rows.iter().cloned())
         .collect();
-    let description = Description::new(
-        facts.headlines.reason(),
+    Description::new(
+        headlines.reason(),
         Text::fixed("Policy"),
-        facts.headlines.lines().to_vec(),
-        open.clone(),
-        told,
-    )?;
-    Ok(Told {
-        description,
-        sentence,
-        open,
-        rows,
-    })
+        headlines.into_lines(),
+        described.open.clone(),
+        details,
+    )
 }
 
 /// The values of a policy that the owner compares (signer.md, "Approval headlines", items 5 and 6 of the open values):

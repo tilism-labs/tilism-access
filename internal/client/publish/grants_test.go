@@ -50,7 +50,9 @@ func serverWorld(t *testing.T, fault string) (w *world, web1Cert string) {
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the first publish: %v", err)
 	}
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	var narrowing string
+	w.narrowing, narrowing = ed25519Signer(t)
+	sync := keyLineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	hostSigner, hostLine := ed25519Signer(t)
 	web1Cert = hostCertLine(t, hostSigner.PublicKey())

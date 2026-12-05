@@ -30,17 +30,42 @@ func TestPutRefusesAWholeRecordPastTheBytesOfTheFileAndItsScopeCantBeChecked(t *
 	}
 	most := maxRecordBytes/commonv1.MaxRecordObject + 1
 	i := 0
-	for i < most && set.Put(record(i)) {
+	for i < most && set.Put(record(i), []string{"web1"}) {
 		i++
 	}
-	if i == 0 || i == most || set.Len() != i {
-		t.Fatalf("the set took %d records of %d bytes and holds %d, want a refusal under %d records", i, commonv1.MaxRecordObject, set.Len(), most)
+	if refused, ok := set.Get(record(i).ID); i == 0 || i == most || set.Len() != i+1 || !ok || refused.Whole() || !refused.Refused {
+		t.Fatalf("the set took %d records of %d bytes and holds %d, the refused one as %+v, want a refusal under %d records and that one kept by its ID", i, commonv1.MaxRecordObject, set.Len(), refused, most)
 	}
 	if err := Save(owner, set); err != nil {
 		t.Errorf("Save of a set that Put held to its bound = %v", err)
 	}
 	if !set.PastBound("web1") || set.PastBound("web2") {
 		t.Errorf("web1 is past the bound %v and web2 %v, want only web1", set.PastBound("web1"), set.PastBound("web2"))
+	}
+}
+
+func TestRetainDropsAScopePastTheBoundThatNoServerOfTheHeadIsJudgedBy(t *testing.T) {
+	t.Parallel()
+	set, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := []string{"web1", "web2"}
+	put := func(host string, i int) {
+		obj := fmt.Appendf(nil, "record %d of %s", i, host)
+		set.Put(Record{ID: bundle.RecordID(obj), Scope: names.ScopeServerPrefix + host, Namespace: bundle.NamespaceRevokeAgent, Object: obj}, head)
+	}
+	for i := range MaxRecords + 1 {
+		put("web1", i)
+	}
+	put("web2", 0)
+	if set.Len() != MaxRecords || !set.PastBound("web2") {
+		t.Fatalf("the set holds %d records and web2 is past the bound %v, want %d and web2 past it", set.Len(), set.PastBound("web2"), MaxRecords)
+	}
+	set.SetHost("web2", Host{Mark: 1})
+	set.Retain([]string{"web1"})
+	if !set.PastBound("web1") || set.PastBound("web2") || set.Host("web2") != (Host{}) {
+		t.Errorf("web1 is past the bound %v, web2 %v, and the set carries %+v of web2, want only web1 past it and nothing of web2", set.PastBound("web1"), set.PastBound("web2"), set.Host("web2"))
 	}
 }
 

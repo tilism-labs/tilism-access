@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 
 	"connectrpc.com/connect/v2"
@@ -44,10 +43,11 @@ func signinGaveUp(label string) string {
 	return fmt.Sprintf("This device took no policy from this join. Its key may already be in your policy, because your other device publishes it when the codes match: run tilism key revoke %s on another of your devices to remove it", label)
 }
 
-// signinJoinRunDoc always prints every key, with null for a value that the stop gives none.
+// signinJoinRunDoc always prints every key, with null for a value that the stop gives none, the label of a device that
+// holds no record included.
 type signinJoinRunDoc struct {
 	V             int     `json:"v"`
-	Label         string  `json:"label"`
+	Label         *string `json:"label"`
 	Code          *string `json:"code"`
 	Payload       *string `json:"payload"`
 	InputResult   *string `json:"input_result"`
@@ -66,8 +66,9 @@ type signinRun struct {
 }
 
 // continueSigninJoin is every finish after `request-sent`. No record is the stop `expired`, an end that the record keeps is
-// printed again, and a run past the request's `ts` plus 600 by this device's clock ends `run-ended`. Otherwise it takes the
-// first answer and ends at a second one, reveals N once, and then takes the owner's input or shows the code.
+// printed again, and a run past the request's `ts` plus 600 by this device's clock takes only the confirmation of a signer
+// that reads it, or ends `run-ended`. Otherwise it takes the first answer and ends at a second one, reveals N once, and
+// then takes the owner's input or shows the code.
 func (p Publisher) continueSigninJoin(ctx context.Context, in machine.SetupInput) error {
 	lock, err := in.Lock.LockOwner(in.Paths)
 	if err != nil {
@@ -79,7 +80,7 @@ func (p Publisher) continueSigninJoin(ctx context.Context, in machine.SetupInput
 	case err != nil:
 		return err
 	case !found:
-		return p.signinJoinStop(nil, signinStopExpired, errStartAgain)
+		return signinRun{p: p}.expired(errStartAgain)
 	case rec.Ended != "":
 		return signinRun{p: p, rec: rec}.printEnd(nil)
 	}
@@ -88,9 +89,9 @@ func (p Publisher) continueSigninJoin(ctx context.Context, in machine.SetupInput
 	case err != nil:
 		return err
 	case rec.Matched:
-		return r.takeBaseline(ctx)
+		return r.takeBaseline(ctx, true)
 	case !p.Admin.Now().Before(rec.End()):
-		return r.end(join.SigninEndRunEnded, nil)
+		return r.afterRun(ctx)
 	}
 	served, err := r.read(ctx)
 	if err != nil {
@@ -142,7 +143,7 @@ func (r signinRun) read(ctx context.Context) (*ownerv1.StoredJoinRequest, error)
 	served, err := coordinator.GetJoinRequest(ctx, r.service, r.rec.Tenant, r.tokens.Read, r.rec.RequestID)
 	switch {
 	case coordinator.Unauthenticated(err), connect.CodeOf(err) == connect.CodeNotFound:
-		return nil, r.p.signinJoinStop(nil, signinStopExpired, errSigninNotStored)
+		return nil, r.expired(errSigninNotStored)
 	case err != nil:
 		return nil, fmt.Errorf("the coordination service did not answer the read of this device's join request, so nothing was revealed: %w", err)
 	case !bytes.Equal(served.GetRequest().GetPayload(), r.rec.Request):
@@ -188,7 +189,7 @@ func (r signinRun) input(ctx context.Context, revealed bool) error {
 	var judged error
 	switch {
 	case f.ScanStdin || f.ScanFile != "":
-		scan, err := r.inputBytes(f.ScanStdin, f.ScanFile, "the scan", join.ReadScanInput)
+		scan, err := localstate.ReadOwnerInput(r.p.Admin.In, f.ScanStdin, f.ScanFile, "the scan", "nothing was taken", join.ReadScanInput)
 		if err != nil {
 			return err
 		}
@@ -198,7 +199,7 @@ func (r signinRun) input(ctx context.Context, revealed bool) error {
 			return r.swap(ctx, view, scan)
 		}
 	case f.CodeStdin || f.CodeFile != "":
-		typed, err := r.inputBytes(f.CodeStdin, f.CodeFile, "the code that was typed", localstate.ReadCodeInput)
+		typed, err := localstate.ReadOwnerInput(r.p.Admin.In, f.CodeStdin, f.CodeFile, "the code that was typed", "nothing was taken", localstate.ReadCodeInput)
 		if err != nil {
 			return err
 		}
@@ -208,7 +209,7 @@ func (r signinRun) input(ctx context.Context, revealed bool) error {
 	default:
 		judged = errNoOwnerInput
 	}
-	return r.confirm(ctx, view, conf, judged)
+	return r.confirm(ctx, view, judged)
 }
 
 func (r signinRun) confirmed(ctx context.Context, view join.SigninView, err error) error {
@@ -290,6 +291,12 @@ func (r signinRun) printEnd(reason error) error {
 	return r.show(doc, line)
 }
 
+// expired writes the later finish's stop `expired` as the run document and not [signinJoinFinishDoc], because the app
+// reads every later finish as 1 shape. It is exit 3 with line, the owner's way back, beside it.
+func (r signinRun) expired(line error) error {
+	return r.show(signinJoinRunDoc{Stop: signinStopExpired}, line)
+}
+
 // show prints doc beside line ([signinRun.write]), and is the run's exit 3.
 func (r signinRun) show(doc signinJoinRunDoc, line error) error {
 	if err := r.write(doc, line); err != nil {
@@ -302,10 +309,6 @@ func (r signinRun) write(doc signinJoinRunDoc, line error) error {
 	if line != nil {
 		say(r.p.Admin.Err, "tilism: %v\n", line)
 	}
-	doc.V, doc.Label = 1, r.rec.Label
+	doc.V, doc.Label = 1, nullIfEmpty(r.rec.Label)
 	return jsondoc.Write(r.p.Admin.Out, doc)
-}
-
-func (r signinRun) inputBytes(stdin bool, path, what string, read func(io.Reader) ([]byte, error)) ([]byte, error) {
-	return localstate.ReadOwnerInput(r.p.Admin.In, stdin, path, what, "nothing was taken", read)
 }

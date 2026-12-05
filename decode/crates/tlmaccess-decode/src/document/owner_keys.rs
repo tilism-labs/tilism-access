@@ -42,8 +42,10 @@ pub(crate) const READ_KEYS: Schema = Schema::list_at_most(&Schema::Object(&READ_
 
 /// The kind of an admin key that the owner designated as a recovery key (policydoc.md, "Recovery keys").
 pub(crate) const RECOVERY_KIND: &str = "recovery";
+/// The kind of an admin key that the owner's tool recorded as a key file (policydoc.md, "Admin keys").
+pub(crate) const KEY_FILE_KIND: &str = "software";
 /// The kinds of an admin key.
-pub(crate) const ADMIN_KINDS: [&str; 5] = ["se", "sk", "software", RECOVERY_KIND, "device"];
+pub(crate) const ADMIN_KINDS: [&str; 5] = ["se", "sk", KEY_FILE_KIND, RECOVERY_KIND, "device"];
 /// A read key signs with no touch, so it is a software or Secure Enclave key and never a FIDO key.
 pub(crate) const READ_KEY_TYPES: [KeyType; 2] = [KeyType::Ed25519, KeyType::EcdsaP256];
 
@@ -55,8 +57,9 @@ pub struct AdminKey {
     pub key: KeyLine,
     /// The owner's name for the key.
     pub label: String,
-    /// How the owner's tool recorded that the key is held, which no check, gate or decision may rely on, or `recovery`,
-    /// which is the owner's signed designation of the key's role and which the chain's recovery rule reads.
+    /// How the owner's tool recorded that the key is held, which no check, gate or decision may rely on except to take
+    /// trust away ([`AdminKey::is_key_file`]), or `recovery`, which is the owner's signed designation of the key's role
+    /// and which the chain's recovery rule reads.
     pub kind: String,
 }
 
@@ -64,6 +67,13 @@ impl AdminKey {
     /// Whether the owner designated the key as a recovery key.
     pub(crate) fn is_recovery(&self) -> bool {
         self.kind == RECOVERY_KIND
+    }
+
+    /// Whether the owner's tool recorded the key as a key file, which a closure leaves out (signin.md, "What a closure
+    /// needs"), because a stolen file signs with `ssh-keygen` and never meets a signer's prompt. The kind is the owner's
+    /// claim, so it is read only to count a key less, never more.
+    pub(crate) fn is_key_file(&self) -> bool {
+        self.kind == KEY_FILE_KIND
     }
 }
 

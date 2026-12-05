@@ -194,7 +194,7 @@ func (p *parsed) set(f Flag, vals []string) {
 		if again {
 			p.call.repeated = append(p.call.repeated, f.Name)
 		}
-		if f.Repeat {
+		if f.Repeat || f.KeepEvery {
 			vals = append(held, vals...)
 		}
 		p.call.flags[f.Name] = vals

@@ -33,6 +33,13 @@ type joinRequestFake struct {
 	answers  int
 	cancels  []ownerv1.CancelReason
 	onAnswer func(*ownerv1.StoredJoinRequest)
+	down     bool
+}
+
+func (j *joinRequestFake) fail() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.down = true
 }
 
 func (j *joinRequestFake) edit(change func(*ownerv1.StoredJoinRequest)) {
@@ -71,6 +78,9 @@ func (f *coordinatorFake) GetJoinRequest(_ context.Context, req *ownerv1.GetJoin
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.down {
+		return nil, connect.NewError(connect.CodeUnavailable, "the service is down")
+	}
 	stored, err := j.held(req.GetRequestId())
 	if err != nil {
 		return nil, err
@@ -135,13 +145,18 @@ var joinerNonce = bytes.Repeat([]byte{0x44}, agentdoc.NonceSize)
 // computed here with the framing of S() written out, so that it holds the approver's check to the spec and not to itself.
 func (w *inviteWorld) joinRequestOf(t *testing.T, head policydoc.Parsed, edit func(*agentdoc.JoinRequest)) (*ownerv1.StoredJoinRequest, joiner) {
 	t.Helper()
+	return w.joinRequestSignedBy(t, head, edit, nil)
+}
+
+func (w *inviteWorld) joinRequestSignedBy(t *testing.T, head policydoc.Parsed, edit func(*agentdoc.JoinRequest), signedBy ssh.Signer) (*ownerv1.StoredJoinRequest, joiner) {
+	t.Helper()
 	stored, req := w.signedJoinRequest(t, head, func(r *agentdoc.JoinRequest) {
 		r.Label = joinerLabel
 		if edit != nil {
 			edit(r)
 		}
 		r.Commit = commitOf(t, *r, joinerNonce)
-	}, nil)
+	}, signedBy)
 	key, err := names.KeyLine(req.Key)
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +236,24 @@ func (w *inviteWorld) publishedRun(t *testing.T, j joiner) {
 	}
 }
 
+var otherRequestID = strings.Repeat("3e", 16)
+
+func (w *inviteWorld) plantKept(t *testing.T, requestID string, raw []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.JoinRequestPinsDir, requestID+".kept"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *inviteWorld) plantKeptRequest(t *testing.T, requestID string, kept *ownerv1.StoredJoinRequest) {
+	t.Helper()
+	raw, err := proto.Marshal(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.plantKept(t, requestID, raw)
+}
+
 func (w *inviteWorld) confirmCodeOf(t *testing.T, j joiner) string {
 	t.Helper()
 	pins, err := join.OpenRequestPins(w.paths.Owner, w.clock.Now())
@@ -281,6 +314,16 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 				}
 				other, _ := w.joinRequestOf(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.TS-- })
 				w.co.joinRuns.edit(func(s *ownerv1.StoredJoinRequest) { proto.Reset(s); proto.Merge(s, other) })
+			}},
+		{name: "a kept answer in another spelling than a run writes is refused and nothing is answered again", wantErr: "is not one that a run writes", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				if res, err := w.approveRequest(t, j.req.Label, j, "", nil); err != nil || res.Waiting != RequestWaitReveal {
+					t.Fatalf("the first run returned %+v, %v", res, err)
+				}
+				file := filepath.Join(w.paths.Owner, localstate.JoinRequestPinsDir, j.req.RequestID+".answer")
+				if err := os.WriteFile(file, []byte(strings.Repeat("A", 2*agentdoc.NonceSize)+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}},
 		{name: "a request named after an invite that this device pinned is answered, and the invite's pin is left alone", answers: 1, kept: true,
 			before: func(t *testing.T, w *inviteWorld, j joiner) {
@@ -404,13 +447,50 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 				w.co.joinRuns.drop()
 				w.clock.advance(24 * time.Hour)
 				other, _ := w.joinRequestOf(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.TS-- })
-				planted, err := proto.Marshal(&ownerv1.StoredJoinRequest{Request: other.GetRequest(), Reveal: j.nonce, Identity: other.GetIdentity()})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(w.paths.Owner, localstate.JoinRequestPinsDir, j.req.RequestID+".kept"), planted, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				w.plantKeptRequest(t, j.req.RequestID, &ownerv1.StoredJoinRequest{Request: other.GetRequest(), Reveal: j.nonce, Identity: other.GetIdentity()})
+			}},
+		{name: "a rerun past 86,430 seconds of a request that the service still serves is Window", wantErr: "outside the clock window", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.clock.advance(join.ConfirmLife)
+			}},
+		{name: "a service that fails for the request is not answered from the kept request", wantErr: "could not be read", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.fail()
+				w.clock.advance(24 * time.Hour)
+			}},
+		{name: "a Reject of a request that the service dropped is not answered from the kept request and cancels nothing", wantErr: "could not be read", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+			},
+			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
+				return w.approveRequest(t, label, j, "", rejected)
+			}},
+		{name: "an I didn't do this for a request that the service dropped is not answered from the kept request and blocks nothing", wantErr: "could not be read", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.co.joinRuns.drop()
+				w.clock.advance(24 * time.Hour)
+			},
+			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
+				return w.approveRequest(t, label, j, "", notMe)
+			}},
+		{name: "a kept request that is not the live one is Stale at the check of the kept bytes", wantErr: "not the one that this device answered", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.clock.advance(631 * time.Second)
+				other, _ := w.joinRequestOf(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.TS-- })
+				w.plantKeptRequest(t, j.req.RequestID, &ownerv1.StoredJoinRequest{Request: other.GetRequest(), Reveal: j.nonce, Identity: other.GetIdentity()})
+			}},
+		{name: "a kept reveal that misses the commit is Commit at the check of the kept reveal", wantErr: "does not meet", answers: 1, kept: true,
+			before: func(t *testing.T, w *inviteWorld, j joiner) {
+				w.publishedRun(t, j)
+				w.clock.advance(631 * time.Second)
+				_, _, live := w.co.joinRuns.snapshot()
+				w.plantKeptRequest(t, j.req.RequestID, &ownerv1.StoredJoinRequest{Request: live.GetRequest(), Reveal: bytes.Repeat([]byte{0x45}, agentdoc.NonceSize), Identity: live.GetIdentity()})
 			}},
 		{name: "a rerun after a publish that never landed shows no code", wantErr: "outside the clock window", answers: 1, kept: true,
 			before: func(t *testing.T, w *inviteWorld, j joiner) {
@@ -484,27 +564,51 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		typed   string
-		yes     bool
-		again   bool
-		live    bool
-		blocked bool
-		wantErr string
-		cancels []ownerv1.CancelReason
+		name     string
+		typed    string
+		yes      bool
+		again    bool
+		live     bool
+		twice    bool
+		blocked  bool
+		wantErr  string
+		cancels  []ownerv1.CancelReason
+		plant    func(t *testing.T, w *inviteWorld, j joiner, second *ownerv1.StoredJoinRequest)
+		againErr string
+		said     string
 	}{
+		{name: "2 requests for the label ask nothing and answer nothing", twice: true, wantErr: errRequestsForLabel.Error()},
 		{name: "a no and a no reject the request", typed: "n\nn\n", wantErr: "is cancelled", cancels: []ownerv1.CancelReason{ownerv1.CancelReason_CANCEL_REASON_OWNER}},
 		{name: "a no and a yes to it was not me block the identity", typed: "n\ny\n", blocked: true},
 		{name: "a yes and the code publish the device and say the confirmation code", typed: "y\n", yes: true},
 		{name: "a run after the publish says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true},
 		{name: "a run after the publish within the request's 600 seconds says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true, live: true},
+		{name: "a kept file that does not decode is said and skipped, and the code is still shown", typed: "y\n", yes: true, again: true,
+			said: "A kept join request was skipped",
+			plant: func(t *testing.T, w *inviteWorld, _ joiner, _ *ownerv1.StoredJoinRequest) {
+				w.plantKept(t, otherRequestID, []byte{0xff, 0xff})
+			}},
+		{name: "a kept request of a device that the head does not hold is skipped, and the code is still shown", typed: "y\n", yes: true, again: true,
+			plant: func(t *testing.T, w *inviteWorld, j joiner, _ *ownerv1.StoredJoinRequest) {
+				stranger, _ := w.joinRequestOf(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.RequestID = otherRequestID })
+				w.plantKeptRequest(t, otherRequestID, &ownerv1.StoredJoinRequest{Request: stranger.GetRequest(), Reveal: j.nonce, Identity: stranger.GetIdentity()})
+			}},
+		{name: "a live request and a different kept request of the same device are refused with no code", typed: "y\n", yes: true, again: true, live: true,
+			againErr: "more than 1 request of a device that this device published has this name",
+			plant: func(t *testing.T, w *inviteWorld, j joiner, second *ownerv1.StoredJoinRequest) {
+				w.plantKeptRequest(t, otherRequestID, &ownerv1.StoredJoinRequest{Request: second.GetRequest(), Reveal: j.nonce, Identity: second.GetIdentity()})
+			}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := inviteWorldOn(t, sealedWorld(t))
-			stored, j := w.joinRequestOf(t, w.followed(t), nil)
+			signer, keyLine := ed25519Signer(t)
+			stored, j := w.joinRequestSignedBy(t, w.followed(t), func(r *agentdoc.JoinRequest) { r.Key = keyLine }, signer)
 			w.co.joinRequests = &ownerv1.ListJoinRequestsResponse{Requests: []*ownerv1.StoredJoinRequest{proto.CloneOf(stored)}}
+			if tc.twice {
+				w.co.joinRequests.Requests = append(w.co.joinRequests.Requests, proto.CloneOf(stored))
+			}
 			w.co.joinRuns = &joinRequestFake{stored: stored, onAnswer: func(s *ownerv1.StoredJoinRequest) {
 				s.Reveal, s.State = bytes.Clone(j.nonce), ownerv1.JoinRequestState_JOIN_REQUEST_STATE_REVEALED
 				code, err := agentdoc.SigninCode(tenant, j.req.RequestID, j.key, j.nonce, s.GetAnswer(), j.req.Head)
@@ -540,12 +644,23 @@ func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 				w.co.joinRuns.drop()
 				w.clock.advance(24 * time.Hour)
 			}
-			if err := w.publisher().ApproveDeviceInTerminal(t.Context(), j.req.Label, time.Second); err != nil {
-				t.Fatalf("the terminal run after the publish returned %v\n%s", err, w.out)
+			if tc.plant != nil {
+				second, _ := w.joinRequestSignedBy(t, w.followed(t), func(r *agentdoc.JoinRequest) {
+					*r = j.req
+					r.RequestID, r.TS = otherRequestID, r.TS-1
+				}, signer)
+				tc.plant(t, w, j, second)
+			}
+			err = w.publisher().ApproveDeviceInTerminal(t.Context(), j.req.Label, time.Second)
+			if (err == nil) != (tc.againErr == "") || (err != nil && !strings.Contains(err.Error(), tc.againErr)) {
+				t.Fatalf("the terminal run after the publish returned %v, want the error %q\n%s", err, tc.againErr, w.out)
 			}
 			want := "Type this confirmation code on the new device: " + join.FormatCode(w.confirmCodeOf(t, j))
-			if !strings.Contains(w.out.String(), want) || strings.Contains(w.out.String(), "Is this your new device") {
-				t.Errorf("the terminal run after the publish said %q, want %q and no question", w.out, want)
+			if said := strings.Contains(w.out.String(), want); said != (tc.againErr == "") || strings.Contains(w.out.String(), "Is this your new device") {
+				t.Errorf("the terminal run after the publish said %q, want the code %v and no question", w.out, tc.againErr == "")
+			}
+			if !strings.Contains(w.out.String(), tc.said) {
+				t.Errorf("the terminal run after the publish said %q, want it to say %q", w.out, tc.said)
 			}
 		})
 	}

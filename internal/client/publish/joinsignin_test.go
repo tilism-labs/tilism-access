@@ -2,6 +2,7 @@ package publish
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -57,14 +58,34 @@ func TestTheBeginKeepsTheVerifierAndPrintsOnlyItsChallengesAddress(t *testing.T)
 	}
 }
 
-func TestTheBeginRefusesAnInviteJoinThatHasNotEnded(t *testing.T) {
-	r := signinBeginRig(t)
-	r.writeRecord(t, strings.Repeat("3f", 16), func(rec *join.DeviceJoinRecord) { rec.End = "" })
-	ctx := signer.WithCallbacks(t.Context(), r.app.sign, signertest.Check)
-	if err := r.publisher.SigninJoin(ctx, r.in); !errors.Is(err, errSigninJoinInvite) {
-		t.Fatalf("SigninJoin = %v, want %v", err, errSigninJoinInvite)
+func TestTheBeginRefusesAJoinThatHasNotEnded(t *testing.T) {
+	tests := []struct {
+		name string
+		rig  func(t *testing.T) (*joinRig, context.Context)
+		want error
+	}{
+		{"an invite's join with no end", func(t *testing.T) (*joinRig, context.Context) {
+			r := signinBeginRig(t)
+			r.writeRecord(t, strings.Repeat("3f", 16), func(rec *join.DeviceJoinRecord) { rec.End = "" })
+			return r, signer.WithCallbacks(t.Context(), r.app.sign, signertest.Check)
+		}, errSigninJoinInvite},
+		{"a sign-in join whose request was sent", func(t *testing.T) (*joinRig, context.Context) {
+			w := newSigninWorld(t, false)
+			w.in.SigninJoin = &machine.SigninJoinFlags{Begin: true, Console: "https://console.example.test"}
+			w.in.Confirmed = machine.ConfirmedAccount{URL: joinURL, Pin: joinPin}
+			w.in.Owner = machine.OwnerKey{App: true, Label: "desktop"}
+			return w.joinRig, w.ctx
+		}, errSigninJoinLive},
 	}
-	if _, err := os.Stat(filepath.Join(r.paths.Owner, localstate.SigninJoinVerifierFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the run file exists after a refusal: %v", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r, ctx := tc.rig(t)
+			if err := r.publisher.SigninJoin(ctx, r.in); !errors.Is(err, tc.want) {
+				t.Fatalf("SigninJoin = %v, want %v", err, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(r.paths.Owner, localstate.SigninJoinVerifierFile)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the run file exists after a refusal: %v", err)
+			}
+		})
 	}
 }

@@ -12,6 +12,12 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 )
 
+func TestAKeyFileWithAnEmptyPassphrasePathIsAKeyFileWithoutAPassphraseFile(t *testing.T) {
+	if _, err := TakeCallRecoveryKey(filepath.Join(t.TempDir(), "recovery-1"), ""); !errors.Is(err, errCallRecoveryFlags) {
+		t.Errorf("TakeCallRecoveryKey(file, \"\") = %v, want %v", err, errCallRecoveryFlags)
+	}
+}
+
 func TestARefusedRecoveryKeyFileNamesTheRunThatGaveIt(t *testing.T) {
 	want, err := ssh.NewPublicKey(&signertest.Key("the phone's recovery-1").PublicKey)
 	if err != nil {

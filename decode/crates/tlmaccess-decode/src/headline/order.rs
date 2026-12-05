@@ -15,6 +15,9 @@ const SHOWN: usize = 4;
 /// same room (signer.md, "Approval headlines").
 const FOLDS_AT_LEAST: usize = 2;
 
+/// What ends a reason that was cut to fit, which ends with no period because a reason may not.
+const CUT: &str = " [...]";
+
 /// The 1 headline of an approval whose documents change nothing, because a description holds at least 1.
 const NOTHING: &str = "This changes nothing that anyone can do";
 
@@ -98,26 +101,66 @@ impl Headline {
     }
 }
 
+/// 1 line of item 1, the lines of a change that drops a key that signs records, with its class. Its words are
+/// `revocation.md`'s and it never folds, but a line that gives access back widens power as a document's headline
+/// does (signer.md, "Approval headlines", step 1), so it can lead the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DropLine {
+    class: Class,
+    line: Line,
+    /// The line in the form of a verb phrase, for a line that can lead the reason. `revocation.md`'s words of such a
+    /// line are a statement ("the key K regains ..."), which no OS prompt reads after "Tilism Access is trying to".
+    /// Every other line leads as it is written.
+    reason: Option<Line>,
+}
+
+impl DropLine {
+    pub(crate) const fn new(class: Class, line: Line) -> Self {
+        Self {
+            class,
+            line,
+            reason: None,
+        }
+    }
+
+    /// A line that gives access back, whose `reason` is the same words as a verb phrase, such as "let the key K regain
+    /// ...".
+    pub(crate) const fn giving(line: Line, reason: Line) -> Self {
+        Self {
+            class: Class::Widens,
+            line,
+            reason: Some(reason),
+        }
+    }
+
+    /// The line's words as the batch lists them.
+    pub(crate) fn as_str(&self) -> &str {
+        self.line.as_str()
+    }
+
+    /// What the reason takes from the line when it leads.
+    fn lead(&self) -> &Line {
+        self.reason.as_ref().unwrap_or(&self.line)
+    }
+}
+
 /// The headlines of an approval in signer.md's order, and which of them the OS prompt's reason names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ordered {
     lines: Vec<Line>,
-    /// The place in `lines` of the first headline that widens power, or 0 when none does. The Touch ID dialog shows
-    /// only the reason, so a reason taken by field order could name a rename while the same signature adds a key.
-    lead: usize,
+    /// What the reason is made from: the first headline that widens power, or the first line when none does. The Touch
+    /// ID dialog shows only the reason, so a reason taken by field order could name a rename while the same signature
+    /// adds a key.
+    lead: Option<Line>,
 }
 
 impl Ordered {
     /// The OS prompt's reason: [`reason_from`] with the first widening headline in the place of the first headline.
     pub(crate) fn reason(&self) -> Text {
-        reason_of(self.lines.get(self.lead), self.lines.len())
+        reason_of(self.lead.as_ref(), self.lines.len())
     }
 
     /// The headlines, in order.
-    pub(crate) fn lines(&self) -> &[Line] {
-        &self.lines
-    }
-
     pub(crate) fn into_lines(self) -> Vec<Line> {
         self.lines
     }
@@ -131,10 +174,12 @@ impl Ordered {
 /// never folds, because `revocation.md` shows each of its lines. An approval with no headline at all opens with
 /// [`NOTHING`].
 ///
-/// The reason's headline is the first of the documents' and the followed versions' that widens power, in that order,
-/// and the approval's first line when none does. A line of `item1` holds no class, so it leads only then.
+/// The reason's headline is the first of item 1's, the documents' and the followed versions' that widens power, in that
+/// order, and the approval's first line when none does, so a dropped key's entry that regains a login leads the reason
+/// over a document's widening. A line of item 1 that widens leads in its own verb phrase ([`DropLine::giving`]), as
+/// every other reason reads after "Tilism Access is trying to".
 pub(crate) fn order(
-    item1: Vec<Line>,
+    item1: Vec<DropLine>,
     documents: Vec<Vec<Headline>>,
     followed: Vec<Vec<Headline>>,
 ) -> Ordered {
@@ -165,11 +210,14 @@ pub(crate) fn order(
         .filter(|(at, _)| !folded.contains(at))
         .map(|(_, headline)| headline)
         .collect();
-    let lead = kept
-        .iter()
-        .position(|headline| headline.class == Class::Widens)
-        .map_or(0, |at| item1.len() + at);
-    let mut lines = item1;
+    let widens = |class: Class| class == Class::Widens;
+    let widening = (item1.iter().find(|item| widens(item.class)))
+        .map(|item| item.lead().clone())
+        .or_else(|| {
+            let headline = kept.iter().find(|headline| widens(headline.class));
+            headline.map(|headline| headline.line.clone())
+        });
+    let mut lines: Vec<Line> = item1.into_iter().map(|item| item.line).collect();
     lines.extend(kept.into_iter().map(|headline| headline.line));
     if more > 0 {
         lines.push(Line::join([
@@ -181,13 +229,15 @@ pub(crate) fn order(
     if lines.is_empty() {
         lines.push(Line::fixed(NOTHING));
     }
+    let lead = widening.or_else(|| lines.first().cloned());
     Ordered { lines, lead }
 }
 
 /// The OS prompt's reason, the phrase after "Tilism Access is trying to": the first headline with its first letter
-/// lowered and a final period dropped, when that is a phrase that the prompt takes (a lowercase start, no final period,
-/// at most [`REASON_LIMIT`] characters), and otherwise "approve 1 change" or "approve N changes" by the number of
-/// headlines. So a reason never refuses a description whose headlines are good. It is the reason of a fixed form, whose
+/// lowered and a final period dropped, when that is a phrase that the prompt takes (a lowercase start and no final
+/// period), cut to fit [`REASON_LIMIT`] characters at a word, and otherwise "approve 1 change" or "approve N changes"
+/// by the number of headlines. So a reason never refuses a description whose headlines are good, and a long widening
+/// still names who gains in the dialog, which shows only the reason. It is the reason of a fixed form, whose
 /// headlines carry no class, and headlines that [`order`] built take theirs from [`Ordered::reason`].
 pub(crate) fn reason_from(headlines: &[Line]) -> Text {
     reason_of(headlines.first(), headlines.len())
@@ -206,16 +256,20 @@ fn reason_of(lead: Option<&Line>, count: usize) -> Text {
         })
 }
 
-/// `line` as a reason, or `None` when it can't be one.
+/// `line` as a reason, or `None` when it can't be one, which a line with no space to cut at within the limit can't.
 fn as_reason(line: &str) -> Option<Text> {
     let line = line.strip_suffix('.').unwrap_or(line);
     let mut chars = line.chars();
     let first = chars.next()?.to_ascii_lowercase();
     let phrase = escape(&format!("{first}{}", chars.as_str()));
-    let fits = first.is_ascii_lowercase()
-        && !phrase.as_str().ends_with('.')
-        && phrase.as_str().len() <= REASON_LIMIT;
-    fits.then_some(phrase)
+    if !first.is_ascii_lowercase() || phrase.as_str().ends_with('.') {
+        return None;
+    }
+    if phrase.as_str().len() <= REASON_LIMIT {
+        return Some(phrase);
+    }
+    let words = phrase.words_within(REASON_LIMIT - CUT.len())?;
+    Some(Text::join([words, Text::fixed(CUT)]))
 }
 
 #[cfg(test)]
@@ -297,10 +351,15 @@ mod tests {
             headline("hosts", "a", Some(Class::Neutral)),
         ];
         let followed = vec![headline("agents", "y", Some(Class::Widens))];
-        let got = order(vec![Line::fixed("dropped")], vec![document], vec![followed]).into_lines();
+        let got = order(
+            vec![DropLine::new(Class::Narrows, Line::fixed("dropped"))],
+            vec![document],
+            vec![followed],
+        )
+        .into_lines();
         assert_eq!(lines(&got), ["dropped", "z", "a", "b", "y"]);
         assert_eq!(
-            lines(order(Vec::new(), Vec::new(), Vec::new()).lines()),
+            lines(&order(Vec::new(), Vec::new(), Vec::new()).into_lines()),
             [NOTHING]
         );
     }
@@ -322,40 +381,64 @@ mod tests {
             "Rename laptop's admin key to desk",
             Class::Neutral,
         );
+        let emergency = line(
+            "break_glass",
+            "Add emergency key SHA256:x for every server",
+            Class::Widens,
+        );
+        let dropped = |class, words| DropLine::new(class, Line::fixed(words));
         let rows = [
             (
                 "a rename and an emergency key",
-                vec![
-                    rename.clone(),
-                    line(
-                        "break_glass",
-                        "Add emergency key SHA256:x for every server",
-                        Class::Widens,
-                    ),
-                ],
+                Vec::new(),
+                vec![rename.clone(), emergency.clone()],
                 "add emergency key SHA256:x for every server",
             ),
             (
                 "a rename and a narrowing",
+                Vec::new(),
                 vec![rename, line("hosts", "Remove host s1", Class::Narrows)],
                 "rename laptop's admin key to desk",
             ),
+            (
+                "a dropped key's entry that regains a login, after 1 that loses it, and an emergency key",
+                vec![
+                    dropped(
+                        Class::Narrows,
+                        "the key SHA256:y loses every login it gives again.",
+                    ),
+                    DropLine::giving(
+                        Line::fixed("the key SHA256:z regains every login it gives."),
+                        Line::fixed("let the key SHA256:z regain every login it gives"),
+                    ),
+                ],
+                vec![emergency],
+                "let the key SHA256:z regain every login it gives",
+            ),
         ];
-        for (name, document, want) in rows {
-            let got = order(Vec::new(), vec![document], Vec::new());
+        for (name, item1, document, want) in rows {
+            let got = order(item1, vec![document], Vec::new());
             assert_eq!(got.reason().as_str(), want, "{name}");
         }
     }
 
     #[test]
-    fn the_reason_is_the_first_headline_when_it_fits_and_a_count_otherwise() {
-        let long: &'static str =
-            Box::leak(format!("Add {}.", "a".repeat(REASON_LIMIT)).into_boxed_str());
+    fn the_reason_is_the_first_headline_cut_at_a_word_to_fit_and_a_count_when_it_is_no_phrase() {
+        let login: &'static str = Box::leak(
+            format!(
+                "Log you in as deploy@s1 and deploy@s2 for 12 hours, with any command, from any address, with permit-pty (SHA256:{})",
+                "A".repeat(43)
+            )
+            .into_boxed_str(),
+        );
         let rows: [(&[&'static str], &str); 5] = [
             (&["Read your account"], "read your account"),
             (&["Sign 1 browser in.", "Other"], "sign 1 browser in"),
             (&["3 servers lose access"], "approve 1 change"),
-            (&[long, "Other"], "approve 2 changes"),
+            (
+                &[login, "Other"],
+                "log you in as deploy@s1 and deploy@s2 for 12 hours, with any command, from any address, with permit-pty [...]",
+            ),
             (&["Ends with 2 periods.."], "approve 1 change"),
         ];
         for (headlines, want) in rows {

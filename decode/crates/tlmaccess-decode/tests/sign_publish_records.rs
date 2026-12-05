@@ -1165,13 +1165,20 @@ fn more_than_16_regaining_entries_lead_with_a_count_headline() {
         .collect();
     let mut chunks = case.take(&[POLICY_PAIR, DB1, WEB1]);
     chunks.extend(case.dropped_entry(1_690_000_004, &add));
-    let headlines = headlines(&described(&case, &framed(&chunks)));
+    let decoded = described(&case, &framed(&chunks));
+    let headlines = headlines(&decoded);
     let tablet = TABLET;
     assert_eq!(
         headlines.first(),
         Some(&format!(
             "17 revocations that only {tablet} signed stop when this takes effect, giving back access that 17 revocation entries took away on every server of the tenant."
         ))
+    );
+    assert_eq!(
+        decoded.description().reason(),
+        format!(
+            "let 17 revocations that only {tablet} signed stop when this takes effect, giving back access that 17 [...]"
+        )
     );
     let joined = headlines.get(1).expect("the joined headlines");
     assert_eq!(joined.matches(" regains ").count(), 17, "{joined}");

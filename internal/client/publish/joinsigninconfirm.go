@@ -19,28 +19,57 @@ var (
 	errSignerOtherConfirm  = errors.New("the signer answered a confirmation code that is not this device's own")
 )
 
-// confirm asks a signer that reads the confirmation ([signinRun.signerConfirm]), and the run then takes the signer's
-// answer and never the owner's input. Only a signer that reads none leaves the run to judged.
-func (r signinRun) confirm(ctx context.Context, view join.SigninView, conf *join.ConfirmReader, judged error) error {
-	code, err := r.signerConfirm(ctx)
-	switch {
-	case errors.Is(err, signer.ErrReadJoinConfirmUnsupported) && errors.Is(judged, errNoOwnerInput):
-		return r.showCode(view, "", "", nil)
-	case errors.Is(err, signer.ErrReadJoinConfirmUnsupported):
-		return r.confirmed(ctx, view, judged)
-	case errors.Is(err, errSigninHeadNotServed):
-		return r.showCode(view, "", "", err)
-	case errors.Is(err, signer.ErrConfirmRefused):
-		return r.end(join.SigninEndRefused, err)
-	case err != nil:
-		return err
+// confirm asks a signer that reads the confirmation ([signinRun.signerConfirm]), and the run then takes the signer's answer
+// and never the owner's input. Only a signer that reads none, or a helper that answered `unknown command` in this run,
+// leaves the run to judged.
+func (r signinRun) confirm(ctx context.Context, view join.SigninView, judged error) error {
+	if r.signerReads() {
+		code, err := r.signerConfirm(ctx)
+		switch {
+		case err == nil:
+			return r.confirmedBySigner(ctx, view, code)
+		case errors.Is(err, errSigninHeadNotServed):
+			return r.showCode(view, "", "", err)
+		case errors.Is(err, signer.ErrConfirmRefused):
+			return r.end(join.SigninEndRefused, err)
+		case !errors.Is(err, signer.ErrReadJoinConfirmUnsupported):
+			return err
+		}
 	}
-	return r.confirmedBySigner(ctx, conf, code)
+	if errors.Is(judged, errNoOwnerInput) {
+		return r.showCode(view, "", "", nil)
+	}
+	return r.confirmed(ctx, view, judged)
 }
 
-// confirmedBySigner holds code, the signer's answer to `read-join-confirm`, to the run's own confirmation: a match takes the
-// baseline, the run's end ends it `run-ended`, and any other answer ends it `refused` with no baseline.
-func (r signinRun) confirmedBySigner(ctx context.Context, conf *join.ConfirmReader, code string) error {
+// afterRun is a finish past the run's end, when only step 5 is left, for a signer that reads the confirmation, until the
+// request's `ts` plus [join.ConfirmWindow]. It reads no request and reveals nothing, because the service takes the request's
+// key only for the run's 600 seconds. Every other finish ends `run-ended`.
+func (r signinRun) afterRun(ctx context.Context) error {
+	if !r.signerReads() || !r.rec.Revealed || !r.p.Admin.Now().Before(r.rec.ConfirmEnd()) {
+		return r.end(join.SigninEndRunEnded, nil)
+	}
+	view, err := r.rec.View()
+	if err != nil {
+		return err
+	}
+	return r.confirm(ctx, view, join.ErrSigninEnded)
+}
+
+// signerReads is the 1 judge of whether the admin key's signer reads the confirmation itself: an exec helper, because a key
+// file or an sk key keeps no baseline, that has not answered `unknown command`. It reads only the key's config and the
+// record, so the run decides before it fetches the head or opens the key.
+func (r signinRun) signerReads() bool { return r.key.Signer.IsExecHelper() && !r.rec.SignerReadsNone }
+
+// confirmedBySigner holds code, the signer's answer to `read-join-confirm`, to the run's own confirmation: a match takes
+// the baseline, the end of the confirmation's window ([join.SigninJoinRecord.ConfirmEnd]) ends it `run-ended`, and any
+// other answer ends it `refused` with no baseline.
+func (r signinRun) confirmedBySigner(ctx context.Context, view join.SigninView, code string) error {
+	conf, err := view.ConfirmReader(r.rec.ConfirmEnd())
+	if err != nil {
+		return err
+	}
+	defer conf.Forget()
 	switch err := conf.Match([]byte(code), r.p.Admin.Now()); {
 	case err == nil:
 		return r.matched(ctx)
@@ -51,12 +80,9 @@ func (r signinRun) confirmedBySigner(ctx context.Context, conf *join.ConfirmRead
 }
 
 // signerConfirm is the confirmation code that the admin key's signer reads from the owner on its own surface, once it has
-// shown the keys of the committed head. A signer that answered `unknown command` once is
-// [signer.ErrReadJoinConfirmUnsupported] on every later run with no call, because the record keeps that it reads none.
+// shown the keys of the committed head. It is called only for a signer that [signinRun.signerReads], so a helper's
+// `unknown command` is the only [signer.ErrReadJoinConfirmUnsupported] that it answers.
 func (r *signinRun) signerConfirm(ctx context.Context) (string, error) {
-	if r.rec.SignerReadsNone {
-		return "", signer.ErrReadJoinConfirmUnsupported
-	}
 	s, err := keys.Load(r.in.Paths.Owner)
 	if err != nil {
 		return "", err

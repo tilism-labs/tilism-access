@@ -841,5 +841,5 @@ func showChange(w io.Writer, head, next policydoc.Doc, diff []policy.Change, sam
 			widening++
 		}
 	}
-	say(w, "%d of these changes widen access.\n", widening)
+	say(w, "%d of the policy's changes widen access.\n", widening)
 }

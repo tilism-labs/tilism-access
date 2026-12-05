@@ -162,7 +162,7 @@ func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
 		marked    bool
 		counted   string
 	}{
-		{"a new role", "", changedFile, false, `+ the role "deploy"`, true, "1 of these changes widen access.\n"},
+		{"a new role", "", changedFile, false, `+ the role "deploy"`, true, "1 of the policy's changes widen access.\n"},
 		{"a new expiry alone", "", "hosts: {}\n", true, "It changes nothing in the policy", false, ""},
 		{"the same emergency keys in another order", "hosts: {}\nbreak_glass: [" + one + ", " + two + "]\n", "hosts: {}\nbreak_glass: [" + two + ", " + one + "]\n", false,
 			"It changes only the order of entries, which grants nothing new.", false, ""},
@@ -188,7 +188,7 @@ func TestLaterPublishShowsWhatWidensBeforeAnythingIsSigned(t *testing.T) {
 			if got := strings.Contains(w.out.String(), "(widens access)"); got != tc.marked {
 				t.Errorf("the change is marked as widening access = %v, want %v", got, tc.marked)
 			}
-			if (tc.counted != "" && !strings.HasSuffix(w.out.String(), tc.counted+"Sign and publish this? [y/N] ")) || (tc.counted == "" && strings.Contains(w.out.String(), "of these changes")) {
+			if (tc.counted != "" && !strings.HasSuffix(w.out.String(), tc.counted+"Sign and publish this? [y/N] ")) || (tc.counted == "" && strings.Contains(w.out.String(), "of the policy's changes")) {
 				t.Errorf("the owner was shown %q, want the count %q as the last line before the question", w.out.String(), tc.counted)
 			}
 			if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) || len(w.co.requests) != 1 {

@@ -13,6 +13,8 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
@@ -22,19 +24,25 @@ import (
 )
 
 // MaxRecords is above what 1 host's check keeps, so a store past it can't run rather than grow without end, and [Save]
-// refuses a file past maxFile whatever it holds.
+// refuses a file past MaxFile whatever it holds. The records kept by their ID as refused have a room of their own, so that
+// the record that the bound refuses always fits by its ID.
 const (
 	MaxRecords     = 40_000
-	maxFile        = 32 << 20
-	maxRecordBytes = maxFile - 1<<20
+	MaxFile        = 32 << 20
+	maxRecordBytes = MaxFile - 1<<20
+	maxRefused     = bundle.MaxHostRecords
 )
+
+var refusedRoom = maxRefused * encodedSize(Record{
+	ID: "sha256:" + strings.Repeat("f", 64), Scope: names.ScopeServerPrefix + strings.Repeat("a", 64), Posted: true, Spends: math.MaxInt64, Refused: true,
+})
 
 // ErrUnreadable is a kept set that can't be read or is past its bounds, which no check judges a host by.
 var ErrUnreadable = errors.New("the records that this device has seen can't be read")
 
 // Record is 1 kept record, whole with Namespace, Object and the verified Keys, or by its ID alone with Spends, the latest
-// `not_after` of its entries in Unix seconds, or 0 when no mark spends it. Lacked is the number of the latest tenant-wide
-// pass that completed without the record, or 0.
+// `not_after` of its entries in Unix seconds, or 0 when no mark spends it. Refused is one kept by its ID because the set's bound
+// refused it whole, which leaves the hosts of its scope past the bound while it is kept so.
 type Record struct {
 	ID        string   `json:"id"`
 	Scope     string   `json:"scope"`
@@ -43,6 +51,7 @@ type Record struct {
 	Keys      []string `json:"keys,omitempty"`
 	Object    []byte   `json:"object,omitempty"`
 	Spends    int64    `json:"spends,omitempty"`
+	Refused   bool     `json:"refused,omitempty"`
 	Lacked    uint64   `json:"lacked,omitempty"`
 }
 
@@ -55,25 +64,27 @@ func ScopeHolds(scope, host string) bool {
 	return scope == names.ScopeTenant || scope == names.ScopeServerPrefix+host
 }
 
-// Host is what the check carries of 1 host between runs. Mark is the `time_mark` of its latest verified report, which spends
-// kept records, and Behind is this device's clock in Unix seconds at the first run that did not pass since the last that did,
-// or 0.
+// Host is what the check carries of 1 host between runs. Key is the report key in wire form whose reports gave Mark, the
+// `time_mark` of the latest such report that verified, which spends kept records.
 type Host struct {
+	Key    string `json:"key,omitempty"`
 	Mark   uint64 `json:"mark,omitempty"`
 	Behind int64  `json:"behind,omitempty"`
 	Judged uint64 `json:"judged,omitempty"`
 }
 
 type Set struct {
-	records map[string]Record
-	hosts   map[string]Host
-	passes  uint64
-	size    int
-	full    map[string]int
+	records     map[string]Record
+	hosts       map[string]Host
+	passes      uint64
+	size        int
+	refused     int
+	refusedSize int
+	lost        map[string]bool
 }
 
 func newSet() *Set {
-	return &Set{records: map[string]Record{}, hosts: map[string]Host{}, full: map[string]int{}}
+	return &Set{records: map[string]Record{}, hosts: map[string]Host{}, lost: map[string]bool{}}
 }
 
 type file struct {
@@ -81,14 +92,14 @@ type file struct {
 	Records []Record        `json:"records"`
 	Hosts   map[string]Host `json:"hosts"`
 	Passes  uint64          `json:"passes,omitempty"`
-	Full    map[string]int  `json:"full,omitempty"`
+	Lost    []string        `json:"lost,omitempty"`
 }
 
 // Load reads the kept set from the owner state directory owner. A file that is not there is an empty set, and any other
-// failure, a file past [maxFile] or [MaxRecords] included, wraps [ErrUnreadable]. A scope past the bound that the set now has
-// room for is no longer past it.
+// failure, a file past [MaxFile] or [MaxRecords] included, wraps [ErrUnreadable]. A record that the bound refused stays kept
+// by its ID, whatever room the set has now.
 func Load(owner string) (*Set, error) {
-	raw, err := localstate.ReadFile(filepath.Join(owner, localstate.KeptFile), maxFile)
+	raw, err := localstate.ReadFile(filepath.Join(owner, localstate.KeptFile), MaxFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return newSet(), nil
 	}
@@ -105,14 +116,11 @@ func Load(owner string) (*Set, error) {
 	s := newSet()
 	s.passes = f.Passes
 	for _, r := range f.Records {
-		s.records[r.ID] = r
-		s.size += encodedSize(r)
+		s.put(r)
 	}
 	maps.Copy(s.hosts, f.Hosts)
-	for scope, need := range f.Full {
-		if !s.fits(need) {
-			s.full[scope] = need
-		}
+	for _, scope := range f.Lost {
+		s.lost[scope] = true
 	}
 	return s, nil
 }
@@ -135,15 +143,20 @@ func (f file) check() error {
 		}
 		last = r.ID
 	}
-	for name := range f.Hosts {
+	for name, h := range f.Hosts {
 		if !names.ValidLowerHost(name) {
 			return errors.New("it names a host that is no host name")
 		}
-	}
-	for scope, need := range f.Full {
-		if !names.ValidScope(scope) || need <= 0 || need > maxFile {
-			return errors.New("it holds a scope past its bound that names neither the tenant nor a server, or no record's size")
+		if _, err := names.KeyLine(h.Key); h.Key != "" && err != nil {
+			return fmt.Errorf("the report key of host %s: %w", name, err)
 		}
+	}
+	last = ""
+	for _, scope := range f.Lost {
+		if !names.ValidScope(scope) || scope <= last {
+			return errors.New("it holds a scope past its bound that names neither the tenant nor a server, or the scopes do not ascend")
+		}
+		last = scope
 	}
 	return nil
 }
@@ -155,7 +168,7 @@ func (r Record) check() error {
 	case !names.ValidScope(r.Scope):
 		return errors.New("its scope names neither the tenant nor a server")
 	case !r.Whole():
-		if r.Posted || r.Namespace != "" || len(r.Keys) > 0 || r.Spends < 0 {
+		if (r.Posted && !r.Refused) || r.Namespace != "" || len(r.Keys) > 0 || r.Spends < 0 {
 			return errors.New("a record kept by its ID holds more than its scope and spend")
 		}
 		return nil
@@ -163,8 +176,8 @@ func (r Record) check() error {
 		return errors.New("its namespace is not a record's")
 	case bundle.RecordID(r.Object) != r.ID:
 		return errors.New("its bytes are not those of its ID")
-	case r.Spends != 0:
-		return errors.New("a whole record holds a spend of its own")
+	case r.Spends != 0 || r.Refused:
+		return errors.New("a whole record holds a spend of its own or is refused")
 	case len(r.Object) > commonv1.MaxRecordObject:
 		return fmt.Errorf("its bytes are over the %d of a record", commonv1.MaxRecordObject)
 	case len(r.Keys) > sshsig.MaxSignatures:
@@ -178,10 +191,10 @@ func (r Record) check() error {
 	return nil
 }
 
-// Save writes s in place of the file, under the owner lock that the caller holds. A set past [MaxRecords] or [maxFile] is an
+// Save writes s in place of the file, under the owner lock that the caller holds. A set past [MaxRecords] or [MaxFile] is an
 // error and writes nothing, because a file that [Load] refuses would leave every check unable to run.
 func Save(owner string, s *Set) error {
-	f := file{V: 1, Records: s.All(), Hosts: s.hosts, Passes: s.passes, Full: s.full}
+	f := file{V: 1, Records: s.All(), Hosts: s.hosts, Passes: s.passes, Lost: slices.Sorted(maps.Keys(s.lost))}
 	if len(f.Records) > MaxRecords {
 		return fmt.Errorf("kept: %d records are over the %d that the file holds", len(f.Records), MaxRecords)
 	}
@@ -189,16 +202,17 @@ func Save(owner string, s *Set) error {
 	if err != nil {
 		return fmt.Errorf("kept: %w", err)
 	}
-	if len(raw)+1 > maxFile {
-		return fmt.Errorf("kept: %d bytes are over the %d that the file holds", len(raw)+1, maxFile)
+	if len(raw)+1 > MaxFile {
+		return fmt.Errorf("kept: %d bytes are over the %d that the file holds", len(raw)+1, MaxFile)
 	}
 	return localstate.WriteFile(filepath.Join(owner, localstate.KeptFile), append(raw, '\n'))
 }
 
-// Posted keeps each of entries, records of tenant that this device posted and the service took with STORED or DUPLICATE, whole
-// and marked as posted, under the owner lock that the caller holds. A record of another tenant or whose bytes do not read in its
-// first signature's namespace is not kept, and a set that can't be read or saved is the error.
-func Posted(owner, tenant string, entries []*commonv1.Entry) error {
+// Posted keeps each of entries whose scope is for a server of servers, records of tenant that this device posted and the service
+// took with STORED or DUPLICATE, whole and marked as posted, under the owner lock that the caller holds. A record of another
+// tenant or whose bytes do not read in its first signature's namespace is not kept, and a set that can't be read or saved is the
+// error.
+func Posted(owner, tenant string, servers []string, entries []*commonv1.Entry) error {
 	s, err := Load(owner)
 	if err != nil {
 		return err
@@ -210,12 +224,12 @@ func Posted(owner, tenant string, entries []*commonv1.Entry) error {
 			continue
 		}
 		if prev, had := s.records[r.ID]; had {
-			if prev.Posted {
+			if prev.Posted && prev.Whole() {
 				continue
 			}
 			r.Keys, r.Lacked = prev.Keys, prev.Lacked
 		}
-		s.Put(r)
+		s.Put(r, servers)
 		changed = true
 	}
 	if !changed {
@@ -247,33 +261,99 @@ func (s *Set) Get(id string) (Record, bool) {
 	return r, ok
 }
 
-// Put keeps r in place of any record with its ID, and reports whether it did. A record that would take the set past
-// [MaxRecords] records or [maxRecordBytes] bytes is refused before it is added, so that [Save] never writes a file that
-// [Load] refuses, and its scope's hosts can't be checked until the set has room ([Set.PastBound]).
-func (s *Set) Put(r Record) bool {
-	n := encodedSize(r)
-	size := s.size + n
-	prev, had := s.records[r.ID]
-	if had {
-		size -= encodedSize(prev)
-	}
-	if (!had && len(s.records) >= MaxRecords) || size > max(s.size, maxRecordBytes) {
-		s.full[r.Scope] = max(s.full[r.Scope], n)
+// Put keeps r in place of any record with its ID, and reports whether it kept r as it is. A record that would take the set past
+// its bound ([Set.room]) is refused before it is added, so that [Save] never writes a file that [Load] refuses.
+func (s *Set) Put(r Record, hosts []string) bool {
+	if !forAny(r.Scope, hosts) {
 		return false
 	}
-	s.records[r.ID], s.size = r, size
-	return true
+	if s.room(r) {
+		s.put(r)
+		return true
+	}
+	if prev, had := s.records[r.ID]; had && prev.Whole() {
+		return false
+	}
+	if stub := r.refused(); r.Whole() && s.room(stub) {
+		s.put(stub)
+		return false
+	}
+	s.lost[r.Scope] = true
+	return false
 }
 
-func (s *Set) fits(need int) bool {
-	return len(s.records) < MaxRecords && s.size+need <= maxRecordBytes
+// room reports whether s has room for r in place of any record with its ID. The refused records have a room of their own,
+// [maxRefused] records in [refusedRoom] bytes, so that a record that the bound refuses always fits by its ID.
+func (s *Set) room(r Record) bool {
+	records, bytes := MaxRecords-maxRefused, maxRecordBytes-refusedRoom
+	if r.Refused {
+		records, bytes = maxRefused, refusedRoom
+	}
+	held, size := s.filled(r.Refused)
+	count, after := held+1, size+encodedSize(r)
+	if prev, had := s.records[r.ID]; had && prev.Refused == r.Refused {
+		count, after = count-1, after-encodedSize(prev)
+	}
+	return count <= max(held, records) && after <= max(size, bytes)
 }
 
-// PastBound reports whether [Set.Put] refused a record of host's scopes since the set last had room for it. host's check can't
-// run then, because the set lacks a record that a pass showed, so its digest does not say what the host should hold.
+func (s *Set) filled(refused bool) (records, bytes int) {
+	if refused {
+		return s.refused, s.refusedSize
+	}
+	return len(s.records) - s.refused, s.size - s.refusedSize
+}
+
+func (s *Set) put(r Record) {
+	s.Drop(r.ID)
+	s.records[r.ID] = r
+	s.count(r, 1)
+}
+
+func (s *Set) count(r Record, sign int) {
+	size := sign * encodedSize(r)
+	s.size += size
+	if r.Refused {
+		s.refused, s.refusedSize = s.refused+sign, s.refusedSize+size
+	}
+}
+
+// refused is r, a whole record, kept by its ID as one that the bound refused. A mark never spends a record whose bytes do
+// not read, so that such a record stays.
+func (r Record) refused() Record {
+	stub := Record{ID: r.ID, Scope: r.Scope, Posted: r.Posted, Refused: true, Lacked: r.Lacked}
+	obj := r.Object
+	if k, err := bundle.KeptOf(bundle.Stored{ID: r.ID, Namespace: r.Namespace, Load: func() ([]byte, error) { return obj, nil }}); err == nil {
+		stub.Spends = SpendsOf(k.Rev)
+	}
+	return stub
+}
+
+// never is a mark past any record's spend, at which [bundle.Spent] is false only for a record that no mark spends.
+var never = time.Unix(1<<40, 0)
+
+// SpendsOf is [Record.Spends] for rev: the latest `not_after` of its entries, or 0 for a record that no mark spends.
+func SpendsOf(rev bundle.Revocation) int64 {
+	if !bundle.Spent(rev, never) {
+		return 0
+	}
+	var latest int64
+	for _, t := range rev.Add.All() {
+		latest = max(latest, t.NotAfter)
+	}
+	return latest
+}
+
+// PastBound reports whether a record of host's scopes is kept only by its ID because the bound refused it, or was lost at the
+// bound. host's check can't run then, because without that record's bytes its digest does not say what the host should hold.
 func (s *Set) PastBound(host string) bool {
-	for scope := range s.full {
+	for scope := range s.lost {
 		if ScopeHolds(scope, host) {
+			return true
+		}
+	}
+	for _, r := range s.records {
+		if r.Refused && r.For(host) {
 			return true
 		}
 	}
@@ -286,16 +366,46 @@ func encodedSize(r Record) int {
 	r.Lacked = math.MaxUint64
 	raw, err := json.Marshal(r)
 	if err != nil {
-		return maxFile + 1
+		return MaxFile + 1
 	}
 	return len(raw) + 1
 }
 
 func (s *Set) Drop(id string) {
 	if r, ok := s.records[id]; ok {
-		s.size -= encodedSize(r)
+		s.count(r, -1)
 		delete(s.records, id)
 	}
+}
+
+// Retain drops each kept record, scope past the bound and host that is for none of servers, the servers of the owner's
+// verified head, and reports whether that changed s. The scopes past the bound and the hosts are then at most 1 for each
+// server, and the tenant's scope.
+func (s *Set) Retain(servers []string) bool {
+	changed := false
+	for id, r := range s.records {
+		if !forAny(r.Scope, servers) {
+			s.Drop(id)
+			changed = true
+		}
+	}
+	for scope := range s.lost {
+		if !forAny(scope, servers) {
+			delete(s.lost, scope)
+			changed = true
+		}
+	}
+	for host := range s.hosts {
+		if !slices.Contains(servers, host) {
+			delete(s.hosts, host)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func forAny(scope string, hosts []string) bool {
+	return slices.ContainsFunc(hosts, func(host string) bool { return ScopeHolds(scope, host) })
 }
 
 func (s *Set) Len() int { return len(s.records) }
@@ -364,5 +474,5 @@ func (s *Set) MarkJudged(host string) bool {
 }
 
 func (s *Set) Clone() *Set {
-	return &Set{records: maps.Clone(s.records), hosts: maps.Clone(s.hosts), passes: s.passes, size: s.size, full: maps.Clone(s.full)}
+	return &Set{records: maps.Clone(s.records), hosts: maps.Clone(s.hosts), passes: s.passes, size: s.size, refused: s.refused, refusedSize: s.refusedSize, lost: maps.Clone(s.lost)}
 }

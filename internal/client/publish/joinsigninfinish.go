@@ -31,7 +31,7 @@ const (
 // sends nothing.
 const handleLife = 60 * time.Second
 
-const maxSigninJoinFile = 4 << 10
+const maxSigninRunFile = 4 << 10
 
 var errStartAgain = errors.New("this sign-in can't be used any more, so nothing was sent. Start the sign-in again")
 
@@ -143,7 +143,7 @@ func takeSigninJoinRun(owner string) (run signinJoinRun, found bool, err error) 
 		return signinJoinRun{}, false, err
 	}
 	defer func() { _ = f.Close() }()
-	if err := decodeStrict(io.LimitReader(f, maxSigninJoinFile), &run); err != nil || run.V != signinJoinRunVersion {
+	if err := decodeStrict(io.LimitReader(f, maxSigninRunFile), &run); err != nil || run.V != signinJoinRunVersion {
 		return signinJoinRun{}, false, fmt.Errorf("the sign-in join's run file %s is not one that tilism init --join-signin --begin wrote. Move it away", path)
 	}
 	if err := os.Remove(path); err != nil {

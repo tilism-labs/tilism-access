@@ -1,6 +1,7 @@
 //! The grants of a policy: who may get what, where. A grant has no name, so it is its whole content, and a grant that
 //! differs in any field is another grant.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::report::{Action, Kind, Report};
@@ -24,7 +25,7 @@ pub(super) struct Content<'a> {
     approval: Option<&'a str>,
     max_s: Option<u64>,
     envelope: bool,
-    commands: &'a [String],
+    commands: Cow<'a, [String]>,
 }
 
 impl<'a> Content<'a> {
@@ -49,7 +50,7 @@ impl<'a> Content<'a> {
             approval: approval.as_deref(),
             max_s: *max_s,
             envelope: *envelope,
-            commands,
+            commands: Cow::Borrowed(commands),
         }
     }
 
@@ -76,7 +77,7 @@ impl<'a> Content<'a> {
             parts.push(("envelope", flag(true)));
         }
         if !self.commands.is_empty() {
-            parts.push(("commands", forced_commands(self.commands)));
+            parts.push(("commands", forced_commands(&self.commands)));
         }
         fields(parts)
     }
@@ -84,13 +85,17 @@ impl<'a> Content<'a> {
 
 impl<'a> Content<'a> {
     /// `grant` with each default written out, as policydoc.md's "Grants that give the same access" compares 2 grants:
-    /// an absent `ttl_s` of a routine grant is the 3,600 that it means. The rows compare the grants as written, and the
-    /// headlines by what they give, so that rewriting a default never reads as access that comes and goes.
+    /// an absent `ttl_s` of a routine grant is the 3,600 that it means, and the `commands` of an envelope grant are a set,
+    /// sorted and each once. The rows compare the grants as written, and the headlines by what they give, so that
+    /// rewriting a default or reordering the commands never reads as access that comes and goes.
     pub(super) fn effective(grant: &'a Grant) -> Self {
         let mut content = Self::of(grant);
         if grant.kind() == GrantKind::Routine {
             content.ttl_s.get_or_insert(ROUTINE_TTL_S);
         }
+        let commands = content.commands.to_mut();
+        commands.sort_unstable();
+        commands.dedup();
         content
     }
 

@@ -15,6 +15,7 @@ use crate::head::PolicyHead;
 use crate::headline::{Line, reason_from};
 use crate::names::{Audience, check_audience, check_hash, hash_text};
 use crate::policy::describe::need::{Need, closure_need};
+use crate::policy::describe::owner_devices;
 use crate::policy::{Doc, Stored};
 use crate::readauth::{TimeWords, Window, audience_details};
 use crate::readauth_audience::hold_to;
@@ -66,7 +67,7 @@ const NO_POLICY_WHY: &str =
     "this device holds no policy, so it can't show what the closure deletes";
 const STALE_WHY: &str =
     "the closure names another policy head than the stored one, so it no longer applies";
-const CANNOT_CLOSE_WHY: &str = "no closure of the stored policy can pass, because it has fewer admin keys that are not recovery keys than its threshold, so add a device first";
+const CANNOT_CLOSE_WHY: &str = "no closure of the stored policy can pass, because it has fewer admin keys that are neither recovery keys nor key files than its threshold, so add a device first";
 
 /// The clock's refusals in the words of a closure.
 static CLOSURE_WORDS: TimeWords = TimeWords {
@@ -215,22 +216,14 @@ fn open_values(tenant: &str, head: &PolicyHead) -> Text {
 fn details(need: Need, audience: Audience<'_>, window: Window) -> Vec<Detail> {
     let mut rows = vec![Detail::labelled(
         "signatures needed",
-        Text::join([need.text(), Text::fixed(" that are not recovery keys")]),
+        Text::join([
+            need.text(),
+            Text::fixed(" that are neither recovery keys nor key files"),
+        ]),
     )];
     rows.extend(audience_details(audience));
     rows.extend(window.details());
     rows
-}
-
-/// How many owner devices the head holds: the admin keys that are not recovery keys and that a read key names as its
-/// device, since an owner device holds both and a security key or a recovery key holds no read key.
-fn owner_devices(doc: &Doc) -> usize {
-    doc.admin_keys
-        .iter()
-        .filter(|admin| {
-            !admin.is_recovery() && doc.read_keys.iter().any(|read| read.device == admin.label)
-        })
-        .count()
 }
 
 #[cfg(test)]
@@ -255,8 +248,8 @@ mod tests {
     /// The head that the case `closure-refuse-previous-head` names, the version before the family's stored head.
     const CORPUS_PREVIOUS_VERSION: u64 = 6;
 
-    /// The open values of a closure of the chain's version 2.
-    const CLOSES_VERSION_2: &str = "Your account's tenant is 0b9c7a0e. This closes policy version 2 (sha256:c137350e07543daa23afe9eb63db10a18f9fc137e95b75733a5ebd0bbd0ae728).";
+    /// The open values of a closure of the chain's version 2, as [`closable`] records its laptop key.
+    const CLOSES_VERSION_2: &str = "Your account's tenant is 0b9c7a0e. This closes policy version 2 (sha256:0b421b3a270137f372b2d2a25073c6fc37b16eb9b240dc8a968f7b431820b110).";
     /// The headlines of a closure of the chain's version 2: the fixed form, what that head holds and the warnings.
     const VERSION_2_HEADLINES: [&str; 7] = [
         "Close your account and delete everything in it",
@@ -267,10 +260,11 @@ mod tests {
         "Each sign-in identity becomes free for a new sign-up",
         "Servers keep the access that they hold, because nothing tells them, so remove each server first",
     ];
-    /// The first row of the details of a closure of the chain's version 2, before the audience and the times.
+    /// The first row of the details of a closure of the chain's version 2, before the audience and the times: the laptop's
+    /// key is its 1 closing key, because the tablet's is a key file.
     const VERSION_2_NEED: (&str, &str) = (
         "signatures needed",
-        "1 of 2 admin keys that are not recovery keys",
+        "1 of 1 admin keys that are neither recovery keys nor key files",
     );
     const AUDIENCE_AND_TIMES: [&str; 7] = [
         "service",
@@ -342,6 +336,20 @@ mod tests {
         let preimage = usize::try_from(length).expect("a length that fits");
         let previous = head(1, bytes(&format!("signer/baseline/{CHAIN_CASE}.bin")));
         (previous, head(2, stdin[4 + preimage..].to_vec()))
+    }
+
+    /// `stored` with its laptop's admin key recorded as `se`. The chain's policy holds 2 key files, which no closure
+    /// counts (signin.md, "What a closure needs"), so the family's cases close a head whose laptop key is the 1 closing
+    /// key at its threshold of 1, and the tablet stays a key file.
+    fn closable(stored: &PolicyHead) -> PolicyHead {
+        let document = String::from_utf8(stored.document().to_vec())
+            .expect("a policy is text")
+            .replacen(
+                r#""kind":"software","label":"laptop""#,
+                r#""kind":"se","label":"laptop""#,
+                1,
+            );
+        head(stored.version(), document.into_bytes())
     }
 
     /// The family's stored head, as `stored/head.json` gives it.
@@ -477,18 +485,59 @@ mod tests {
                 1,
             );
         let short = head(2, short.into_bytes());
+        // Version 2 at a threshold of 2, whose tablet key is a key file, so only the laptop's key can close it.
+        let key_file = String::from_utf8(stored.document().to_vec())
+            .expect("a policy is text")
+            .replacen(r#""admin_threshold":1"#, r#""admin_threshold":2"#, 1);
+        let key_file = head(2, key_file.into_bytes());
+        let moved = onto(&accept, stored, previous);
+        let named = field(&moved, "head").expect("the accept case names a head");
+        let on_stored = |message: String, want: Want, name: &str| Row {
+            name: name.to_owned(),
+            context: context(CLOCK).with_policy(stored.clone()),
+            message,
+            want,
+        };
         vec![
             Row {
                 name: "a closure whose exp is the clock".to_owned(),
                 context: context(CLOCK + 300).with_policy(stored.clone()),
-                message: onto(&accept, stored, previous),
+                message: moved.clone(),
                 want: Want::Refused("the closure has already ended"),
             },
+            Row {
+                name: "a closure whose iat is 31 seconds after the clock".to_owned(),
+                context: context(CLOCK - 31).with_policy(stored.clone()),
+                message: moved.clone(),
+                want: Want::Refused("the closure starts more than 30 seconds from now"),
+            },
+            on_stored(
+                moved.replacen(" https://coordinator.example.com:8443", "", 1),
+                Want::Refused(AUDIENCE_WHY),
+                "an audience with no service URL",
+            ),
+            on_stored(
+                moved.replacen(named, &named.to_uppercase(), 1),
+                Want::Refused(HEAD_WHY),
+                "a head in upper case",
+            ),
+            on_stored(
+                moved.replacen(r#""version":2}"#, r#""version":3}"#, 1),
+                Want::Refused(STALE_WHY),
+                "the stored head's hash at another version",
+            ),
             Row {
                 name: "a head that has 1 admin key besides its recovery key at a threshold of 2"
                     .to_owned(),
                 context: context(CLOCK).with_policy(short.clone()),
                 message: onto(&accept, &short, previous),
+                want: Want::Refused(CANNOT_CLOSE_WHY),
+            },
+            Row {
+                name: "a head that has 1 admin key besides a key file at a threshold of 2"
+                    .to_owned(),
+                context: context(CLOCK).with_policy(key_file.clone()),
+                message: onto(&accept, &key_file, previous),
                 want: Want::Refused(CANNOT_CLOSE_WHY),
             },
             Row {
@@ -557,6 +606,7 @@ mod tests {
     fn a_closure_is_signed_only_for_the_stored_head_of_this_tenant_inside_its_window_and_every_other_is_refused()
      {
         let (previous, stored) = chain();
+        let stored = closable(&stored);
         let rows = corpus_rows(&stored, &previous)
             .into_iter()
             .chain(guard_rows(&stored, &previous));

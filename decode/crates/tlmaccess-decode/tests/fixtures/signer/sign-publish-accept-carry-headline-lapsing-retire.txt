@@ -1,4 +1,4 @@
-reason: replace the narrowing key (SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao)
+reason: let the key SHA256:I/fQDdpVrnj9303mZGFVsjse4Lowt/OcdiFJBI/Pprs regain every login it gives on every server of the [...]
 kind: Apply
 headline: the key SHA256:I/fQDdpVrnj9303mZGFVsjse4Lowt/OcdiFJBI/Pprs regains every login it gives on every server of the tenant when this takes effect.
 headline: the key SHA256:7399ZpE48zEse61fhP0rQpX/xR/0SEaKLq2IOOAjfik loses every login it gives again on every server of the tenant.

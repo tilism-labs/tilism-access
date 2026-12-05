@@ -167,11 +167,12 @@ func (p Publisher) recoverUnderLock(ctx context.Context, in machine.SetupInput, 
 	return p.surveyHead(ctx, in.Paths, backup)
 }
 
-// forgetStaleRecord clears the lost-key record of have unless the owner mode is started, because only a recovery that is still
-// running owns a record. The clear is saved before the mode is marked started, so that no crash leaves a started mode with a
-// stale record. have is cleared in place, so that a later save of it by the caller keeps the clear.
+// forgetStaleRecord clears the lost-key record and the choice of sign-in methods of have unless the owner mode is started,
+// because only a recovery that is still running owns either. The clear is saved before the mode is marked started, so that no
+// crash leaves a started mode with a stale record. have is cleared in place, so that a later save of it by the caller keeps the
+// clear.
 func forgetStaleRecord(w io.Writer, paths localstate.Paths, have *keys.State) error {
-	if len(have.RecoveryLost) == 0 {
+	if len(have.RecoveryLost) == 0 && have.RecordedMethods() == nil {
 		return nil
 	}
 	stored, err := machine.Read(paths.Mode)
@@ -182,6 +183,7 @@ func forgetStaleRecord(w io.Writer, paths localstate.Paths, have *keys.State) er
 		return nil
 	}
 	have.ClearRecoveryLost()
+	have.LetGoMethods()
 	return keys.Saved(w, keys.Save(paths.Owner, *have))
 }
 
@@ -513,8 +515,9 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	say(w, "  5. Run tilism host remove NAME, reinstall Tilism Access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
 }
 
-// recovered ends a recovery in which every owed step returned nil: it retakes the locks that the run let go, drops the sign-in methods that the owner picks with recoveryKey
-// ([Publisher.dropMethods]), and marks the mode done. The mode is marked first and the record of lost keys ends with it, so a mode that is not done never lacks the record.
+// recovered ends a recovery in which every owed step returned nil: it retakes the locks, drops the sign-in methods that the owner picks ([Publisher.dropMethods]) and marks
+// the mode done. The choice of methods is let go of before the mode is marked done, so no done mode keeps a choice that a later recovery would go on from with no question.
+// The record of lost keys ends after the mode, so a mode that is not done never lacks it.
 func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan recoveryPlan, recoveryKey keys.Key) error {
 	ml, err := localstate.LockMode(in.Paths)
 	if err != nil {
@@ -537,11 +540,14 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan re
 	if err := p.terminalDropMethods(ctx, in.Paths, &s, recoveryKey); err != nil {
 		return p.unfinished(err)
 	}
+	s.LetGoMethods()
+	if err := keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, s)); err != nil {
+		return err
+	}
 	if err := machine.SetState(in.Paths.Mode, machine.Owner, machine.Done); err != nil {
 		return err
 	}
 	s.ClearRecoveryLost()
-	s.LetGoMethods()
 	if err := keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, s)); err != nil {
 		return err
 	}

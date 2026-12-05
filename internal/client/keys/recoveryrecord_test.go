@@ -514,7 +514,7 @@ func TestLettingGoOfAPublishKeepsTheMarksBesideIt(t *testing.T) {
 			rec := &Recovery{Drops: &RecordedDrops{Version: 3}, Publish: &RecordedPublish{Version: 4}}
 			if tc.marks {
 				rec.CutRefused, rec.Refused, rec.Done = []RefusedCut{oldCut}, []string{"db1"}, true
-				rec.Methods = &RecordedMethods{Drop: []string{strings.Repeat("1", 32)}}
+				rec.Methods = &RecordedMethods{Picks: []ShownMethod{{ID: strings.Repeat("1", 32)}}}
 			}
 			s := State{Recovery: rec}
 			tc.letGo(&s)
@@ -650,6 +650,13 @@ func TestASweepThatCannotDeleteLeavesTheStateSavedAndSaysSo(t *testing.T) {
 func TestTheChoiceOfMethodsIsRecordedOnlyWithinItsRules(t *testing.T) {
 	t.Parallel()
 	google, other := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	picks := func(ids ...string) []ShownMethod {
+		var out []ShownMethod
+		for _, id := range ids {
+			out = append(out, ShownMethod{ID: id, Kind: names.MethodGoogle, Subject: "109876543210"})
+		}
+		return out
+	}
 	remove := func(t *testing.T, op string) []byte {
 		t.Helper()
 		const aud = "123e4567-e89b-42d3-a456-426614174000 https://coordinator.example.com:8443 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
@@ -668,22 +675,22 @@ func TestTheChoiceOfMethodsIsRecordedOnlyWithinItsRules(t *testing.T) {
 		write func(t *testing.T, s *State) error
 		want  error
 	}{
-		{"an ID that is no method's", func(_ *testing.T, s *State) error { return s.RecordMethods([]string{"G" + google[1:]}) }, nil},
-		{"1 method picked twice", func(_ *testing.T, s *State) error { return s.RecordMethods([]string{google, google}) }, nil},
+		{"an ID that is no method's", func(_ *testing.T, s *State) error { return s.RecordMethods(picks("G" + google[1:])) }, nil},
+		{"1 method picked twice", func(_ *testing.T, s *State) error { return s.RecordMethods(picks(google, google)) }, nil},
 		{"a second choice", func(t *testing.T, s *State) error {
 			if err := s.RecordMethods(nil); err != nil {
 				t.Fatal(err)
 			}
-			return s.RecordMethods([]string{google})
+			return s.RecordMethods(picks(google))
 		}, ErrMethodsChosen},
 		{"a removal of a method that the choice doesn't drop", func(t *testing.T, s *State) error {
-			if err := s.RecordMethods([]string{google}); err != nil {
+			if err := s.RecordMethods(picks(google)); err != nil {
 				t.Fatal(err)
 			}
 			return s.RecordRemoval(RecordedRemoval{Method: other, Doc: remove(t, readauth.OpRemove), Sig: []byte("sig")})
 		}, nil},
 		{"a removal that is no remove document", func(t *testing.T, s *State) error {
-			if err := s.RecordMethods([]string{google}); err != nil {
+			if err := s.RecordMethods(picks(google)); err != nil {
 				t.Fatal(err)
 			}
 			return s.RecordRemoval(RecordedRemoval{Method: google, Doc: remove(t, readauth.OpDisableProviders), Sig: []byte("sig")})
@@ -700,7 +707,7 @@ func TestTheChoiceOfMethodsIsRecordedOnlyWithinItsRules(t *testing.T) {
 		})
 	}
 	var s State
-	if err := s.RecordMethods([]string{google}); err != nil {
+	if err := s.RecordMethods(picks(google)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordRemoval(RecordedRemoval{Method: google, Doc: remove(t, readauth.OpRemove), Sig: []byte("sig")}); err != nil {

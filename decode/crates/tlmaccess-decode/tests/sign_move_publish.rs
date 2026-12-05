@@ -834,6 +834,20 @@ fn the_policy_is_held_to_its_expiry_and_the_enrolled_tenant_and_its_seal_key_onl
     for (name, context, stdin, want) in refusals {
         rows.is(name, &run(&context, &stdin).err(), &Some(want));
     }
+    // signer.md's item 5 holds the tenant open in step 4 of a move, so a hold to the enrolled tenant keeps it open.
+    let enrolled = kit.context().with_tenant(TENANT).expect("a tenant ID");
+    let tenant = format!("Your account's tenant is {ACCOUNT_NAME}.");
+    let opened = run(&enrolled, &kit.stdin(&head, &kit.moved(&head))).map(|decoded| {
+        decoded
+            .description()
+            .change()
+            .is_some_and(|open| open.contains(&tenant))
+    });
+    rows.is(
+        "a policy of the enrolled tenant opens it",
+        &opened,
+        &Ok(true),
+    );
     // The move keeps the seal key of the read key that it moves, so the head gives it the one that the policy keeps.
     let seal = seal_key_of(&Admin::new(20).line);
     let mut sealed_head = kit.head();

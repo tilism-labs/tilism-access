@@ -103,14 +103,15 @@ type ConsoleMoved struct {
 	Published *keys.Head
 }
 
-// consoleMoveStops is the table of a console move's stops. It is the move's own and not rows of [stopIDs], because the
-// app's recovery opens a recovery key file too, and its 3 wrong passphrases are that form's `other`.
+// consoleMoveStops is the table of a console move's stops. It is the move's own and not rows of [stopIDs], because the app's
+// recovery opens a recovery key file too, and its 3 wrong passphrases are that form's `other`.
 var consoleMoveStops = stopTable{
 	{ErrConfirmMove, stopConfirmMove},
 	{ErrConsolePairFirst, stopConsolePair},
 	{signer.ErrDeclined, stopDeclined},
 	{keys.ErrNotHeadRecoveryKey, stopOtherKey},
 	{keys.ErrRecoveryPassphraseWrong, stopNotSigned},
+	{keys.ErrCallRecoveryPassphrase, stopNotSigned},
 }
 
 // ConsoleMoveStopID is the id of the stop that err ends a console move with, and [stopOther] for an end that no row of

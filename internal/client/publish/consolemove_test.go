@@ -41,6 +41,7 @@ func TestAConsoleMoveIsRefusedBeforeAnythingIsSigned(t *testing.T) {
 		world   func(t *testing.T) *world
 		url     string
 		choice  keys.RecoveryChoice
+		call    func(t *testing.T, w *world) keys.CallRecoveryKey
 		prepare func(t *testing.T, w *world)
 		want    error
 		says    string
@@ -70,6 +71,21 @@ func TestAConsoleMoveIsRefusedBeforeAnythingIsSigned(t *testing.T) {
 				w.serveKeyLists(t, true, false)
 				w.admin.Passphrase = func(string) ([]byte, error) { return []byte("not the passphrase"), nil }
 			}},
+		{name: "a call's passphrase that does not open the recovery key file", world: publishedBackupWorld, url: movedConsole,
+			want: keys.ErrCallRecoveryPassphrase, stop: stopNotSigned,
+			prepare: func(t *testing.T, w *world) { w.serveKeyLists(t, true, false) },
+			call: func(t *testing.T, w *world) keys.CallRecoveryKey {
+				key, _ := takeCallRecoveryKey(t, w.backupFile, "not the passphrase")
+				return key
+			}},
+		{name: "a call's recovery key file of another key", world: publishedBackupWorld, url: movedConsole,
+			want: keys.ErrNotHeadRecoveryKey, stop: stopOtherKey,
+			call: func(t *testing.T, _ *world) keys.CallRecoveryKey {
+				file := filepath.Join(t.TempDir(), "recovery-1")
+				writePhoneRecoveryFile(t, file, "another phone's recovery-1")
+				key, _ := takeCallRecoveryKey(t, file, phoneRecoveryPassphrase)
+				return key
+			}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,10 +94,14 @@ func TestAConsoleMoveIsRefusedBeforeAnythingIsSigned(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, w)
 			}
+			choice := tc.choice
+			if tc.call != nil {
+				choice.Call = tc.call(t, w)
+			}
 			asked, policies := len(w.asked(t)), len(w.co.requests)
 			w.out.Reset()
 			w.answer("y")
-			_, err := w.publisher().PublishConsoleMove(t.Context(), ConsoleMoveArgs{URL: tc.url, Recovery: tc.choice})
+			_, err := w.publisher().PublishConsoleMove(t.Context(), ConsoleMoveArgs{URL: tc.url, Recovery: choice})
 			if tc.want != nil && !errors.Is(err, tc.want) || err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("the move = %v, want %v saying %q", err, tc.want, tc.says)
 			}
@@ -109,10 +129,12 @@ func TestAConsoleMovePublishesTheNewConsoleAlone(t *testing.T) {
 		name     string
 		down     bool
 		twice    bool
+		call     bool
 		wantErr  error
 		policies int
 	}{
 		{name: "a head with a recovery key", policies: 1},
+		{name: "a call's recovery key file with its passphrase file", call: true, policies: 1},
 		{name: "a move whose upload got no answer, sent by tilism publish", down: true, policies: 1},
 		{name: "a move to the head's own console", twice: true, wantErr: ErrConsoleUnchanged},
 	}
@@ -130,7 +152,15 @@ func TestAConsoleMovePublishesTheNewConsoleAlone(t *testing.T) {
 			policies, asked, unlocked := len(w.co.requests), len(w.asked(t)), w.askpassAsked(t)
 			w.out.Reset()
 			w.co.downPublish.Store(tc.down)
-			moved, err := w.moveConsole(t, movedConsole, "y")
+			var choice keys.RecoveryChoice
+			if tc.call {
+				choice.Call, _ = takeCallRecoveryKey(t, w.backupFile, backupPassphrase)
+			}
+			w.answer("y")
+			moved, err := w.publisher().PublishConsoleMove(t.Context(), ConsoleMoveArgs{URL: movedConsole, Recovery: choice})
+			if tc.call && w.askpassAsked(t) != unlocked {
+				t.Errorf("the call's move asked %d passphrases, want none", w.askpassAsked(t)-unlocked)
+			}
 			if tc.down {
 				if err == nil || !w.pendingExists(t) {
 					t.Fatalf("the move to a coordinator that is down = %v with a pair kept: %v, want an error and the pair", err, w.pendingExists(t))

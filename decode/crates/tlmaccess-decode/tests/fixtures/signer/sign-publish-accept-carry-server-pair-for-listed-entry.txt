@@ -1,4 +1,4 @@
-reason: replace the narrowing key (SHA256:Q+9x7kS4006cX5BGB1Jcq9dOhWa70GbzcXlUznO+Bao)
+reason: let the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 regain every login it gives on every server [...]
 kind: Apply
 headline: the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 regains every login it gives on every server enrolled later when this takes effect; the key SHA256:15wQWPVYX/kWm+ffU/xv39TxL7qvJw700nGkhDYayz8 may regain every login it gives on web1.
 headline: Remove tablet's admin key

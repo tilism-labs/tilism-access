@@ -273,6 +273,8 @@ struct Row {
     says: Vec<String>,
     /// The headlines, in their order.
     heads: Vec<String>,
+    /// The OS prompt's reason, for a row about which headline names it.
+    reason: Option<&'static str>,
 }
 
 fn row(
@@ -291,6 +293,7 @@ fn row(
         shown,
         says: Vec::new(),
         heads: Vec::new(),
+        reason: None,
     }
 }
 
@@ -313,6 +316,13 @@ impl Row {
         says.push(part);
         Self { says, ..self }
     }
+
+    fn reason(self, reason: &'static str) -> Self {
+        Self {
+            reason: Some(reason),
+            ..self
+        }
+    }
 }
 
 /// The 1 headline of a policy that changes nothing.
@@ -320,6 +330,8 @@ const NOTHING_CHANGES: &str = "This changes nothing that anyone can do";
 
 const QUORUM: &str = "2 of 3 admin keys";
 const ONE: &str = "1 of 3 admin keys";
+/// A server name of 40 bytes, which the host grammar allows.
+const LONG_SERVER: &str = "db-primary-01.eu-west-1.prod.example.com";
 /// What a change of the admin keys needs, which the document's own threshold of its own keys signs as well.
 const ADMIN_CHANGE: &str = "2 of 3 admin keys, and 2 of its own 3 admin keys";
 
@@ -331,6 +343,44 @@ const ADMIN_CHANGE: &str = "2 of 3 admin keys, and 2 of its own 3 admin keys";
 fn kinds() -> Vec<Row> {
     let narrowing = format!(r#","narrowing_key":{}"#, quoted(&corpus_key("ecdsa-p521")));
     let replaced = |number: u8, comment: &str| format!("{} {comment}", generated_key(number));
+    // The global role deploy with only a root shell, and a role deploy of s1's own beside its role logs.
+    let root_shell = swap(
+        r#""sudo":["/usr/bin/systemctl restart caddy"],"sudo_as":{"postgres":["/usr/bin/psql"]}"#,
+        r#""sudo":["/bin/sh"]"#,
+    );
+    let on_s1 = |role: &str| {
+        swap(
+            r#""roles":{"logs":{"account":"logs","groups":["adm"]}}"#,
+            &format!(r#""roles":{{"deploy":{role},"logs":{{"account":"logs","groups":["adm"]}}}}"#),
+        )
+    };
+    let long_server = swap(
+        r#""hosts":{"s1":"#,
+        &format!(r#""hosts":{{"{LONG_SERVER}":"#),
+    );
+    let add_ci = swap(
+        r#""roles":{"deploy":"#,
+        r#""roles":{"ci":{"account":"ci","sudo":["/usr/bin/id"]},"deploy":"#,
+    );
+    // A delegation for s1 alone with 1 key, which s1 holds and then no host holds.
+    let s1_key = generated_key(48);
+    let for_s1 = Delegated {
+        hosts: r#"["s1"]"#,
+        keys: &[&s1_key],
+        ..Delegated::default()
+    };
+    let held = delegation_edit(&Delegated {
+        host: Some("s1"),
+        ..for_s1
+    });
+    let unheld = delegation_edit(&for_s1);
+    // The edit that gives s1 the tags `tags` in place of its own.
+    let s1_tags = |tags: &str| {
+        swap(
+            r#""tags":["web"],"target":"aaraj@s1"#,
+            &format!(r#""tags":{tags},"target":"aaraj@s1"#),
+        )
+    };
     vec![
         row(
             "an admin key is relabelled",
@@ -628,6 +678,14 @@ fn kinds() -> Vec<Row> {
         )
         .heads(&[format!("Replace agent agent-n's key (key {})", fingerprint(&generated_key(44)))]),
         row(
+            "an agent goes",
+            vec![swap(&format!(r#","agent-n":{{"key":{}}}"#, json(AGENT_N)), "")],
+            "the agents",
+            ONE,
+            vec![],
+        )
+        .heads(&["Remove agent agent-n".to_owned()]),
+        row(
             "a role gets a sudo command",
             vec![swap(
                 r#"["/usr/bin/systemctl restart caddy"]"#,
@@ -642,6 +700,90 @@ fn kinds() -> Vec<Row> {
             )],
         )
         .heads(&["Give role deploy sudo /bin/sh, which reaches root on s1, s2".to_owned()]),
+        // A command with many words outruns the reason, which is cut at a word of it and not before its command.
+        row(
+            "a role gets a sudo command that outruns the reason",
+            vec![swap(
+                r#"["/usr/bin/systemctl restart caddy"]"#,
+                r#"["/usr/bin/systemctl restart caddy","/usr/bin/docker compose --file /srv/app/compose.yml --project-name app up --detach --remove-orphans"]"#,
+            )],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .heads(&["Give role deploy sudo /usr/bin/docker compose --file /srv/app/compose.yml --project-name app up --detach --remove-orphans, which reaches root on s1, s2".to_owned()])
+        .reason("give role deploy sudo /usr/bin/docker compose --file /srv/app/compose.yml --project-name app up --detach [...]"),
+        // A host's role replaces the global one whole, so the one that goes puts the global role back on its server.
+        // The server name is the longest that a headline holds in practice, which leaves the reason no room for the root
+        // clause, so only the line's order keeps what the account gains inside the reason.
+        row(
+            "a host's role that gave less than the global role goes",
+            vec![root_shell.clone(), long_server.clone()],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .against(vec![root_shell.clone(), long_server, on_s1(r#"{"account":"deploy"}"#)])
+        .heads(&[format!("Give role deploy on server {LONG_SERVER} sudo /bin/sh, which reaches root on {LONG_SERVER}, by putting the global role back")])
+        .reason("give role deploy on server db-primary-01.eu-west-1.prod.example.com sudo /bin/sh, which reaches root on [...]"),
+        row(
+            "a host's role that gave other commands than the global role goes",
+            vec![root_shell.clone()],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .against(vec![
+            root_shell,
+            on_s1(r#"{"account":"deploy","sudo":["/usr/bin/id"]}"#),
+        ])
+        .heads(&[
+            "Give role deploy on server s1 sudo /bin/sh, which reaches root on s1, by putting the global role back".to_owned(),
+            "Take sudo /usr/bin/id from role deploy on server s1".to_owned(),
+        ]),
+        row(
+            "a host's role that gave more than the global role goes",
+            vec![],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .against(vec![on_s1(
+            r#"{"account":"deploy","sudo":["/bin/sh","/usr/bin/systemctl restart caddy"],"sudo_as":{"postgres":["/usr/bin/psql"]}}"#,
+        )])
+        .heads(&["Remove role deploy on server s1".to_owned()]),
+        row(
+            "a host's role that gave the same as the global role goes",
+            vec![],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .against(vec![on_s1(
+            r#"{"account":"deploy","sudo":["/usr/bin/systemctl restart caddy"],"sudo_as":{"postgres":["/usr/bin/psql"]}}"#,
+        )])
+        .heads(&["Remove role deploy on server s1, which puts back the global role and changes nothing that anyone can do".to_owned()]),
+        row("a role comes in", vec![add_ci.clone()], "the roles", ONE, vec![])
+            .heads(&["Add role ci for the account ci, with sudo /usr/bin/id, which reaches root on s1, s2".to_owned()]),
+        row("a role goes", vec![], "the roles", ONE, vec![])
+            .against(vec![add_ci])
+            .heads(&["Remove role ci".to_owned()]),
+        row(
+            "a role loses a sudo command",
+            vec![swap(r#","sudo_as":{"postgres":["/usr/bin/psql"]}"#, "")],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .heads(&["Take sudo as postgres /usr/bin/psql from role deploy".to_owned()]),
+        row(
+            "a role's groups change",
+            vec![swap(r#""groups":["systemd-journal"]"#, r#""groups":["adm"]"#)],
+            "the roles",
+            ONE,
+            vec![],
+        )
+        .heads(&["Give role logs the groups adm".to_owned()]),
         row(
             "a grant has another lifetime and moves from a tag to a server",
             vec![swap(
@@ -694,6 +836,33 @@ fn kinds() -> Vec<Row> {
             "Take 1 of agent-m's grants as logs on s1, s2, which leaves other access as logs there".to_owned(),
         ]),
         row(
+            "a grant comes in that the subject's other grants give already",
+            vec![swap(
+                r#"{"approval":"required""#,
+                r#"{"as":"logs","command":"/usr/bin/journalctl","on":"s1","ttl_s":1800,"who":"agent-m"},{"approval":"required""#,
+            )],
+            "the grants",
+            ONE,
+            vec![],
+        )
+        .heads(&["Add a grant of agent-m's access as logs on s1, which its other grants give already".to_owned()]),
+        // policydoc.md's "Grants that give the same access" compares an envelope grant's commands as a set.
+        row(
+            "an envelope grant's commands are reordered",
+            vec![swap(
+                r#""commands":["/usr/bin/id"]"#,
+                r#""commands":["/usr/bin/whoami","/usr/bin/id"]"#,
+            )],
+            "the grants",
+            ONE,
+            vec![],
+        )
+        .against(vec![swap(
+            r#""commands":["/usr/bin/id"]"#,
+            r#""commands":["/usr/bin/id","/usr/bin/whoami"]"#,
+        )])
+        .heads(&[NOTHING_CHANGES.to_owned()]),
+        row(
             "a host has another port",
             vec![swap(r#""port":2222"#, r#""port":2223"#)],
             "the hosts",
@@ -706,6 +875,54 @@ fn kinds() -> Vec<Row> {
         .heads(&[
             "Reach server s1 as aaraj@s1.example.test on port 2223, with root logging in directly, checking its host key strictly, running commands through sudo"
                 .to_owned(),
+        ]),
+        row(
+            "a server goes",
+            vec![],
+            "the hosts",
+            ONE,
+            vec![],
+        )
+        .against(vec![add_host("s3")])
+        .heads(&["Remove server s3".to_owned()]),
+        row(
+            "a server gains a tag that a grant names",
+            vec![s1_tags(r#"["db","web"]"#)],
+            "the hosts",
+            ONE,
+            vec![],
+        )
+        .heads(&["Tag server s1 db, which gives agent-m access as root".to_owned()]),
+        row(
+            "a server loses a tag that a grant and a delegation name",
+            vec![swap(r#""tags":["db","web"]"#, r#""tags":["db"]"#)],
+            "the hosts",
+            ONE,
+            vec![],
+        )
+        .heads(&["Untag server s2 web, which takes agent-m's access as logs, and which delegation ops may no longer sign for".to_owned()]),
+        row(
+            "a server's tag that nothing names is renamed",
+            vec![s1_tags(r#"["spare2","web"]"#)],
+            "the hosts",
+            ONE,
+            vec![],
+        )
+        .against(vec![s1_tags(r#"["spare","web"]"#)])
+        .heads(&[
+            "Tag server s1 spare2, which no grant or delegation names".to_owned(),
+            "Untag server s1 spare, which no grant or delegation names".to_owned(),
+        ]),
+        row(
+            "a server answers to another name",
+            vec![swap(r#""names":["s1-alias"]"#, r#""names":["s1-other"]"#)],
+            "the hosts",
+            ONE,
+            vec![],
+        )
+        .heads(&[
+            "Let server s1 answer to s1-other".to_owned(),
+            "Stop server s1 answering to s1-alias".to_owned(),
         ]),
         row(
             "a delegation has another quorum and reaches every server",
@@ -741,6 +958,21 @@ fn kinds() -> Vec<Row> {
             "Let delegation ops sign certificates for s1, s2, as deploy, for any agent, with 1 forced command, up to 1 hour a certificate, until 2030-03-17 17:46:40 UTC, with a quorum of 2 of 2 keys"
                 .to_owned(),
         ]),
+        row("a delegation goes", vec![], "the delegations", ONE, vec![])
+            .against(vec![new_delegation(&generated_key(47))])
+            .heads(&["Remove delegation ops2".to_owned()]),
+        row(
+            "a delegation's certificates get shorter",
+            vec![swap(r#""max_ttl_s":3600}"#, r#""max_ttl_s":1800}"#)],
+            "the delegations",
+            ONE,
+            vec![],
+        )
+        .heads(&["Narrow what delegation ops may sign, in longest certificate".to_owned()]),
+        // A key that its host no longer holds signs for more than that host, though the scope's words stay.
+        row("a delegation's host lets go of its key", vec![unheld], "the delegations", ONE, vec![])
+            .against(vec![held])
+            .heads(&["Let delegation web1 sign certificates for s1, for no account, for any agent, with any command, up to 1 day a certificate, until 2030-03-17 17:46:40 UTC, with a quorum of 1 of 1 key".to_owned()]),
         row(
             "a service has another URL",
             vec![swap(
@@ -924,6 +1156,10 @@ fn check_kind(row: &Row, base: &str) -> Result<(), String> {
     ensure(headlines == row.heads, || {
         format!("{}: headlines {headlines:?}", row.name)
     })?;
+    if let Some(reason) = row.reason {
+        let got = decoded.description().reason();
+        ensure(got == reason, || format!("{}: reason {got:?}", row.name))?;
+    }
     for part in &row.says {
         ensure(change.contains(part.as_str()), || {
             format!("{}: no {part:?} in {change}", row.name)
@@ -1218,7 +1454,7 @@ fn a_policy_with_nothing_stored_names_no_revoked_host_key_among_the_keys_it_brin
 fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
     // The rows that change a field that another row changes, or that would break a rule next to the others. A row against
     // another stored policy is left out too, because its edits are those of a next policy that follows that one.
-    const LEFT_OUT: [&str; 12] = [
+    const LEFT_OUT: [&str; 13] = [
         "an admin key has another kind",
         "the threshold is lowered",
         "a read key moves to another device",
@@ -1231,6 +1467,7 @@ fn every_kind_of_change_is_in_the_sentence_and_the_details_strongest_first() {
         "a device comes in with its admin key and its read key",
         "a read key comes in alone",
         "a grant has another lifetime on the same servers",
+        "a role gets a sudo command that outruns the reason",
     ];
     let base = base();
     let all: Vec<(String, String)> = kinds()
@@ -1657,6 +1894,12 @@ impl Default for Delegated<'_> {
 
 /// The base document with the delegation `delegated` added after `ops`.
 fn with_delegation(delegated: &Delegated<'_>) -> String {
+    let (anchor, added) = delegation_edit(delegated);
+    edit(&base(), &anchor, &added)
+}
+
+/// The edit that adds the delegation `delegated` after `ops`.
+fn delegation_edit(delegated: &Delegated<'_>) -> (String, String) {
     let Delegated {
         name,
         host,
@@ -1673,14 +1916,13 @@ fn with_delegation(delegated: &Delegated<'_>) -> String {
     } else {
         format!(r#""accounts":{accounts},"#)
     };
-    let (anchor, added) = swap(
+    swap(
         r#""max_ttl_s":3600}}},"expires""#,
         &format!(
             r#""max_ttl_s":3600}}}},"{name}":{{"expires":{expires},{held}"keys":[{}],"quorum":1,"scope":{{{accounts}"hosts":{hosts},"kinds":{kinds}}}}}}},"expires""#,
             keys.join(",")
         ),
-    );
-    edit(&base(), &anchor, &added)
+    )
 }
 
 #[test]
@@ -2144,31 +2386,40 @@ fn an_agent_whose_from_allows_more_addresses_is_named_in_the_sentence_and_one_th
             &now.map_or_else(String::new, |now| format!(r#""from":"{now}","#)),
         )
     };
-    // The row, the from that agent-m has after the edit, and the widening that the sentence names, or none.
+    // The row, the from that agent-m has after the edit, the widening that the sentence names, or none, and the
+    // headline.
     let cases = [
         (
             "the from is dropped",
             None,
             Some("It widens agent agent-m (from, now any address)."),
+            "Let agent agent-m sign in from any address",
         ),
         (
             "the from gains an address",
             Some("192.0.2.4/31,198.51.100.7,203.0.113.9"),
             Some("It widens agent agent-m (from, now 192.0.2.4/31,198.51.100.7,203.0.113.9)."),
+            "Let agent agent-m sign in from 192.0.2.4/31, 198.51.100.7 and 203.0.113.9",
         ),
-        ("the from loses an address", Some("198.51.100.7"), None),
+        (
+            "the from loses an address",
+            Some("198.51.100.7"),
+            None,
+            "Limit agent agent-m to signing in from 198.51.100.7",
+        ),
     ];
     let failures: Vec<String> = cases
         .into_iter()
-        .filter_map(|(name, now, widens)| {
+        .filter_map(|(name, now, widens, headline)| {
             let next = next_of(&edits(&base, &[from(now)]), &base);
             let decoded = describe(Some(&head(1, &base)), FRESH, &next).unwrap();
             let change = change_of(&decoded);
+            let headlines = decoded.description().headlines();
             let holds = match widens {
                 Some(note) => change.contains(note),
                 None => !change.contains(" It widens "),
-            };
-            ensure(holds, || format!("{name}: {change}")).err()
+            } && headlines == [headline];
+            ensure(holds, || format!("{name}: {change} {headlines:?}")).err()
         })
         .collect();
     all_rows_hold(&failures);

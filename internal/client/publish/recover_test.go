@@ -573,26 +573,43 @@ func recoveredWithTheMacLeft(t *testing.T) (*recoveryWorld, string) {
 	return r, phone
 }
 
-func TestANewRecoveryAfterAFinishedOneAsksAboutEveryDevice(t *testing.T) {
+func TestANewRecoveryAfterAFinishedOneTrustsNoAnswerItLeft(t *testing.T) {
 	t.Parallel()
-	r, _ := recoveredWithTheMacLeft(t)
-	s := r.state(t)
-	if err := s.RecordLost(policydoc.AdminKey{Key: adminKeyLine(t, r.head(t), "mac"), Label: "mac"}); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name  string
+		leave func(t *testing.T, r *recoveryWorld, s *keys.State) error
+	}{
+		{"a record of a lost key", func(t *testing.T, r *recoveryWorld, s *keys.State) error {
+			return s.RecordLost(policydoc.AdminKey{Key: adminKeyLine(t, r.head(t), "mac"), Label: "mac"})
+		}},
+		{"a choice of sign-in methods", func(_ *testing.T, _ *recoveryWorld, s *keys.State) error {
+			return s.RecordMethods([]keys.ShownMethod{shownOf(googleMethod())})
+		}},
 	}
-	if err := keys.Save(r.paths.Owner, s); err != nil {
-		t.Fatal(err)
-	}
-	if err := machine.Write(r.paths.Mode, machine.Stored{}); err != nil {
-		t.Fatal(err)
-	}
-	r.answer("n")
-	r.out.Reset()
-	if err := r.recoverNow(t); !errors.Is(err, errNoLostDevice) {
-		t.Fatalf("the new recovery = %v, want %v", err, errNoLostDevice)
-	}
-	if !strings.Contains(r.out.String(), "Is the device of the admin key") || !slices.Contains(labelsOf(r.head(t)), "mac") || len(r.state(t).RecoveryLost) != 0 {
-		t.Errorf("the new recovery left the admin keys %v and the record %v, and asked:\n%s\nwant the mac asked about, kept and no record", labelsOf(r.head(t)), r.state(t).RecoveryLost, r.out)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := recoveredWithTheMacLeft(t)
+			s := r.state(t)
+			if err := tc.leave(t, r, &s); err != nil {
+				t.Fatal(err)
+			}
+			if err := keys.Save(r.paths.Owner, s); err != nil {
+				t.Fatal(err)
+			}
+			if err := machine.Write(r.paths.Mode, machine.Stored{}); err != nil {
+				t.Fatal(err)
+			}
+			r.answer("n")
+			r.out.Reset()
+			if err := r.recoverNow(t); !errors.Is(err, errNoLostDevice) {
+				t.Fatalf("the new recovery = %v, want %v", err, errNoLostDevice)
+			}
+			after := r.state(t)
+			if !strings.Contains(r.out.String(), "Is the device of the admin key") || !slices.Contains(labelsOf(r.head(t)), "mac") || len(after.RecoveryLost) != 0 || after.RecordedMethods() != nil {
+				t.Errorf("the new recovery left the admin keys %v, the record %v and the choice %+v, and asked:\n%s\nwant the mac asked about, kept, no record and no choice", labelsOf(r.head(t)), after.RecoveryLost, after.RecordedMethods(), r.out)
+			}
+		})
 	}
 }
 

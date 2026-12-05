@@ -2434,8 +2434,8 @@ form alone, and it takes no app code.
    else. A preview, a run that leaves the need short and a run that signs nothing are not stops, and the app reads
    `signed` and `need`. Of the words, `head-moved` to `refused` are the only ones that map a refusal of the coordination
    service, so a refusal that is new is `refused`.
-   - `too-few-devices`: the head's admin keys that are not recovery keys number fewer than its threshold, so no set of
-     signers meets the need, and nothing was asked or signed. The line says to add a device first.
+   - `too-few-devices`: the head's closing keys, its admin keys that are neither recovery keys nor key files, number
+     fewer than its threshold, so no set of signers meets the need, and nothing was asked or signed. The line says to add a device first.
    - `candidate-refused`: the coordination service holds a candidate closure that fails its check against the verified
      head or a signature under the head's keys. The run builds none over it, because the service holds at most 1 live
      candidate, which lapses within 300 seconds.
@@ -2460,8 +2460,8 @@ form alone, and it takes no app code.
    a terminal is none (spec/signer.md, "Rules"). So a device whose key that signs is a key file is refused before
    anything is read or signed, with the line that closing needs the Tilism Access app or a security key, and only a
    security key, by its touch, or a signer helper whose platform draws the prompt signs a closure. The run signs only
-   through the signing gate of that key, and only when the key is 1 of the head's admin keys that are not recovery keys
-   and the closure lacks its signature. The key is opened after the owner's yes. Its signature is kept only when it
+   through the signing gate of that key, and only when the key is 1 of the head's closing keys, its admin keys that are
+   neither recovery keys nor key files, and the closure lacks its signature. The key is opened after the owner's yes. Its signature is kept only when it
    verifies under the head's keys as that key's. The same key signs the post's call token, so a security key takes 2
    touches, the closure's and the token's, and 1 more for the token of rule 7's resend. The run says on stderr what each
    touch is for before it, as the other commands that sign do. A run with `--confirm-head` has no question that shows what
@@ -3088,8 +3088,8 @@ While the state records no choice of methods, a run with neither `--drop-method`
 or with an empty list and no `--drop-method`, records the choice that keeps every method. A `--drop-method` that names
 an ID that the list doesn't hold is exit 2 before anything is signed. A run whose `--drop-method` flags name listed
 methods ends at the `sign-in-methods` wait again, with `dropped` true for each of them and `confirm_methods` set to the
-hash of the picked methods as the list gives them now, unless its `--confirm-methods` is that hash, and with the hash
-it records the choice in the state and goes on to sign. So the owner's yes is a rerun with the same `--drop-method`
+hash of the picked methods as the list gives them now, unless its `--confirm-methods` is that hash, and then it records
+the choice in the state, as each picked method with the fields that the hash covers, and goes on to sign. So the owner's yes is a rerun with the same `--drop-method`
 flags and `--confirm-methods` set to the `confirm_methods` of the document that the app showed, and a list whose
 picked methods changed in any field since then gives another hash, so that run shows them again and signs nothing.
 Once a choice is recorded, a rerun with neither flag, with the same set of `--drop-method` IDs, or with
@@ -3099,8 +3099,19 @@ because some of those removals may have been applied and a new choice can't undo
 
 The run then removes the picked methods that the list holds, 1 at a time, because a removal's `exp` is at most 300
 seconds after its `iat` and each asks for FILE's passphrase. The recovery key alone signs each removal, a `remove` of
-signin.md's "The sign-in method change document" that holds the method's kind and every attribute that the list gives
-it, in the namespace `tlmaccess-signin-method`, and the run verifies the signature under the recovery key before it
+signin.md's "The sign-in method change document" that holds the method's kind and every attribute that the recorded
+choice holds of it, in the namespace `tlmaccess-signin-method`. Every list after the choice decides only which picks are
+still to drop: a list that gives a pick with any field other than the recorded choice holds ends the run before anything
+more is signed, in this form and the terminal's, because the recovery key signs only a removal of what the owner was
+shown. That run lets go of the recorded choice and its removal and saves that before it ends, and the picks whose
+removals the service applied stay removed. This form ends at the `sign-in-methods` wait (exit 3), and not at exit 2 which
+the app reads as no document, with the list as it is now in `methods`, no method `dropped` and `confirm_methods` null, which
+is the wait of a run with no choice and no flag, so the app shows the list again and the owner chooses again. The terminal's
+run ends at exit 2 with a `tilism:` line that says that nothing more was signed because the service lists a sign-in method
+that the owner chose to drop with other details than the owner was shown, and that running the same command again shows the
+sign-in methods so that the owner can choose again. A rerun of either form is a run with no recorded choice, and a
+`--confirm-methods` that holds the hash from before signs nothing, because it is not the hash of the picked methods as the
+list gives them now. The run verifies the signature under the recovery key before it
 records the document with its signature in the state and sends both with `ApplyMethodChange`, after which the
 coordination service ends that method's sessions. After each apply the run lists the methods again, and only that list
 says that a pick is done. A removal that the service refuses or doesn't answer is the `method-kept` stop (rule 12),
@@ -3978,10 +3989,15 @@ The rules, each of which holds for version 1:
     empty as the coordination service's word, with "The coordination service says the provider verified this." and
     "This recovery started this removal." beside a method that it offers to drop, because these are the fields that a
     removal signed by the recovery key holds (signin.md, "Signing the document"). `dropped` is the run's own: true for
-    each method that the run's `--drop-method` names. `confirm_methods` is null unless the run gave `--drop-method`,
+    each method that the run's `--drop-method` names, except for a run that let go of a recorded choice because the list
+    gave a picked method with other details (the paragraphs of the drops of sign-in methods), which has no `dropped` true
+    and a null `confirm_methods`. `confirm_methods` is null unless the run gave `--drop-method`,
     and then it is the HASH that `--confirm-methods` takes: `sha256:` and the lower-case hex SHA-256 of the JSON array
-    of the methods whose `dropped` is true, in their order, each with the keys above in that order and no space. The
-    app passes the `confirm_methods` of the document that it showed, and never computes it.
+    of the methods whose `dropped` is true, in their order, each with the keys above in that order and no space. Each
+    string of it escapes `"` and `\` with a backslash, writes `\b`, `\f`, `\n`, `\r` and `\t` in their short forms and
+    every other control character, U+2028 and U+2029 as `\u` and 4 lower-case hex digits, and writes every other
+    character, `&`, `<` and `>` included, as its UTF-8 bytes. The app passes the `confirm_methods` of the document that
+    it showed, and never computes it.
 
 ## `tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`
 
@@ -4546,7 +4562,7 @@ sign-in join has no invite to name the device. It takes no recovery flag, becaus
 keys. The keys are made and pinned as in `init --device-token-file`: outside a call `--signer-cmd`, `--read-signer-cmd`
 and `--pub` give the admin key's helper, the read key's helper and the admin key's public line, and in a call those 3 are
 refused and the app's signer holds both keys. The begin refuses an owner state that is published, that sets up a new
-account, or that holds a device invite's join with no end.
+account, or that holds a device invite's join or an earlier sign-in join with no end.
 
 The begin then draws a PKCE verifier, keeps it with the service, the console and the label in the private file
 `signin-join-verifier.json` of the owner state, which only the finish reads and which a later begin replaces, so that only
@@ -4631,10 +4647,10 @@ device's first baseline, and from there the run walks the owner's chain to a hea
 `init --device-token-file` ends at step 7: the key list's signature, which the record keeps, the head's `policy.yaml`, the
 key list's send and the pins of the head's hosts.
 
-The confirmation is read by the admin key's signer when it can (spec/signer.md, "`read-join-confirm`"). The run that reveals
-shows the code. Every later finish that is given no input, or a typed confirmation, or a scan that is not the role swap's,
-first fetches the head that the request committed to with `GetPolicy` under this device's read key, held to the request's
-hash, and calls the signer's `read-join-confirm` with the request, its signature, N, E and that head. The signer shows the
+The confirmation is read by the admin key's signer helper when it can (spec/signer.md, "`read-join-confirm`"). The run that
+reveals shows the code. For a signer helper, every later finish that is given no input, or a typed confirmation, or a scan
+that is not the role swap's, first fetches the head that the request committed to with `GetPolicy` under this device's read
+key, held to the request's hash, and calls the signer's `read-join-confirm` with the request, its signature, N, E and that head. The signer shows the
 head's keys and reads the code on its own surface, and the run takes the code from its answer alone, never the owner's input
 beside it, and holds it to its own confirmation. So an app whose signer reads the confirmation runs the finish again with no
 input once it has shown the code, and gives the owner no field or camera for the confirmation. A signer's answer that matches
@@ -4642,10 +4658,15 @@ takes the baseline as above, and the signer holds the head as its anchor and is 
 holds this device, so it holds an anchor and no baseline while the publish waits. A signer's refusal, and an answer that is
 not this device's confirmation, end the run `refused`. While the service refuses the head's read because no head holds this
 device's read key yet, the run shows the code again, and stderr says "tilism: your other device has not published this device
-yet, so its signer can't show the keys to check the confirmation code against. Run the same command again once it has". A
+yet, so its signer can't show the keys to check the confirmation code against. Run the same command again once it has".
+Co-signers may sign that publish late, so a signer helper may read the confirmation past the run's 600 seconds, until the
+request's `ts` plus 86,400 seconds, for a run that revealed N: such a finish reads no request, reveals nothing and takes no
+input of the owner's, and only fetches the head and asks the signer (spec/pairing.md, "The new device's steps", step 5). A
 signer that answers `unknown command`, which the record keeps, is never asked again: the run reads the owner's input itself,
 as above, with no input showing the code, and the run that learns it says once on stderr "tilism: This helper keeps no
-baseline of your policy, so this key can't sign a later publish with it". Each run prints 1 document:
+baseline of your policy, so this key can't sign a later publish with it". An admin key that is not a signer helper, a key
+file or an sk key, keeps no baseline, so it is never asked and no head is fetched for it: the run reads the owner's input
+itself from the first run, and says nothing of the signer. Each run prints 1 document:
 
 ```json
 {"v":1,"label":"desktop","code":"7K2M-9QXD","payload":"…","input_result":null,"payload_reason":null,"retry":null,"stop":"show-code"}
@@ -4654,7 +4675,7 @@ baseline of your policy, so this key can't sign a later publish with it". Each r
 | Field | Type | Meaning |
 |---|---|---|
 | `v` | integer | The document's version, 1. |
-| `label` | string | The new device's label, which the begin took. |
+| `label` | string or null | The new device's label, which the begin took, and null at the stop `expired` of a device that holds no record. |
 | `code` | string or null | The code that this device shows, set only at `show-code`. |
 | `payload` | string or null | The code's scan payload of 7 fields, which the app draws as a QR code beside `code`, set exactly when `code` is. |
 | `input_result` | string or null | What the run found of the input that it was given, and null for a run given none. |
@@ -4675,15 +4696,17 @@ The stops, each at exit 3 but `joined`:
 - `waiting-answer`: no device of the owner's has answered the request yet. The app runs the finish again.
 - `show-code`: the app shows `code` with `payload` as a QR code beside it, offers the camera for the approver's QR code and a
   field for the confirmation code, and hands the next finish what the owner gave. Its words: "Enter or scan this code only
-  in the Tilism Access app or the CLI on a device that you already use, never in a browser. If the other device shows a QR
-  code, scan the code on the other device with this one."
+  in the Tilism Access app or the CLI on a device that you already use, never in a browser. The confirmation code comes
+  only from the Tilism Access app or the CLI on another device that you already use, never from a browser or the Console.
+  If the other device shows a QR code, scan the code on the other device with this one."
 - `waiting-publish`: the confirmation matched, and the coordination service serves no head that holds this device yet, as
   while the other device waits for co-signers. The app runs the finish again.
 - `waiting-follow`: the confirmation matched, and the walk of the chain was refused in a way that a rerun can retry, whose
   reason is on stderr.
 - `joined`, at exit 0: this device took its first baseline, holds the head that holds it, and is an owner device.
 - `second-answer`, `run-ended`, `off-chain` and `refused`: the join ended with no baseline, by a second answer from the
-  coordination service, by the 600 seconds passing with no matching confirmation, by a chain that the committed head is not
+  coordination service, by the 600 seconds passing with no matching confirmation, or the 86,400 seconds of a signer helper
+  that reads it, by a chain that the committed head is not
   on, or, at `refused`, by a key list that the service refuses every time, by the signer's refusal of `read-join-confirm`,
   whose reason stderr gives, or by a signer's answer that is not this device's confirmation, which stderr says as "the
   signer answered a confirmation code that is not this device's own". The record keeps the end, and every later finish prints it
@@ -4691,7 +4714,8 @@ The stops, each at exit 3 but `joined`:
   because your other device publishes it when the codes match: run tilism key revoke LABEL on another of your devices to
   remove it", with LABEL the device's label.
 - `expired`: this device holds no request, or the coordination service holds none of this device's key, and stderr says to
-  start the sign-in again.
+  start the sign-in again. Its document is this one, not the first finish's `{"v":1,"account":null,"stop":"expired"}`, with
+  `code`, `payload`, `input_result`, `payload_reason` and `retry` null, and `label` null when this device holds no request.
 
 No document, line or log holds the handle, N, the role swap's secret, the proof or the confirmation code.
 
@@ -5294,7 +5318,8 @@ when the service still serves the request, and with step 1's refusal to read it 
 
 `--reject` is the owner's Reject. After step 1 it cancels the request at once with `CancelJoinRequest` and the reason
 `OWNER`, and ends `cancelled`, or `expired` when the service says that the request had ended. A request that the service
-says is approved already is exit 1, with a line that says how to revoke the device.
+says is approved already is exit 1, with a line that says how to revoke the device. A request that the service no longer holds is
+exit 1 with nothing cancelled, even when this device kept it, because only the run that approves reads a kept request.
 
 `--not-me` is the owner's "I didn't do this", which the terminal asks as the 2nd question after a no. After step 1 it calls
 `BlockJoinIdentity` with the request's `request_id` and nothing else, under a call token of the read key, which the service
@@ -6160,12 +6185,13 @@ The run goes in these steps.
    `https://Console.example.com` is refused, each flag at most once, and HASH as `sha256:` and 64 lower-case hexadecimal
    digits. `--confirm-move` without `--json` is exit 2, and so is the form without `--json` in a call. In a call,
    `--recovery-key FILE` and `--recovery-passphrase-file PATH` come together, both as absolute paths, and either without
-   the other is exit 2, as is `--recovery-passphrase-file` outside a call. PATH is held to the checks of `device add
-   --json`'s PATH: opened without following a symbolic link, a regular file owned by the user that Tilism Access runs as,
-   with no permission bit for its group or for others. Its bytes as they are, with no line ending stripped, are the
-   passphrase, which is UTF-8 of 1 to 1,024 bytes with no NUL, or the run is exit 2. Tilism Access reads PATH and removes
-   it before it opens anything else, so the app writes a fresh one for each run. The passphrase never goes on the command
-   line, because a call's `args` can reach a log.
+   the other is exit 2, as is `--recovery-passphrase-file` outside a call. In a call both are required, so a call with
+   neither is exit 2 and never takes step 5's recovery key file that this device records. PATH is held to the checks of
+   `device add --json`'s PATH: opened without following a symbolic link, a regular file owned by the user that Tilism
+   Access runs as, with no permission bit for its group or for others. Its bytes as they are, with no line ending
+   stripped, are the passphrase, which is UTF-8 of 1 to 1,024 bytes with no NUL, or the run is exit 2. Tilism Access
+   reads PATH and removes it before it opens anything else, so the app writes a fresh one for each run. The passphrase
+   never goes on the command line, because a call's `args` can reach a log.
 2. Under the owner lock it follows the head, as `tilism publish` does. A state that never published, a pair that an
    earlier run kept, which is the `console-pair-first` stop, a head that has lapsed and a head whose `admin_threshold` is
    above 1 end the run before anything is signed, because co-signing is not built (spec/signer.md, #801). A URL that is

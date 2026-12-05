@@ -47,8 +47,11 @@ type Flag struct {
 	Value string
 	Help  string
 	// Repeat lets the flag come more than once, and [Call.Values] then holds every value in the order given. A flag without
-	// it keeps its last value, and [Call.Repeated] says that it came again.
+	// it or KeepEvery keeps its last value, and [Call.Repeated] says that it came again.
 	Repeat bool
+	// KeepEvery has [Call.Values] hold every value in the order given, as Repeat does, of a flag that comes at most once but
+	// whose every value the handler acts on before it refuses a repeat, such as a file that the run removes.
+	KeepEvery bool
 }
 
 func (f Flag) arity() int {
@@ -116,7 +119,7 @@ type Call struct {
 	Stderr   io.Writer
 	flags    map[string][]string
 	// repeated names each flag that was given again after its first time. [Call.Values] holds the last of a flag's values,
-	// unless the flag is [Flag.Repeat], so this is the only trace of the others.
+	// unless the flag is [Flag.Repeat] or [Flag.KeepEvery], so this is the only trace of the others.
 	repeated    []string
 	controlling func() bool
 }

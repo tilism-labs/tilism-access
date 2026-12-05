@@ -31,10 +31,11 @@ type recordVerdict struct {
 	refusal ownerv1.Refusal
 }
 
-// postEntries sends entries, at most [recordsPerCall] records of 1 tenant, in 1 call and settles each record that got a
-// verdict ([held.Settle]), because a refusal would repeat. A call that fails or answers another number of results settles
-// nothing. Each record that the service took is kept for status ([kept.Posted]), and a keep that fails never fails the post.
-func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant string, call coordinator.Signer, owner string, entries []*commonv1.Entry) ([]recordVerdict, error) {
+// postEntries sends entries, at most [recordsPerCall] records of 1 tenant, in 1 call and settles each record that got a verdict
+// ([held.Settle]), because a refusal would repeat. A call that fails or answers another number of results settles nothing. Each
+// record that the service took is kept for status ([kept.Posted]) when its scope is for 1 of servers, and a keep that fails
+// never fails the post.
+func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant string, call coordinator.Signer, owner string, servers []string, entries []*commonv1.Entry) ([]recordVerdict, error) {
 	resp, err := coordinator.PostRecords(ctx, service, tenant, call, entries)
 	if err != nil {
 		return nil, fmt.Errorf("the call to the coordination service failed: %w", err)
@@ -61,10 +62,20 @@ func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant
 	}
 	// A record that the service took joins the records that status judges each host by, so that a service that takes it and
 	// withholds it from a host shows on this device.
-	if err := kept.Posted(owner, tenant, took); err != nil {
+	if err := kept.Posted(owner, tenant, servers, took); err != nil {
 		say(p.Admin.Err, "this device could not add the records that it posted to the ones that tilism status checks each server by: %v\n", err)
 	}
 	return verdicts, nil
+}
+
+// storedServers is the servers of the head that this device stored ([Publisher.StoredHead]), for a post that runs before the
+// head is followed. A stored head that can't be read gives none, so that the post keeps nothing for status.
+func (p Publisher) storedServers(ctx context.Context, paths localstate.Paths) []string {
+	head, err := p.StoredHead(ctx, paths)
+	if err != nil {
+		return nil
+	}
+	return hostNames(head.Doc())
 }
 
 // postUnposted posts, oldest first, the held records of this device that the coordination service has given no verdict on,
@@ -87,12 +98,13 @@ func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, ser
 		return err
 	}
 	thisRun := recs[:min(len(recs), recordsPerCall*callsPerPublish)]
+	servers := p.storedServers(ctx, paths)
 	for batch := range slices.Chunk(thisRun, recordsPerCall) {
 		entries := p.unpostedEntries(batch)
 		if len(entries) == 0 {
 			continue
 		}
-		verdicts, err := p.postEntries(ctx, service, s.Tenant, key.Call, paths.Owner, entries)
+		verdicts, err := p.postEntries(ctx, service, s.Tenant, key.Call, paths.Owner, servers, entries)
 		if err != nil {
 			say(p.Admin.Err, "tilism publish could not post the revocations that this device holds (%v). They stay held, and the publish goes on.\n", err)
 			return nil

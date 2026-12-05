@@ -80,21 +80,36 @@ func publishJSON(ctx context.Context, c *Call) error {
 
 var publishRecoveryFlags = [2]string{"recovery-key", "recovery-passphrase-file"}
 
+// recoveryPassphraseFileFlag keeps each PATH of a repeat, so that [Call.callRecoveryKey] removes every one before it refuses
+// the repeat.
+func recoveryPassphraseFileFlag(app string) Flag {
+	return Flag{Name: publishRecoveryFlags[1], Kind: String, Value: "PATH", KeepEvery: true,
+		Help: "in a call from " + app + ", the private file that holds the passphrase of --recovery-key, which the run removes"}
+}
+
 // callRecoveryKey takes the phone's recovery key with [keys.TakeCallRecoveryKey], which reads and removes the passphrase's
-// file, and is the zero key with neither flag. The caller clears it.
+// file. Every PATH is taken before either flag is held to its rules, and the flag keeps each PATH of a repeat
+// ([Flag.KeepEvery]), so that no refusal leaves a passphrase on disk. The caller clears it.
 func (c *Call) callRecoveryKey() (keys.CallRecoveryKey, error) {
-	file, err := c.absolutePath(publishRecoveryFlags[0])
+	files, passFiles := c.Values(publishRecoveryFlags[0]), c.Values(publishRecoveryFlags[1])
+	if len(files) == 0 && len(passFiles) == 0 {
+		return keys.CallRecoveryKey{}, nil
+	}
+	var file string
+	if len(files) > 0 {
+		file = files[0]
+	}
+	key, err := keys.TakeCallRecoveryKey(file, passFiles...)
 	if err != nil {
 		return keys.CallRecoveryKey{}, err
 	}
-	passFile, err := c.absolutePath(publishRecoveryFlags[1])
-	switch {
-	case err != nil:
-		return keys.CallRecoveryKey{}, err
-	case file == "" && passFile == "":
-		return keys.CallRecoveryKey{}, nil
+	for _, name := range publishRecoveryFlags {
+		if _, err := c.absolutePath(name); err != nil {
+			key.Clear()
+			return keys.CallRecoveryKey{}, err
+		}
 	}
-	return keys.TakeCallRecoveryKey(file, passFile)
+	return key, nil
 }
 
 // appPublisher is the publisher of `publish --json`, whose `--republish` is the one flag that makes it renew the head.

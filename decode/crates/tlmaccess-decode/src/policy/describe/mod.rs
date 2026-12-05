@@ -40,9 +40,9 @@ mod roles;
 mod services;
 
 pub(crate) use self::explain::FIRST_VERSION;
-use self::explain::{Against, Facts, changes, description};
+use self::explain::{Against, Facts, Told, changes, told};
 use self::follow::follow;
-pub(crate) use self::headlines::headlines;
+pub(crate) use self::headlines::{headlines, owner_devices};
 pub(crate) use self::keys::{confirmed as confirmed_keys, listed_apart};
 use self::need::{Need, need};
 use self::report::Report;
@@ -50,7 +50,7 @@ use crate::decoded::{AgentKey, Decoded};
 use crate::description::{Description, Detail};
 use crate::document::decoded;
 use crate::head::{PolicyHead, Step};
-use crate::headline::{Headline, order};
+use crate::headline::Headline;
 use crate::names::hash_text;
 use crate::policy::{Doc, NAMESPACE, Policy, Stored};
 use crate::refusal::Refusal;
@@ -104,7 +104,7 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         stored.as_ref(),
         Approval::Signs,
     )?;
-    Ok(decoded(NAMESPACE, request, described.description)
+    Ok(decoded(NAMESPACE, request, described.description()?)
         .with_policy_head(described.head, &next.doc().tenant)
         .with_agent_keys(described.agent_keys))
 }
@@ -112,7 +112,6 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
 /// A policy document that was described against the stored policy, with what a caller that composes a larger
 /// description needs of the comparison.
 pub(crate) struct Described {
-    pub(crate) description: Description,
     /// The change sentence of the comparison, which the description holds in its details, and which the publish
     /// batches read as the policy's change.
     pub(crate) sentence: Option<Text>,
@@ -122,6 +121,8 @@ pub(crate) struct Described {
     /// The rows of the document and its comparison, without the rows that the description adds before them, which the
     /// publish batches read as the policy's details.
     pub(crate) rows: Vec<Detail>,
+    /// Where the document stands against the stored policy, which only its own description shows.
+    applies: Text,
     /// The headlines of the document's change, before they are ordered, which a publish batch orders with those of its
     /// other documents.
     pub(crate) headlines: Vec<Headline>,
@@ -133,6 +134,17 @@ pub(crate) struct Described {
     pub(crate) step: Option<Step>,
     /// What the change needs of the stored policy's admin keys, or `None` when none is stored.
     pub(crate) need: Option<Need>,
+}
+
+impl Described {
+    /// The description of the policy alone ([`explain::description`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
+    pub(crate) fn description(&self) -> Result<Description, Refusal> {
+        explain::description(self)
+    }
 }
 
 /// The approval that shows a policy, as far as its tenant goes.
@@ -178,20 +190,24 @@ pub(crate) fn describe_against(
     let signed = PolicyHead::of_signed(doc.version, message);
     let stored = stored.map(Stored::doc);
     let lines = headlines(stored, doc)?;
-    let told = description(&Facts {
+    let Told {
+        sentence,
+        open,
+        rows,
+        applies,
+    } = told(&Facts {
         doc,
         hash: hash_text(signed.hash()),
         stored,
         tenant,
         against,
         report: &report,
-        headlines: order(Vec::new(), vec![lines.clone()], Vec::new()),
-    })?;
+    });
     Ok(Described {
-        description: told.description,
-        sentence: told.sentence,
-        open: told.open,
-        rows: told.rows,
+        sentence,
+        open,
+        rows,
+        applies,
         headlines: lines,
         head: signed,
         agent_keys,

@@ -125,7 +125,7 @@ func TestOnlyAPublishWithNoOtherChangeAddsTheDevicesSealKey(t *testing.T) {
 		wantErr string
 	}{
 		{name: "a terminal device with policy.yaml as published", world: published, prepare: terminal, gains: true,
-			says: "1 of these changes widen access.", wantErr: "not confirmed"},
+			says: "1 of the policy's changes widen access.", wantErr: "not confirmed"},
 		{name: "a terminal device with another change in policy.yaml", world: published, says: "This policy expires ", wantErr: "not confirmed",
 			prepare: func(t *testing.T, w *world) { terminal(t, w); w.writePolicy(t, changedFile) }},
 		{name: "a --signer-cmd device", world: published, says: "Nothing to publish"},

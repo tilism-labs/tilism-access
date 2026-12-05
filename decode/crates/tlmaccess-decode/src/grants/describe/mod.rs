@@ -41,7 +41,7 @@ mod root;
 mod stored;
 mod tie;
 
-use self::explain::{Against, Facts, NoBase, description};
+use self::explain::{Against, Facts, NoBase, Told, told};
 pub(crate) use self::headlines::Under;
 use self::headlines::headlines;
 use self::report::Report;
@@ -51,7 +51,7 @@ use crate::decoded::Decoded;
 use crate::description::{Description, Detail};
 use crate::document::{Fault as DocumentFault, decoded};
 use crate::head::BundleHead;
-use crate::headline::{Headline, order};
+use crate::headline::Headline;
 use crate::names::hash_text;
 use crate::policy::Stored as StoredPolicy;
 use crate::refusal::{BundleChainFault, Refusal, TiedPolicy};
@@ -79,10 +79,8 @@ pub(crate) fn describe(context: &Context, request: &Request<'_>) -> Result<Decod
         Under::Head(StoredPolicy::open(policy)?.doc()),
     )?;
     let server = described.grants.doc().server.clone();
-    Ok(
-        decoded(NAMESPACE, request, described.description)
-            .with_bundle_head(&server, described.head),
-    )
+    Ok(decoded(NAMESPACE, request, described.description()?)
+        .with_bundle_head(&server, described.head))
 }
 
 /// Reads the message of `request` as a grants document, which refuses a namespace other than `tlmaccess-grants`.
@@ -111,7 +109,6 @@ fn read(namespace: &str, message: &[u8]) -> Result<Grants, Refusal> {
 /// A grants document that was tied to a policy and described.
 pub(crate) struct Described {
     pub(crate) grants: Grants,
-    pub(crate) description: Description,
     /// The change sentence of the comparison, which the description holds in its details, and which the publish
     /// batches read as the bundle's change.
     pub(crate) sentence: Text,
@@ -125,6 +122,19 @@ pub(crate) struct Described {
     pub(crate) head: BundleHead,
     /// Whether the description shows the document in full, because the app holds no base that it follows or replaces.
     pub(crate) in_full: bool,
+    /// Where the document stands against the stored one, which only its own description shows.
+    applies: Text,
+}
+
+impl Described {
+    /// The description of the grants document alone ([`explain::description`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Description`] when a text breaks the rules of a description, which is a bug of this describer.
+    pub(crate) fn description(&self) -> Result<Description, Refusal> {
+        explain::description(self)
+    }
 }
 
 /// Ties `next`, which was read from `message`, to the policy of `under`, which is the policy that the document is the
@@ -168,22 +178,25 @@ pub(crate) fn describe_under(
     let report = Report::between(against.base(), doc);
     let signed = BundleHead::of_signed(doc.version, message);
     let lines = headlines(doc, against, &report, under)?;
-    let told = description(&Facts {
+    let Told {
+        sentence,
+        rows,
+        applies,
+    } = told(&Facts {
         doc,
         hash: hash_text(signed.hash()),
         against,
         report: &report,
-        headlines: order(Vec::new(), vec![lines.clone()], Vec::new()),
     })?;
     let in_full = matches!(against, Against::InFull(_));
     Ok(Described {
         grants: next,
-        description: told.description,
-        sentence: told.sentence,
-        rows: told.rows,
+        sentence,
+        rows,
         headlines: lines,
         head: signed,
         in_full,
+        applies,
     })
 }
 

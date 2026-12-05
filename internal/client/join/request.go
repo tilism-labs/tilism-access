@@ -95,9 +95,10 @@ func (r *Request) CheckSame(stored *ownerv1.StoredJoinRequest) error {
 	return nil
 }
 
-// Expect holds nonce, the new device's reveal N, to the request's commit, which is [agentdoc.ErrCommit] when it misses, and
-// only then computes the code that the owner's input is held to and the confirmation code. head is the hash of this device's
-// own verified head and never a field of the request. The caller clears nonce and answer.
+// Expect holds nonce, the new device's reveal N, to the request's commit, which is [agentdoc.ErrCommit] when it misses, and only then
+// computes the code that the owner's input is held to and the confirmation code. A run passes its own verified head and not the request's
+// field, which is only the request's claim until it is held equal; only [Request.ConfirmKept] passes that field. The caller clears nonce
+// and answer.
 func (r *Request) Expect(nonce, answer []byte, head string) (*Expected, error) {
 	if r == nil || r.key == nil {
 		return nil, ErrNoJoin

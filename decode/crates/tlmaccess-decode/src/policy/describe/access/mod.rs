@@ -135,7 +135,7 @@ impl<'a> Root<'a> {
                 let roles = doc
                     .roles
                     .members()
-                    .map(move |(name, global)| host.roles.get(name).unwrap_or(global));
+                    .filter_map(move |(name, _)| doc.role_on(host, name));
                 let break_glass = (!doc.break_glass.is_empty())
                     .then(|| host.owner_account())
                     .flatten();

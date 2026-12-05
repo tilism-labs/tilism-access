@@ -40,7 +40,11 @@ type Config struct {
 
 // CanBatch reports whether the signer that [Load] makes for c may have a batch, which only an exec helper does. It does
 // not say that the helper has the subcommands, and one that has none answers [ErrBatchUnsupported].
-func (c Config) CanBatch() bool { return c.Kind == KindExec || c.Kind == KindExecLegacy }
+func (c Config) CanBatch() bool { return c.IsExecHelper() }
+
+// IsExecHelper is whether the signer that [Load] makes for c is an exec helper. It reads only c, so a caller can decide by
+// it before it opens the key, which for a key file asks its passphrase.
+func (c Config) IsExecHelper() bool { return c.Kind == KindExec || c.Kind == KindExecLegacy }
 
 // Asking is the line that the owner reads before the signer of c signs what. An sk key waits for a touch and an exec
 // helper may approve by Touch ID or a third-party prompt, so the line names no method.
