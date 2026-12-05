@@ -50,6 +50,12 @@ func RecordWithheld(id string) Finding {
 	return own("the coordination service withholds the record " + id + " from it, which this device has seen listed or posted and no mark has spent")
 }
 
+// ListsPastRoom is the finding of a host whose records the coordination service lists past its safety net room for role,
+// which an honest list never does. role is this device's own word for the pool, never the service's.
+func ListsPastRoom(role string) Finding {
+	return own("the coordination service lists more " + role + " records for it than it may hold")
+}
+
 // StayedBehind is the finding of a host whose digest has not matched the records that this device has seen for span, such as
 // "7m". It is no finding of misconduct, because an honest burst of records gives it too.
 func StayedBehind(span string) Finding {

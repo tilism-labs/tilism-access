@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -84,15 +85,18 @@ func TestRecordWaitsForAChangeUntilItHasAnEnd(t *testing.T) {
 		head policydoc.Doc
 	}
 	tests := []struct {
-		name  string
-		reads []read
-		calls int
-		want  string
+		name    string
+		reads   []read
+		logDown bool
+		calls   int
+		want    string
+		waits   int
 	}{
-		{"a page with more, before the expiry", []read{{true, c.ExpiresAt(), lacks}}, 0, ""},
-		{"a page with more, past the expiry", []read{{true, c.ExpiresAt().Add(time.Second), lacks}}, 1, EndExpired},
-		{"the last page, before the expiry", []read{{false, asked, lacks}}, 1, ""},
-		{"an approval that lands after the read", []read{{false, asked, lacks}, {false, asked.Add(time.Minute), holding}}, 2, EndApproved},
+		{"a page with more, before the expiry", []read{{true, c.ExpiresAt(), lacks}}, false, 0, "", 1},
+		{"a page with more, past the expiry", []read{{true, c.ExpiresAt().Add(time.Second), lacks}}, false, 1, EndExpired, 0},
+		{"the last page, before the expiry", []read{{false, asked, lacks}}, false, 1, "", 1},
+		{"an approval that lands after the read", []read{{false, asked, lacks}, {false, asked.Add(time.Minute), holding}}, false, 2, EndApproved, 0},
+		{"a change that no end decides, a day past its expiry", []read{{false, c.ExpiresAt().Add(keep + time.Second), lacks}}, true, 1, "", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +108,7 @@ func TestRecordWaitsForAChangeUntilItHasAnEnd(t *testing.T) {
 					calls++
 					ends := map[string]Ended{}
 					for _, s := range due {
-						if e, ok := Answer(s, nil, Head{Doc: rd.head}, rd.now); ok {
+						if e, ok := Answer(s, nil, Head{Doc: rd.head}, rd.now); ok && !tc.logDown {
 							ends[s.Change.ID] = e
 						}
 					}
@@ -115,8 +119,8 @@ func TestRecordWaitsForAChangeUntilItHasAnEnd(t *testing.T) {
 			if a := r.Answered(); len(a) == 1 {
 				got = a[0].Ended.End
 			}
-			if calls != tc.calls || got != tc.want {
-				t.Errorf("decide ran %d times and the end is %q, want %d and %q", calls, got, tc.calls, tc.want)
+			if calls != tc.calls || got != tc.want || len(r.waiting) != tc.waits {
+				t.Errorf("decide ran %d times, the end is %q and %d changes wait, want %d, %q and %d", calls, got, len(r.waiting), tc.calls, tc.want, tc.waits)
 			}
 		})
 	}
@@ -178,6 +182,59 @@ func TestRecordLoadsAFileWithNoHeldAt(t *testing.T) {
 	r, err := LoadRecord(dir)
 	if err != nil || len(r.waiting) != 1 || r.waiting[0].Change.ID != c.ID || !r.waiting[0].HeldAt.IsZero() {
 		t.Errorf("LoadRecord = %+v, %v, want %s waiting with no HeldAt", r.waiting, err, c.ID)
+	}
+}
+
+func TestSaveHoldsEachRoomToItsOwnBytes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var r Record
+	approve := func(c Change) {
+		r.ended = append(r.ended, Answered{Change: c, Ended: Ended{End: EndApproved, At: asked, Device: "laptop"}, decided: asked, unheld: true})
+	}
+	moveTo := func(n int, relay string) Change {
+		c, err := Parse(listed(caMove, func(c *ownerv1.OwnerChange) { c.Id, c.CaHost.RelayKey = fmt.Sprintf("o-%032x", n), relay }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	relay1, _ := keyOf(t, 1)
+	relay2, _ := keyOf(t, 2)
+	approve(moveTo(0, relay1))
+	approve(moveTo(1, relay2))
+	for i := 2; i < 20; i++ {
+		c, err := Parse(listed(give, func(c *ownerv1.OwnerChange) {
+			c.Id, c.Agent = fmt.Sprintf("o-%032x", i), proto.String(fmt.Sprintf("agent-%d", i))
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		approve(c)
+	}
+	approve(moveTo(50_000, relay1+" another-spelling"))
+	for i := range 4_000 {
+		r.ended = append(r.ended, Answered{Change: changeAt(t, 20_000+i, askedTS), Ended: Ended{End: EndDenied, At: asked, Console: true, SessionKey: "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI"}, decided: asked.Add(time.Minute)})
+	}
+	for i := range 16_000 {
+		r.waiting = append(r.waiting, Seen{Change: changeAt(t, 100+i, askedTS+uint64(16_000-i))})
+	}
+	if err := r.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	back, err := LoadRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest := back.waiting[len(back.waiting)-1].Change.AskedAt
+	approved := 0
+	for _, a := range back.ended {
+		if a.Ended.End == EndApproved {
+			approved++
+		}
+	}
+	if approved != 20 || len(back.ended) == 4_021 || len(back.waiting) == 0 || len(back.waiting) == 16_000 || !newest.Before(r.waiting[0].Change.AskedAt) {
+		t.Errorf("the record keeps %d approvals of %d ends and %d of 16,000 changes, the newest asked at %s, want the 20 distinct approvals among fewer than 4,021 ends and the changes asked first", approved, len(back.ended), len(back.waiting), newest)
 	}
 }
 

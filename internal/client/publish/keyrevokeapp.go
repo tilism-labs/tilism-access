@@ -479,6 +479,7 @@ func (m *Removal) sign(ctx context.Context, d keys.RecordedDrops, next policydoc
 		return keys.DropsSignatures{}, nil, false, err
 	}
 	g.WithFollow(signerChain(ctx, r.verifier, fetcher(r.service, s.Tenant, r.read.Read), r.head, over.bases.of(over.out.Grants)))
+	p.postsFull(dir, postsOf(pub.Records))
 	signed, err := g.SignPublish(pub)
 	declined = errors.Is(err, signer.ErrExtrasDeclined)
 	if err != nil && !declined {

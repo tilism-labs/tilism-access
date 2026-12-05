@@ -260,17 +260,23 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
-	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.read, p.listCap(), now, p.Admin.Now, keyDocsOf(f.store, f.keyDocs))
+	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.head, f.read, p.listCap(), now, p.Admin.Now, keyDocsOf(f.store, f.keyDocs))
+	f.records.queue, f.records.changed = local.queue, local.queued
 	st.SignIns, st.SignInsUnlisted = signInsOf(ctx, f.service, f.tenant, f.read)
 	st.SignIn = signInListOf(ctx, f.service, f.tenant, f.read, f.head)
 	st.SignOuts, st.SignOutsListed = signOutsOf(ctx, f.service, f.tenant, f.read)
 	var keeps []keyDocKeep
+	reads := make([]hostRead, 0, len(f.servers))
 	for _, name := range f.servers {
-		line, keep := f.line(ctx, name, now)
-		st.Servers = append(st.Servers, line)
-		if keep != nil {
-			keeps = append(keeps, *keep)
+		read := f.readHost(ctx, name, now)
+		reads = append(reads, read)
+		if read.keep != nil {
+			keeps = append(keeps, *read.keep)
 		}
+	}
+	f.records.spendFirst()
+	for _, read := range reads {
+		st.Servers = append(st.Servers, f.finish(ctx, read))
 	}
 	var checked *checklistKeep
 	if ask.Checklist && f.expired == "" {
@@ -299,6 +305,8 @@ type statusLocal struct {
 	notes   []string
 	store   hosts.Hosts
 	kept    *kept.Set
+	queue   keepQueue
+	queued  bool
 }
 
 // readStatusLocal is step 2 of [Publisher.Status], under the snapshot's hold: it fills what st takes from the state alone and
@@ -344,6 +352,7 @@ func (p Publisher) readStatusLocal(ctx context.Context, paths localstate.Paths, 
 	}
 	if set, err := kept.Load(paths.Owner); err == nil {
 		local.kept = set
+		local.queue, local.queued = p.queuedForStatus(paths.Owner, s.Tenant, set)
 	}
 	return local, nil
 }
@@ -417,41 +426,55 @@ func (f statusRead) expectation(name string) expectation {
 	return expectation{version: served.head.Grants.Version, hash: served.head.Hash}
 }
 
-// line is step 4 of [Publisher.Status] for 1 server, which the caller runs with no lock held. keep is the key document that the
-// read verified, for step 5, and nil when there is none.
-func (f statusRead) line(ctx context.Context, name string, now time.Time) (line ServerLine, keep *keyDocKeep) {
+type hostRead struct {
+	line     ServerLine
+	keep     *keyDocKeep
+	reported bool
+	report   hostreport.AppliedReport
+	read     enrol.KeyDocRead
+	fresh    error
+	want     expectation
+	pin      hosts.Pin
+	withheld []enrol.Finding
+}
+
+// readHost runs with no lock held. A fresh report that verified has its mark noted ([recordsCheck.before]), so that the kept
+// set is pruned by every such mark before the run takes in any list.
+func (f statusRead) readHost(ctx context.Context, name string, now time.Time) hostRead {
 	record, recorded := f.store[name]
 	kept := record.KeyDoc
 	if !recorded {
 		kept = f.keyDocs[name]
 	}
-	line = ServerLine{
+	r := hostRead{line: ServerLine{
 		Name: name, Applied: unknownFact, Expected: unknownFact, Reported: unknownFact, Pin: pinText(record.Pin),
 		Tags: []string{}, HostKey: fingerprintOf(record.Key), PinKind: record.Pin,
-	}
+	}, pin: record.Pin}
+	line := &r.line
 	host, named := f.head.Hosts.Get(name)
 	if !named {
 		line.Look = []string{fmt.Sprintf("not a server of the policy (version %d)", f.head.Version)}
-		return line, nil
+		return r
 	}
 	line.Listed, line.Tags = true, tagsOf(host)
-	want := f.expectation(name)
-	if want.hash != "" {
-		line.Expected, line.ExpectedVersion = strconv.FormatUint(want.version, 10), &want.version
+	r.want = f.expectation(name)
+	if r.want.hash != "" {
+		line.Expected, line.ExpectedVersion = strconv.FormatUint(r.want.version, 10), &r.want.version
 	} else {
-		line.look(StateWaiting, want.look)
+		line.look(StateWaiting, r.want.look)
 	}
-	read := enrol.KeyDocRead{Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: kept, Now: now}
-	report, doc, err := enrol.ReadReport(ctx, read)
+	r.read = enrol.KeyDocRead{Service: f.service, Tenant: f.tenant, Host: name, Read: f.read, Verifier: f.verifier, Head: f.head, Kept: kept, Now: now}
+	report, doc, err := enrol.ReadReport(ctx, r.read)
 	if err != nil {
 		if errors.Is(err, enrol.ErrNoKeyDoc) || errors.Is(err, enrol.ErrNoReport) {
 			line.Reported = neverReported
 		}
 		line.look(unreadLook(err))
 		f.records.missed(name)
-		return line, nil
+		return r
 	}
-	keep = f.keepOf(name, recorded, kept, doc)
+	r.reported, r.report = true, report
+	r.keep = f.keepOf(name, recorded, kept, doc)
 	f.records.readKeyDoc(name, doc)
 	at := time.Unix(int64(report.TS), 0).UTC() //nolint:gosec // G115: the decoder holds ts to 2^53-1
 	line.Applied, line.Reported = appliedText(report), ago(now.Sub(at))
@@ -459,29 +482,41 @@ func (f statusRead) line(ctx context.Context, name string, now time.Time) (line 
 	if report.Hash != "" {
 		line.Report.Applied = &report.Version
 	}
-	fresh := enrol.Fresh(report, now)
+	r.fresh = enrol.Fresh(report, now)
 	switch {
-	case errors.Is(fresh, enrol.ErrStale):
+	case errors.Is(r.fresh, enrol.ErrStale):
 		line.look(StateStale, "not reporting since "+at.Format(time.RFC3339))
-	case fresh != nil:
+	case r.fresh != nil:
 		line.look(StateClockAhead, "its clock is ahead: its newest report is dated "+at.Format(time.RFC3339))
 	}
 	// A stale report may be one that the service replays, so what it runs is not compared with what the owner removed.
-	var withheld, notes []enrol.Finding
-	if served, ok := f.served[name]; ok && !errors.Is(fresh, enrol.ErrStale) {
-		withheld = f.reader.withheld(ctx, name, served, report)
+	if served, ok := f.served[name]; ok && !errors.Is(r.fresh, enrol.ErrStale) {
+		r.withheld = f.reader.withheld(ctx, name, served, report)
 	}
-	if fresh == nil {
-		looks, info := f.records.judge(ctx, f, name, read, report)
+	if r.fresh == nil {
+		f.records.before(name, doc, report)
+	}
+	return r
+}
+
+// finish must run once every server's report was read and the kept set pruned by their marks. It checks the server's records
+// for a fresh report ([recordsCheck.judge]) and gives the line.
+func (f statusRead) finish(ctx context.Context, r hostRead) ServerLine {
+	if !r.reported {
+		return r.line
+	}
+	withheld, notes := r.withheld, []enrol.Finding(nil)
+	if r.fresh == nil {
+		looks, info := f.records.judge(ctx, f, r.line.Name, r.read, r.report)
 		withheld, notes = append(withheld, looks...), info
 	} else {
-		f.records.missed(name)
+		f.records.missed(r.line.Name)
 	}
-	line = line.withReport(report, want, record.Pin, withheld, notes)
+	line := r.line.withReport(r.report, r.want, r.pin, withheld, notes)
 	if line.State == "" {
 		line.State = StateCurrent
 	}
-	return line, keep
+	return line
 }
 
 type keyDocKeep struct {
@@ -502,9 +537,12 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 // keepAfterReads pins no host, even one whose grants document carries a certificate: a pin is a plain known_hosts line that
 // nothing drops, so a certificate that a stolen admin key signed before its revoke would outlive the revoke as a pin.
 func (p Publisher) keepAfterReads(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
-	if err := f.records.keep(paths.Owner, f.head); err != nil {
+	docsKept, guardErr := keepsUnderReads(paths, *s, f.headHash)
+	if err := f.records.keep(paths.Owner, f.head, guardErr == nil && docsKept); err != nil {
 		say(p.Admin.Err, "this device could not keep what tilism status found of the records that it checks each server by, so those servers can't be checked this time: %v\n", err)
 		f.records.keepFailed = true
+	} else {
+		p.dropQueued(paths.Owner, f.records.keptQueue())
 	}
 	changed := checked != nil && checked.apply(s)
 	kept, err := keepGuarded(paths, s, f, keeps)

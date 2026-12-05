@@ -49,36 +49,48 @@ func TestACarryPastTheFloorLeadsWithTheFloodHeadline(t *testing.T) {
 		grants    []policy.HostGrants
 		certs     []*ssh.Certificate
 		flood     bool
+		narrowing bool
 	}{
-		{"a read key's records past the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing + 1, nil, nil, true},
-		{"a read key's records at the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing, nil, nil, false},
-		{"the narrowing key's records past the floor", bundle.NamespaceRevokeNarrowing, "narrowing", signer.MaxAfterPair, nil, nil, false},
-		{"grants documents that pass the floor alone", bundle.NamespaceRevokeAgent, "agent", 1, docOf(len(big)), nil, true},
-		{"grants documents at the floor", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, nil, false},
-		{"grants documents at the floor with a reissued certificate", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, []*ssh.Certificate{cert}, true},
+		{"a read key's records past the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing + 1, nil, nil, true, false},
+		{"a read key's records at the floor", bundle.NamespaceRevokeAgent, "agent", signer.MaxAfterPair - framing, nil, nil, false, false},
+		{"the narrowing key's records past the floor", bundle.NamespaceRevokeNarrowing, "narrowing", signer.MaxAfterPair, nil, nil, false, true},
+		{"grants documents that pass the floor alone", bundle.NamespaceRevokeAgent, "agent", 1, docOf(len(big)), nil, true, false},
+		{"grants documents at the floor", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, nil, false, false},
+		{"grants documents at the floor with a reissued certificate", bundle.NamespaceRevokeAgent, "agent", 1, toFloor, []*ssh.Certificate{cert}, true, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rec := listed("a", "tenant", bundle.CaseNoSigner, both, nil, acting(keyLineOf(t), both...))
+			rec := listed("a", "tenant", bundle.CaseNoSigner, both, nil, carriedOn(acting(keyLineOf(t), both...), both...))
 			rec.Role = tc.role
 			c := &carry{
 				change: w.change, plan: planOf(rec), keep: keepEvery(nil), rest: rest(t, tc.grants, tc.certs...),
 				records: []bundle.Stored{{ID: "a", Namespace: tc.namespace, Signers: []ssh.PublicKey{w.dropped}}},
 				entries: map[string]*commonv1.Entry{"a": {Object: big[:tc.size]}},
 			}
+			if tc.narrowing {
+				c.change.Tenant = tenant
+				c.offered = c.carriedItems()
+				c.keep = c.keepByDefault(c.offered)
+			}
 			text, err := c.text(policydoc.Doc{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			headline := 0
+			if tc.narrowing {
+				headline = 1
+				if text.lead[0] != narrowingHeadline {
+					t.Errorf("the first line is %q, want the headline of the narrowing key's default drop", text.lead[0])
+				}
+			}
 			if tc.flood {
 				headline = 1
 				if !strings.HasPrefix(text.lead[0], "This change carries more than 16,777,216 bytes after the policy") {
 					t.Errorf("the first line is %q, want the floor's headline", text.lead[0])
 				}
 			}
-			if !strings.HasSuffix(text.lead[headline], " when this takes effect.") {
+			if len(text.lead) <= headline || !strings.HasSuffix(text.lead[headline], " when this takes effect.") {
 				t.Errorf("the lines are %q, want the entry's headline after %d lines", text.lead, headline)
 			}
 		})

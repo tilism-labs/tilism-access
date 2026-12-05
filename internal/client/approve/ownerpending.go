@@ -51,11 +51,15 @@ const (
 	byConsole = "console"
 )
 
-// ownerChange is the owner change at position n of the page, and false for one that is not shown. A change that
-// [ownerchange.Parse] refuses is left out with 1 `tilism:` line on Admin.Err. A change that is not pending, or is past its end
-// by this device's clock, is left out with none, because a device acts only on a pending change.
+// ownerChange is the owner change at position n of the page, and false for one that is not shown. A change that [ownerchange.Parse]
+// refuses, or whose ask is further ahead of this device's clock than its life, is left out with 1 `tilism:` line on Admin.Err. A
+// change that is not pending, or is past its end by this device's clock, is left out with none, because a device acts only on a
+// pending change.
 func (a Approver) ownerChange(n int, listed *ownerv1.OwnerChange) (ownerchange.Change, bool) {
 	c, err := ownerchange.Parse(listed)
+	if err == nil {
+		err = c.CheckAsked(a.Admin.Now())
+	}
 	if err != nil {
 		say(a.Admin.Err, "tilism: the owner change at position %d of the listing is not shown: %v\n", n, err)
 		return ownerchange.Change{}, false

@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -106,6 +107,14 @@ func TestTheCarryChoice(t *testing.T) {
 		}
 	}
 	var keptCap, droppedCap, policyCap int64
+	rotated := func(t *testing.T) (*carryWorld, []string) {
+		w := newKeptSignerCarryWorld(t)
+		rev := bundle.Revocation{Tenant: tenant, Role: "narrowing", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{CA: w.caLine, ID: "build-7"})}
+		w.co.listed = append(w.co.listed, w.signedBy(t, bundle.KindRevokeNarrowing, bundle.NamespaceRevokeNarrowing, rev, w.narrowing))
+		next := keyLineOf(t)
+		w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: w.co.coordKeys.Load().GetSyncKeys(), NarrowingKey: &next})
+		return w, []string{""}
+	}
 	tests := []struct {
 		name       string
 		world      func(t *testing.T) (*carryWorld, []string)
@@ -121,6 +130,8 @@ func TestTheCarryChoice(t *testing.T) {
 		{"y keeps every item", lost, "y\ny\n", nil, false, 1, true, false, "", ""},
 		{"no answer keeps every item", lost, "\ny\n", nil, false, 1, true, false, "", ""},
 		{"n drops every item in 1 answer", lost, "n\ny\n", nil, false, 1, false, false, "", ""},
+		{"no answer to a rotation of the narrowing key far under the tenant's bound drops the narrowing key's items", rotated, "\ny\n", nil, false, 1, false, false, "", narrowingHeadline},
+		{"k to a rotation of the narrowing key keeps the narrowing key's items", rotated, "k\ny\n", nil, false, 1, true, false, "", narrowingHeadline},
 		{"an answer that is none of the 3 is no guess", lost, "maybe\ny\n", nil, false, 1, false, false, "is not an answer", ""},
 		{"no terminal keeps every item and asks nothing", func(t *testing.T) (*carryWorld, []string) {
 			w := newCarryWorldDropping(t, true, "lost")

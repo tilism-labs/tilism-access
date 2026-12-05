@@ -29,6 +29,7 @@ const (
 	grantsName   = "grants"
 	recordsName  = "records"
 	unpostedName = "unposted"
+	keepingName  = "keeping"
 	fileSuffix   = ".json"
 	idPrefix     = "sha256:"
 )
@@ -71,6 +72,15 @@ type Record struct {
 	ID   string
 	TS   uint64
 	Line []byte
+}
+
+// Entry is r's object and signatures, as a post sends them. A line that is no envelope is an error.
+func (r Record) Entry() (*commonv1.Entry, error) {
+	env, err := wire.Parse(r.Line)
+	if err != nil {
+		return nil, err
+	}
+	return &commonv1.Entry{Object: env.Object, Sigs: env.Sigs}, nil
 }
 
 // Chain is what a push to 1 server has: the server's documents, oldest first, and every record that applies to it. The
@@ -274,11 +284,11 @@ func decodeGrants(object []byte) (bundle.Grants, error) {
 // loadRecords is the records that a push sends: every unposted record, then the newest posted ones that [maxRecords]
 // leaves room for, each group oldest first. Every record is for the whole tenant, so each server gets the same.
 func loadRecords(state, tenant string) ([]Record, []Skipped, error) {
-	unposted, skipped, err := readRecordDir(filepath.Join(state, dirName, unpostedName), tenant, maxUnpostedFiles)
+	unposted, skipped, err := readRecordDir(filepath.Join(state, dirName, unpostedName), tenant, maxUnpostedFiles, checkRecord)
 	if err != nil {
 		return nil, nil, err
 	}
-	posted, more, err := readRecordDir(filepath.Join(state, dirName, recordsName), tenant, 0)
+	posted, more, err := readRecordDir(filepath.Join(state, dirName, recordsName), tenant, 0, checkRecord)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -292,7 +302,9 @@ func loadRecords(state, tenant string) ([]Record, []Skipped, error) {
 
 func newest(recs []Record, n int) []Record { return recs[max(0, len(recs)-n):] }
 
-func readRecordDir(dir, tenant string, limit int) ([]Record, []Skipped, error) {
+// readRecordDir reads the records in dir that are for tenant and that check takes, oldest first, and names every file
+// that it can't take. limit is the most files that it lists, and 0 means all of them.
+func readRecordDir(dir, tenant string, limit int, check func(*commonv1.Entry) (bundle.Revocation, error)) ([]Record, []Skipped, error) {
 	files, skipped, err := regularFiles(dir, limit)
 	if err != nil {
 		return nil, nil, err
@@ -300,7 +312,7 @@ func readRecordDir(dir, tenant string, limit int) ([]Record, []Skipped, error) {
 	recs := make([]Record, 0, len(files))
 	for _, f := range files {
 		path := filepath.Join(dir, f)
-		rec, rev, err := readRecord(path, f)
+		rec, rev, err := readRecord(path, f, check)
 		switch {
 		case err != nil:
 		case rev.Tenant != tenant:
@@ -321,7 +333,28 @@ func Unposted(state, tenant string) ([]Record, []Skipped, error) {
 	if !names.ValidTenant(tenant) {
 		return nil, nil, fmt.Errorf("held: %s is not a tenant ID", canon.Quote([]byte(tenant)))
 	}
-	return readRecordDir(filepath.Join(state, dirName, unpostedName), tenant, maxUnpostedFiles)
+	return readRecordDir(filepath.Join(state, dirName, unpostedName), tenant, maxUnpostedFiles, checkRecord)
+}
+
+// Queued is the keep queue of the caller's tenant ([QueueKeep]), oldest first: the records that the coordination service
+// took and that the kept set has not taken yet, of any scope. A file that does not check out is skipped and named.
+func Queued(state, tenant string) ([]Record, []Skipped, error) {
+	if !names.ValidTenant(tenant) {
+		return nil, nil, fmt.Errorf("held: %s is not a tenant ID", canon.Quote([]byte(tenant)))
+	}
+	return readRecordDir(filepath.Join(state, dirName, keepingName), tenant, maxUnpostedFiles, checkEntry)
+}
+
+// DropQueued takes the record with ID id out of the keep queue, once the kept set holds it. A record that is not queued is no
+// error, and an id that is no record ID is refused, so that no path is made from it.
+func DropQueued(state, id string) error {
+	if !names.ValidPreviousHash(id) {
+		return fmt.Errorf("held: %s is not a record ID", canon.Quote([]byte(id)))
+	}
+	if err := os.Remove(filepath.Join(state, dirName, keepingName, recordName(id))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("held: %w", err)
+	}
+	return nil
 }
 
 // Settle moves the record with ID id out of the unposted ones once the coordination service has given a verdict on it; a
@@ -342,9 +375,9 @@ func Settle(state, id string) error {
 	return nil
 }
 
-// readRecord reads the record in the file called name at path. Its name must be the ID of its object, so that a file
-// can't stand for another record or twice for 1.
-func readRecord(path, name string) (Record, bundle.Revocation, error) {
+// readRecord reads the record in the file called name at path, which check takes. Its name must be the ID of its object, so
+// that a file can't stand for another record or twice for 1.
+func readRecord(path, name string, check func(*commonv1.Entry) (bundle.Revocation, error)) (Record, bundle.Revocation, error) {
 	id, ok := recordIDOf(name)
 	if !ok {
 		return Record{}, bundle.Revocation{}, errors.New("its name is not an ID and .json")
@@ -353,7 +386,7 @@ func readRecord(path, name string) (Record, bundle.Revocation, error) {
 	if err != nil {
 		return Record{}, bundle.Revocation{}, err
 	}
-	rev, err := checkRecord(&commonv1.Entry{Object: env.Object, Sigs: env.Sigs})
+	rev, err := check(&commonv1.Entry{Object: env.Object, Sigs: env.Sigs})
 	switch {
 	case err != nil:
 		return Record{}, bundle.Revocation{}, err
@@ -363,10 +396,20 @@ func readRecord(path, name string) (Record, bundle.Revocation, error) {
 	return Record{ID: id, TS: rev.TS, Line: raw}, rev, nil
 }
 
-// checkRecord refuses what makes the coordination service fail the whole PostRecords call: an entry that fails the entry check
-// of a record, a signature whose armor does not read, a signature outside the namespace of the record's kind, and a scope
-// other than the tenant. It verifies no signature.
+// checkRecord is [checkEntry] and also refuses a scope other than the tenant, because the service fails the whole call for a
+// record of a server that has no stored head, and a push sends every held record to every server.
 func checkRecord(entry *commonv1.Entry) (bundle.Revocation, error) {
+	rev, err := checkEntry(entry)
+	if err == nil && rev.Scope != names.ScopeTenant {
+		return bundle.Revocation{}, fmt.Errorf("its scope is %s, and a push sends every held record to every server", canon.Quote([]byte(rev.Scope)))
+	}
+	return rev, err
+}
+
+// checkEntry reads entry as an owner's or an agent's record and refuses what makes the coordination service fail the whole
+// PostRecords call: an entry that fails the entry check of a record, a signature whose armor does not read, and a signature
+// outside the namespace of the record's kind. It verifies no signature.
+func checkEntry(entry *commonv1.Entry) (bundle.Revocation, error) {
 	if err := commonv1.ValidateEntry(entry, commonv1.MaxRecordObject); err != nil {
 		return bundle.Revocation{}, fmt.Errorf("it fails the entry check of a posted record: %w", err)
 	}
@@ -390,9 +433,6 @@ func checkRecord(entry *commonv1.Entry) (bundle.Revocation, error) {
 			}
 		}
 		rev, _ := d.DraftRevocation()
-		if rev.Scope != names.ScopeTenant {
-			return bundle.Revocation{}, fmt.Errorf("its scope is %s, and this device signs the scope %s only", canon.Quote([]byte(rev.Scope)), names.ScopeTenant)
-		}
 		return rev, nil
 	}
 	return bundle.Revocation{}, fmt.Errorf("it is no owner or agent record: %w", errors.Join(errs...))

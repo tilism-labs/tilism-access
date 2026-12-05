@@ -155,6 +155,7 @@ func (p Publisher) signLater(ctx context.Context, g *gate.Gate, paths localstate
 		return signatures{}, err
 	}
 	pub := gate.Publish{Policy: c.policy, KeyList: c.keyList, Entries: c.carry.requestEntries(), Records: c.records}
+	p.postsFull(paths.Owner, postsOf(pub.Records))
 	if en != nil {
 		doc, err := en.keyDoc(ctx, store, p.Admin.Now())
 		if err != nil {

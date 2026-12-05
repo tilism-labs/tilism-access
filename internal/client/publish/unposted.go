@@ -11,7 +11,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
@@ -31,11 +31,11 @@ type recordVerdict struct {
 	refusal ownerv1.Refusal
 }
 
-// postEntries sends entries, at most [recordsPerCall] records of 1 tenant, in 1 call and settles each record that got a verdict
-// ([held.Settle]), because a refusal would repeat. A call that fails or answers another number of results settles nothing. Each
-// record that the service took is kept for status ([kept.Posted]) when its scope is for 1 of servers, and a keep that fails
-// never fails the post.
-func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant string, call coordinator.Signer, owner string, servers []string, entries []*commonv1.Entry) ([]recordVerdict, error) {
+// postEntries sends entries, at most [recordsPerCall] records of 1 tenant, in 1 call and settles each record that got a
+// verdict ([held.Settle]), because a refusal would repeat. A call that fails or answers another number of results settles
+// nothing. Each record that the service took is kept for status or queued ([Publisher.keptOrQueued]) and settled only after
+// that, and a keep that fails never fails the post.
+func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant string, call coordinator.Signer, owner string, entries []*commonv1.Entry) ([]recordVerdict, error) {
 	resp, err := coordinator.PostRecords(ctx, service, tenant, call, entries)
 	if err != nil {
 		return nil, fmt.Errorf("the call to the coordination service failed: %w", err)
@@ -50,32 +50,63 @@ func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant
 	}
 	verdicts := make([]recordVerdict, len(entries))
 	var took []*commonv1.Entry
+	var tookIDs []string
 	for i, e := range entries {
 		id := bundle.RecordID(e.GetObject())
 		verdicts[i] = recordVerdict{id: id, refused: results[i].GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refusal: results[i].GetRefusal()}
-		if err := held.Settle(owner, id); err != nil {
-			say(p.Admin.Err, "this device could not mark the record %s as posted, so tilism publish posts it again: %v\n", id, err)
-		}
 		if v := results[i].GetVerdict(); v == ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED || v == ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE {
-			took = append(took, e)
+			took, tookIDs = append(took, e), append(tookIDs, id)
+			continue
 		}
+		p.settle(owner, id)
 	}
 	// A record that the service took joins the records that status judges each host by, so that a service that takes it and
 	// withholds it from a host shows on this device.
-	if err := kept.Posted(owner, tenant, servers, took); err != nil {
-		say(p.Admin.Err, "this device could not add the records that it posted to the ones that tilism status checks each server by: %v\n", err)
+	if !p.keptOrQueued(owner, tenant, took) {
+		return verdicts, nil
+	}
+	for _, id := range tookIDs {
+		p.settle(owner, id)
 	}
 	return verdicts, nil
 }
 
-// storedServers is the servers of the head that this device stored ([Publisher.StoredHead]), for a post that runs before the
-// head is followed. A stored head that can't be read gives none, so that the post keeps nothing for status.
-func (p Publisher) storedServers(ctx context.Context, paths localstate.Paths) []string {
-	head, err := p.StoredHead(ctx, paths)
-	if err != nil {
-		return nil
+// settle moves the record with ID id out of the unposted ones ([held.Settle]), and says a move that fails, which leaves it
+// unposted so that the next publish posts it again.
+func (p Publisher) settle(owner, id string) {
+	if err := held.Settle(owner, id); err != nil {
+		say(p.Admin.Err, "this device could not mark the record %s as posted, so tilism publish posts it again: %v\n", id, err)
 	}
-	return hostNames(head.Doc())
+}
+
+// postsFull is the line said before this device signs posts while its own posts fill the room that the kept set keeps them
+// in ([kept.PostedRoom]). It never stops the signature, because a cap never blocks a revocation.
+func (p Publisher) postsFull(owner string, posts []kept.Post) {
+	if len(posts) == 0 {
+		return
+	}
+	switch pool, stubs := kept.PostedRoom(owner, posts); {
+	case !pool:
+	case stubs:
+		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in and the room of their IDs, so tilism status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
+	default:
+		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in, so tilism status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
+	}
+}
+
+// postsOf is records, the bytes of owner records that this device is about to sign, as the posts of [Publisher.postsFull]. A
+// record that does not read as an owner record counts as one of the tenant.
+func postsOf(records [][]byte) []kept.Post {
+	posts := make([]kept.Post, len(records))
+	for i, raw := range records {
+		posts[i] = kept.Post{Scope: names.ScopeTenant, Size: len(raw)}
+		if draft, err := bundle.ParseDraft(bundle.KindRevokeOwner, raw); err == nil {
+			if rev, ok := draft.DraftRevocation(); ok {
+				posts[i].Scope = rev.Scope
+			}
+		}
+	}
+	return posts
 }
 
 // postUnposted posts, oldest first, the held records of this device that the coordination service has given no verdict on,
@@ -98,13 +129,12 @@ func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, ser
 		return err
 	}
 	thisRun := recs[:min(len(recs), recordsPerCall*callsPerPublish)]
-	servers := p.storedServers(ctx, paths)
 	for batch := range slices.Chunk(thisRun, recordsPerCall) {
 		entries := p.unpostedEntries(batch)
 		if len(entries) == 0 {
 			continue
 		}
-		verdicts, err := p.postEntries(ctx, service, s.Tenant, key.Call, paths.Owner, servers, entries)
+		verdicts, err := p.postEntries(ctx, service, s.Tenant, key.Call, paths.Owner, entries)
 		if err != nil {
 			say(p.Admin.Err, "tilism publish could not post the revocations that this device holds (%v). They stay held, and the publish goes on.\n", err)
 			return nil
@@ -135,12 +165,12 @@ func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, ser
 func (p Publisher) unpostedEntries(batch []held.Record) []*commonv1.Entry {
 	entries := make([]*commonv1.Entry, 0, len(batch))
 	for _, r := range batch {
-		env, err := wire.Parse(r.Line)
+		e, err := r.Entry()
 		if err != nil {
 			say(p.Admin.Err, "tilism publish did not post the held revocation %s: %v\n", r.ID, err)
 			continue
 		}
-		entries = append(entries, &commonv1.Entry{Object: env.Object, Sigs: env.Sigs})
+		entries = append(entries, e)
 	}
 	return entries
 }

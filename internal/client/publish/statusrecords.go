@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -21,17 +22,13 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-const (
-	// behindShown is 405 seconds, 3 times [enrol.MaxReportAge] (135), from which a host that has not passed shows that it stayed
-	// behind and not only that it has not caught up.
-	behindShown = 3 * enrol.MaxReportAge
-	// maxIDOnly is the most records that 1 host keeps by their ID alone, past its rooms. It is a number of its own, not the host
-	// total that it equals ([bundle.MaxHostRecords]).
-	maxIDOnly = 7_500
-)
+// behindShown is 405 seconds, 3 times [enrol.MaxReportAge] (135), from which a host that has not passed shows that it stayed
+// behind and not only that it has not caught up.
+const behindShown = 3 * enrol.MaxReportAge
 
 // The words of a check that can't run are this device's own, because no word of the coordination service may reach them.
 const (
@@ -43,11 +40,10 @@ const (
 	cantAfter    = "its report could not be read again after its records were listed"
 	cantMoved    = "it applied other access rules while its records were listed"
 	cantVerify   = "a signature on a listed record could not be checked"
-	cantRooms    = "the records that you have seen fill a room of its revocations"
-	cantIDs      = "more records than it may hold are listed past its rooms"
-	cantBound    = "the records that you have seen are more than this device keeps"
+	cantPosted   = "the revocations that you posted fill the room that this device keeps them in"
 	cantJudge    = "the records that you have seen could not be judged under its access rules"
 	cantKeep     = "this device could not keep what this check of it found"
+	cantQueued   = "the records that you posted and that this device holds to add to those that it checks by can't be read"
 )
 
 // keptIntake is step 3's kept set of the tenant across the passes of 1 run, so that every pass counts a record by the same
@@ -58,16 +54,18 @@ type keptIntake struct {
 	changed    bool
 	verifier   sigdoc.Verifier
 	tenant     string
+	servers    []string
+	head       kept.HeadKeys
 	counted    map[string]bool
 	fresh      map[string]bool
 	revs       map[string]bundle.Revocation
 	reportKeys map[string]string
 }
 
-func newKeptIntake(set *kept.Set, v sigdoc.Verifier, tenant string, reportKeys map[string]string) keptIntake {
+func newKeptIntake(set *kept.Set, v sigdoc.Verifier, tenant string, servers []string, head kept.HeadKeys, reportKeys map[string]string) keptIntake {
 	return keptIntake{
-		set: set, verifier: v, tenant: tenant, counted: map[string]bool{}, fresh: map[string]bool{}, revs: map[string]bundle.Revocation{},
-		reportKeys: reportKeys,
+		set: set, verifier: v, tenant: tenant, servers: servers, head: head, counted: map[string]bool{}, fresh: map[string]bool{},
+		revs: map[string]bundle.Revocation{}, reportKeys: reportKeys,
 	}
 }
 
@@ -107,19 +105,23 @@ type recordsCheck struct {
 	clock      func() time.Time
 	docs       map[string]bundle.Grants
 	judged     map[string]bool
+	readDocs   map[string]*hosts.KeptKeyDoc
 	keepFailed bool
+	queue      keepQueue
 }
 
-func newRecordsCheck(set *kept.Set, v sigdoc.Verifier, service *svc.Service, tenant string, read coordinator.Signer, listCap int, now time.Time, clock func() time.Time, keyDocs map[string]*hosts.KeptKeyDoc) *recordsCheck {
+func newRecordsCheck(set *kept.Set, v sigdoc.Verifier, service *svc.Service, tenant string, head policydoc.Doc, read coordinator.Signer, listCap int, now time.Time, clock func() time.Time, keyDocs map[string]*hosts.KeptKeyDoc) *recordsCheck {
 	return &recordsCheck{
-		keptIntake: newKeptIntake(set, v, tenant, reportKeysOf(keyDocs)), service: service, read: read, listCap: listCap, now: now, clock: clock,
-		docs: map[string]bundle.Grants{}, judged: map[string]bool{},
+		keptIntake: newKeptIntake(set, v, tenant, hostNames(head), headKeys{head}, reportKeysOf(keyDocs)), service: service, read: read, listCap: listCap, now: now, clock: clock,
+		docs: map[string]bundle.Grants{}, judged: map[string]bool{}, readDocs: map[string]*hosts.KeptKeyDoc{},
 	}
 }
 
+// readKeyDoc notes that the run's read of the host called name verified doc. Its report key counts for the run's marks only
+// when the guard of status's keep lets it ([keepsUnderReads]), because a document that the guard refuses may be one that a key
+// the owner is dropping signed.
 func (rc *recordsCheck) readKeyDoc(name string, doc *hosts.KeptKeyDoc) {
-	delete(rc.reportKeys, name)
-	maps.Copy(rc.reportKeys, reportKeysOf(map[string]*hosts.KeptKeyDoc{name: doc}))
+	rc.readDocs[name] = doc
 }
 
 type hostRun struct {
@@ -128,24 +130,74 @@ type hostRun struct {
 	before, after hostreport.AppliedReport
 	credited      map[string]bool
 	past          map[string]bool
+	pastPools     map[kept.Pool]bool
+	keptPast      map[string]bool
 }
 
-// judge checks the host called name, whose report before verified and is fresh. info, unlike looks, never makes the line need a
-// look.
+func newHostRun(name string, g bundle.Grants, before hostreport.AppliedReport) *hostRun {
+	return &hostRun{
+		name: name, g: g, before: before, credited: map[string]bool{}, past: map[string]bool{}, pastPools: map[kept.Pool]bool{},
+		keptPast: map[string]bool{},
+	}
+}
+
+// judge checks the host called name, whose report before verified and is fresh; info, unlike looks, never makes the line need a
+// look. A keep queue that did not read leaves the host unable to pass, because the set may lack a record of its scope that this
+// device posted.
 func (rc *recordsCheck) judge(ctx context.Context, f statusRead, name string, read enrol.KeyDocRead, before hostreport.AppliedReport) (looks, info []enrol.Finding) {
 	if rc.set == nil {
 		return nil, []enrol.Finding{enrol.RecordsCantRun(cantKept)}
 	}
 	rc.judged[name] = true
 	lacked := rc.lackedSince(name, before)
-	h := &hostRun{name: name, before: before, credited: map[string]bool{}, past: map[string]bool{}}
+	h := newHostRun(name, bundle.Grants{}, before)
 	withheld, why := rc.run(ctx, f, h, read)
-	passed := why == "" && rc.passes(h)
+	over, full := rc.pastRoom(h)
+	passed := why == "" && !rc.queue.unread && len(over) == 0 && len(full) == 0 && rc.passes(h)
 	if why != "" {
 		info = append(info, enrol.RecordsCantRun(why))
 	}
+	if rc.queue.unread {
+		info = append(info, enrol.RecordsCantRun(cantQueued))
+	}
+	info = append(info, full...)
 	behind, notYet := rc.behind(name, passed)
-	return append(withheldFindings(lacked, withheld), behind...), append(info, notYet...)
+	looks = append(withheldFindings(lacked, withheld), over...)
+	return append(looks, behind...), append(info, notYet...)
+}
+
+// pastRoom is the 1 owner of what step 3 says of h's rooms and pools: looks for each pool whose records a listing took past a
+// room of h, and info for each pool that the set's stubs or over marks fill past its bound. Both stand whatever the run could
+// read, because the set's stubs and marks are what earlier listings showed.
+func (rc *recordsCheck) pastRoom(h *hostRun) (looks, info []enrol.Finding) {
+	evidence, filled := rc.set.PastRoom(h.name)
+	pools := maps.Clone(h.pastPools)
+	for _, p := range evidence {
+		pools[p] = true
+	}
+	for _, p := range slices.Sorted(maps.Keys(pools)) {
+		looks = append(looks, enrol.ListsPastRoom(string(p)))
+	}
+	for _, f := range filled {
+		info = append(info, enrol.RecordsCantRun(filledWhy(f)))
+	}
+	return looks, info
+}
+
+// filledWhy is why a host's check can't run while f's stubs or over mark stand. For the narrowing pool it says as a fact, and
+// not as misconduct, that the service lists more narrowing records than this device keeps.
+func filledWhy(f kept.Filled) string {
+	if f.Pool == kept.PoolPosted {
+		return cantPosted
+	}
+	why, out := "the "+string(f.Pool)+" records that you have seen fill the room that this device keeps them in", "until a policy drops the keys that signed them"
+	if f.Pool == kept.PoolNarrowing {
+		why, out = "the coordination service lists more narrowing records than this device keeps", "until a policy rotates or drops the narrowing key"
+	}
+	if !f.Over {
+		out += " or every host's mark spends them"
+	}
+	return why + ", " + out
 }
 
 func (rc *recordsCheck) lackedSince(name string, report hostreport.AppliedReport) []kept.Record {
@@ -179,8 +231,7 @@ func (rc *recordsCheck) missed(name string) {
 }
 
 // run is steps 1 to 4 for h, and why is why the check can't run, or "" when it can. Step 4's findings come whenever the pass
-// completed and a report after it verified, even when the rooms are past their bound, so that a flood doesn't turn a withholding
-// into a host that is behind.
+// completed and a report after it verified, even when a room is past its bound, so that a flood doesn't hide a withholding.
 func (rc *recordsCheck) run(ctx context.Context, f statusRead, h *hostRun, read enrol.KeyDocRead) (withheld []kept.Record, why string) {
 	if h.before.Hash == "" {
 		return nil, cantNone
@@ -206,10 +257,7 @@ func (rc *recordsCheck) run(ctx context.Context, f statusRead, h *hostRun, read 
 	}
 	withheld = rc.withheld(lackedBy(rc.set.Of(h.name), h.credited, docRole(h.g)), markOf(h.after))
 	rc.noteMark(h.name, key, h.after.TimeMark)
-	if why = rc.rooms(h); why == "" && rc.set.PastBound(h.name) {
-		why = cantBound
-	}
-	return withheld, why
+	return withheld, rc.rooms(h)
 }
 
 func (f statusRead) hostDocument(ctx context.Context, name, hash string) (bundle.Grants, bool) {
@@ -295,8 +343,9 @@ func (in *keptIntake) accepted(ctx context.Context, e *commonv1.Entry, role func
 	return acceptedCopy{ns: ns, rev: k.Rev, signers: signers}, true, nil
 }
 
-// take is step 3's intake of e: only a copy that the host would accept ([keptIntake.accepted]) is credited, and only such a
-// copy of a scope for 1 of hosts is kept. An error is a signature check that did not run to a verdict.
+// take is step 3's intake of e: only a copy that the host would accept ([keptIntake.accepted]) is credited, and a spent copy is
+// credited and not kept, so that a replay of spent records takes no room from a record that counts. An error is a signature check
+// that did not run to a verdict.
 func (in *keptIntake) take(ctx context.Context, e *commonv1.Entry, role func(ns string) []ssh.PublicKey, hosts []string) (id string, credited bool, err error) {
 	id = bundle.RecordID(e.GetObject())
 	c, ok, err := in.accepted(ctx, e, role)
@@ -307,10 +356,15 @@ func (in *keptIntake) take(ctx context.Context, e *commonv1.Entry, role func(ns 
 	prev, had := in.set.Get(id)
 	rec := prev
 	if !had || !prev.Whole() {
-		rec = kept.Record{ID: id, Scope: c.rev.Scope, Posted: prev.Posted, Namespace: c.ns, Object: e.GetObject(), Lacked: prev.Lacked}
+		// A stub keeps the keys that verified on its earlier copies, so that a copy that fewer keys sign can't leave it to a head
+		// that drops those few.
+		rec = kept.Record{ID: id, Scope: c.rev.Scope, Posted: prev.Posted, Namespace: c.ns, Keys: prev.Keys, Object: e.GetObject(), Lacked: prev.Lacked}
 	}
-	keys := withKeys(rec.Keys, c.signers)
-	if had && prev.Whole() && len(keys) == len(prev.Keys) {
+	if in.spentEverywhere(rec) {
+		return id, true, nil
+	}
+	keys := withKeys(rec.Keys, c.signers, func(line string) bool { return in.head.Signs(c.ns, line) })
+	if had && prev.Whole() && slices.Equal(keys, prev.Keys) {
 		return id, true, nil
 	}
 	rec.Keys = keys
@@ -344,8 +398,9 @@ func (in *keptIntake) withheld(lacked []kept.Record, mark time.Time) []kept.Reco
 	return slices.DeleteFunc(lacked, func(r kept.Record) bool { return in.spent(r, mark) })
 }
 
-// rooms is step 3's bound of h's kept records by each role's safety net room ([bundle.SafetyNetRoom]). Records kept before this
-// run take room first and then this run's, each in ID order, so that a flood never displaces a record that was there.
+// rooms is step 3's bound of h's kept records by each role's safety net room ([roomFill]). Records that h's pass listed take
+// room first, those kept before this run and then this run's, each in ID order, so that a flood never displaces a record that
+// was there. Only a listed record past a room is evidence; one that only the kept set takes past a room is not.
 func (in *keptIntake) rooms(h *hostRun) string {
 	mark := markOf(h.before)
 	whole := slices.DeleteFunc(in.set.Of(h.name), func(r kept.Record) bool { return !r.Whole() })
@@ -357,55 +412,68 @@ func (in *keptIntake) rooms(h *hostRun) string {
 	for id := range set.Retired() {
 		retired[id] = true
 	}
-	slices.SortStableFunc(whole, func(a, b kept.Record) int { return boolOrder(in.fresh[a.ID], in.fresh[b.ID]) })
-	type fill struct{ records, bytes int }
-	filled := map[string]fill{}
+	slices.SortStableFunc(whole, func(a, b kept.Record) int {
+		return cmp.Or(boolOrder(!h.credited[a.ID], !h.credited[b.ID]), boolOrder(in.fresh[a.ID], in.fresh[b.ID]))
+	})
+	listing, all := roomFill{}, roomFill{}
 	for _, r := range whole {
 		rev, ok := in.rev(r)
 		if !ok || bundle.Spent(rev, mark) || retired[r.ID] || len(bundle.RoleKeys(h.g, rev.Role)) == 0 {
 			continue
 		}
-		_, records, size := bundle.SafetyNetRoom(rev.Role)
-		if rev.Role == "owner" {
-			records, size = 2*records, 2*size
-		}
-		at := filled[rev.Role]
-		if at.records+1 > records || at.bytes+len(r.Object) > size {
+		if h.credited[r.ID] && !listing.take(rev.Role, len(r.Object)) {
 			h.past[r.ID] = true
+			h.pastPools[kept.ListedPool(r.Namespace)] = true
 			continue
 		}
-		filled[rev.Role] = fill{at.records + 1, at.bytes + len(r.Object)}
+		if !all.take(rev.Role, len(r.Object)) {
+			h.keptPast[r.ID] = true
+			continue
+		}
 		in.counted[r.ID] = true
 	}
-	if len(h.past) == 0 {
-		return ""
-	}
-	if !in.byID(h) {
-		return cantIDs
-	}
-	return cantRooms
+	in.byID(h)
+	return ""
 }
 
-// byID keeps by its ID each record past a room of h that no host of this run counts and that this device did not post, and
-// reports whether h's records kept by their ID fit [maxIDOnly].
-func (in *keptIntake) byID(h *hostRun) bool {
-	for id := range h.past {
-		r, _ := in.set.Get(id)
-		if r.Posted || in.counted[id] {
-			continue
-		}
-		rev, _ := in.rev(r)
-		in.set.Put(kept.Record{ID: id, Scope: r.Scope, Spends: kept.SpendsOf(rev), Lacked: r.Lacked}, []string{h.name})
-		in.changed = true
+// roomFill is the records and bytes that each role has taken of its safety net room on 1 host, with the 2 owner rooms taken
+// together, because which of them a record is in this device can't know.
+type roomFill map[string]struct{ records, bytes int }
+
+func (f roomFill) take(role string, size int) bool {
+	_, records, bytes := bundle.SafetyNetRoom(role)
+	if role == "owner" {
+		records, bytes = 2*records, 2*bytes
 	}
-	byID := slices.DeleteFunc(in.set.Of(h.name), func(r kept.Record) bool { return r.Whole() })
-	slices.SortStableFunc(byID, func(a, b kept.Record) int { return boolOrder(in.fresh[a.ID], in.fresh[b.ID]) })
-	for i, r := range byID {
-		if i >= maxIDOnly && in.fresh[r.ID] {
-			in.set.Drop(r.ID)
+	at := f[role]
+	if at.records+1 > records || at.bytes+size > bytes {
+		return false
+	}
+	at.records, at.bytes = at.records+1, at.bytes+size
+	f[role] = at
+	return true
+}
+
+// byID keeps as its stub each record past a room of h that no host of this run counts and that this device did not post, those
+// kept before this run first. A stub that its stub room has no room for leaves the record whole and sets its pool's over mark
+// ([kept.Set.Stub]).
+func (in *keptIntake) byID(h *hostRun) {
+	for _, past := range []struct {
+		ids      map[string]bool
+		evidence bool
+	}{{h.past, true}, {h.keptPast, false}} {
+		ids := slices.Sorted(maps.Keys(past.ids))
+		slices.SortStableFunc(ids, func(a, b string) int { return boolOrder(in.fresh[a], in.fresh[b]) })
+		for _, id := range ids {
+			if in.counted[id] {
+				continue
+			}
+			if r, _ := in.set.Get(id); !r.Posted {
+				in.set.Stub(id, past.evidence)
+				in.changed = true
+			}
 		}
 	}
-	return len(byID) <= maxIDOnly
 }
 
 // passes is step 5: the host passes when the records digest over its whole kept records, with its document and the mark of
@@ -451,17 +519,44 @@ func (rc *recordsCheck) noteMark(name, key string, mark uint64) {
 	}
 }
 
+func (rc *recordsCheck) before(name string, doc *hosts.KeptKeyDoc, report hostreport.AppliedReport) {
+	if rc.set == nil {
+		return
+	}
+	if key, ok := reportKeysOf(map[string]*hosts.KeptKeyDoc{name: doc})[name]; ok {
+		rc.noteMark(name, key, report.TimeMark)
+	}
+}
+
+// spendFirst prunes the kept set by the marks of the reports read before every list, before the run takes in any list, so
+// that no pool takes in a listed record beside records that a report of the same run spends. A document that the run reads
+// first spends nothing until the keep's guard keeps it.
+func (rc *recordsCheck) spendFirst() {
+	if rc.set != nil {
+		rc.prune()
+	}
+}
+
 func (rc *recordsCheck) setHost(name string, h kept.Host) {
 	rc.set.SetHost(name, h)
 	rc.changed = true
 }
 
-// keep writes the kept set under the run's second hold: it holds the set to step 3's bound for head's servers, prunes it and
-// saves it when the run changed it. A run that read no kept set writes nothing, so a file that [kept.Load] refused stays as it
-// is.
-func (rc *recordsCheck) keep(owner string, head policydoc.Doc) error {
+// keep holds the kept set to step 3's bound and prunes it again after [recordsCheck.spendFirst], because a list may show again
+// a record that a mark already spends. Only when docsKept does a read document's report key decide whose marks count. A run
+// that read no kept set writes nothing, so a file that [kept.Load] refused stays as it is.
+func (rc *recordsCheck) keep(owner string, head policydoc.Doc, docsKept bool) error {
 	if rc == nil || rc.set == nil {
 		return nil
+	}
+	for name, doc := range rc.readDocs {
+		read, ok := reportKeysOf(map[string]*hosts.KeptKeyDoc{name: doc})[name]
+		switch {
+		case docsKept && ok:
+			rc.reportKeys[name] = read
+		case docsKept || read != rc.reportKeys[name]:
+			delete(rc.reportKeys, name)
+		}
 	}
 	grants, err := policy.HeadGrants(head)
 	if err != nil {
@@ -472,12 +567,19 @@ func (rc *recordsCheck) keep(owner string, head policydoc.Doc) error {
 			grants[i].Grants = judged
 		}
 	}
-	rc.bound(grants)
-	rc.prune(serversOf(grants))
+	rc.bound(head, grants)
+	rc.prune()
 	if !rc.changed {
 		return nil
 	}
 	return kept.Save(owner, rc.set)
+}
+
+func (rc *recordsCheck) keptQueue() []string {
+	if rc == nil || rc.set == nil {
+		return nil
+	}
+	return rc.queue.ids
 }
 
 // unkept marks each host that the run judged as one that can't be checked, because what its check found is not kept. The next run
@@ -501,22 +603,26 @@ func serversOf(grants []policy.HostGrants) []string {
 	return out
 }
 
-// prune drops each kept record that the latest counted mark of every host of its scope spends. A host with no such mark
-// spends nothing.
-func (rc *recordsCheck) prune(servers []string) {
-	for _, r := range rc.set.All() {
-		hosts := servers
-		if host, ok := strings.CutPrefix(r.Scope, names.ScopeServerPrefix); ok {
-			hosts = []string{host}
-		}
-		if len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool {
-			m := rc.mark(h)
-			return m == 0 || !rc.spent(r, time.Unix(int64(m), 0)) //nolint:gosec // G115: the decoder holds a mark to 2^53-1
-		}) {
-			rc.set.Drop(r.ID)
-			rc.changed = true
+func (in *keptIntake) prune() {
+	for _, r := range in.set.All() {
+		if in.spentEverywhere(r) {
+			in.set.Drop(r.ID)
+			in.changed = true
 		}
 	}
+}
+
+// spentEverywhere reports whether the latest mark that counts ([keptIntake.mark]) of every host of r's scope spends r. A
+// host with no such mark spends nothing, and a record of the tenant under a head of no server is never spent.
+func (in *keptIntake) spentEverywhere(r kept.Record) bool {
+	hosts := in.servers
+	if host, ok := strings.CutPrefix(r.Scope, names.ScopeServerPrefix); ok {
+		hosts = []string{host}
+	}
+	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool {
+		m := in.mark(h)
+		return m == 0 || !in.spent(r, time.Unix(int64(m), 0)) //nolint:gosec // G115: the decoder holds a mark to 2^53-1
+	})
 }
 
 // spent reports whether mark spends r ([bundle.Spent]). A record kept by its ID that has no Spends is never spent.
@@ -563,14 +669,24 @@ func keysOf(lines []string) []ssh.PublicKey {
 	return out
 }
 
-func withKeys(lines []string, add []ssh.PublicKey) []string {
-	out := slices.Clone(lines)
+// withKeys is lines with each key of add that it lacks, held to the [sshsig.MaxSignatures] keys that a kept record names. Past
+// the bound the lines that inHead reports go first, so the bound cuts a key that the head lists only once no other is left.
+func withKeys(lines []string, add []ssh.PublicKey, inHead func(line string) bool) []string {
+	all := slices.Clone(lines)
 	for _, k := range add {
-		if !slices.ContainsFunc(out, func(line string) bool { return names.LineIsKey(line, k) }) {
-			out = append(out, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))))
+		if !slices.ContainsFunc(all, func(line string) bool { return names.LineIsKey(line, k) }) {
+			all = append(all, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))))
 		}
 	}
-	return out
+	if len(all) <= sshsig.MaxSignatures {
+		return all
+	}
+	listed := make(map[string]bool, len(all))
+	for _, line := range all {
+		listed[line] = inHead(line)
+	}
+	slices.SortStableFunc(all, func(a, b string) int { return boolOrder(!listed[a], !listed[b]) })
+	return all[:sshsig.MaxSignatures]
 }
 
 func sameKeyAs(k ssh.PublicKey) func(ssh.PublicKey) bool {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"sort"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -17,9 +18,13 @@ import (
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
-// maxRecordFile bounds [localstate.OwnerChangesFile]. A write past it keeps the newest ends and the first changes that
-// wait.
-const maxRecordFile = 4 << 20
+// maxWaitingBytes and maxEndedBytes are the 2 rooms of [localstate.OwnerChangesFile], which never take from each other, so that a
+// service that lists many changes can't push out an end. maxRecordFile bounds the file.
+const (
+	maxWaitingBytes = 3 << 20
+	maxEndedBytes   = 1 << 20
+	maxRecordFile   = maxWaitingBytes + maxEndedBytes
+)
 
 const keep = 24 * time.Hour
 
@@ -34,11 +39,12 @@ type Record struct {
 }
 
 // Seen is an owner change that this device saw waiting, with HeldAt, the read_at of the first read whose verified head held
-// it, or the zero time. [Answer] takes HeldAt as an approval's time when the service's page holds no row of the head's
-// publish.
+// it, or the zero time. Unheld is that the head of the first read that listed the change did not hold it, so that only a head
+// that this device followed later approved it.
 type Seen struct {
 	Change Change
 	HeldAt time.Time
+	Unheld bool
 }
 
 // readUnder keeps a HeldAt once set, because the first read that saw the change held is the earliest time that this device
@@ -54,13 +60,20 @@ type Answered struct {
 	Change  Change
 	Ended   Ended
 	decided time.Time
+	unheld  bool
 }
 
-// recordFile is the content of [localstate.OwnerChangesFile]. HeldAt sits beside Waiting rather than in it so that a file
-// written before it still loads, with every HeldAt the zero time.
+// approvedAfterAsk reports whether a is an approval made by a head that this device followed after the change was asked.
+// An approval of a change that the head already held when the service first listed it is not, because a service can list a
+// change of what the head holds.
+func (a Answered) approvedAfterAsk() bool { return a.Ended.End == EndApproved && a.unheld }
+
+// recordFile is the content of [localstate.OwnerChangesFile]. HeldAt and Unheld sit beside Waiting rather than in it so that a
+// file written before them still loads, with every HeldAt the zero time and no change unheld.
 type recordFile struct {
 	Waiting []json.RawMessage `json:"waiting"`
 	HeldAt  map[string]int64  `json:"held_at,omitempty"`
+	Unheld  []string          `json:"unheld,omitempty"`
 	Ended   []endedEntry      `json:"ended"`
 }
 
@@ -72,6 +85,7 @@ type endedEntry struct {
 	Console    bool            `json:"console"`
 	SessionKey string          `json:"session_key"`
 	Decided    int64           `json:"decided"`
+	Unheld     bool            `json:"unheld,omitempty"`
 }
 
 // LoadRecord reads the record of the owner state directory owner, and a record that is not there is empty. A damaged one is
@@ -98,12 +112,16 @@ func decodeRecord(raw []byte) (Record, error) {
 		return Record{}, fmt.Errorf("it is not a record that this Tilism Access reads: %w", err)
 	}
 	var r Record
+	unheld := make(map[string]bool, len(f.Unheld))
+	for _, id := range f.Unheld {
+		unheld[id] = true
+	}
 	for i, w := range f.Waiting {
 		c, err := decodeChange(w)
 		if err != nil {
 			return Record{}, fmt.Errorf("waiting change %d: %w", i, err)
 		}
-		s := Seen{Change: c}
+		s := Seen{Change: c, Unheld: unheld[c.ID]}
 		if at, ok := f.HeldAt[c.ID]; ok {
 			s.HeldAt = time.Unix(at, 0).UTC()
 		}
@@ -118,7 +136,7 @@ func decodeRecord(raw []byte) (Record, error) {
 			return Record{}, fmt.Errorf("end %d: %q is not an end", i, e.End)
 		}
 		ended := Ended{End: e.End, At: time.Unix(e.At, 0).UTC(), Device: e.Device, Console: e.Console, SessionKey: e.SessionKey}
-		r.ended = append(r.ended, Answered{Change: c, Ended: ended, decided: time.Unix(e.Decided, 0).UTC()})
+		r.ended = append(r.ended, Answered{Change: c, Ended: ended, decided: time.Unix(e.Decided, 0).UTC(), unheld: e.Unheld})
 	}
 	return r, nil
 }
@@ -138,17 +156,18 @@ func (r Record) Ended(id string) bool {
 }
 
 // Update is r after a read of the listing at now. A change that r has an end for never waits again, and a waiting change
-// missing from listed is due an end unless more is true and it is not past its expiry. decide is called once, and only when a
-// change is due, because it costs a call to the service.
+// missing from listed is due an end unless more is true and it is not past its expiry. decide is called once, only when a
+// change is due, and a due change that it gives no end is dropped a day past its expiry so that a service whose log stays down
+// can't fill the record.
 func (r Record) Update(listed []Change, head policydoc.Doc, more bool, now time.Time, decide func(due []Seen) map[string]Ended) Record {
 	var out Record
 	for _, c := range listed {
 		if r.Ended(c.ID) || slices.ContainsFunc(out.waiting, func(w Seen) bool { return w.Change.ID == c.ID }) {
 			continue
 		}
-		s := Seen{Change: c}
+		s := Seen{Change: c, Unheld: !c.HeldBy(head)}
 		if at := slices.IndexFunc(r.waiting, func(w Seen) bool { return w.Change.ID == c.ID }); at >= 0 {
-			s.HeldAt = r.waiting[at].HeldAt
+			s.HeldAt, s.Unheld = r.waiting[at].HeldAt, r.waiting[at].Unheld
 		}
 		out.waiting = append(out.waiting, s.readUnder(head, now))
 	}
@@ -172,9 +191,11 @@ func (r Record) Update(listed []Change, head policydoc.Doc, more bool, now time.
 	}
 	ends := decide(due)
 	for _, s := range due {
-		if e, ok := ends[s.Change.ID]; ok {
-			out.ended = append(out.ended, Answered{Change: s.Change, Ended: e, decided: now})
-		} else {
+		e, ok := ends[s.Change.ID]
+		switch {
+		case ok:
+			out.ended = append(out.ended, Answered{Change: s.Change, Ended: e, decided: now, unheld: s.Unheld})
+		case now.Sub(s.Change.ExpiresAt()) <= keep:
 			out.waiting = append(out.waiting, s)
 		}
 	}
@@ -189,25 +210,76 @@ func (r Record) Answered() []Answered {
 	return out[:min(len(out), maxAnswered)]
 }
 
-// Save writes r in place of the record of owner, atomically and 0600. Past [maxRecordFile] it keeps the newer half of the ends,
-// and then the first half of the changes that wait, until it fits.
+// Save writes r in place of the record of owner, atomically and 0600, each of its 2 rooms held to its own bytes. Of the ends,
+// approvals after the ask ([Answered.approvedAfterAsk]) rank ahead, 1 for each distinct change ([rankedFirst]), so that a
+// service that fills the room with denials, expiries or copies of 1 ask can't push out such an approval.
 func (r Record) Save(owner string) error {
+	waiting := slices.Clone(r.waiting)
+	slices.SortStableFunc(waiting, func(a, b Seen) int { return a.Change.AskedAt.Compare(b.Change.AskedAt) })
 	ended := slices.Clone(r.ended)
-	slices.SortFunc(ended, func(a, b Answered) int { return b.decided.Compare(a.decided) })
-	waiting := r.waiting
-	raw, err := encodeRecord(waiting, ended)
-	for err == nil && len(raw)+1 > maxRecordFile && len(ended)+len(waiting) > 0 {
-		if len(ended) > 0 {
-			ended = ended[:len(ended)/2]
-		} else {
-			waiting = waiting[:len(waiting)/2]
-		}
+	first := rankedFirst(ended)
+	slices.SortFunc(ended, func(a, b Answered) int {
+		return cmp.Or(boolFirst(first[a.Change.ID], first[b.Change.ID]), b.decided.Compare(a.decided))
+	})
+	waiting, err := fitting(waiting, maxWaitingBytes, func(w []Seen) ([]byte, error) { return encodeRecord(w, nil) })
+	if err == nil {
+		ended, err = fitting(ended, maxEndedBytes, func(e []Answered) ([]byte, error) { return encodeRecord(nil, e) })
+	}
+	var raw []byte
+	if err == nil {
 		raw, err = encodeRecord(waiting, ended)
 	}
 	if err != nil {
 		return fmt.Errorf("%s can't be written: %w", localstate.OwnerChangesFile, err)
 	}
 	return localstate.WriteFile(filepath.Join(owner, localstate.OwnerChangesFile), append(raw, '\n'))
+}
+
+// rankedFirst is the IDs of the ends that the ends room keeps ahead of the rest: for each distinct change, the approval after
+// the ask that was asked first, then of the lowest ID. A service can list 1 ask under many IDs, so only 1 copy may rank ahead
+// of the ends of other changes.
+func rankedFirst(ended []Answered) map[string]bool {
+	firsts := map[string]Answered{}
+	for _, a := range ended {
+		if !a.approvedAfterAsk() {
+			continue
+		}
+		key := a.Change.content()
+		if f, ok := firsts[key]; !ok || cmp.Or(a.Change.AskedAt.Compare(f.Change.AskedAt), cmp.Compare(a.Change.ID, f.Change.ID)) < 0 {
+			firsts[key] = a
+		}
+	}
+	out := make(map[string]bool, len(firsts))
+	for _, a := range firsts {
+		out[a.Change.ID] = true
+	}
+	return out
+}
+
+func boolFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+func fitting[T any](items []T, room int, encode func([]T) ([]byte, error)) ([]T, error) {
+	var failed error
+	n := sort.Search(len(items)+1, func(n int) bool {
+		raw, err := encode(items[:n])
+		if err != nil {
+			failed = err
+			return true
+		}
+		return len(raw) > room
+	})
+	if failed != nil {
+		return nil, failed
+	}
+	return items[:max(0, n-1)], nil
 }
 
 func encodeRecord(waiting []Seen, ended []Answered) ([]byte, error) {
@@ -221,6 +293,9 @@ func encodeRecord(waiting []Seen, ended []Answered) ([]byte, error) {
 		if !s.HeldAt.IsZero() {
 			f.HeldAt[s.Change.ID] = s.HeldAt.Unix()
 		}
+		if s.Unheld {
+			f.Unheld = append(f.Unheld, s.Change.ID)
+		}
 	}
 	for _, a := range ended {
 		raw, err := protojson.Marshal(a.Change.wire)
@@ -230,6 +305,7 @@ func encodeRecord(waiting []Seen, ended []Answered) ([]byte, error) {
 		e := a.Ended
 		f.Ended = append(f.Ended, endedEntry{
 			Change: raw, End: e.End, At: e.At.Unix(), Device: e.Device, Console: e.Console, SessionKey: e.SessionKey, Decided: a.decided.Unix(),
+			Unheld: a.unheld,
 		})
 	}
 	return json.MarshalIndent(f, "", "  ")

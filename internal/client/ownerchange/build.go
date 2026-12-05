@@ -52,10 +52,14 @@ type Edit struct {
 	Revoke string
 }
 
-// Build is the [Edit] that makes head hold c, checked at now. It decides in order, and the first match ends it: [ErrAlready]
-// when head holds c, then [StopExpired] or [StopNotFound], then an access_give's [StopNoAgent], [StopNoRole] or [StopNoHost],
-// then the edit. So a rerun after a publish ends at [ErrAlready] whatever the service says.
+// Build is the [Edit] that makes head hold c. It decides in order, and the first match ends it: [ErrMalformed] for a change
+// asked further ahead of now than its life, [ErrAlready] when head holds c, [StopExpired] or [StopNotFound], an access_give's
+// [StopNoAgent], [StopNoRole] or [StopNoHost], then the edit. So a rerun after a publish ends at [ErrAlready] whatever the
+// service says.
 func Build(head policydoc.Doc, c Change, now time.Time) (Edit, error) {
+	if err := c.CheckAsked(now); err != nil {
+		return Edit{}, err
+	}
 	if c.HeldBy(head) {
 		return Edit{}, ErrAlready
 	}

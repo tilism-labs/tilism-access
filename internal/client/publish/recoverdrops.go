@@ -772,8 +772,14 @@ func (p Publisher) dropsGrants(ctx context.Context, run appRecoverRun, r revocat
 }
 
 // signRecords has the recovery key sign each recorded record and returns the signatures in order. A record that
-// [revocation.signed] does not make again to the same bytes is refused before the key signs it.
+// [revocation.signedUnder] does not make again to the same bytes is refused before the key signs it. The room of this device's
+// own posts ([Publisher.postsFull]) is asked once of all of them, before the first signature.
 func (p Publisher) signRecords(ctx context.Context, run appRecoverRun, r revocation, recorded []*commonv1.Entry) ([][]byte, error) {
+	objects := make([][]byte, len(recorded))
+	for i, e := range recorded {
+		objects[i] = e.GetObject()
+	}
+	p.postsFull(r.owner, postsOf(objects))
 	sigs := make([][]byte, len(recorded))
 	for i, e := range recorded {
 		msg := e.GetObject()

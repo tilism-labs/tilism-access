@@ -61,6 +61,15 @@ func (w *world) unposted(t *testing.T) []held.Record {
 	return recs
 }
 
+func (w *world) queued(t *testing.T) []held.Record {
+	t.Helper()
+	recs, skipped, err := held.Queued(w.paths.Owner, tenant)
+	if err != nil || len(skipped) != 0 {
+		t.Fatalf("Queued = %d records, skipped %v, %v", len(recs), skipped, err)
+	}
+	return recs
+}
+
 func (w *world) policyYAML(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(w.paths.Owner, policy.FileName))
@@ -329,29 +338,45 @@ func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
 		calls    []int
 		unposted int
 		says     string
+		keptBack bool
 	}{
-		{"stored", 3, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{3}, 0, ""},
-		{"a duplicate of what a run that did not settle posted", 1, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil) }, []int{1}, 0, ""},
+		{"stored", 3, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{3}, 0, "", false},
+		{"stored while the kept set does not read", 2, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{2}, 0,
+			"so it holds them and the next tilism status or tilism publish adds them", true},
+		{"stored while neither the kept set nor its queue takes them", 2, func(w *world) {
+			answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil)
+			for _, path := range []string{filepath.Join(w.paths.Owner, localstate.KeptFile), filepath.Join(w.paths.Owner, "held", "keeping")} {
+				_ = os.WriteFile(path, []byte("not a kept set or a directory\n"), 0o600)
+			}
+		}, []int{2}, 2, "nor hold them to add later, so tilism publish posts again those that it holds", false},
+		{"a duplicate of what a run that did not settle posted", 1, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil) }, []int{1}, 0, "", false},
 		{"a refusal", 2, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, &refusedQuorum) }, []int{2}, 0,
-			"refused the revocation that this device held"},
+			"refused the revocation that this device held", false},
 		{"a call that fails", 3, func(w *world) {
 			f := func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 				return nil, errors.New("the store is down")
 			}
 			w.co.answerRecords.Store(&f)
-		}, []int{3}, 3, "could not post the revocations that this device holds"},
-		{"17 records take 2 calls", 17, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{16, 1}, 0, ""},
+		}, []int{3}, 3, "could not post the revocations that this device holds", false},
+		{"17 records take 2 calls", 17, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{16, 1}, 0, "", false},
 		{"257 records leave 1 for the next publish", 257, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) },
-			slices.Repeat([]int{16}, 16), 1, "1 held revocation waits for the next publish"},
+			slices.Repeat([]int{16}, 16), 1, "1 held revocation waits for the next publish", false},
 		{"258 records leave 2 for the next publish", 258, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) },
-			slices.Repeat([]int{16}, 16), 2, "2 held revocations wait for the next publish"},
+			slices.Repeat([]int{16}, 16), 2, "2 held revocations wait for the next publish", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := publishedWorld(t)
-			for ts := range tc.held {
-				w.holdOwnerRecord(t, uint64(ts+1))
+			posts := make([]*commonv1.Entry, tc.held)
+			for ts := range posts {
+				posts[ts] = w.holdOwnerRecord(t, uint64(ts+1))
+			}
+			keptFile := filepath.Join(w.paths.Owner, localstate.KeptFile)
+			if tc.keptBack {
+				if err := os.WriteFile(keptFile, []byte("not a kept set\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var mu sync.Mutex
 			var sizes []int
@@ -378,6 +403,26 @@ func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
 			}
 			if c, _, err := held.Load(w.paths.Owner, tenant, "web1"); err != nil || len(c.Records) != min(tc.held, 256) {
 				t.Errorf("Load has %d records (%v), want the %d held that a push sends: a verdict never drops a record", len(c.Records), err, min(tc.held, 256))
+			}
+			if !tc.keptBack {
+				return
+			}
+			if got := len(w.queued(t)); got != tc.held {
+				t.Errorf("%d records are queued to keep, want %d", got, tc.held)
+			}
+			if err := os.Remove(keptFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.publish(t); err != nil {
+				t.Fatalf("the publish after the kept set reads again: %v", err)
+			}
+			if got := len(w.queued(t)); got != 0 {
+				t.Errorf("%d records are queued to keep after the publish that keeps them, want 0", got)
+			}
+			for i, e := range posts {
+				if !keptHolds(t, w.paths.Owner, e) {
+					t.Errorf("the kept set lacks held record %d after the publish that keeps the queue", i)
+				}
 			}
 		})
 	}

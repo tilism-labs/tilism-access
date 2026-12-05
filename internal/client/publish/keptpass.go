@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -99,13 +100,13 @@ func feedKept(ctx context.Context, owner, tenant string, v sigdoc.Verifier, head
 	if err != nil {
 		return err
 	}
-	in := newKeptIntake(set, v, tenant, reportKeysOf(keyDocsOf(store, s.HostKeyDocs)))
+	in := newKeptIntake(set, v, tenant, serversOf(grants), headKeys{head}, reportKeysOf(keyDocsOf(store, s.HostKeyDocs)))
 	role := func(ns string) []ssh.PublicKey {
 		keys, _ := policydoc.RecordKeys(head, ns)
 		return keys
 	}
-	ranErr := in.feed(ctx, seen, role, serversOf(grants))
-	in.bound(grants)
+	ranErr := in.feed(ctx, seen, role)
+	in.bound(head, grants)
 	if in.changed {
 		if err := kept.Save(owner, set); err != nil {
 			return err
@@ -117,13 +118,13 @@ func feedKept(ctx context.Context, owner, tenant string, v sigdoc.Verifier, head
 	return nil
 }
 
-// feed is the intake of every pass of seen for servers, the servers of the head, and the note of what each complete one lacked
-// of the records that the set held before it.
-func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns string) []ssh.PublicKey, servers []string) error {
+// feed is the intake of every pass of seen for the servers of the head, and the note of what each complete one lacked of the
+// records that the set held before it.
+func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns string) []ssh.PublicKey) error {
 	for _, run := range seen.runs {
 		credited := map[string]bool{}
 		for _, e := range run.listed {
-			id, ok, err := in.take(ctx, e, role, servers)
+			id, ok, err := in.take(ctx, e, role, in.servers)
 			if err != nil {
 				return err
 			}
@@ -146,13 +147,29 @@ func (in *keptIntake) feed(ctx context.Context, seen *tenantPass, role func(ns s
 }
 
 // bound is the bound of the kept set that every intake's keep goes through, so that no pass keeps a record past it. A record
-// for no server of grants is not kept ([kept.Set.Retain]), because no host is judged by it.
-func (in *keptIntake) bound(grants []policy.HostGrants) {
-	if in.set.Retain(serversOf(grants)) {
+// for no server of head, or that no key of its role in head signed, is not kept ([kept.Set.Retain]), because no host is
+// judged by it.
+func (in *keptIntake) bound(head policydoc.Doc, grants []policy.HostGrants) {
+	if in.set.Retain(serversOf(grants), headKeys{head}) {
 		in.changed = true
 	}
 	for _, g := range grants {
-		mark := hostreport.AppliedReport{TimeMark: in.mark(g.Server)}
-		in.rooms(&hostRun{name: g.Server, g: g.Grants, before: mark, past: map[string]bool{}})
+		in.rooms(newHostRun(g.Server, g.Grants, hostreport.AppliedReport{TimeMark: in.mark(g.Server)}))
 	}
+}
+
+type headKeys struct{ head policydoc.Doc }
+
+func (h headKeys) Signs(namespace, line string) bool {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return false
+	}
+	keys, _ := policydoc.RecordKeys(h.head, namespace)
+	return slices.ContainsFunc(keys, sameKeyAs(k))
+}
+
+func (h headKeys) HasRole(namespace string) bool {
+	keys, _ := policydoc.RecordKeys(h.head, namespace)
+	return len(keys) > 0
 }

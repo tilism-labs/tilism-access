@@ -99,6 +99,7 @@ type coordinatorFake struct {
 
 	mu        sync.Mutex
 	policy    *commonv1.Entry
+	before    []*commonv1.Entry
 	listed    []*ownerv1.AccessRequest
 	changes   []*ownerv1.OwnerChange
 	getAnswer *ownerv1.AccessRequest
@@ -152,10 +153,15 @@ func (f *coordinatorFake) GetPolicy(_ context.Context, req *ownerv1.GetPolicyReq
 	if f.downPolicy.Load() {
 		return nil, connect.NewError(connect.CodeUnavailable, "down")
 	}
-	if req.Version != nil && *req.Version != 1 {
-		return nil, connect.NewError(connect.CodeNotFound, "")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch v := req.GetVersion(); {
+	case req.Version == nil || v == f.head.Version:
+		return &ownerv1.GetPolicyResponse{Policy: f.policy}, nil
+	case v >= 1 && v <= uint64(len(f.before)):
+		return &ownerv1.GetPolicyResponse{Policy: f.before[v-1]}, nil
 	}
-	return &ownerv1.GetPolicyResponse{Policy: f.policy}, nil
+	return nil, connect.NewError(connect.CodeNotFound, "")
 }
 
 func (f *coordinatorFake) ListRequests(_ context.Context, req *ownerv1.OwnerServiceListRequestsRequest) (*ownerv1.OwnerServiceListRequestsResponse, error) {
@@ -287,6 +293,29 @@ type world struct {
 }
 
 func (w *world) later(d time.Duration) { w.skew.Store(int64(d / time.Second)) }
+
+func (w *world) publishes(t *testing.T, edit func(*policydoc.Doc)) {
+	t.Helper()
+	admin, err := ssh.NewSignerFromKey(signertest.PrivateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.co.mu.Lock()
+	defer w.co.mu.Unlock()
+	next := w.co.head
+	next.Version, next.Previous = next.Version+1, policydoc.Hash(w.co.policy.GetObject())
+	edit(&next)
+	raw, err := policydoc.Encode(&next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := sshsig.Sign(admin, policydoc.Namespace, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.co.before = append(w.co.before, w.co.policy)
+	w.co.head, w.co.policy = next, &commonv1.Entry{Object: raw, Sigs: [][]byte{sig}}
+}
 
 type answerReader struct {
 	io.Reader

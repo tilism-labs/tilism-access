@@ -311,13 +311,14 @@ func laterState(s keys.State) (later bool, err error) {
 	return false, s.CheckRecoveryKeys()
 }
 
-// readyPlan runs before anything is compiled: a later publish posts the revocations that the service has no verdict on, follows
-// the head and sends the held documents, and a first publish makes its plan. adopted is a policy that was the head, which is
-// recorded, and the publish is over.
+// readyPlan runs before anything is compiled: a later publish keeps for status the records that the keep queue holds, posts the
+// revocations that the service has no verdict on, follows the head and sends the held documents, and a first publish makes its plan,
+// which no post comes before. adopted is a policy that was the head, which is recorded, and the publish is over.
 func (p Publisher) readyPlan(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, later bool) (pl plan, adopted bool, err error) {
 	if !later {
 		return p.readyFirst(ctx, paths, service, s)
 	}
+	p.keepQueued(paths.Owner, s.Tenant)
 	if err = p.postUnposted(ctx, paths, service, s); err != nil {
 		return plan{}, false, err
 	}

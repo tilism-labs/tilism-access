@@ -131,6 +131,26 @@ func KeepRecord(state string, entry *commonv1.Entry) error {
 	return nil
 }
 
+// QueueKeep stores entries, records that the coordination service took and that the kept set of tilism status could not take, in
+// the keep queue. Nothing prunes it, because a record that left it unkept would be one that no check of a host counts.
+func QueueKeep(state string, entries []*commonv1.Entry) error {
+	var errs []error
+	for _, e := range entries {
+		if _, err := checkEntry(e); err != nil {
+			errs = append(errs, fmt.Errorf("held: the record is not queued: %w", err))
+			continue
+		}
+		line, err := encode(wire.KindRevocation, e)
+		if err == nil {
+			err = localstate.WriteFile(filepath.Join(state, dirName, keepingName, recordName(bundle.RecordID(e.GetObject()))), line)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("held: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // encode is the envelope that holds e's object and signatures, as a push sends it. The build ID is the host's to carry and
 // never compare.
 func encode(kind wire.Kind, e *commonv1.Entry) ([]byte, error) {
@@ -256,7 +276,7 @@ func pruneRecords(state string) error {
 		case localstate.IsTemp(e.Name()):
 			errs = append(errs, os.Remove(path))
 		case e.Type().IsRegular():
-			rec, _, _ := readRecord(path, e.Name())
+			rec, _, _ := readRecord(path, e.Name(), checkRecord)
 			recs = append(recs, kept{path, rec.TS})
 		}
 	}

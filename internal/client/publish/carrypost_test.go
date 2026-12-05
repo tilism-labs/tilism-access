@@ -3,11 +3,15 @@ package publish
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/changes"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -64,6 +68,36 @@ func refusing(id string) func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecor
 
 func TestEveryUploadPostsTheCarriedRecordsBeforeThePolicy(t *testing.T) {
 	t.Parallel()
+	keepFailsOnce := func(t *testing.T, w *carryWorld) error {
+		change := w.keptChange(t)
+		rev := bundle.Revocation{Tenant: tenant, Role: "owner", Scope: names.ScopeServerPrefix + "web1", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)})}
+		carried := w.signedBy(t, bundle.KindRevokeOwner, bundle.NamespaceRevokeOwner, rev, w.mac)
+		change.Records = []changes.Record{{Entry: carried}}
+		if err := writeChange(t.Context(), w.storeFile(), change); err != nil {
+			t.Fatal(err)
+		}
+		keptFile := filepath.Join(w.paths.Owner, localstate.KeptFile)
+		if err := os.WriteFile(keptFile, []byte("not a kept set\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.publish(t); err != nil {
+			return err
+		}
+		if got := len(w.queued(t)); got != 1 {
+			return fmt.Errorf("%d records are queued to keep after the publish whose keep failed, want the carried one", got)
+		}
+		if err := os.Remove(keptFile); err != nil {
+			t.Fatal(err)
+		}
+		w.admin.In = strings.NewReader("y\n")
+		if err := w.publish(t); err != nil {
+			return fmt.Errorf("the publish after the kept set reads again: %w", err)
+		}
+		if !keptHolds(t, w.paths.Owner, carried) || len(w.queued(t)) != 0 {
+			return errors.New("the publish after the kept set reads again does not move the carried record from the queue to the kept set")
+		}
+		return nil
+	}
 	tests := []struct {
 		name    string
 		records int
@@ -73,6 +107,7 @@ func TestEveryUploadPostsTheCarriedRecordsBeforeThePolicy(t *testing.T) {
 		{"tilism publish", 1, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 1", "policy"}},
 		{"the app form", 1, func(t *testing.T, w *carryWorld) error { _, err := w.publishApp(t, ""); return err }, []string{"records 1", "policy"}},
 		{"17 records", 17, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 16", "records 1", "policy"}},
+		{"a record of web1's scope while the kept set does not read, and then once it does", 1, keepFailsOnce, []string{"records 1", "policy", "policy"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,6 +120,21 @@ func TestEveryUploadPostsTheCarriedRecordsBeforeThePolicy(t *testing.T) {
 				t.Errorf("the coordination service was called %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAPublishThatSignsRecordsAgainIntoAFullPoolOfItsOwnPostsSaysSoFirst(t *testing.T) {
+	t.Parallel()
+	w := newKeptSignerCarryWorld(t)
+	w.ownerRecordsBy(t, w.lost, 2)
+	w.keepsUntilFull(t, func(i int) kept.Record {
+		obj := fmt.Appendf(nil, "this device's post %d", i)
+		return kept.Record{ID: bundle.RecordID(obj), Scope: names.ScopeTenant, Posted: true, Namespace: bundle.NamespaceRevokeOwner, Object: obj}
+	})
+	w.out.Reset()
+	w.publishDown(t, "y\ny\n")
+	if said := w.out.String(); !strings.Contains(said, "The revocations that this device posted fill the room that it keeps them in") || len(w.keptChange(t).Records) == 0 {
+		t.Errorf("the publish said\n%s\nand kept %d records, want the line of a full pool of this device's posts and the records signed", said, len(w.keptChange(t).Records))
 	}
 }
 

@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 
@@ -139,6 +143,144 @@ func TestPendingAnswersTheOwnerChangesThatLeftTheListing(t *testing.T) {
 	}
 }
 
+func TestPendingKeepsNoOwnerChangeAskedFurtherAheadThanItsLifeAndKeepsTheDaysEnds(t *testing.T) {
+	w := newWorld(t)
+	lists := func(changes []*ownerv1.OwnerChange) {
+		w.co.mu.Lock()
+		defer w.co.mu.Unlock()
+		w.co.changes = changes
+	}
+	lists([]*ownerv1.OwnerChange{ownerChangeOf(giveID, ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)})
+	w.pending(true)
+	detail := "by " + sessionKey
+	w.co.mu.Lock()
+	w.co.activity = []*ownerv1.ActivityEvent{{At: epochTS - 30, Kind: ownerv1.ActivityKind_ACTIVITY_KIND_OWNER_CHANGE_DENIED, Actor: "console", Subject: giveID, Detail: &detail}}
+	w.co.mu.Unlock()
+	var stderr bytes.Buffer
+	w.admin.Err = &stderr
+	var doc struct {
+		Waiting  []json.RawMessage `json:"waiting"`
+		Answered []json.RawMessage `json:"answered"`
+	}
+	for read := range 50 {
+		ahead := make([]*ownerv1.OwnerChange, 100)
+		for i := range ahead {
+			ahead[i] = ownerChangeOf(fmt.Sprintf("o-%032x", read*100+i), ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)
+			ahead[i].Ts = epochTS + 901
+		}
+		lists(ahead)
+		if err := json.Unmarshal([]byte(w.pending(true)), &doc); err != nil {
+			t.Fatalf("pending --json is not 1 JSON document: %v", err)
+		}
+	}
+	info, err := os.Stat(filepath.Join(w.paths.Owner, localstate.OwnerChangesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(stderr.String(), "\n"); len(doc.Waiting) != 0 || len(doc.Answered) != 1 || !strings.Contains(string(doc.Answered[0]), giveID) ||
+		lines != 5_000 || info.Size() > 16<<10 {
+		t.Errorf("waiting holds %d, answered %s, stderr %d lines and owner-changes.json %d bytes, want none, the give's denial, 5,000 and the end alone",
+			len(doc.Waiting), doc.Answered, lines, info.Size())
+	}
+}
+
+func TestPendingKeepsAnApprovalAfterTheAskAheadOfTheServicesEnds(t *testing.T) {
+	const rounds, listed, twelve = 31, 3_000, 12
+	tests := []struct {
+		name     string
+		change   func(read, i int) *ownerv1.OwnerChange
+		approves func(d *policydoc.Doc)
+	}{
+		{"takes of the account chain, each by an agent of its own that the head lacks", func(read, i int) *ownerv1.OwnerChange {
+			c := ownerChangeOf(fmt.Sprintf("o-%032x", 1_000+read*100+i), ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_TAKE)
+			c.As, c.Agent = proto.String("chain"), proto.String(fmt.Sprintf("agent-x%d", read*100+i))
+			return c
+		}, nil},
+		{"copies under new IDs of a give of metrics on s2 that a later head approves", func(read, i int) *ownerv1.OwnerChange {
+			c := ownerChangeOf(fmt.Sprintf("o-%032x", 1_000+read*100+i), ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)
+			c.As, c.On = proto.String("metrics"), []string{"s2"}
+			return c
+		}, func(d *policydoc.Doc) {
+			withMetrics(d)
+			d.Grants = policydoc.NewList(policydoc.Grant{Who: "agent-m", As: "logs", On: "s1"}, policydoc.Grant{Who: "agent-m", As: "metrics", On: "s2"})
+		}},
+		{"copies of a give of metrics, each on another set of 12 servers, that 1 later head of their 12 grants approves", func(read, i int) *ownerv1.OwnerChange {
+			c := ownerChangeOf(fmt.Sprintf("o-%032x", 1_000+read*100+i), ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)
+			c.As, c.On = proto.String("metrics"), nil
+			for bit, set := 0, read*100+i; bit < twelve; bit++ {
+				if set&(1<<bit) != 0 {
+					c.On = append(c.On, fmt.Sprintf("s%d", bit+1))
+				}
+			}
+			return c
+		}, func(d *policydoc.Doc) {
+			withMetrics(d)
+			hosts := slices.Collect(d.Hosts.All())
+			grants := []policydoc.Grant{{Who: "agent-m", As: "logs", On: "s1"}}
+			for n := 1; n <= twelve; n++ {
+				if n > 2 {
+					hosts = append(hosts, policydoc.Entry[policydoc.Host]{Name: fmt.Sprintf("s%d", n), Value: policydoc.Host{Target: fmt.Sprintf("aaraj@s%d.example.test", n)}})
+				}
+				grants = append(grants, policydoc.Grant{Who: "agent-m", As: "metrics", On: fmt.Sprintf("s%d", n)})
+			}
+			d.Hosts, d.Grants = entries(hosts...), policydoc.NewList(grants...)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			lists := func(changes []*ownerv1.OwnerChange) {
+				w.co.mu.Lock()
+				defer w.co.mu.Unlock()
+				w.co.changes = changes
+			}
+			give := ownerChangeOf(giveID, ownerv1.OwnerChangeAction_OWNER_CHANGE_ACTION_ACCESS_GIVE)
+			give.As = proto.String("logs")
+			lists([]*ownerv1.OwnerChange{give})
+			w.pending(true)
+			w.publishes(t, func(d *policydoc.Doc) {
+				roles := []policydoc.Entry[policydoc.Role]{{Name: "logs", Value: policydoc.Role{Account: "logs"}}}
+				for r := range d.Roles.All() {
+					roles = append(roles, r)
+				}
+				d.Roles = entries(roles...)
+				d.Grants = policydoc.NewList(policydoc.Grant{Who: "agent-m", As: "logs", On: "s1"})
+			})
+			for read := range rounds + 1 {
+				w.later(time.Duration(read+1) * time.Second)
+				var changes []*ownerv1.OwnerChange
+				for i := range 100 {
+					if read == 0 || read == rounds {
+						break
+					}
+					changes = append(changes, tc.change(read, i))
+				}
+				if read == rounds && tc.approves != nil {
+					w.publishes(t, tc.approves)
+				}
+				lists(changes)
+				w.pending(true)
+			}
+			raw, err := os.ReadFile(filepath.Join(w.paths.Owner, localstate.OwnerChangesFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ends := strings.Count(string(raw), `"decided":`); !strings.Contains(string(raw), giveID) || ends > listed {
+				t.Errorf("owner-changes.json keeps %d ends, with the give %v, want fewer than the %d decided and the give among them",
+					ends, strings.Contains(string(raw), giveID), 1+listed)
+			}
+		})
+	}
+}
+
+func withMetrics(d *policydoc.Doc) {
+	roles := []policydoc.Entry[policydoc.Role]{{Name: "metrics", Value: policydoc.Role{Account: "metrics"}}}
+	for r := range d.Roles.All() {
+		roles = append(roles, r)
+	}
+	d.Roles = entries(roles...)
+}
+
 func TestPendingWhoseSaveIsDroppedPrintsOnlyTheEndsThatWereSaved(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -215,6 +357,11 @@ func TestApproveOwnerChangeBuildsOnlyWhatTheVerifiedHeadHoldsTheNamesOf(t *testi
 			c.As = proto.String("root")
 			return c
 		}()}, false, ownerchange.StopNoRole},
+		{"a change asked its life and 1 s ahead of this device's clock", []*ownerv1.OwnerChange{func() *ownerv1.OwnerChange {
+			c := ownerChangeOf(giveID, give)
+			c.Ts = epochTS + 901
+			return c
+		}()}, false, ownerchange.ErrMalformed},
 		{"a change whose names the head has", []*ownerv1.OwnerChange{ownerChangeOf(giveID, give)}, false, nil},
 	}
 	for _, tc := range tests {

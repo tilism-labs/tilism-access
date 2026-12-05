@@ -100,8 +100,28 @@ func Parse(c *ownerv1.OwnerChange) (Change, error) {
 
 func (c Change) ExpiresAt() time.Time { return c.AskedAt.Add(life) }
 
+// CheckAsked returns [ErrMalformed] when c's ask is more than its life ahead of now, which no honest service lists, so
+// that such a change is never kept or approved and every kept change expires by this device's clock.
+func (c Change) CheckAsked(now time.Time) error {
+	if c.AskedAt.After(now.Add(life)) {
+		return fmt.Errorf("%w: it was asked at %s, further ahead of this device's clock than an owner change waits", ErrMalformed, c.AskedAt.Format(time.RFC3339))
+	}
+	return nil
+}
+
 func (c Change) policyChange() policydoc.Change {
 	return policydoc.Change{Action: c.Action, Agent: c.Agent, As: c.As, On: policydoc.NewList(c.On...), TTL: c.TTL, CAHost: c.CAHost}
+}
+
+// content is the distinct change that c asks for: its action, agent, account, server and relay key. It leaves out the ID, the
+// ask, the session, the targets and the TTL, because 1 head that approves an action approves every copy that differs only in
+// them.
+func (c Change) content() string {
+	relay := c.CAHost.RelayKey
+	if k, err := names.KeyLine(relay); err == nil {
+		relay = string(k.Marshal())
+	}
+	return fmt.Sprintf("%d %q %q %q %q", c.Action, c.Agent, c.As, c.CAHost.Name, relay)
 }
 
 func (c Change) HeldBy(head policydoc.Doc) bool { return policydoc.Holds(head, c.policyChange()) }

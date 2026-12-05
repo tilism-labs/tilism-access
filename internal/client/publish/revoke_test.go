@@ -86,7 +86,9 @@ func newRevokeWorld(t *testing.T, edit ...func(*policydoc.Doc)) *revokeWorld {
 	rw := &revokeWorld{world: w, now: time.Now().Truncate(time.Second), ca: ca, caLine: caLine, botLine: keyLineOf(t), ci: ci, ciLine: ciLine}
 	w.admin.Now = func() time.Time { return rw.now }
 	w.co.now = w.admin.Now
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	var narrowing string
+	w.narrowing, narrowing = ed25519Signer(t)
+	sync := keyLineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: botServer})

@@ -30,8 +30,8 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
-// carry is what a publish that drops a key that signs records knows of those records before it asks the owner. unjudged is why
-// the plan is empty when the records could not be judged, which never blocks a removal.
+// carry is what a publish that drops a key that signs records knows of those records before it asks the owner. unjudged is
+// why the plan is empty when the records could not be judged, which never blocks a removal.
 type carry struct {
 	change   bundle.CarryChange
 	plan     bundle.Plan
@@ -44,6 +44,7 @@ type carry struct {
 	offered  []carriedItem
 	why      string
 	keep     keepFunc
+	lead     keepFunc
 	// held are served owner records that keep what they carry already, which keep leaves out so that no second copy is signed.
 	held          []bundle.Revocation
 	withoutGrants bool
@@ -131,11 +132,11 @@ func (p Publisher) plannedCarry(ctx context.Context, paths localstate.Paths, ser
 	return out, nil
 }
 
-// offer sets what the owner may keep of cr ([carry.offered]). When the records that keep every carried item do not fit beside
-// c in the file that keeps the change, nothing is offered and cr.why says so, because a cap never blocks a removal: the drop
-// goes out and the carried items lapse.
+// offer sets what the owner may keep of cr and the default keep, every offered item but the narrowing key's. Records that fit only without the grants documents leave the documents out, and records that fit in neither
+// are offered for nothing, because a cap never blocks a removal.
 func (p Publisher) offer(cr *carry, c compiled) error {
 	cr.keep = keepEvery(nil)
+	cr.lead = cr.keep
 	items := cr.carriedItems()
 	if len(items) == 0 {
 		return nil
@@ -148,11 +149,40 @@ func (p Publisher) offer(cr *carry, c compiled) error {
 	fits, withoutGrants := p.carryFits(c, records)
 	if !fits {
 		cr.keep = keepEvery(nil)
+		cr.lead = cr.keep
 		cr.why = fmt.Sprintf("This change signs none of the %s that it carries again, because the records that would are too large to keep with it, so they lapse as the lines above say.", revocationCount(len(items)))
 		return nil
 	}
 	cr.offered, cr.pairs, cr.withoutGrants = items, records, withoutGrants
-	return nil
+	cr.keep = cr.keepByDefault(items)
+	cr.lead = cr.keep
+	if cr.dropsNarrowing() {
+		cr.pairs, err = p.packCarry(cr, bundle.PackCarry)
+	}
+	return err
+}
+
+func (c *carry) narrowingIDs() map[string]bool {
+	ids := map[string]bool{}
+	for _, r := range c.records {
+		if r.Namespace == bundle.NamespaceRevokeNarrowing {
+			ids[r.ID] = true
+		}
+	}
+	return ids
+}
+
+func (c *carry) dropsNarrowing() bool {
+	narrowing := c.narrowingIDs()
+	return slices.ContainsFunc(c.offered, func(it carriedItem) bool { return narrowing[it.id] })
+}
+
+// keepByDefault is the keep of items that the owner's answer starts from: every item but those of the narrowing key's records,
+// because the coordinator signed those and the owner never read them, so the owner's signature goes on them only by the owner's
+// choice.
+func (c *carry) keepByDefault(items []carriedItem) keepFunc {
+	narrowing := c.narrowingIDs()
+	return keepEvery(slices.DeleteFunc(slices.Clone(items), func(it carriedItem) bool { return narrowing[it.id] }))
 }
 
 // carryFits reports whether records fit the file that keeps the change, and withoutGrants whether they fit it only when
@@ -458,9 +488,9 @@ func (c *carry) words(naming carryNames, it carriedItem) (string, error) {
 	return fmt.Sprintf("the revocation of %s (%s)%s", who, what, entryFields(t)), err
 }
 
-// carryChoice asks the owner, after the description, to keep every offered item, drop them all, or choose 1 by 1, and sets
-// c.keep. With no terminal nobody is asked and every item is kept, because such a run is an app's, whose helper shows the owner
-// every item. Any other answer is an error, because a guess would sign or drop what the owner did not choose.
+// carryChoice asks the owner, after the description, to keep every offered item, drop them all, or choose 1 by 1, and sets c.keep. With no terminal nobody is asked and
+// the default keep stands, because such a run is an app's, whose helper shows the owner every item. Any other answer is an error, because a guess would sign or drop what
+// the owner did not choose.
 func (p Publisher) carryChoice(c *carry, head policydoc.Doc) error {
 	if c.why != "" {
 		say(p.Admin.Err, "%s\n", c.why)
@@ -471,10 +501,17 @@ func (p Publisher) carryChoice(c *carry, head policydoc.Doc) error {
 	}
 	// A byte at a time, so that the answers leave the owner's next question where it is.
 	in := bufio.NewReader(byteReader{p.Admin.In})
-	switch answer, err := p.readAnswer(in, fmt.Sprintf("Keep the %s that this change signs again? Answer y to keep them all, n to drop them all, or c to choose.", revocationCount(len(items))), "Y/n/c"); {
+	question, options := fmt.Sprintf("Keep the %s that this change signs again? Answer y to keep them all, n to drop them all, or c to choose.", revocationCount(len(items))), "Y/n/c"
+	if c.dropsNarrowing() {
+		question, options = fmt.Sprintf("Keep the %s that this change signs again, but the narrowing key's? Answer y to keep them so, k to keep the narrowing key's too, n to drop them all, or c to choose.", revocationCount(len(items))), "Y/k/n/c"
+	}
+	switch answer, err := p.readAnswer(in, question, options); {
 	case err != nil:
 		return err
 	case answer == "" || answer == "y" || answer == "yes":
+		return nil
+	case answer == "k" && c.dropsNarrowing():
+		c.keep = keepEvery(items)
 		return nil
 	case answer == "n" || answer == "no":
 		c.keep = keepEvery(nil)
@@ -506,11 +543,17 @@ func (p Publisher) carryChoice(c *carry, head policydoc.Doc) error {
 	return nil
 }
 
-// showAnswer writes the lead of c to w again when the owner's answer dropped an item that c offered, so that the headlines the
-// owner reads last before "Sign and publish this?" are those of what is signed. The records are packed again for the answer
-// first, because the floor's headline counts them.
+// showAnswer writes the lead of c to w again when the owner's answer keeps another set of items than the lead was worded from, so
+// that the headlines the owner reads last before "Sign and publish this?" are those of what is signed. The records are packed
+// again for the answer first, because the floor's headline counts them.
 func (p Publisher) showAnswer(w io.Writer, head policydoc.Doc, c *carry) error {
-	if !slices.ContainsFunc(c.offered, func(it carriedItem) bool { return !c.keep(it.id, it.retire, it.index) }) {
+	lead := c.lead
+	if lead == nil {
+		lead = keepEvery(c.offered)
+	}
+	if !slices.ContainsFunc(c.offered, func(it carriedItem) bool {
+		return c.keep(it.id, it.retire, it.index) != lead(it.id, it.retire, it.index)
+	}) {
 		return nil
 	}
 	var err error

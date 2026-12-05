@@ -28,13 +28,12 @@ type refusedRecord struct {
 // posted.
 func (p Publisher) postCarried(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, file string, pub publication, pl plan) error {
 	var refused []refusedRecord
-	servers := p.storedServers(ctx, paths)
 	for batch := range slices.Chunk(pub.records, recordsPerCall) {
 		entries := make([]*commonv1.Entry, len(batch))
 		for i, r := range batch {
 			entries[i] = r.Entry
 		}
-		verdicts, err := p.postEntries(ctx, service, s.Tenant, pl.call, paths.Owner, servers, entries)
+		verdicts, err := p.postEntries(ctx, service, s.Tenant, pl.call, paths.Owner, entries)
 		switch {
 		case coordinator.Unauthenticated(err):
 			return coordinator.RefusedToken("the upload of the records that this change signs again", pl.tokenRefused, err)

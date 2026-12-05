@@ -17,6 +17,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/held"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
@@ -364,17 +365,32 @@ type record struct {
 }
 
 // signed has sign sign rev as a record of kind in namespace and reads it back, and a record that
-// [policydoc.CheckTenantRecord] refuses, which includes one of 1 server's scope, is never sent.
+// [policydoc.CheckTenantRecord] refuses, which includes one of 1 server's scope, is never sent. Each caller posts the record,
+// or none of it, before it signs another, so the room of this device's own posts is asked of this 1 record.
 func (r revocation) signed(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error)) (record, error) {
+	msg, err := recordBytes(kind, rev)
+	if err != nil {
+		return record{}, err
+	}
+	r.p.postsFull(r.owner, []kept.Post{{Scope: rev.Scope, Size: len(msg)}})
 	return r.signedUnder(ctx, kind, namespace, rev, sign, policydoc.CheckTenantRecord)
 }
 
-// signedUnder is [revocation.signed] with check as the verdict on the record. The drops' records take
-// [policydoc.CheckPolicyRecord], because a carried record can be of 1 server's scope.
-func (r revocation) signedUnder(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error), check func(policydoc.Doc, bundle.Parsed) (bundle.Record, error)) (record, error) {
+func recordBytes(kind bundle.Kind, rev bundle.Revocation) ([]byte, error) {
 	_, msg, err := bundle.NewRevocationDraft(kind, rev)
 	if err != nil {
-		return record{}, fmt.Errorf("the record can't be made, so nothing was revoked: %w", err)
+		return nil, fmt.Errorf("the record can't be made, so nothing was revoked: %w", err)
+	}
+	return msg, nil
+}
+
+// signedUnder is [revocation.signed] with check as the verdict and without asking the room of this device's own posts,
+// which a caller that signs a batch asks once of the whole batch. The drops' records take [policydoc.CheckPolicyRecord],
+// because a carried record can be of 1 server's scope.
+func (r revocation) signedUnder(ctx context.Context, kind bundle.Kind, namespace string, rev bundle.Revocation, sign func(msg []byte) ([]byte, error), check func(policydoc.Doc, bundle.Parsed) (bundle.Record, error)) (record, error) {
+	msg, err := recordBytes(kind, rev)
+	if err != nil {
+		return record{}, err
 	}
 	sig, err := sign(msg)
 	if err != nil {
@@ -425,7 +441,7 @@ func (r revocation) post(ctx context.Context, rec record) error {
 	if err != nil {
 		sayKeepFailed(r.p.Admin.Err, "this record", err)
 	}
-	verdicts, err := r.p.postEntries(ctx, r.service, r.s.Tenant, r.read.Call, r.owner, hostNames(r.head.Doc()), []*commonv1.Entry{rec.entry})
+	verdicts, err := r.p.postEntries(ctx, r.service, r.s.Tenant, r.read.Call, r.owner, []*commonv1.Entry{rec.entry})
 	switch {
 	case err != nil && kept:
 		return &notSent{err}

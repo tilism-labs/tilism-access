@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/kept"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
@@ -146,6 +147,8 @@ func TestAPolicyThatAddsAReadKeyIsNotTheDrops(t *testing.T) {
 	}
 }
 
+// The yes signs both into a pool of this device's own posts that has room for 1 of them, and says once, before it signs, that
+// the pool is full.
 func TestTwoLostDevicesGiveOnePolicyAndOneRecordEach(t *testing.T) {
 	t.Parallel()
 	a := newAppRecovery(t, withAnotherMac(t))
@@ -163,6 +166,28 @@ func TestTwoLostDevicesGiveOnePolicyAndOneRecordEach(t *testing.T) {
 	}
 	if got, want := labelsOf(next), []string{"backup-1", "backup-2"}; !slices.Equal(got, want) {
 		t.Errorf("the drops hold the admin keys %v, want %v", got, want)
+	}
+	set, err := kept.Load(a.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(i int) kept.Record {
+		obj := fmt.Appendf(nil, "this device's post %d", i)
+		return kept.Record{ID: bundle.RecordID(obj), Scope: names.ScopeTenant, Posted: true, Namespace: bundle.NamespaceRevokeOwner, Object: obj}
+	}
+	fillUntilFull(set, post)
+	set.Drop(post(0).ID)
+	if err := kept.Save(a.paths.Owner, set); err != nil {
+		t.Fatal(err)
+	}
+	a.confirm = doc.Drops.Policy
+	a.old.co.downPublish.Store(true)
+	a.out.Reset()
+	if err := a.run(t); !errors.Is(err, errAppRecoverLostHeld) {
+		t.Fatalf("the yes = %v, want the stop for the drops that did not land", err)
+	}
+	if n := strings.Count(a.out.String(), "The revocations that this device posted fill the room that it keeps them in"); n != 1 {
+		t.Errorf("the yes said\n%s\nwith %d lines of a full pool of this device's posts, want 1", a.out, n)
 	}
 }
 

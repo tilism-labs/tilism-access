@@ -81,6 +81,7 @@ func (t carryText) tail() []string {
 // description is a description of the change in parts. Its size counts the headline and record lines in UTF-8 with 1 LF
 // ending each line, and leaves out the floor's headline, the count of what is kept and the notes.
 type description struct {
+	narrowing string
 	floor     string
 	headlines []string
 	kept      string
@@ -94,8 +95,10 @@ func (d description) size() int {
 
 func (d description) text() carryText {
 	var lead []string
-	if d.floor != "" {
-		lead = append(lead, d.floor)
+	for _, l := range []string{d.narrowing, d.floor} {
+		if l != "" {
+			lead = append(lead, l)
+		}
 	}
 	lead = append(lead, d.headlines...)
 	return carryText{lead: lead, listing: slices.Concat(d.records, d.notes), kept: d.kept}
@@ -143,9 +146,9 @@ func (n carryNames) words(id string, i int, t bundle.Target) (who, what string, 
 	return n.namer.words(t, entryPlace{record: at, entry: i})
 }
 
-// text is the [carryText] of the carry, and none for a nil carry; an error ends the publish before any line is shown. A change
-// that carries nothing and whose full description passes [carry.mostLines] is described short ([carry.short]). One that carries
-// anything is described in full at any size, because the owner approves each thing that it carries.
+// text is the [carryText] of the carry, and none for a nil carry; an error ends the publish before any line is shown. A change that carries
+// nothing and whose full description passes [carry.mostLines] is described short ([carry.short]). One that carries anything is described in full
+// at any size, because the owner approves each thing that it carries.
 func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if c == nil {
 		return carryText{}, nil
@@ -178,6 +181,9 @@ func (c *carry) text(head policydoc.Doc) (carryText, error) {
 	if c.size(pairs) > signer.MaxAfterPair {
 		full.floor = floodHeadline
 	}
+	if c.dropsNarrowing() {
+		full.narrowing = narrowingHeadline
+	}
 	if full.records, err = c.listing(naming, keep); err != nil {
 		return carryText{}, err
 	}
@@ -195,7 +201,7 @@ func (c *carry) mostLines() int { return cmp.Or(c.maxLines, keys.MaxLinesBytes) 
 // the listing keep their places, so the policy's lines stay between them. Without the headlines its size is under 8 KiB, far
 // below the size that it is shortened at.
 func (c *carry) short(head policydoc.Doc, h *headliner, retires []string, full description, keep itemKeep) description {
-	short := description{floor: full.floor, notes: full.notes}
+	short := description{narrowing: full.narrowing, floor: full.floor, notes: full.notes}
 	if len(h.headlines) > 0 {
 		short.headlines = []string{h.count()}
 	}
@@ -217,6 +223,8 @@ func (c *carry) short(head policydoc.Doc, h *headliner, retires []string, full d
 	}
 	return short
 }
+
+const narrowingHeadline = "The narrowing key's revocations are dropped unless you keep them, because the coordination service signed them and you never read them, so your signature goes on them only if you choose, and they lapse as the lines below say."
 
 const floodHeadline = "This change carries more than 16,777,216 bytes after the policy, besides the narrowing key's records and their copies, so a dropped key may have flooded its records: drop the carried entries and retires of every dropped key but the narrowing key in 1 step, and re-issue what you want of them in owner records of your own."
 
