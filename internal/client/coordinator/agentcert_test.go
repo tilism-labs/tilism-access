@@ -59,10 +59,11 @@ func TestAgentRequestCertSaysWhatToDoAboutEachAnswer(t *testing.T) {
 		{"a key that no agent of the head holds", func(ssh.Signer) ssh.PublicKey { return newSigner(t).PublicKey() }, answer([][]byte{cert}), coordinator.ErrNotAnAgentYet, nil},
 		{"a head that has lapsed", agentKey, fail(connect.CodePermissionDenied, "Expired"), coordinator.ErrAgentPolicyExpired, nil},
 		{"the CA's refusal", agentKey, fail(connect.CodePermissionDenied, "Scope"), coordinator.ErrCARefused, nil},
+		{"the hosted CA's Released", agentKey, fail(connect.CodePermissionDenied, "Released"), coordinator.ErrCAReleased, nil},
 		{"a call that ended with no result", agentKey, fail(connect.CodeUnavailable, "no answer"), coordinator.ErrCertPending, nil},
 		{"an answer with 2 certificates", agentKey, answer([][]byte{cert, cert}), nil, nil},
 	}
-	sentinels := []error{coordinator.ErrNotAnAgentYet, coordinator.ErrAgentPolicyExpired, coordinator.ErrCARefused, coordinator.ErrCertPending}
+	sentinels := []error{coordinator.ErrNotAnAgentYet, coordinator.ErrAgentPolicyExpired, coordinator.ErrCARefused, coordinator.ErrCAReleased, coordinator.ErrCertPending}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := newSigner(t)

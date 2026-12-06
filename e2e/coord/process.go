@@ -54,11 +54,12 @@ func reservedEnv(key string) bool {
 // the step needs, and Options.Env. It never reads os.Environ(), so that nothing of the test process, such as a CI
 // token, reaches the binary.
 type runner struct {
-	bin   string
-	home  string
-	db    database
-	extra []string
-	red   *redactor
+	bin       string
+	home      string
+	db        database
+	extra     []string
+	serveArgs []string
+	red       *redactor
 }
 
 func (r *runner) env(dsns ...string) []string {
@@ -183,7 +184,7 @@ func startOn(t testing.TB, addr netip.Addr, db database, o Options, b bounds, pi
 		return nil, err
 	}
 	home := t.TempDir()
-	r := &runner{bin: o.Binary, home: home, db: db, extra: o.Env, red: db.red}
+	r := &runner{bin: o.Binary, home: home, db: db, extra: o.Env, serveArgs: o.ServeArgs, red: db.red}
 	lf, err := makeLeaf(home, addr, time.Now())
 	if err != nil {
 		return nil, err
@@ -247,6 +248,7 @@ func (r *runner) serve(ctx context.Context, addr netip.Addr, port int, f serveFi
 		flagService, service.URL() + "," + f.leaf.pin.String(),
 		flagAPIListen, listen, flagInternal, internalListen, flagAuditExport, f.audit,
 		flagScratch, f.scratch}
+	args = append(args, r.serveArgs...)
 	p, err := startProc(ctx, r, log, r.appEnv(), args)
 	if err != nil {
 		return nil, nil, err

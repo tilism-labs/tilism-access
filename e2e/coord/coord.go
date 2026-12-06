@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,13 @@ type Options struct {
 	// and no ancestor writable by its group or others, so one under t.TempDir() does not work. When it is empty, Start
 	// makes a private directory in the working directory and removes it when the test ends.
 	Scratch string
+	// ServeArgs holds extra flags for serve alone, each 1 "--name=value" argument, following the starter's own flags.
+	// An entry of another shape, or one that names a flag that the starter sets itself, is refused, so a caller can add
+	// to serve's flags but never replace one.
+	ServeArgs []string
 }
+
+var starterFlags = []string{flagKEK, flagTLSCert, flagTLSKey, flagService, flagAPIListen, flagInternal, flagAuditExport, flagScratch}
 
 type Coordinator struct {
 	url, pin, kek string
@@ -166,6 +173,15 @@ func (o Options) validate() error {
 			return fmt.Errorf("Options.Env entry %q is not KEY=value, and exec would copy that variable from the test process", clip(e))
 		case reservedEnv(key):
 			return fmt.Errorf("Options.Env sets %s, which the starter sets itself", key)
+		}
+	}
+	for _, a := range o.ServeArgs {
+		name, _, ok := strings.Cut(a, "=")
+		switch {
+		case !ok || !strings.HasPrefix(name, "--") || len(name) == len("--"):
+			return fmt.Errorf("Options.ServeArgs entry %q is not 1 --name=value argument", clip(a))
+		case slices.Contains(starterFlags, name):
+			return fmt.Errorf("Options.ServeArgs sets %s, which the starter sets itself", name)
 		}
 	}
 	return nil

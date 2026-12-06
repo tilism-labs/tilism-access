@@ -434,9 +434,23 @@ func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
 		want    *CAMove
 		wantErr error
 		says    string
+		noCA    bool
 	}{
 		{name: "a pair that holds the head's own CA", edit: func(*policydoc.Doc) {}},
+		{name: "a pair that gives the hosted CA to a head with no CA, with more changed", noCA: true, edit: func(d *policydoc.Doc) {
+			d.RoutineCA, d.RoutineCAOperator = keyLine(moved.CA)+" "+names.HostedCAHost, ""
+			d.CAHost = policydoc.CAHost{Name: names.HostedCAHost, RelayKey: keyLine(moved.Relay)}
+			d.RoutineSyncHours = 12
+		}, want: &CAMove{CA: moved.CA, Relay: moved.Relay, Name: names.HostedCAHost, Hosted: true}},
+		{name: "a pair that gives a customer-run CA to a head with no CA, with more changed", noCA: true, wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
+			*d = withCA(*d, moved)
+			d.RoutineSyncHours = 12
+		}},
 		{name: "a pair that moves the CA and nothing else", edit: func(d *policydoc.Doc) { *d = withCA(*d, moved) }, want: &moved},
+		{name: "a pair that moves the CA to the hosted CA, which has no operator", edit: func(d *policydoc.Doc) {
+			d.RoutineCA, d.RoutineCAOperator = keyLine(moved.CA)+" "+names.HostedCAHost, ""
+			d.CAHost = policydoc.CAHost{Name: names.HostedCAHost, RelayKey: keyLine(moved.Relay)}
+		}, want: &CAMove{CA: moved.CA, Relay: moved.Relay, Name: names.HostedCAHost, Hosted: true}},
 		{name: "a pair that removes the CA's server, and its host with it", edit: func(d *policydoc.Doc) {
 			d.CAHost, d.Hosts = policydoc.CAHost{}, policydoc.Entries[policydoc.Host]{}
 		}},
@@ -468,6 +482,10 @@ func TestASavedPairIsAMoveOnlyWhenTheCAIsAllItChanges(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			head := head
+			if tc.noCA {
+				head.RoutineCA, head.RoutineCAOperator, head.CAHost = "", "", policydoc.CAHost{}
+			}
 			saved := head
 			tc.edit(&saved)
 			got, err := caMoveOf(head, saved)

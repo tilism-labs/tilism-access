@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -174,6 +175,9 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 		{name: "another machine for the routine CA", fields: []string{"CAHost"},
 			says: `the machine "ca2.example.test" runs the routine CA, and its relay key is ` + fp(5),
 			next: func(s *Sources) { s.CAHost.Name = "ca2.example.test" }, widens: true},
+		{name: "the reserved name of the hosted CA, which is no machine", fields: []string{"CAHost"},
+			says: "Tilism Access's hosted CA runs the routine CA, and its relay key is " + fp(5),
+			next: func(s *Sources) { s.CAHost.Name = names.HostedCAHost }, widens: true},
 		{name: "another relay key of the routine CA's machine", fields: []string{"CAHost"},
 			says: `the machine "ca.example.test" runs the routine CA, and its relay key is ` + fp(36),
 			next: func(s *Sources) { s.CAHost.RelayKey = keyOf(36) }, widens: true},

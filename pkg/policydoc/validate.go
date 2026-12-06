@@ -302,7 +302,9 @@ func (c *checker) operator() error {
 	return nil
 }
 
-func (c *checker) vendorOperated() bool { return c.d.RoutineCAOperator != names.OperatorCustomer }
+// VendorOperated reports whether the routine CA is held by the vendor, which is what an absent routine_ca_operator means. It
+// is the 1 owner of that reading.
+func (d Doc) VendorOperated() bool { return d.RoutineCAOperator != names.OperatorCustomer }
 
 func (c *checker) caHost() error {
 	h := c.d.CAHost
@@ -787,35 +789,47 @@ func ValidConsoleURL(s string) error {
 }
 
 // vendor holds a vendor-run routine CA out of root and what reaches it, since an envelope or a routine grant whose
-// role's account reaches root would give root to whoever holds the CA key. When the document names a routine_ca, every
-// routine grant's lifetime is at most [MaxVendorRoutineTTL], and [RoutineAllows] gets that bound from here.
+// role's account reaches root would give root to whoever holds the CA key. It refuses with the first of
+// [Doc.VendorBreaches], and [RoutineAllows] calls it again so the CA's check of an ask gets the [MaxVendorRoutineTTL]
+// bound from here.
 func (c *checker) vendor() error {
-	if !c.vendorOperated() {
+	if !c.d.VendorOperated() {
 		return nil
 	}
+	if breaches := c.d.VendorBreaches(c.d.RoutineCA != ""); len(breaches) > 0 {
+		return breaches[0]
+	}
+	return nil
+}
+
+// VendorBreaches is every grant of d that is refused when the vendor holds the routine CA, 1 refusal per grant in grant
+// order, each a [canon.FieldError] that wraps [ErrInvalid]. namesCA says d names a routine_ca, which holds routine
+// lifetimes to [MaxVendorRoutineTTL], so a caller judging a document it is about to give a routine CA passes true.
+func (d Doc) VendorBreaches(namesCA bool) []error {
+	var breaches []error
 	var reaching map[string]string
-	for i, g := range c.d.Grants.All() {
+	for i, g := range d.Grants.All() {
 		switch g.Kind() {
 		case OwnerGrant, ApprovalGrant: // root comes from the owner or a per-request approval, under a key that the owner holds
 		case EnvelopeGrant:
-			return refuseAt(canon.PathField(canon.PathIndex("grants", i), "envelope"), ErrInvalid, "an envelope, and the routine CA is run by the vendor, which gets none")
+			breaches = append(breaches, refuseAt(canon.PathField(canon.PathIndex("grants", i), "envelope"), ErrInvalid, "an envelope, and the routine CA is run by the vendor, which gets none"))
 		case RoutineGrant:
-			// A document that names no routine CA issues no routine certificate, so its lifetimes are not held to the bound.
-			if lifetime := cmp.Or(g.TTL, DefaultTTL); c.d.RoutineCA != "" && lifetime > MaxVendorRoutineTTL {
-				return refuseAt(canon.PathField(canon.PathIndex("grants", i), "ttl_s"), ErrInvalid, "%d, and the routine CA is run by the vendor, whose certificates last at most %d", lifetime, MaxVendorRoutineTTL)
+			if lifetime := cmp.Or(g.TTL, DefaultTTL); namesCA && lifetime > MaxVendorRoutineTTL {
+				breaches = append(breaches, refuseAt(canon.PathField(canon.PathIndex("grants", i), "ttl_s"), ErrInvalid, "%d, and the routine CA is run by the vendor, whose certificates last at most %d", lifetime, MaxVendorRoutineTTL))
+				continue
 			}
 			// A grant of a role that the document lacks, which grant refuses, has no account and so no root.
-			r, ok := c.d.Roles.Get(g.As)
+			r, ok := d.Roles.Get(g.As)
 			if !ok {
 				continue
 			}
 			if reaching == nil {
-				reaching = c.d.rootReachingAnywhere()
+				reaching = d.rootReachingAnywhere()
 			}
 			if why, reaches := reaching[r.Account]; reaches {
-				return refuseAt(canon.PathField(canon.PathIndex("grants", i), "as"), ErrInvalid, "%s gives the account %s, which reaches root (%s), and the routine CA is run by the vendor", quote(g.As), quote(r.Account), why)
+				breaches = append(breaches, refuseAt(canon.PathField(canon.PathIndex("grants", i), "as"), ErrInvalid, "%s gives the account %s, which reaches root (%s), and the routine CA is run by the vendor", quote(g.As), quote(r.Account), why))
 			}
 		}
 	}
-	return nil
+	return breaches
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
 )
 
 // agentAddHandler is `tilism agent add NAME`. [publish.Publisher.AddAgent] decides everything and prints the token, and this
@@ -13,7 +14,7 @@ func agentAddHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
 		return &ExitError{ExitUsage, errors.New("agent add takes 1 agent name. Run tilism help agent add for its form")}
 	}
-	return agentAddExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.AddAgent(ctx, c.Args[0]))
+	return agentAddExit(agentPublisher(c).AddAgent(ctx, c.Args[0]))
 }
 
 // agentApproveHandler is `tilism agent approve NAME`. [publish.Publisher.ApproveAgent] decides everything, and its
@@ -22,7 +23,13 @@ func agentApproveHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
 		return &ExitError{ExitUsage, errors.New("agent approve takes 1 agent name. Run tilism help agent approve for its form")}
 	}
-	return agentAddExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.ApproveAgent(ctx, c.Args[0]))
+	return agentAddExit(agentPublisher(c).ApproveAgent(ctx, c.Args[0]))
+}
+
+// agentPublisher carries the vendor relay keys of this release ([relaypin.Release]), the only keys that its check of the hosted
+// CA's binding trusts, because its publish gives the routine CA to the hosted CA when the head names none.
+func agentPublisher(c *Call) publish.Publisher {
+	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife, RelayPins: relaypin.Release()}
 }
 
 // agentAddExit gives the outcomes of AddAgent and ApproveAgent their codes. A name that is no agent's and a run with no

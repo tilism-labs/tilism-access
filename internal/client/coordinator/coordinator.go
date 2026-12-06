@@ -123,6 +123,13 @@ func GetHostReport(ctx context.Context, s *svc.Service, tenant string, sign Sign
 	return resp.GetReport(), true, nil
 }
 
+// BindHostedCA asks the hosted CA behind the service s for a new key for tenant under the anchor and nonce of req. A hold that
+// ends with no result is `unavailable`, which the caller sends again with the same req. The binding is not yet checked: only
+// hostedca.Check, under a key that the device's release carries, says that it is the hosted CA's.
+func BindHostedCA(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
+	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.BindHostedCA, req)
+}
+
 func GetCoordinatorKeys(ctx context.Context, s *svc.Service, tenant string, sign Signer) (*ownerv1.GetCoordinatorKeysResponse, error) {
 	return call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.GetCoordinatorKeys, &ownerv1.GetCoordinatorKeysRequest{})
 }

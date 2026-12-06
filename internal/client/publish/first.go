@@ -29,6 +29,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -69,6 +70,13 @@ type Publisher struct {
 	Republish   bool
 	DropRefused bool
 	Verifier    sigdoc.Verifier
+	// RelayPins is the table of vendor relay keys of the release ([relaypin.Release]). The zero table pins nothing, so a
+	// Publisher that sets none binds no hosted CA.
+	RelayPins relaypin.Table
+	// hostedByDefault gives a later publish whose head names no routine CA to the hosted CA in the same approval. Only
+	// [Publisher.publishAgent] sets it, because `tilism agent add` is the 1 place besides `tilism ca managed` where a binding may
+	// run.
+	hostedByDefault bool
 	// Methods sends the removals of sign-in methods that a recovery drops. A recovery whose owner picks a method to drop
 	// stops before it signs while it is nil.
 	Methods MethodRemover

@@ -94,6 +94,7 @@ func (r *Approval) leftOpen(err error) error {
 func (p Publisher) publishAgent(ctx context.Context, paths localstate.Paths, name, keyLine string) error {
 	add := func(old []byte) ([]byte, error) { return policy.AddAgent(old, name, keyLine) }
 	words := editWords{lead: "the code matched", kept: "names the agent", change: "Adding the agent"}
+	p.hostedByDefault = true
 	return p.withPolicyEdit(ctx, paths, add, p.Publish, words)
 }
 

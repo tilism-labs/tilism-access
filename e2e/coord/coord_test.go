@@ -129,6 +129,8 @@ func TestStartRefusesWhatItCannotRun(t *testing.T) {
 		{"an Env entry without =", func(o *Options) { o.Env = append(o.Env, "LOG_LEVEL") }, loopback, "is not KEY=value"},
 		{"an Env entry that sets a DSN", func(o *Options) { o.Env = append(o.Env, "TLMACCESS_APP_DSN=x") }, loopback, "sets TLMACCESS_APP_DSN"},
 		{"a relative Scratch", func(o *Options) { o.Scratch = "scratch" }, loopback, "is not an absolute path"},
+		{"a ServeArgs entry without =", func(o *Options) { o.ServeArgs = []string{"--vendor-relay-key"} }, loopback, "is not 1 --name=value argument"},
+		{"a ServeArgs entry that sets the starter's flag", func(o *Options) { o.ServeArgs = []string{"--kek=x"} }, loopback, "sets --kek"},
 		{"the unspecified address", func(*Options) {}, netip.MustParseAddr("0.0.0.0"), "not 1 specific address"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -471,6 +473,19 @@ func startForScratch(t *testing.T, mode, scratch string) scratchRun {
 		r.perm, r.dir, _ = strings.Cut(strings.TrimSpace(string(b)), " ")
 	})
 	return r
+}
+
+func TestServeGetsTheCallersServeArgs(t *testing.T) {
+	const key = "ssh-ed25519 AAAAthe-fake-reads-no-key"
+	o, out := fakeOptions(t, "serve")
+	o.ServeArgs = []string{"--vendor-relay-key=" + key}
+	if _, err := startFake(t, o, fast); err != nil {
+		t.Fatalf("startOn: %v", err)
+	}
+	b, err := os.ReadFile(out + ".vendor") //nolint:gosec // G304: the test's own file
+	if err != nil || strings.TrimSpace(string(b)) != key {
+		t.Errorf("serve got --vendor-relay-key %q (%v), want %q", b, err, key)
+	}
 }
 
 func TestServeGetsTheGivenScratchDirectoryAndTheCallerKeepsIt(t *testing.T) {

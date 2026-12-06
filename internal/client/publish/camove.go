@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,11 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
 // The refusals of [Publisher.PublishCAMove], which `tilism ca host` also makes before it reads the server's report. None holds
@@ -28,7 +31,7 @@ var (
 	ErrCAUnchanged = errors.New("publish: the published policy already names this routine CA")
 	// ErrCAMoveDiffers is a compile that differs from the head in more than the routine CA. The move signs the CA alone, so
 	// the owner publishes the rest first, which asks for its own confirmation.
-	ErrCAMoveDiffers = errors.New("publish: this publish would change more than the routine CA. Run tilism publish first, and then tilism ca host again")
+	ErrCAMoveDiffers = errors.New("publish: this publish would change more than the routine CA. Run tilism publish first, and then the CA command again")
 	ErrCAKeys        = errors.New("publish: a routine CA move needs the CA key and the relay key")
 )
 
@@ -36,20 +39,26 @@ var (
 // those that the host sent ([caOf]), held in memory and never read back from a file, and beforeAsk, when set, runs over the
 // followed head before the owner is asked.
 type CAMove struct {
-	CA    ssh.PublicKey
-	Relay ssh.PublicKey
-	Name  string
+	CA     ssh.PublicKey
+	Relay  ssh.PublicKey
+	Name   string
+	Hosted bool
 
 	beforeAsk func(head policydoc.Doc) error
 }
 
-// setOn is the 1 place that writes a routine CA onto sources, so no document gets the CA fields any other way. A move with no
-// key is [ErrCAKeys].
+// setOn is the 1 place that writes a routine CA onto sources, so no document gets the CA fields any other way. A hosted
+// move's CA key line carries the fixed comment [names.HostedCAHost], so that no text that the vendor chose reaches a
+// document that the owner signs. A move with no key is [ErrCAKeys].
 func (m CAMove) setOn(src *policy.Sources) error {
 	if m.CA == nil || m.Relay == nil {
 		return ErrCAKeys
 	}
-	src.RoutineCA, src.RoutineCAOperator = keyLine(m.CA), names.OperatorCustomer
+	if m.Hosted {
+		src.RoutineCA, src.RoutineCAOperator = keyLine(m.CA)+" "+names.HostedCAHost, ""
+	} else {
+		src.RoutineCA, src.RoutineCAOperator = keyLine(m.CA), names.OperatorCustomer
+	}
 	src.CAHost = policydoc.CAHost{Name: m.Name, RelayKey: keyLine(m.Relay)}
 	return nil
 }
@@ -79,6 +88,23 @@ func onlyCADiffers(head, doc policydoc.Doc) error {
 	return nil
 }
 
+// checkCAAloneWouldDiffer is [onlyCADiffers] over the compile with no move, asked before the move has a key, because the hosted
+// CA's bind leaves a pending key for 24 hours. The compile's findings are shown only when it ends in a refusal, because the
+// publish that follows compiles again and says them.
+func (p Publisher) checkCAAloneWouldDiffer(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed) error {
+	var said bytes.Buffer
+	quiet := p
+	quiet.Admin.Out = &said
+	r, err := quiet.overHead(ctx, paths, service, s, read, followed, nil, false)
+	if err == nil {
+		err = onlyCADiffers(followed.Doc(), r.out.Doc)
+	}
+	if err != nil {
+		say(p.Admin.Out, "%s", said.String())
+	}
+	return err
+}
+
 // caMoveOf is the move that a saved pair makes, which `tilism publish` sends with no second approval: nil when saved holds the
 // head's own routine CA or holds it without the CA host of a server that saved takes out, and otherwise the CA, relay key and
 // host that saved names, provided that is all it changes ([onlyCADiffers]) or the CA host is a server that saved adds. A pair
@@ -90,7 +116,7 @@ func caMoveOf(head, saved policydoc.Doc) (*CAMove, error) {
 	if sameCA && (saved.CAHost == head.CAHost || removal) {
 		return nil, nil //nolint:nilnil // no move is the answer, which is no failure
 	}
-	if !addsCAHost(head, saved) {
+	if !addsCAHost(head, saved) && !addsHostedCA(head, saved) {
 		if err := onlyCADiffers(head, saved); err != nil {
 			return nil, err
 		}
@@ -103,7 +129,13 @@ func caMoveOf(head, saved policydoc.Doc) (*CAMove, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the relay key of the saved policy: %w", err)
 	}
-	return &CAMove{CA: ca, Relay: relay, Name: saved.CAHost.Name}, nil
+	return &CAMove{CA: ca, Relay: relay, Name: saved.CAHost.Name, Hosted: saved.RoutineCAOperator != names.OperatorCustomer}, nil
+}
+
+// addsHostedCA is whether saved gives the hosted CA to a head that names no routine CA, which the publish that adds an agent
+// does beside its own change.
+func addsHostedCA(head, saved policydoc.Doc) bool {
+	return head.RoutineCA == "" && saved.RoutineCA != "" && saved.RoutineCAOperator == "" && saved.CAHost.Name == names.HostedCAHost
 }
 
 // addsCAHost is whether saved names as its CA host a server that head lacks, which only the publish that adds that server

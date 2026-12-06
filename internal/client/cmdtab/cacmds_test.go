@@ -137,7 +137,7 @@ func platformReads(fset *token.FileSet, f *ast.File) []string {
 func TestTheCAVerbsReadNothingOfThisMachinesPlatform(t *testing.T) {
 	fset := token.NewFileSet()
 	files := 0
-	for _, path := range []string{"cacmds.go", "../publish/cahost.go", "../enrol/ca.go"} {
+	for _, path := range []string{"cacmds.go", "../publish/cahost.go", "../publish/camanaged.go", "../enrol/ca.go"} {
 		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestTheCAVerbsReadNothingOfThisMachinesPlatform(t *testing.T) {
 			t.Error(read)
 		}
 	}
-	if files != 3 {
-		t.Fatalf("%d files were read, want 3", files)
+	if files != 4 {
+		t.Fatalf("%d files were read, want 4", files)
 	}
 }

@@ -305,7 +305,11 @@ func settings(d policydoc.Doc) (facts, error) {
 		b.put("the routine CA "+fingerprint(d.RoutineCA)+", run by "+cmp.Or(d.RoutineCAOperator, "the vendor"), "ca", d.RoutineCA, d.RoutineCAOperator)
 	}
 	if c := d.CAHost; c != (policydoc.CAHost{}) {
-		b.item("the machine "+Verbatim(c.Name)+" runs the routine CA, and its relay key is "+fingerprint(c.RelayKey), "cahost", "", c)
+		holder := "the machine " + Verbatim(c.Name)
+		if c.Name == names.HostedCAHost {
+			holder = "Tilism Access's hosted CA"
+		}
+		b.item(holder+" runs the routine CA, and its relay key is "+fingerprint(c.RelayKey), "cahost", "", c)
 	}
 	s := d.Services
 	s.ConsoleURL = ""

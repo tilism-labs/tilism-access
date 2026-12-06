@@ -164,6 +164,15 @@ func migrate(mode string) int {
 
 type serveFlags struct {
 	cert, key, kek, service, api, internal, audit, scratch string
+	vendorRelay                                            string
+}
+
+func recordVendorRelay(key string) error {
+	out := os.Getenv(EnvOut)
+	if out == "" || key == "" {
+		return nil
+	}
+	return os.WriteFile(out+".vendor", []byte(key+"\n"), 0o600) //nolint:gosec // G703: the path is the test's own file
 }
 
 // refuseScratch prints pkg/sshsig's refusal of a scratch directory that someone else could redirect. The ssh-keygen path
@@ -201,10 +210,14 @@ func serve(mode string, args []string) int {
 	fs.StringVar(&f.internal, "internal-listen", "", "")
 	fs.StringVar(&f.audit, "audit-export-dir", "", "")
 	fs.StringVar(&f.scratch, "scratch", "", "")
+	fs.StringVar(&f.vendorRelay, "vendor-relay-key", "", "")
 	if err := fs.Parse(args); err != nil {
 		return failf("%v", err)
 	}
 	if err := recordScratch(f.scratch); err != nil {
+		return failf("%v", err)
+	}
+	if err := recordVendorRelay(f.vendorRelay); err != nil {
 		return failf("%v", err)
 	}
 	if has, err := hasPoolMaxConns("TLMACCESS_APP_DSN"); err != nil {

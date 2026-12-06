@@ -459,12 +459,18 @@ func (c *grantsCompiler) grantPiece(path string, g policydoc.Grant, server strin
 	return piece{path: path, add: func(b *builder) {
 		addAgent(b)
 		b.roles[g.As] = role
-		if line.Command == "" && line.From == "" {
+		if plainShell(g, agent) {
 			b.account(role.Account).routine[line.Principal] = true
 		} else {
 			b.line(role.Account, line)
 		}
 	}}, true
+}
+
+// plainShell is whether the routine grant g of agent opens a plain shell: no command bounds it and no source address bounds the
+// agent, so any certificate that the routine CA signs for the principal turns on a terminal as the account.
+func plainShell(g policydoc.Grant, agent policydoc.Agent) bool {
+	return g.Command == "" && agent.From == ""
 }
 
 // warnReached warns once for each grant and way of reaching root, with the servers that the grant has it on, because a grant

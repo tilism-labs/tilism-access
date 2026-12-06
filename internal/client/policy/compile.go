@@ -96,6 +96,23 @@ func Compile(f File, s Sources) (policydoc.Doc, []byte, error) {
 	return doc, raw, nil
 }
 
+// VendorFindings is a finding at the line of each grant of the policy.yaml in data that the vendor rule refuses when the
+// vendor holds the routine CA, so that the owner can drop them before the vendor is given the CA. A file that does not
+// decode returns its findings with [ErrRefused].
+func VendorFindings(data []byte) ([]Finding, error) {
+	f, found := Decode(data)
+	if hasError(found) {
+		return found, ErrRefused
+	}
+	var doc policydoc.Doc
+	f.setOn(&doc)
+	var out []Finding
+	for _, breach := range doc.VendorBreaches(true) {
+		out = append(out, f.compileFinding(breach))
+	}
+	return out, nil
+}
+
 // ErrHeadRefused is a head that the compile of its own file refuses, as a head that an older build made may be when a rule
 // has tightened since. No policy is made from the head.
 var ErrHeadRefused = errors.New("policy: your published policy's own file has errors")

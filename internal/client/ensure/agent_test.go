@@ -495,6 +495,11 @@ func TestAgentEnsureSaysWhyItCannotRenew(t *testing.T) {
 		{"a key that the head doesn't hold", func(_ *testing.T, r *agentRig) { r.followErr = agentdir.ErrNotInHead }, "doesn't list this agent's key"},
 		{"a follower that fails", func(_ *testing.T, r *agentRig) { r.followErr = errors.New("the service is down") }, "the service is down"},
 		{"the CA's refusal", func(_ *testing.T, r *agentRig) { r.answer = refuses(connect.CodePermissionDenied, "Scope") }, "refused the certificate for deploy.web1"},
+		{"the hosted CA's Released for a head that names the hosted CA", func(_ *testing.T, r *agentRig) {
+			r.head.CAHost = policydoc.CAHost{Name: names.HostedCAHost, RelayKey: r.head.CAHost.RelayKey}
+			r.answer = refuses(connect.CodePermissionDenied, "Released")
+		}, "Ask your owner to run tilism ca managed."},
+		{"the hosted CA's Released for a head that names a server", func(_ *testing.T, r *agentRig) { r.answer = refuses(connect.CodePermissionDenied, "Released") }, "the routine CA refused the certificate for deploy.web1: \"Released\""},
 		{"a failed holder start", func(_ *testing.T, r *agentRig) {
 			r.admin.StartLoginAgent = func(context.Context, string, ssh.PublicKey, []byte) error { return errors.New("no process") }
 		}, "can't hold the agent's key for ssh"},

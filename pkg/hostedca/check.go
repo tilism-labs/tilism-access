@@ -70,18 +70,28 @@ func (b Binding) checkRun(run Run) error {
 }
 
 func (b Binding) sameAnchor(run Run) bool {
-	if b.AdminKeys.Len() != len(run.AdminKeys) || b.AdminThreshold != uint64(run.AdminThreshold) { //nolint:gosec // a negative threshold wraps to a value that no binding holds
+	keys := make([]string, 0, b.AdminKeys.Len())
+	for _, line := range b.AdminKeys.All() {
+		keys = append(keys, line)
+	}
+	return run.HasAnchor(keys, b.AdminThreshold)
+}
+
+// HasAnchor reports whether keys, key lines, and threshold are the run's anchor: the same set of key encodings, whatever
+// their order or comments, and an equal threshold. A key that reads as no key line is no anchor.
+func (r Run) HasAnchor(keys []string, threshold uint64) bool {
+	if len(keys) != len(r.AdminKeys) || threshold != uint64(r.AdminThreshold) { //nolint:gosec // a negative threshold wraps to a value that no anchor holds
 		return false
 	}
 	want := map[string]bool{}
-	for _, line := range run.AdminKeys {
+	for _, line := range r.AdminKeys {
 		k, err := names.KeyLine(line)
 		if err != nil {
 			return false
 		}
 		want[string(k.Marshal())] = true
 	}
-	for _, line := range b.AdminKeys.All() {
+	for _, line := range keys {
 		k, err := names.KeyLine(line)
 		if err != nil || !want[string(k.Marshal())] {
 			return false

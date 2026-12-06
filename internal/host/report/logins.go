@@ -90,37 +90,37 @@ type Built struct {
 
 const sshdAccepted = `^\S+ (?:sshd|sshd-session)(?:\[\d+\])?: Accepted publickey for `
 
-// certLogin is what sshd logs for every certificate login at its default log level. It is anchored on both ends, so a line that holds the words in another
-// place, such as in a user name, is none.
-var certLogin = regexp.MustCompile(sshdAccepted + `(\S+) from (\S+) port (\d+) ssh2: \S+-CERT (SHA256:\S+) ID (.*) \(serial (\d+)\) CA \S+ (SHA256:\S+)$`)
+// sshSKTail is the signature count that sshd adds after the CA's fingerprint when the certificate's key is a security
+// key. Only that tail is allowed, so any other text after the fingerprint is a line the host cannot read, which counts
+// as lost_cert.
+const sshSKTail = `(?:, signature count = \d+)?`
 
-// certAccepted is any line of sshd's that starts a certificate login. A line that it matches and certLogin does not is
-// a login that no report would show, so it counts as lost.
-var certAccepted = regexp.MustCompile(sshdAccepted + `.*-CERT`)
+// certLogin is sshd's certificate login line, anchored on both ends so that the words in another place, such as in a user name, match none. The key ID may
+// hold " (serial N) CA <type> <fingerprint>" itself, so the greedy ID group takes the serial and the CA of the last such group.
+var certLogin = regexp.MustCompile(sshdAccepted + `(\S+) from (\S+) port (\d+) ssh2: \S+-CERT (SHA256:\S+) ID (.*) \(serial (\d+)\) CA \S+ (SHA256:\S+)` + sshSKTail + `$`)
 
-// BuildLogins builds a login report for lines that prove, and otherwise a claim report, each numbered in its own
-// sequence. The state's cursor is the end of the lines, and no line's own time is read for it, since a sender can choose
-// that time.
+// certAccepted is any line of sshd's that starts a certificate login, keyed on the key type after "ssh2: " so that a
+// user name that ends in "-CERT" does not match. A line that it matches and certLogin does not counts as lost and as
+// lost_cert.
+var certAccepted = regexp.MustCompile(sshdAccepted + `.* ssh2: \S+-CERT(?: |$)`)
+
+// BuildLogins builds a login report for lines that prove, and otherwise a claim report, each numbered in its own sequence. The state's cursor is the end of the lines, and no line's own
+// time is read for it, since a sender can choose that time.
 func BuildLogins(host string, st LoginState, ls Lines, ts uint64) (Built, error) {
 	if !bundle.ValidServer(host) {
 		return Built{}, fmt.Errorf("report: %q is not a host name", host)
 	}
-	loss := ls.skipped
+	loss, lostCert := ls.skipped, uint64(0)
 	var found []hostreport.Login
 	for _, l := range ls.Lines {
-		m := certLogin.FindStringSubmatch(l.Text)
-		if m == nil {
-			if certAccepted.MatchString(l.Text) {
-				loss++
-			}
-			continue
-		}
-		login, ok := loginOf(host, l.At, m)
-		if !ok {
+		login, isCert, ok := certLoginOf(host, l.At, l.Text)
+		switch {
+		case ok:
+			found = append(found, login)
+		case isCert:
 			loss++
-			continue
+			lostCert++
 		}
-		found = append(found, login)
 	}
 	b := Built{State: st}
 	b.State.Cursor, b.State.Lost, b.State.Unshown = ls.End, 0, st.Unshown+loss
@@ -137,7 +137,7 @@ func BuildLogins(host string, st LoginState, ls Lines, ts uint64) (Built, error)
 	if len(found) == 0 && lost == 0 {
 		return b, nil
 	}
-	r := hostreport.LoginReport{Host: host, Logins: bundle.NewList(found...), Lost: lost, Seq: st.Seq + 1, TS: ts}
+	r := hostreport.LoginReport{Host: host, Logins: bundle.NewList(found...), Lost: lost, LostCert: lostCert, Seq: st.Seq + 1, TS: ts}
 	// Every login report holds a login or a lost, so the one before is the one that prev_nonempty names.
 	if st.Seq > 0 {
 		r.PrevNonEmpty, r.PrevNonEmptyTS = st.Seq, st.LastTS
@@ -154,6 +154,17 @@ func (b Built) withPayload(raw []byte, err error) (Built, error) {
 	}
 	b.Payload = raw
 	return b, nil
+}
+
+// certLoginOf is the login that the sshd line text names. isCert is that the line starts a certificate login, readable
+// or not, and ok that the report's format can carry it; isCert without ok is counted in lost_cert.
+func certLoginOf(host string, at int64, text string) (login hostreport.Login, isCert, ok bool) {
+	m := certLogin.FindStringSubmatch(text)
+	if m == nil {
+		return hostreport.Login{}, certAccepted.MatchString(text), false
+	}
+	login, ok = loginOf(host, at, m)
+	return login, true, ok
 }
 
 func loginOf(host string, at int64, m []string) (hostreport.Login, bool) {

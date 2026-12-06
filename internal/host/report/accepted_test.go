@@ -20,6 +20,10 @@ func TestAcceptedReadsTheLoginThatOpenedAConnection(t *testing.T) {
 			" ID alice/req1 (serial 7) CA ED25519 " + caFP + "\n"
 		escaped = "1700000020.123456 s2 sshd-session[4]: Accepted publickey for dev from 192.0.2.10 port 50222 ssh2: ED25519-CERT " + fp +
 			` ID a\\b\tc\303\251 (serial 7) CA ED25519 ` + caFP + "\n"
+		forged = "1700000020.123456 s2 sshd-session[4]: Accepted publickey for dev from 192.0.2.10 port 50222 ssh2: ED25519-CERT " + fp +
+			" ID a (serial 9) CA ED25519 SHA256:forged, signature count = 1 (serial 7) CA ED25519 " + caFP + "\n"
+		skCert = "1700000020.123456 s2 sshd-session[4]: Accepted publickey for dev from 192.0.2.10 port 50222 ssh2: ED25519-SK-CERT " + fp +
+			" ID alice/req1 (serial 7) CA ED25519 " + caFP + ", signature count = 12\n"
 		plain = "1700000021.000001 s2 sshd-session[4]: Accepted publickey for dev from 192.0.2.10 port 50222 ssh2: ED25519 " + fp + "\n"
 		other = "1700000022.000001 s2 sshd-session[4]: Accepted password for dev from 192.0.2.10 port 50222 ssh2\n"
 	)
@@ -39,6 +43,8 @@ func TestAcceptedReadsTheLoginThatOpenedAConnection(t *testing.T) {
 	}{
 		{"a certificate login", journal(other+cert+tail, nil), start, Acceptance{Key: fp, Cert: true, CA: caFP, ID: "alice/req1", Serial: 7}, true, nil, true},
 		{"a certificate ID that sshd escaped", journal(escaped+tail, nil), start, Acceptance{Key: fp, Cert: true, CA: caFP, ID: "a\\b\tcé", Serial: 7}, true, nil, true},
+		{"a key ID that names another CA and serial", journal(forged+tail, nil), start, Acceptance{Key: fp, Cert: true, CA: caFP, ID: "a (serial 9) CA ED25519 SHA256:forged, signature count = 1", Serial: 7}, true, nil, true},
+		{"a security key's certificate login", journal(skCert+tail, nil), start, Acceptance{Key: fp, Cert: true, CA: caFP, ID: "alice/req1", Serial: 7}, true, nil, true},
 		{"a plain key login", journal(plain+tail, nil), start, Acceptance{Key: fp}, true, nil, true},
 		{"a login that was not by key", journal(other+tail, nil), start, Acceptance{}, false, nil, true},
 		{"no line in the window", journal("", nil), start, Acceptance{}, false, nil, true},

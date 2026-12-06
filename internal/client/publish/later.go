@@ -90,7 +90,7 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 	return plan{
 		name: nameLater,
 		compile: func() (compiled, error) {
-			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, move, d, e == nil && m == nil && d == nil)
+			return p.compileNext(ctx, paths, service, s, read, head, expired, vet, move, d, e == nil && m == nil && d == nil, p.hostedDefaultFor(head.Doc(), readKey.Call, v))
 		},
 		sign: func(g *gate.Gate, c compiled) (signatures, error) {
 			g.WithFollow(signerChain(ctx, v, fetcher(service, s.Tenant, read), head, c.bases.of(c.grants)))
@@ -618,13 +618,31 @@ func (p Publisher) holdOver(paths localstate.Paths, head policydoc.Doc, r overCo
 
 // compileNext refuses a delegation that a host holds and that this device can't vouch for ([Publisher.checkHostDelegations]) before it asks whether the file changes
 // anything, so that a republish of the head is held as well. It signs nothing and opens no admin key.
-func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move policyMove, add *policy.Device, gain bool) (compiled, error) {
+func (p Publisher) compileNext(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer, followed policydoc.Parsed, expired bool, vet func(compiled) error, move policyMove, add *policy.Device, gain bool, hosted *hostedDefault) (compiled, error) {
 	var r overCompiled
 	var err error
+	// A publish that moves the CA or adds a device has its own change, and the hosted CA is bound only for the head's plain one.
+	var hostedMove *CAMove
+	var declined *hostedDeclined
+	if hosted != nil && move == nil && add == nil {
+		var bindErr error
+		if hostedMove, declined, bindErr = p.hostedMoveOf(ctx, paths, service, *s, followed, *hosted); bindErr != nil {
+			return compiled{}, bindErr
+		}
+		if hostedMove != nil {
+			move = hostedMove
+		}
+	}
 	if add != nil {
 		r, err = p.deviceOverHead(ctx, paths, service, s, read, followed, *add)
 	} else {
 		r, err = p.overHead(ctx, paths, service, s, read, followed, move, false)
+	}
+	if declined != nil {
+		err = p.tellDeclined(*declined, err)
+	}
+	if err == nil && hostedMove != nil {
+		err = p.holdHostedCA(followed.Doc(), r.out.Doc, *hostedMove)
 	}
 	if err == nil && gain && r.same && p.gainSealKey(ctx, paths, s, followed.Doc()) {
 		quiet := p
@@ -698,6 +716,9 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 	}
 	c.ask, err = p.confirm(nameLater, s.HelperSignsAlone(), func(w io.Writer) error {
 		showChange(w, head, doc, diff, same, need, carried.lead, r.device)
+		for _, warning := range policy.PlainShellWarnings(head, doc) {
+			say(w, "%s\n", warning)
+		}
 		if capNote != "" {
 			say(w, "%s\n", capNote)
 		}

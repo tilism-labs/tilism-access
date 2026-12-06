@@ -97,9 +97,13 @@ type coordinatorFake struct {
 	afterStore                   atomic.Pointer[func() error]
 	coordKeys                    atomic.Pointer[ownerv1.GetCoordinatorKeysResponse]
 	activity                     atomic.Pointer[ownerv1.ListActivityResponse]
-	coordKeysSays                atomic.Pointer[string]
-	coordKeysStatus              atomic.Pointer[string]
-	answerRecords                atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
+	// onBind is what the hosted CA answers to a bind job, and while it is nil the service is unimplemented, as one that hosts
+	// no CA is. binds counts the calls that reached it.
+	onBind          atomic.Pointer[func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error)]
+	binds           atomic.Int64
+	coordKeysSays   atomic.Pointer[string]
+	coordKeysStatus atomic.Pointer[string]
+	answerRecords   atomic.Pointer[func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error)]
 	// onList runs on each call of ListRecords, endless gives every page a next cursor, and listFails makes it answer with an error. stalls makes
 	// it wait until the call's context ends, or for [stallLimit], and then answer with an empty list, as a slow service would.
 	onList     atomic.Pointer[func()]
@@ -532,6 +536,14 @@ func (f *coordinatorFake) GetCoordinatorKeys(ctx context.Context, req *ownerv1.G
 		return offered, nil
 	}
 	return f.UnimplementedOwnerServiceHandler.GetCoordinatorKeys(ctx, req)
+}
+
+func (f *coordinatorFake) BindHostedCA(ctx context.Context, req *ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
+	f.binds.Add(1)
+	if hosted := f.onBind.Load(); hosted != nil {
+		return (*hosted)(req)
+	}
+	return f.UnimplementedOwnerServiceHandler.BindHostedCA(ctx, req)
 }
 
 func (f *coordinatorFake) put(version uint64, entry *commonv1.Entry) {

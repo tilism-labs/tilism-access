@@ -31,13 +31,25 @@ var (
 	// keeps the job.
 	ErrCertPending = errors.New("coordinator: the CA has not answered the ask yet")
 	// ErrCARefused is the service's `permission_denied` for a RequestCert that is not a lapsed head: the CA's refusal of the
-	// ask, or the service's cap of agents' calls. No caller decides from the service's message.
+	// ask, or the service's cap of agents' calls. No caller decides from the service's message but for the 1 word of
+	// [ErrCAReleased].
 	ErrCARefused = errors.New("coordinator: the CA refused the ask")
+	// ErrCAReleased is an [ErrCARefused] whose message names `Released`, which the hosted CA posts for a tenant whose stored head
+	// does not name its current key. It tells a caller what to advise, and is otherwise the same refusal.
+	ErrCAReleased = fmt.Errorf("%w: the CA answered Released", ErrCARefused)
 )
 
-// expiredName is the word that a `permission_denied` of the lapsed head carries. Other `permission_denied` answers, such as
-// RequestCert's cap, name something else.
-const expiredName = "Expired"
+// The words that a `permission_denied` carries: of the lapsed head, which RequestCert's cap and the CA's other refusals do not
+// name, and of the hosted CA's `Released`.
+const (
+	expiredName  = "Expired"
+	releasedName = "Released"
+)
+
+func deniedNaming(err error, word string) bool {
+	var e *connect.Error
+	return errors.As(err, &e) && e.Code() == connect.CodePermissionDenied && strings.Contains(e.Message(), word)
+}
 
 // AgentGetPolicy returns the policy entry that s stores as version of tenant's chain, read as an agent, and ok false when it
 // stores none; the caller verifies the entry before it trusts it. The token refusals for the agent's standing are
@@ -93,15 +105,15 @@ func agentStanding(err error) error {
 	case !errors.As(err, &e):
 	case e.Code() == connect.CodeUnauthenticated:
 		return fmt.Errorf("%w: %w", ErrNotAnAgentYet, err)
-	case e.Code() == connect.CodePermissionDenied && strings.Contains(e.Message(), expiredName):
+	case deniedNaming(err, expiredName):
 		return fmt.Errorf("%w: %w", ErrAgentPolicyExpired, err)
 	}
 	return err
 }
 
-// AgentRequestCert sends ask to s as an agent of tenant and returns the certificate that the routine CA issued for it. The service
-// holds the call for up to 25 seconds, so a caller's deadline must be above that. [ErrCertPending] is sent again with the same
-// bytes, [ErrCARefused] is the CA's refusal or a cap, and [ErrNotAnAgentYet] and [ErrAgentPolicyExpired] are the token rules.
+// AgentRequestCert sends ask to s as an agent of tenant and returns the certificate that the routine CA issued for it. The service holds the call for up to 25
+// seconds, so a caller's deadline must be above that. [ErrCertPending] is sent again with the same bytes, [ErrCARefused] is the CA's refusal or a cap, an
+// [ErrCAReleased] when it names `Released`, and [ErrNotAnAgentYet] and [ErrAgentPolicyExpired] are the token rules.
 func AgentRequestCert(ctx context.Context, s *svc.Service, tenant string, sign Signer, ask *commonv1.Signed) ([]byte, error) {
 	resp, err := callOn(ctx, s, tenant, readauth.CallHeader, sign, agentv1connect.NewAgentServiceClient,
 		agentv1connect.AgentServiceClient.RequestCert, &agentv1.RequestCertRequest{Ask: ask})
@@ -121,6 +133,8 @@ func certAnswer(err error) error {
 	switch {
 	case errors.Is(err, ErrNotAnAgentYet), errors.Is(err, ErrAgentPolicyExpired):
 		return err
+	case deniedNaming(err, releasedName):
+		return fmt.Errorf("%w: %w", ErrCAReleased, err)
 	case connect.CodeOf(err) == connect.CodePermissionDenied:
 		return fmt.Errorf("%w: %w", ErrCARefused, err)
 	case NoReply(err):

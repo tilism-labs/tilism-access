@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
 )
 
 // caHostHandler is `tilism ca host SERVER [--no-tpm]`, an adapter over [publish.Publisher.HostCA] that gives its usage errors
@@ -18,6 +19,17 @@ func caHostHandler(ctx context.Context, c *Call) error {
 	}
 	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}
 	return hostAddExit(p.HostCA(ctx, publish.HostCAArgs{Server: c.Args[0], NoTPM: c.Has(noTPMFlag.Name)}))
+}
+
+// caManagedHandler is `tilism ca managed`, an adapter over [publish.Publisher.ManagedCA] that takes the vendor relay keys of
+// this release ([relaypin.Release]), the only keys that its check of the hosted CA's binding trusts. It reads nothing of this
+// machine's platform.
+func caManagedHandler(ctx context.Context, c *Call) error {
+	if len(c.Args) != 0 {
+		return &ExitError{ExitUsage, errors.New("ca managed takes no arguments. Run tilism help ca managed for its form")}
+	}
+	p := publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife, RelayPins: relaypin.Release()}
+	return hostAddExit(p.ManagedCA(ctx))
 }
 
 // ownerSessionPublisher is the Publisher of a command that logs in to an enrolled server as the owner, which needs the tilism

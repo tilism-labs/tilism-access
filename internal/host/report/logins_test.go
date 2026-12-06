@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
@@ -11,8 +12,12 @@ import (
 const testCA = "SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M"
 
 func cert(sec int64, serial uint64, user string) Line {
+	return certWith(sec, serial, user, "agent-m", "")
+}
+
+func certWith(sec int64, serial uint64, user, keyID, tail string) Line {
 	return Line{sec * 1e6, fmt.Sprintf("s2 sshd-session[4]: Accepted publickey for %s from 192.0.2.10 port 50222 ssh2: ED25519-CERT "+
-		"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID agent-m (serial %d) CA ED25519 %s", user, serial, testCA)}
+		"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID %s (serial %d) CA ED25519 %s%s", user, keyID, serial, testCA, tail)}
 }
 
 func flood(n int, first int64) []Line {
@@ -27,7 +32,7 @@ type outcome struct {
 	Claims            bool
 	Serials           []uint64
 	Seq, Prev, PrevTS uint64
-	Lost              uint64
+	Lost, LostCert    uint64
 	Ats               []uint64
 	State             LoginState
 }
@@ -50,7 +55,7 @@ func decodeOutcome(t *testing.T, b Built) outcome {
 		if err != nil {
 			t.Fatal(err)
 		}
-		o.Prev, o.PrevTS, o.Lost = r.PrevNonEmpty, r.PrevNonEmptyTS, r.Lost
+		o.Prev, o.PrevTS, o.Lost, o.LostCert = r.PrevNonEmpty, r.PrevNonEmptyTS, r.Lost, r.LostCert
 		for _, l := range r.Logins.All() {
 			o.Serials, o.Ats = append(o.Serials, l.Serial), append(o.Ats, l.At)
 		}
@@ -86,13 +91,28 @@ func TestBuildLoginsSendsOnlyAProvingSourceAsLoginsAndAnyOtherAsClaims(t *testin
 		{"another program's line is no login, whatever it says", LoginState{},
 			Lines{Lines: []Line{{1e6, "s2 logger: Accepted publickey for root from 192.0.2.10 port 1 ssh2: ED25519-CERT SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ID x (serial 1) CA ED25519 " + testCA}}, End: end},
 			outcome{State: LoginState{Cursor: end}}},
-		{"a login that the format cannot carry is counted and left out, and the others go", LoginState{},
+		{"a user name that the format cannot carry is counted in lost and lost_cert, and the others go", LoginState{},
 			Lines{proof: true, Lines: []Line{cert(1, 2, "Bad.User"), cert(2, 3, "deploy")}, End: end},
-			outcome{Serials: []uint64{3}, Ats: []uint64{2}, Seq: 1, Lost: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
-		{"text that the reader passed over is counted too", LoginState{}, Lines{proof: true, End: end, skipped: 1},
-			outcome{Seq: 1, Lost: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
-		{"a certificate login whose line sshd cut short is counted", LoginState{}, Lines{proof: true, Lines: []Line{{1e6, cert(1, 2, "deploy").Text[:120]}}, End: end},
-			outcome{Seq: 1, Lost: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
+			outcome{Serials: []uint64{3}, Ats: []uint64{2}, Seq: 1, Lost: 1, LostCert: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
+		{"a key ID over the format's cap is counted in lost and lost_cert", LoginState{},
+			Lines{proof: true, Lines: []Line{certWith(1, 2, "deploy", strings.Repeat("k", 129), "")}, End: end},
+			outcome{Seq: 1, Lost: 1, LostCert: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
+		{"text that the reader passed over is counted in lost only", LoginState{Lost: 2}, Lines{proof: true, End: end, skipped: 1},
+			outcome{Seq: 1, Lost: 3, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
+		{"a certificate login whose line sshd cut short is counted in lost and lost_cert", LoginState{}, Lines{proof: true, Lines: []Line{{1e6, cert(1, 2, "deploy").Text[:120]}}, End: end},
+			outcome{Seq: 1, Lost: 1, LostCert: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
+		{"a plain key's login of a user named like a certificate type is no certificate login", LoginState{},
+			Lines{proof: true, Lines: []Line{{1e6, "s2 sshd-session[4]: Accepted publickey for dev-CERT from 192.0.2.10 port 2 ssh2: ED25519 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}, End: end},
+			outcome{State: LoginState{Cursor: end}}},
+		{"a key ID that holds the words of the line's end is read from the line's real end", LoginState{},
+			Lines{proof: true, Lines: []Line{certWith(1, 42, "deploy", "x (serial 7) CA ED25519 "+testCA+", signature count = 3", "")}, End: end},
+			outcome{Serials: []uint64{42}, Ats: []uint64{1}, Seq: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045}}},
+		{"a security key's certificate login, which sshd ends with its signature count, is read", LoginState{},
+			Lines{proof: true, Lines: []Line{certWith(1, 5, "deploy", "agent-m", ", signature count = 17")}, End: end},
+			outcome{Serials: []uint64{5}, Ats: []uint64{1}, Seq: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045}}},
+		{"a certificate login that ends in any other text is counted in lost and lost_cert", LoginState{},
+			Lines{proof: true, Lines: []Line{certWith(1, 5, "deploy", "agent-m", ", principal root")}, End: end},
+			outcome{Seq: 1, Lost: 1, LostCert: 1, State: LoginState{Cursor: end, Seq: 1, LastTS: 1_700_000_045, Unshown: 1}}},
 		{"a line dated years ahead is reported, and its time is not the cursor", LoginState{}, Lines{Lines: []Line{cert(4_000_000_000, 4, "deploy")}, End: end},
 			outcome{Claims: true, Serials: []uint64{4}, Ats: []uint64{4_000_000_000}, Seq: 1, State: LoginState{Cursor: end, ClaimSeq: 1}}},
 	} {

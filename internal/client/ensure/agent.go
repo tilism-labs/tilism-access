@@ -155,7 +155,7 @@ func (r *agentRun) renew(ctx context.Context, rec agentdir.Record) error {
 	raw, err := r.send(ctx, service, rec.Tenant, key, signed)
 	if err != nil {
 		r.dropRefusedAsk(alias.Name, err)
-		return r.fail(r.sendMessage(alias.Name, err))
+		return r.fail(r.sendMessage(head, alias.Name, err))
 	}
 	cert, err := checkedCertificate(head, rec.Tenant, ask, raw, r.in.Now())
 	if err != nil {
@@ -367,10 +367,14 @@ func standingMessage(err error) (string, bool) {
 	return "", false
 }
 
-func (r *agentRun) sendMessage(alias string, err error) string {
+// sendMessage is what a failure of the ask says for the alias. The hosted CA's `Released` is told with its way out when the head
+// names the hosted CA, because only the owner's `tilism ca managed` makes it hold the head again.
+func (r *agentRun) sendMessage(head policydoc.Doc, alias string, err error) string {
 	switch msg, standing := standingMessage(err); {
 	case standing:
 		return msg
+	case errors.Is(err, coordinator.ErrCAReleased) && head.CAHost.Name == names.HostedCAHost:
+		return plainf("the hosted CA of Tilism Access refused the certificate for %s, because it does not hold your owner's current policy. Ask your owner to run tilism ca managed.", alias)
 	case errors.Is(err, coordinator.ErrCARefused):
 		var remote *connect.Error
 		if errors.As(err, &remote) {
