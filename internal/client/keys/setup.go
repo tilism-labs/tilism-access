@@ -243,7 +243,7 @@ func (a Admin) deviceKeyStep(ctx context.Context, in machine.SetupInput, s State
 	if s.Published {
 		return errPublished
 	}
-	pub, err := readKeyLine(flags.Pub)
+	pub, err := ReadKeyLine(flags.Pub)
 	if err != nil {
 		return err
 	}
@@ -467,7 +467,7 @@ type JoinHelper struct {
 // and checks nothing of it, which [Admin.TerminalJoinKeys] does once the person has confirmed the account.
 func (a Admin) TerminalJoinHelper(ctx context.Context, flags machine.OwnerKey) (JoinHelper, error) {
 	a.command = terminalJoinCommand
-	pub, err := readKeyLine(flags.Pub)
+	pub, err := ReadKeyLine(flags.Pub)
 	if err != nil {
 		return JoinHelper{}, err
 	}

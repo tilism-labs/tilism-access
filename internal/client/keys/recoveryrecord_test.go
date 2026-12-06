@@ -432,6 +432,28 @@ func TestTheYesMarksOnlyTheLostDevicesRecordsAsDevices(t *testing.T) {
 	}
 }
 
+func TestTheTerminalsRecordIsKeptOnlyWhileItsRecoveryRunsAndOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		s    State
+		want []KeptRecord
+	}{
+		{"the terminal's form with a recorded choice", State{RecoveryForm: RecoveryFormTerminal, RecoveryChosen: true}, []KeptRecord{{ID: "r1", Device: true}}},
+		{"the terminal's form with its record kept already", State{RecoveryForm: RecoveryFormTerminal, RecoveryChosen: true, RecoveryKept: []KeptRecord{{ID: "r1", Device: true}}}, []KeptRecord{{ID: "r1", Device: true}}},
+		{"the terminal's form with no choice, which is an ordinary revoke after the recovery", State{RecoveryForm: RecoveryFormTerminal}, nil},
+		{"the app's form with a recorded choice", State{RecoveryForm: RecoveryFormApp, RecoveryChosen: true}, nil},
+		{"a state of no recovery", State{}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.s.KeepTerminalRecord("r1")
+			if !slices.Equal(tc.s.RecoveryKept, tc.want) {
+				t.Errorf("the kept IDs are %+v, want %+v", tc.s.RecoveryKept, tc.want)
+			}
+		})
+	}
+}
+
 func TestARecoveryDirectoryThatIsALinkIsNeverWrittenOrSweptThrough(t *testing.T) {
 	tests := []struct {
 		name     string

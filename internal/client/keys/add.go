@@ -70,7 +70,7 @@ var deviceKeyTypes = []string{ssh.KeyAlgoECDSA256, ssh.KeyAlgoSKECDSA256}
 // deviceKey is the public key in file as another owner device's key, and the file must hold exactly 1 public key line
 // of a type in deviceKeyTypes. It does not refuse a key this device already has, [State.holds] does.
 func deviceKey(label, file string) (Key, error) {
-	pub, err := readKeyLine(file)
+	pub, err := ReadKeyLine(file)
 	if err != nil {
 		return Key{}, err
 	}
@@ -81,9 +81,9 @@ func deviceKey(label, file string) (Key, error) {
 	return Key{Label: label, Pub: keyLine(pub), Storage: kindDevice, Kind: kindDevice}, nil
 }
 
-// readKeyLine is the 1 public key in file, which must hold exactly 1 public key line that a policy can hold. A longer
+// ReadKeyLine is the 1 public key in file, which must hold exactly 1 public key line that a policy can hold. A longer
 // file is refused for its length and never read whole.
-func readKeyLine(file string) (ssh.PublicKey, error) {
+func ReadKeyLine(file string) (ssh.PublicKey, error) {
 	f, err := os.Open(file) //nolint:gosec // G304: the file the person named on the command line
 	if err != nil {
 		return nil, fmt.Errorf("keys: %w", err)

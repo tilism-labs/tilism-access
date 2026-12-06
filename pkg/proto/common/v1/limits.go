@@ -36,6 +36,8 @@ const (
 	PostRecordsWireMax = 3328 << 10
 	// GetKeyHandleWireMax is the cap of a GetKeyHandle request, which anyone can send because it takes no token.
 	GetKeyHandleWireMax = 256
+	// GetSignUpWireMax is the cap of a GetSignUp request, which anyone can send because it takes no token.
+	GetSignUpWireMax = 256
 	// SignUpWireMax is the cap of a SignUp request, which anyone can send because it takes no token: 136 KiB. The largest
 	// legal one is 135,020 bytes, and the 4,244 over it are the space that a writer may add after each of its 49 colons
 	// and commas.

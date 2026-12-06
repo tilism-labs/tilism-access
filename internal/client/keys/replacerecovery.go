@@ -29,7 +29,7 @@ func (a Admin) replaceRecoveryKeys(ctx context.Context, in machine.SetupInput, s
 	if s.Published || s.Head != nil {
 		return errRecoveryKeysDesignated
 	}
-	pub, err := readKeyLine(flags.Pub)
+	pub, err := ReadKeyLine(flags.Pub)
 	if err != nil {
 		return err
 	}

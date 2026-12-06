@@ -41,15 +41,21 @@ type signUpFake struct {
 	service *svc.Service
 	answer  func(n int, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error)
 	drop    func(n int) bool
+	offer   func() (*ownerv1.GetSignUpResponse, error)
 
 	mu      sync.Mutex
 	reqs    []*ownerv1.SignUpRequest
 	headers []http.Header
+	signUps int
 }
 
 type signUpHandler struct {
 	ownerv1connect.UnimplementedOwnerServiceHandler
 	f *signUpFake
+}
+
+func (h signUpHandler) GetSignUp(context.Context, *ownerv1.GetSignUpRequest) (*ownerv1.GetSignUpResponse, error) {
+	return h.f.offer()
 }
 
 func (h signUpHandler) SignUp(_ context.Context, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
@@ -60,9 +66,17 @@ func (h signUpHandler) SignUp(_ context.Context, req *ownerv1.SignUpRequest) (*o
 	return h.f.answer(n, req)
 }
 
+func offering(offer ownerv1.SignUpOffer) func() (*ownerv1.GetSignUpResponse, error) {
+	return func() (*ownerv1.GetSignUpResponse, error) { return &ownerv1.GetSignUpResponse{Offer: offer}, nil }
+}
+
+func noOffer() (*ownerv1.GetSignUpResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "no GetSignUp here")
+}
+
 func newSignUpFake(t *testing.T, answer func(n int, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error)) *signUpFake {
 	t.Helper()
-	f := &signUpFake{answer: answer, drop: func(int) bool { return false }}
+	f := &signUpFake{answer: answer, drop: func(int) bool { return false }, offer: offering(ownerv1.SignUpOffer_SIGN_UP_OFFER_SIGN_IN)}
 	server := protowire.NewServer()
 	ownerv1connect.RegisterOwnerServiceHandler(server.Connect(), signUpHandler{f: f})
 	next, err := protowire.Handler(server)
@@ -72,9 +86,13 @@ func newSignUpFake(t *testing.T, answer func(n int, req *ownerv1.SignUpRequest) 
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.headers = append(f.headers, r.Header.Clone())
-		n := len(f.headers)
+		isSignUp := strings.HasSuffix(r.URL.Path, "/SignUp")
+		if isSignUp {
+			f.signUps++
+		}
+		n := f.signUps
 		f.mu.Unlock()
-		if f.drop(n) {
+		if isSignUp && f.drop(n) {
 			next.ServeHTTP(httptest.NewRecorder(), r)
 			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
 				_ = conn.Close()
@@ -179,6 +197,7 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 		identity string
 		answer   func(t *testing.T) func(int, *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error)
 		drop     func(n int) bool
+		offer    func() (*ownerv1.GetSignUpResponse, error)
 
 		wantErr    error
 		wantText   string
@@ -231,6 +250,8 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 				return nil, connect.NewError(connect.CodeUnimplemented, "no sign-up here")
 			}
 		}, wantErr: machine.ErrSetupWaiting, wantText: "--anchor-recovery-key", wantOpens: 1, wantMode: machine.Started},
+		{name: "an operator's offer gives the operator's flags before the browser opens", answers: "y", answer: tenantOf, offer: offering(ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR),
+			wantErr: machine.ErrSetupWaiting, wantText: "makes accounts through its operator", wantMode: machine.Started},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -252,6 +273,9 @@ func TestInitOwnerSignsUpInTheBrowserAndRecordsTheAccountItMade(t *testing.T) {
 			}
 			if tt.drop != nil {
 				f.drop = tt.drop
+			}
+			if tt.offer != nil {
+				f.offer = tt.offer
 			}
 			b := &browser{t: t, provider: "google", identity: tt.identity}
 			err := w.signUp(t, f, b)
@@ -378,6 +402,26 @@ func TestSignUpAnchorKeepsRecoveryKeysOutOfTheAdminKeys(t *testing.T) {
 	w.withUnchecked(t, keys[:1])
 	if _, err := signUpAnchor(w.ownerState(t)); !errors.Is(err, errAnchorNoRecoveryKey) {
 		t.Errorf("a state with no recovery key: %v, want errAnchorNoRecoveryKey", err)
+	}
+}
+
+func TestSignUpOfferEndReadsOnlyTheTwoOffers(t *testing.T) {
+	tests := []struct {
+		name string
+		resp *ownerv1.GetSignUpResponse
+		err  error
+		want error
+	}{
+		{"a sign-in", &ownerv1.GetSignUpResponse{Offer: ownerv1.SignUpOffer_SIGN_UP_OFFER_SIGN_IN}, nil, nil},
+		{"the operator", &ownerv1.GetSignUpResponse{Offer: ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR}, nil, errSignUpOperator},
+		{"an unspecified offer", &ownerv1.GetSignUpResponse{}, nil, errSignUpNoOffer},
+		{"an offer that no value names", &ownerv1.GetSignUpResponse{Offer: 99}, nil, errSignUpNoOffer},
+		{"an error", nil, errors.New("x"), errSignUpNoOffer},
+	}
+	for _, tt := range tests {
+		if got := signUpOfferEnd(tt.resp, tt.err); !errors.Is(got, tt.want) || (tt.want == nil && got != nil) {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

@@ -29,9 +29,9 @@ const signUpFormsHeading = "`tilism init owner --begin --service URL --pin PIN -
 
 const exampleChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
-func signUpExamples(t *testing.T) [4]string {
+func signUpExamples(t *testing.T) [5]string {
 	t.Helper()
-	var out [4]string
+	var out [5]string
 	examples := jsondoctest.Examples(t, signUpFormsHeading)
 	if n := copy(out[:], examples); n != len(examples) || n != len(out) {
 		t.Fatalf("the section holds %d json examples, want %d", len(examples), len(out))
@@ -129,8 +129,8 @@ func TestTheMacSignsUpThroughTheBeginAndTheFinish(t *testing.T) {
 	}
 	code, verifier := newCode(t), w.keptVerifier(t)
 	finish := w.appForm(t, code+"\n", finishArgs...)
-	if finish.err != nil || asExample(finish.out, f, challenge) != examples[2] {
-		t.Fatalf("the finish = %v and printed\n%s\nwant\n%s", finish.err, finish.out, examples[2])
+	if finish.err != nil || asExample(finish.out, f, challenge) != examples[3] {
+		t.Fatalf("the finish = %v and printed\n%s\nwant\n%s", finish.err, finish.out, examples[3])
 	}
 	reqs, _ := f.seen()
 	if len(reqs) != 1 || reqs[0].GetCode() != code || w.hasRunFile(t) || modeOf(t, w) != machine.Done {
@@ -153,6 +153,7 @@ type formRow struct {
 	prepare func(t *testing.T, w *world, f *signUpFake)
 	answer  func(n int, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error)
 	drop    func(n int) bool
+	offer   func() (*ownerv1.GetSignUpResponse, error)
 	stdin   string
 	begin   bool
 	args    func(f *signUpFake) []string
@@ -204,6 +205,10 @@ func TestTheFormsHoldEachGuard(t *testing.T) {
 				s.Keys = slices.DeleteFunc(s.Keys, func(k Key) bool { return k.Kind == kindRecovery })
 			})
 		}},
+		{name: "an operator's service stops the begin at operator, with no run file", begin: true, stop: "operator", prepare: func(t *testing.T, w *world, _ *signUpFake) { w.withMacKeys(t) },
+			offer: offering(ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR)},
+		{name: "an offer that no answer gave is exit 1, with no run file", begin: true, failed: true, prepare: func(t *testing.T, w *world, _ *signUpFake) { w.withMacKeys(t) },
+			offer: noOffer},
 		{name: "a terminal's setup is no begin of the app's", begin: true, stop: "terminal-signer", prepare: func(t *testing.T, w *world, _ *signUpFake) { w.withSetupKeys(t) }},
 		{name: "a terminal's setup is no finish of the app's, and its run is kept", stdin: code, stop: "terminal-signer", keeps: true, prepare: terminalWithRun},
 		{name: "a line of stdin over 64 bytes uses up no run", stdin: strings.Repeat("A", 65) + "\n", usage: true, keeps: true, prepare: func(t *testing.T, w *world, f *signUpFake) {
@@ -262,6 +267,9 @@ func TestTheFormsHoldEachGuard(t *testing.T) {
 			f := newSignUpFake(t, answer)
 			if tc.drop != nil {
 				f.drop = tc.drop
+			}
+			if tc.offer != nil {
+				f.offer = tc.offer
 			}
 			tc.prepare(t, w, f)
 			args := finishArgs
@@ -333,17 +341,33 @@ func TestTheExistingAccountExampleIsAFinishsDocument(t *testing.T) {
 		t.Fatal(r.err)
 	}
 	r := w.appForm(t, newCode(t)+"\n", finishArgs...)
-	if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[3] || !strings.Contains(r.stderr, "tilism: the account that you signed in with already holds") {
+	if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[4] || !strings.Contains(r.stderr, "tilism: the account that you signed in with already holds") {
 		t.Errorf("= %v, stdout %q and stderr %q; want exit 3 with the example and the stop's line", r.err, r.out, r.stderr)
 	}
 }
 
-func TestTheTerminalSignerExampleIsABeginsDocument(t *testing.T) {
+func TestTheStoppedBeginExamplesAreBeginsDocuments(t *testing.T) {
 	examples := signUpExamples(t)
-	w := newWorld(t, "", presence)
-	w.withSetupKeys(t)
-	r := w.appForm(t, "", beginArgs(newSignUpFake(t, tenantOf(t)))...)
-	if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[1] {
-		t.Errorf("= %v and %q, want exit 3 and %q", r.err, r.out, examples[1])
+	for _, tc := range []struct {
+		name    string
+		keys    func(*testing.T, *world)
+		offer   func() (*ownerv1.GetSignUpResponse, error)
+		example int
+	}{
+		{"terminal-signer", func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil, 1},
+		{"operator", func(t *testing.T, w *world) { w.withMacKeys(t) }, offering(ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "", presence)
+			tc.keys(t, w)
+			f := newSignUpFake(t, tenantOf(t))
+			if tc.offer != nil {
+				f.offer = tc.offer
+			}
+			r := w.appForm(t, "", beginArgs(f)...)
+			if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[tc.example] {
+				t.Errorf("= %v and %q, want exit 3 and %q", r.err, r.out, examples[tc.example])
+			}
+		})
 	}
 }

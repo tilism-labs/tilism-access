@@ -17,6 +17,12 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
 )
 
+// GetSignUp asks the service s how it makes accounts, with no token and no tenant. Its answer is the service's word, which
+// the caller checks.
+func GetSignUp(ctx context.Context, s *svc.Service) (*ownerv1.GetSignUpResponse, error) {
+	return callTokenless(ctx, s, ownerv1connect.NewOwnerServiceClient, ownerv1connect.OwnerServiceClient.GetSignUp, &ownerv1.GetSignUpRequest{})
+}
+
 // SignUp sends req with no token and no tenant, because the sign-up makes the tenant and its code is what authenticates
 // it. Its answer is the service's word, which the caller checks.
 func SignUp(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, error) {
@@ -27,6 +33,7 @@ func SignUp(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*o
 // setup, which links no network client.
 func SignUpNet(open loopback.Opener) machine.SignUpNet {
 	return machine.SignUpNet{
+		Offer: GetSignUp,
 		HandOff: func(ctx context.Context, console, challenge string, use func(context.Context, machine.SignUpCode) error) error {
 			err := handoff.Run(ctx, handoff.Input{Console: console, Purpose: handoff.PurposeSignUp, Challenge: challenge, Open: open},
 				func(ctx context.Context, got handoff.Got) error {

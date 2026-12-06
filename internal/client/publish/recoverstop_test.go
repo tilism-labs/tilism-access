@@ -48,6 +48,7 @@ func TestEveryStopOfTheAppsRecoveryPrintsItsIdAndEndsAtExit1(t *testing.T) {
 		{name: "a head that holds a lost device's read key alone", err: errAppRecoverLostReadAlone, want: stopsAt(stopLostReadKey)},
 		{name: "a done recovery whose keys a kept device removed", err: errRecoveryDoneThenRemoved, want: stopsAt(stopNewKey)},
 		{name: "a state that --fresh-state does not retire", err: errStateInUse, want: stopsAt(stopStateInUse)},
+		{name: "a terminal's recovery whose keys may be in the account", err: fmt.Errorf("%w (a pair waits)", errTerminalPublished), want: stopsAt(stopTerminalPublished)},
 		{name: "a recovery publish that got no verdict", err: fmt.Errorf("%w: %w", errAppRecoverNoVerdict, errors.New("timeout")), want: stopsAt(stopService)},
 		{name: "a helper that can't take a recovery", err: fmt.Errorf("%w: %w", errAppRecoverNoRecoveryCall, errors.New("unknown command")), want: stopsAt(stopNoRecovery)},
 		{name: "an owner who said no at the helper", err: fmt.Errorf("the helper: %w", signer.ErrDeclined), want: stopsAt(stopDeclined)},

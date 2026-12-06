@@ -26,8 +26,8 @@ const recoverAppHeading = "`tilism init --recover --key FILE --signer-cmd CMD --
 
 func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, recoverAppHeading)
-	if len(examples) != 6 {
-		t.Fatalf("the app's recovery section of cmd/tilism/JSON.md holds %d json examples, want 6", len(examples))
+	if len(examples) != 7 {
+		t.Fatalf("the app's recovery section of cmd/tilism/JSON.md holds %d json examples, want 7", len(examples))
 	}
 	for i, example := range examples {
 		var doc recoverAppDoc

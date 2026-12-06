@@ -77,8 +77,8 @@ func (p Publisher) RecoverApp(ctx context.Context, in machine.SetupInput) error 
 	return p.endApp(in.Paths, flagsKey, acct, p.recoverAppLoaded(ctx, in, files, acct, s, retired))
 }
 
-// recoverAppLoaded decides a done owner before every other step. The state is held to this form's before the owner mode is marked
-// started, so a refusal leaves the mode as it was.
+// recoverAppLoaded decides a done owner before every other step. The state is held to this form's, or is the terminal's form of this recovery that passes the safety line of its takeover, before the
+// owner mode is marked started, so a refusal leaves the mode as it was.
 func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, files appRecoverFiles, acct keys.Account, s keys.State, retired string) error {
 	switch done, err := p.doneOwner(ctx, in, files, acct, s); {
 	case err != nil:
@@ -86,7 +86,15 @@ func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, 
 	case done:
 		return nil
 	}
-	resumed, err := s.CheckAppRecoverable(acct, files.recovery.Pub)
+	// The terminal's state is judged before the app's, which refuses it ([keys.State.CheckAppRecoverable]).
+	terminal := s.IsTerminalRecovery(acct, files.recovery.Pub)
+	var resumed bool
+	var err error
+	if terminal {
+		err = p.checkTerminalTakeover(ctx, in.Paths, s)
+	} else {
+		resumed, err = s.CheckAppRecoverable(acct, files.recovery.Pub)
+	}
 	if err != nil {
 		return err
 	}
@@ -103,8 +111,11 @@ func (p Publisher) recoverAppLoaded(ctx context.Context, in machine.SetupInput, 
 	run := newAppRecoverRun(in, files, acct, own)
 	run.retired = retired
 	err = p.openAppRecoveryKey(ctx, in, files, &run)
+	if err == nil && terminal {
+		err = p.takeOverTerminal(ctx, run, s)
+	}
 	if err == nil {
-		err = p.recoverAppOn(ctx, run, resumed)
+		err = p.recoverAppOn(ctx, run, resumed || terminal)
 	}
 	return declared(own.Admin, err)
 }

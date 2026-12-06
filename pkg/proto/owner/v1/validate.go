@@ -1150,6 +1150,12 @@ func parseKeys(what string, lines []string, max int) ([]ssh.PublicKey, error) {
 	return keys, nil
 }
 
+func (*GetSignUpRequest) Validate() error { return nil }
+
+func (x *GetSignUpResponse) Validate() error {
+	return CheckEnum("offer", int32(x.GetOffer()), SignUpOffer_name)
+}
+
 func (x *SignUpResponse) Validate() error {
 	if (x.GetTenant() != "") == (x.GetExistingCreatedAt() != 0) {
 		return errors.New("tenant is set exactly when existing_created_at is not")

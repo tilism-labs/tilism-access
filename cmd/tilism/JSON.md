@@ -103,7 +103,7 @@ The rules, each of which holds for version 2:
 6. `id` is `r-` and the 32 hex digits, as `tilism approve` takes it, `ttl_s` is seconds, `asked_at` is the request's signed `ts`, and `read_at` is this device's clock, both in RFC 3339 and UTC to the second.
 7. `not_shown` lists the documents of the page that failed their check by position `n` (from 1) and `why`, which is `no-agent` or `outside-window`, and nothing else of them. `n` counts positions within the page, owner changes included, so an `owner-change` entry takes a position like any document.
 8. `more` is true when the service has a page after this one, and the cursor is never printed.
-9. Exit 0 prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, which is a read key under a passphrase with no holder running and nothing here to ask on, and that nothing was done, so the app keeps its last list and tells the owner to run `tilism key unlock` in Terminal. Exit 1 at the `removed` stop of rule 12 prints that rule's document and its 1 `tilism:` line. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
+9. Exit 0 prints the document. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command holds the lock and that nothing was done, so the app keeps its last list and retries. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that this device's read key is locked, which is a read key under a passphrase with no holder running and nothing here to ask on, and that nothing was done, so the app keeps its last list, runs `tilism key unlock --json`, and then runs the same command again. Exit 1 at the `removed` stop of rule 12 prints that rule's document and its 1 `tilism:` line. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr.
 10. The `json` examples in this section are real output, because a test of the CLI compares each to what `pending --json` prints. The 2 entries fenced without `json`, of `waiting` and of `answered`, are what the build of the owner changes prints, and that build adds each to a `json` example, with the key `answered` in every `json` example, whose test then compares it the same way.
 11. `pending --json --request r-… --no-follow` prints this same document for the 1 request that it names, which is the read of the app's push extension, and the rules above hold for it with these changes. It judges the request under the head that this device last followed and stored, held to the version and hash that the device's owner state records, and it fetches no policy, follows no chain and writes neither the owner state nor the stored head. `more` is always false, and `not_shown` holds at most 1 entry, with `n` 1. The document has an empty `waiting` and an empty `not_shown` when the service knows no such request, when the request is not pending, and when the request that verified is not the one asked for. A device with no stored head, a stored head that its owner state has passed or that has expired, a service that has no single-request call, and any other failure each exit with something other than 0 and print nothing on stdout, so that a reader that gets no document shows its fixed alert. The 2 flags go together and only with `--json`, and any other use of them is exit 2.
 12. `stop` is null, and is `removed` at 1 end: the coordination service refused this device's read token in its own error body, as `permission_denied` that names `Removed`, which is its answer to a device that another device removed (spec/proto.md, "Who may call OwnerService"). That is the document above, with `waiting`, `not_shown` and `unsent` empty and `more` false, exit 1, and the line "This device was removed from your account. Join it again with a new invite if it's yours." after `tilism: ` on stderr, and the terminal form of `pending` ends with that line alone. The device can't check the claim, because it can't read the head, so it erases nothing, and a reader that takes the stop says the line and not that the service can't be reached. An `unauthenticated` refusal, a 403 from a proxy or a gateway, whose body has no `code` of its own, and every other failure end as rule 9 says. `--request … --no-follow` ends as rule 11 says for every failure, a removal included, and prints nothing.
@@ -660,6 +660,56 @@ The rules, each of which holds for version 1:
 3. Exit 0 prints the document. Exit 75 is as for `key add --json`. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr. It means that nothing was dropped, except an exit 1 whose line names `keys/LABEL` or `keys/LABEL.pub`, which comes after the key was dropped and left that file behind. The app reruns the form to tell the 2 apart, because a rerun prints `key` null once the key is dropped.
 4. It never holds a passphrase, a private key or a token.
 5. The examples in this section are real output, because a test of the CLI compares each to what `key drop --json` prints, from the build of this form on (#421).
+
+## `tilism key unlock --json`
+
+This is how the Tilism Access app unlocks this device's read key with no terminal, when a form of the app exited 77 because the
+key sits under a passphrase and no holder runs. The app runs `tilism key unlock --json` with `SSH_ASKPASS` set to its dialog's
+program, and then runs the form that exited 77 again. It is the run of `tilism key unlock` that a person types, through the same
+open of the read key, and it changes no state file, takes no lock and calls no service. A holder that keeps the key unlocked
+stays running after the command ends, in a session of its own, until the user logs out or the computer restarts (`until`).
+
+The read key's passphrase is asked as Tilism Access asks any passphrase: on the terminal when stdin is one, and otherwise from the
+`SSH_ASKPASS` program, with the prompt as its 1 argument. The prompt is `Enter the passphrase of this device's read key: ` and
+it ends with a space. A passphrase that does not open the key, or an empty one, is asked again, up to 3 tries, and the prompt of a
+retry has the line `That passphrase does not open this device's read key.` before it. After the third, the run stops at
+`wrong-passphrase`. An askpass program that fails, as one does when the person cancels, ends the run at the first try, at
+`cancelled`. A holder that is already running, and a device whose key sits in a keyring, in systemd-creds or in a signer helper,
+ask nothing.
+
+The document of a run that opened the key and started its holder:
+
+```json
+{"v": 1, "outcome": "unlocked", "until": "logout", "stop": null}
+```
+
+The document of a run that found the holder running:
+
+```json
+{"v": 1, "outcome": "already", "until": "logout", "stop": null}
+```
+
+The document of a run on a device whose key needs no unlock:
+
+```json
+{"v": 1, "outcome": "not-needed", "until": null, "stop": null}
+```
+
+The document of a run whose passphrase was wrong 3 times:
+
+```json
+{"v": 1, "outcome": null, "until": null, "stop": "wrong-passphrase"}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present, and exactly 1 of `outcome` and `stop` is set. `outcome` is `unlocked` for a key that this run opened and whose holder it started, `already` for a key whose holder was running, so that nothing was asked, and `not-needed` for a key that nothing here unlocks, which a keyring, systemd-creds or a signer helper keeps. After `unlocked` and `already`, and only then, the key is unlocked for every command of this device's user until the holder ends.
+3. `until` is when the holder ends: `logout` when the user logs out, and `restart` when the computer restarts, and null for `not-needed`. A reader shows a word that it doesn't know as no end that it can name.
+4. `stop` is null for an outcome, and otherwise 1 of 3 words, each of which means that the key is still locked: `wrong-passphrase` is a passphrase that did not open the key in 3 tries, `cancelled` is an askpass program that failed or answered nothing, and `holder-failed` is a key that opened but whose holder did not start, which leaves no holder and no key in memory, so that every command would ask again. The app shows the owner its own words for the stop, and may run the form again.
+5. Exit 0 prints the document of an outcome. Exit 3 prints the document of a stop and 1 `tilism:` line on stderr. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr, and means that nothing here can ask for the passphrase, which is no terminal and no `SSH_ASKPASS` program. Exit 2 is an argument, which the form does not take. Exit 75 does not happen, because the form takes no lock. Any other exit prints nothing on stdout and 1 `tilism:` line on stderr: a read key file that is gone or does not match the state, and a state that can't be read.
+6. It never holds a passphrase, a private key or a token, and the passphrase is in no `tilism:` line.
+7. The examples in this section are real output, because a test of the CLI compares each to what `key unlock --json` prints (#1836).
 
 ## `tilism publish --json [--change ID]`
 
@@ -1529,16 +1579,23 @@ The steps:
    records in a run, posting each before it signs the next. The helper's approval of each owner record is the owner's
    prompt.
 
-The document, after a recovery that dropped the read key of the lost device `phone`, whose host `db1` has not reported the
-drops, abridged where `…` stands for the rest of an ID, a fingerprint or a line:
+The document, after a recovery that dropped the read key of the lost device `phone`, whose host `web1` has not reported the
+drops, abridged where `…` stands for the rest of an ID, a fingerprint or a line. The first record revokes the key of the
+agent `bot` and a forced-command line of the routine CA, and the second was also signed by a key of the head:
 
 ```json
 {"v": 1,
  "reviews": [{"role": "agent", "label": "phone", "fingerprint": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI",
-              "version": 14, "open_on": ["db1"]}],
- "lines": ["the key SHA256:Qm9v… (agent record) regains every login it gives on every server of the tenant"],
- "records": [{"id": "sha256:a864…", "role": "agent", "retire": "offered", "lines": ["…"]},
-             {"id": "sha256:0c1f…", "role": "agent", "retire": "cosigned", "lines": ["…"]}],
+              "version": 14, "open_on": ["web1"]}],
+ "lines": ["bot's key (agent record) regains every login it gives on every server of the tenant; deploy@web1's forced-command line under the routine CA (agent record) regains its logins on every server of the tenant"],
+ "records": [{"id": "sha256:a864…", "role": "agent", "retire": "offered",
+              "lines": ["bot's key (agent record) regains every login it gives on every server of the tenant",
+                        "deploy@web1's forced-command line under the routine CA (agent record) regains its logins on every server of the tenant", "…"],
+              "regains": [{"who": {"kind": "agent", "name": "bot"}, "what": "every_login", "principal": null,
+                           "servers": ["web1"], "every_server": true},
+                          {"who": {"kind": "key", "name": null}, "what": "forced_command", "principal": "deploy@web1",
+                           "servers": ["web1"], "every_server": true}]},
+             {"id": "sha256:0c1f…", "role": "agent", "retire": "cosigned", "lines": ["…"], "regains": []}],
  "earlier": {"records": [], "line": null}, "offer": "sha256:5e88…", "retired": [], "waiting": 0,
  "waiting_for": ["choice"], "stop": null}
 ```
@@ -1555,7 +1612,8 @@ The rules, each of which holds for version 1:
    for one that a key of its role in the head also signed, `stays` for one that can't be retired, whose line says to issue
    the access again, and `signed` for one whose retire this device signed and the coordinator has given no verdict on. A
    reader shows a value it doesn't know as `stays`. A record whose retire this run stored is left out, because the next
-   pass no longer takes it. `lines` are the record's headlines and then its lines, shown in order and never edited.
+   pass no longer takes it. `lines` are the record's headlines and then its lines, shown in order and never edited. `regains` are
+   the headlines as structure (rule 12).
 5. `lines` at the top is the full description: the count headline first past 16 headlines, then the headlines in their 1
    joined line. The app shows it whenever it shows the records as rows.
 6. `earlier` are the records that this device showed before on every server where the pass takes them, by ID, with 1
@@ -1573,6 +1631,142 @@ The rules, each of which holds for version 1:
     `retired` says what landed before it. Exit 2 is a flag that breaks its rule, and exit 75 and 77 are as for `pending
     --json`. Exit 2, 75 and 77 print nothing on stdout and 1 `tilism:` line on stderr.
 11. It never holds a passphrase, a private key or a token.
+12. From the build of #1840, each record has 1 more key, `regains`, added within version 1 as `status --json` added its keys
+    within version 2 (rule 18 there), because it is a new key and no key, type or meaning before it changes, and the app reads
+    the document of the CLI that it bundles. It holds 1 entry for each headline among the record's `lines`, in their order,
+    and `[]` for a record whose `lines` hold none, such as a `cosigned`, `stays` or `signed` record. The CLI writes each entry
+    and its headline from the same values, so that the 2 can't differ, and a reader takes the entry and never parses a line.
+    An entry has these keys:
+    1. `who` is `{"kind", "name"}`, the key or holder that regains the access. `kind` is `admin` for an admin key of the
+       head, `agent` for an agent's key and for the certificates of an ID entry, `device` for a read key, and `key` for any
+       other key: the narrowing key, the routine CA, a delegation's key and a key that the head does not hold. A line of a CA
+       or a certificate of a CA by serial is the CA's key. `name` is the head's label for it, which is the admin key's label,
+       the agent's name, the read key's device, a delegation's name, and the ID of an ID entry that the head holds as an
+       agent. It is null when the head gives the key no label, and it is never a fingerprint.
+    2. `what` is `every_login` for a key's every login and for every line of a principal under a CA, `certificates` for
+       the certificates of an ID or a serial, and `forced_command` for a principal's forced-command line under a CA.
+    3. `principal` is the principal of an entry that names one, which is every line of a principal and a forced-command
+       line, as account@host, and null for any other. It sits beside `what` so that `what` stays a plain value to switch
+       on, and the app says "logins as PRINCIPAL" for `every_login` and "the forced command of PRINCIPAL" for
+       `forced_command`.
+    4. `servers` are the head's servers that the access comes back on, in name order, and `every_server` is true when it
+       also comes back on every server enrolled later. A headline "on every server of the tenant" has all the head's
+       servers and `every_server` true.
+
+    A reader that meets a `kind` or a `what` that it doesn't know shows the record's `lines` instead.
+
+## `tilism key break-glass --pub FILE --json`
+
+This adds a break-glass key to the policy and publishes it, for the app's restore checklist, whose `break-glass` item
+(`status --json`, rule 15) says that the account has no emergency key. A break-glass key is an ordinary SSH key that has to
+work when Tilism Access does not, so the app makes it with `ssh-keygen` into a file that the owner keeps, and this form takes
+its public line and nothing else: it never makes, reads or holds the private key. The Mac app runs it as a child process, and
+the iPhone app runs it in a call (`TilismCall`), where the admin key signs through the call's callback with `--key admin`, as
+in `publish --json`'s step 5. It asks no question: the helper's prompt, rendered from the decoder's diff, which names the new
+emergency key, is the owner's 1 approval. A run without `--json` is exit 2, because the form is the app's, and the owner who
+edits `policy.yaml` by hand puts the line under `break_glass` and runs `tilism publish`.
+
+The run goes in these steps.
+
+1. It holds the command line to its rules before it opens anything: no argument, `--json`, and `--pub` once, as an absolute
+   path, because the app's working directory is not this run's. FILE holds exactly 1 public key line that a policy can hold
+   (spec/policydoc.md, "Rules a document satisfies on its own", rule 2, which is the rule of every key field and holds
+   `break_glass` to no type of its own). Otherwise it is exit 2, and nothing is printed on stdout.
+2. Under the owner lock it follows the head as step 2 of `publish --json` does. An account with no published policy is the
+   stop `other`.
+3. It holds the key to that verified head. A key that the head holds under `break_glass` already is the stop `already`, and a
+   key that the head holds in any other field is the stop `other-role`, an admin key, a read key, a recovery key, an agent's
+   or a CA's among them, because a key has 1 role (spec/policydoc.md, the same rule 2). A key and its FIDO twin are 1 key.
+   Neither stop signs or sends anything.
+4. While anything is staged, `policy.yaml`'s own edits included, or a signed pair waits in the pending file, the run ends at
+   exit 3 with `waiting_for` `["other-changes"]` and the staged changes in `changes`, before it writes or signs anything, as
+   step 3 of `publish --json` does. The app has the owner publish or drop those changes and runs the form again.
+5. It writes the line under `break_glass` in `policy.yaml`, which it makes when the file has none, and publishes it as
+   `publish --json --change policy-edit` does, by that form's steps 4 to 7, behind the helper's 1 approval. A change of the
+   break-glass keys costs the head's admin threshold (spec/policydoc.md, "How many signatures a change needs"), so above 1 the
+   run signs once and keeps the pair, and ends at `waiting_for` `["co-signers"]`. A publish that does not happen restores
+   `policy.yaml`, except when `publish --json` keeps the pair, because the kept pair is then the source of the next publish. A
+   policy that the compile refuses, such as a 17th break-glass key or a server with a `root_account` and no `target`
+   (spec/policydoc.md, rule 8 of the same section), is the stop `other`, and its `tilism:` line says why.
+
+The document is `publish --json`'s document, with its rules, waits and reruns, and with 1 more key, `stop`, which is null
+unless the run stopped. The document of a key that the coordination service holds:
+
+```json
+{
+  "v": 1,
+  "changes": [{"change_id": "policy-edit", "kind": "policy-edit", "label": null, "threshold": null}],
+  "policy": {"version": 9, "hash": "sha256:0f8a5c3e7d1b4a6c92e0b8d4f6a1c3e5b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5"},
+  "posted_to": ["web1"],
+  "refused": [],
+  "waiting_for": [],
+  "stop": null
+}
+```
+
+The document of a run on a head with an admin threshold of 2, whose pair waits for the other admin keys:
+
+```json
+{
+  "v": 1,
+  "changes": [{"change_id": "policy-edit", "kind": "policy-edit", "label": null, "threshold": null}],
+  "policy": null,
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": ["co-signers"],
+  "stop": null
+}
+```
+
+The document of a key that the head holds as a break-glass key already:
+
+```json
+{
+  "v": 1,
+  "changes": [],
+  "policy": null,
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": [],
+  "stop": "already"
+}
+```
+
+The document of a key that the head holds as an admin key:
+
+```json
+{
+  "v": 1,
+  "changes": [],
+  "policy": null,
+  "posted_to": [],
+  "refused": [],
+  "waiting_for": [],
+  "stop": "other-role"
+}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, and any change to a key, a type or a meaning of version 1 is version 2, and so is a new `stop` id. A reader
+   refuses a `v` that it doesn't know. Every key is always present, and every list is `[]` when empty.
+2. `changes`, `policy`, `posted_to`, `refused` and `waiting_for` are those of `publish --json` (its rules 2, 3, 5 and 6). A
+   run that published the key has `changes` of the 1 `policy-edit` and a `policy` that the coordination service holds, and a
+   run that ended at a stop has `policy` null and no change.
+3. Exit 0 is a key that the coordination service holds, whatever its grants documents did. Exit 3 is a wait of `waiting_for`
+   and prints the document. Exit 1 is a stop, which prints the document with `stop` set and 1 `tilism:` line on stderr that
+   says why. `stop` is null at exit 0 and 3, and 1 of these ids at exit 1:
+   - `already`: the head holds the key under `break_glass` (step 3).
+   - `other-role`: the head holds the key in another field (step 3).
+   - `declined`: the owner's no at the helper's approval (step 5).
+   - `other`: any other end, whose `tilism:` line says why.
+4. Exit 2 is a command line that breaks step 1. Exit 75 and 77 are as for `pending --json`. Exit 2, 75 and 77 print nothing on
+   stdout and 1 `tilism:` line on stderr.
+5. Nothing is signed before the stops of steps 1 to 4, so a rerun after any of them starts over. A rerun after the key was
+   published ends at `already`.
+6. It never holds a passphrase, a private key or a token. FILE is a public key.
+7. The examples in this section are real output, because a test of the CLI compares each to what `key break-glass --json`
+   prints, from the build of this form on (#1839).
 
 ## `tilism change cancel ID`
 
@@ -1927,12 +2121,13 @@ The rules, each of which holds for version 2:
        device's state alone with no call, so it is set on a device whose `set_up` is false too (rule 9). `unfinished`
        is true whenever `recovery` is set. P is the `posted` of `init --recover --json` (its rule 5), a JSON boolean
        that is true while the state holds the IDs of posted records. F is `app` for a recovery that `init --recover
-       --json` started and `terminal` for one that the terminal's `tilism init --recover --key FILE` started, whose
-       state the app's form refuses (that section, rule 7), and a reader treats an F that it doesn't know as
-       `terminal`. At `app` the app offers to finish recovering, which runs the recovery's form again with the FILE
-       and flags that it saved. At `terminal` the Mac app says that a recovery started in Terminal isn't finished and
-       that the way on is to run `tilism init --recover --key FILE` there again, and the iPhone app, whose state only
-       the app's form writes, never reads it. At P true the app says what that form's rule 6 says of posted records.
+       --json` started and `terminal` for one that the terminal's `tilism init --recover --key FILE` started, and a
+       reader treats an F that it doesn't know as `terminal`. At `app` the app offers to finish recovering, which runs
+       the recovery's form again with the FILE and flags that it saved. At `terminal` the Mac app offers the same, and
+       that form takes the state over (that section, step 5), but it saved no FILE, so the app asks the owner for the
+       recovery key file, FILE, and its public file beside it. That run may end with the `terminal-published` stop
+       (that section, rule 12), whose way on is making new keys for the Mac. The iPhone app, whose state only the app's
+       form writes, never reads it. At P true the app says what that form's rule 6 says of posted records.
     2. `removing` is null unless this device's state holds the record of a removal by `tilism key revoke` (that
        section, rule 5), and then it is `{"label": LABEL, "keep": K}`, where K are the record's `--keep` labels, in
        the order that the run took them, each a plain JSON string. It stays set after the pair lands, until that
@@ -1985,8 +2180,8 @@ The rules, each of which holds for version 2:
           `routine_ca`. "Routine access is off until you set up the service that signs your agents in again.", and the
           way on is `tilism publish` and then `tilism ca host SERVER`, which sets the operator for its CA.
        5. `break-glass`: `name` is null, and the item is there while a removal took the last break-glass key and the
-          head holds none. "Add a break-glass key again.", and the way on is to make a key with `ssh-keygen`, add its
-          line under `break_glass` in `policy.yaml` and run `tilism publish`. No form of this document records the
+          head holds none. "Add a break-glass key again.", and the way on is `tilism key break-glass --pub FILE --json`
+          (its section), which adds the public line of a key that the app made. No form of this document records the
           owner's answer that a lost device was taken, so status prints no item for a break-glass key that the head
           kept, and the app shows that warning at the removal from `drops.kept_break_glass` (`init --recover --json`,
           rule 13).
@@ -2528,6 +2723,70 @@ form alone, and it takes no app code.
    verified head, because `tilism state end-account` retires this device's keys. It then lets go of its locks and ends
    the account as that command does, which takes its own.
 
+## `tilism mode remove owner --json [--confirm-tenant T]`
+
+This takes the owner mode off this machine, for the Tilism Access app when a setup stops because the owner state here
+holds another account (the `state-in-use` stop of `init --recover --json`, and the refusal of `init owner` for a done
+owner), so that the app offers it as 1 action and never sends the owner to Terminal. It is a 2-step contract, as
+`account close --json` is: a run without `--confirm-tenant` is the preview, which changes nothing and shows the account
+that the owner state holds, and a run with `--confirm-tenant T` is the owner's yes. It is the same removal as the terminal's
+`tilism mode remove owner`, which drops the mode from the mode file and deletes nothing else, so the owner state directory
+stays where it is, and the account is not told. The form takes `owner` alone, and `--confirm-tenant` only with `--json`. It
+needs no network and no key, and it is not offered in a call into the app, because the iPhone holds no other account's
+owner state beside its own.
+
+Preview, and the document of a run that took the mode off with the same keys but `removed` true:
+
+```json
+{
+  "v": 1,
+  "tenant": "123e4567-e89b-42d3-a456-426614174000",
+  "service": "https://coordinator.example.com",
+  "keys": ["mac", "recovery-1", "recovery-2"],
+  "removed": false,
+  "stop": null
+}
+```
+
+A stop prints the same document with `stop` set:
+
+```json
+{
+  "v": 1,
+  "tenant": "123e4567-e89b-42d3-a456-426614174000",
+  "service": "https://coordinator.example.com",
+  "keys": ["mac", "recovery-1", "recovery-2"],
+  "removed": false,
+  "stop": "other-account"
+}
+```
+
+1. Exit 0 prints the document of a preview or of a run that took the mode off (`removed` true). Exit 1 is a stop, which
+   prints the document with `stop` set and 1 `tilism:` line on stderr, and changed nothing. Exit 75 is as for
+   `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again. It prints no
+   document. A failure that read nothing of the owner state, such as a mode file that can't be used or written, is exit 1
+   with only the `tilism:` line.
+2. Exit 2 prints nothing on stdout and 1 `tilism:` line on stderr. It is a form that breaks its rule: a mode other than
+   `owner` with `--json`, and `--confirm-tenant` without `--json`.
+3. In the document, `v` is 1. `tenant` is the tenant that the owner state holds, `service` is its coordination service's
+   URL, and `keys` is the labels of its admin keys, as the state holds them, in its order. They are the state's and never the
+   caller's T, so that after a stop the app shows what is there. `tenant` and `service` are empty and `keys` is `[]` for an
+   owner state that holds no account, as after `init owner --drop-account` or before a setup has made keys, and for a stop
+   that read no state. `removed` is true only when this run dropped the owner mode from the mode file. Every key is always
+   present.
+4. The run takes the mode lock without a wait, reads the mode file under it, and then reads the owner state, so the
+   account that the preview shows is the one that the yes removes. With `--confirm-tenant T` it removes the mode only when
+   T is the tenant of the owner state, an empty T (`--confirm-tenant=`) for a state that holds no account included, so an
+   app whose view is stale can't take another account off.
+5. `stop` is null or 1 of the words below, and a reader shows a word that it doesn't know with the `tilism:` line.
+   - `other-account`: T is not the tenant of the owner state. The app shows the preview again.
+   - `no-owner-mode`: this machine has no owner mode, for a preview and for a yes alike, so there is nothing to take off. An
+     app that took the mode off and was cut off before the answer reads this on its rerun as done.
+   - `state-unreadable`: the owner state can't be read, so the account can't be shown and nothing is taken off. The
+     owner state is not the app's to repair, so the app says that this Mac's setup needs a look.
+6. The owner state directory, the ssh config that Tilism Access wrote and the keys stay, as for the terminal's form, and
+   `tilism state end-account` (its section) is the command that deletes them.
+
 ## `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`
 
 This is what the setup recorded when the Tilism Access app makes this device's first owner key and its 2 recovery keys, for a
@@ -2538,7 +2797,9 @@ the app passes both in every run. A state that already holds another read key, a
 `--read-signer-cmd` made included, refuses the flag, because a setup never replaces a device's read key. The refusal of an
 owner whose setup is started says to use another state directory (`tilism --state DIR`). A done owner is refused before the
 state is read, because its mode mark stays beside the default owner directory whatever `--state` names, so its refusal starts
-with `tilism mode remove owner`, which leaves the owner files where they are, and then another state directory. Tilism Access pins CMD2's answer to `pub` as this device's read key,
+with `tilism mode remove owner`, which leaves the owner files where they are, and then another state directory. The app does not
+send the owner to Terminal for it: it offers `tilism mode remove owner --json` (its section), and then runs this again with another
+state directory. Tilism Access pins CMD2's answer to `pub` as this device's read key,
 as it pins CMD's as the admin key, from the first answer, as a signer configuration with no pin does (spec/signer.md,
 "Calling the helper"). It runs CMD2 without `--presence`, so a CMD2 whose `sign` could ask the owner for anything fails
 its `pub` (spec/signer.md, "`pub` and the storage"), and the setup is refused with the helper's reason before any key
@@ -2789,9 +3050,13 @@ The begin goes in these steps.
 
 1. It holds the flags to their rules before it opens anything, and removes the passphrase's file. Otherwise it is exit 2.
 2. Under the owner lock it reads the state. A setup that is done and a state that records an account are refused at exit
-   1 with nothing written, and so is a state, after step 3 in a call, with no owner key or no recovery key. Outside a call,
+   1 with nothing written, and so is a state, after step 4 in a call, with no owner key or no recovery key. Outside a call,
    a device whose admin key the app doesn't hold is the stop `terminal-signer` (rule 6).
-3. In a call, a state with no keys is the phone's key step, and a first begin without its 3 key flags, or a begin again
+3. It calls `GetSignUp` on `--service URL` with no token (spec/proto.md, "Sign-up"). `SIGN_UP_OFFER_SIGN_IN` goes on to
+   step 4. `SIGN_UP_OFFER_OPERATOR` is the stop `operator` (rule 6), with no key made and no file written. An unspecified
+   offer, one that this build doesn't know, `unimplemented`, any other error and no answer are exit 1 with nothing on
+   stdout and nothing written, because a service that doesn't say how it makes accounts is read as neither offer.
+4. In a call, a state with no keys is the phone's key step, and a first begin without its 3 key flags, or a begin again
    with any of them, is exit 2. It refuses a PATH or a PATH.pub that exists at exit 1 before any key is made. It takes
    the admin key from the callback's `--key admin pub` and the read key from `--key read pub`, as `init
    --device-token-file` does in a call (its step 3), makes the phone's software recovery key, an `ecdsa-sha2-nistp256`
@@ -2801,8 +3066,8 @@ The begin goes in these steps.
    the recovery key as `recovery-1` of kind `recovery`, with PATH as its file, in 1 write of state.json. The account's
    first policy labels it `recovery-1`, because an anchor carries no labels. A key that can't be made or written ends the
    run at exit 1 before any URL is printed, so every key of the anchor exists before the browser opens.
-4. It draws a PKCE verifier and writes the file, with the verifier and the 3 values.
-5. It prints `url`, the Console's `/signin/app` with `client`, `purpose=signup` and `code_challenge`, in that order, and
+5. It draws a PKCE verifier and writes the file, with the verifier and the 3 values.
+6. It prints `url`, the Console's `/signin/app` with `client`, `purpose=signup` and `code_challenge`, in that order, and
    `client` is `mac` outside a call and `iphone` in one. The app opens `url` exactly as printed, in a session whose
    callback is `tlmaccess://signin/callback`, and never shows or logs it.
 
@@ -2839,6 +3104,10 @@ The document of a begin, and of one that stopped:
 
 ```json
 {"v": 1, "url": null, "stop": "terminal-signer"}
+```
+
+```json
+{"v": 1, "url": null, "stop": "operator"}
 ```
 
 The document of a finish that made or found the account:
@@ -2907,9 +3176,10 @@ The rules, each of which holds for version 1:
      kept.
    - `other-key` (finish, in a call): `--recovery-key FILE` holds another key than the anchor's recovery key, which the
      first begin made. Nothing was signed, and the app runs the finish again with the file that the first begin wrote.
-   - `operator` (finish, `unimplemented`): this coordination service makes accounts through its operator. Nothing was
-     made, and the app goes to the token step, whose `anchor_flags` a rerun of `init owner --signer-cmd CMD … --json`
-     prints.
+   - `operator` (begin, and finish at `unimplemented`): this coordination service makes accounts through its operator,
+     which its `GetSignUp` says at the begin, or its `SignUp` at the finish, because a service can change between the 2.
+     Nothing was made, and the app goes to the token step, whose `anchor_flags` a rerun of `init owner --signer-cmd CMD
+     … --json` prints.
    - `refused` (finish, `invalid_argument` or any other refusal): the coordination service refused this device's
      anchor, which is a fault of Tilism Access, and the `tilism:` line on stderr says why. Nothing was made.
 7. A rerun is a new run. A begin again replaces the file, and a finish again ends at `start-again`, except after a
@@ -2964,6 +3234,22 @@ The run goes in these steps, and rule 7 alone gives each stop and each wait of t
    app's key is no conflict, because it is a publish of this recovery that landed, so a rerun after it can still end
    done.
 5. It writes the state in the order that a rerun repairs: the follower's record, then this device's read key, which is the key of CMD2 that step 2 pinned, then `policy.yaml`, and last `state.json`. The state holds the account, the head's keys, and the app's key under LABEL and the read key as keys that wait for the next publish. It copies no file of the recovery key, so every run signs from FILE, and the app passes the same FILE to each run.
+   A state directory that holds the state of the terminal's form of this recovery (`tilism init --recover --key FILE`, shown by
+   `status --json` rule 15, item 1, as `form` `terminal`) for the account of the 3 `--confirm-*` flags and FILE's recovery key
+   is taken over here, once steps 2 and 3 have pinned the helpers and opened FILE, in place of a new state. The state's form
+   becomes this form's, the app's key under LABEL and CMD2's key replace the terminal's keys as the keys that wait for the
+   next publish, FILE is the recovery key's signer in place of the terminal's copy of it in `keys/`, and the choice of lost
+   devices and the IDs of the records that the terminal posted (rule 5) stay, so the run asks nothing that the owner answered
+   at the terminal and step 8 posts no record for those keys again. The terminal's marks of keys to remove and its asked
+   threshold are let go of, because step 8 builds the drops again from the kept IDs and the choice. Only once the new state is
+   saved does the run end what the terminal's keys kept outside the directory, the holder of its sealed read key and the
+   store items of its sealed keys, and a failure there is a `tilism:` line on stderr and no stop. The files of the directory,
+   `keys/` and the sealed key files included, stay as every retirement leaves them, and FILE is never touched. The takeover runs
+   only while the terminal's keys can't be in the account: the head that the state holds has no key of this device (the test
+   of the swap of `--fresh-state`, item 3 of its paragraphs), the state's read key still waits for a policy, and no signed
+   policy waits in `pending-publish.json`, a pair that could still go out, or may have gone out with its answer lost. Any other
+   case, and a state whose head can't be read, is the `terminal-published` stop (rule 12), found before any helper runs, with
+   nothing changed. A state that records no form, or whose read key a signer helper holds, is not the terminal's.
 6. It follows the head again, with read tokens that the recovery key signs as at step 4, because the read key of step 5
    is in no policy until step 8 publishes it and no service takes a token from it before then. It does so on every run
    of a recovery that is not done, the first included, and then holds the head that it reaches to the 2 checks of step 4
@@ -3456,6 +3742,37 @@ The document of the same recovery when it is done, after a run with `--lost mac`
 }
 ```
 
+The document of a run over the state of a recovery that the terminal's form started, whose keys may be in the account (rule 12,
+`terminal-published`), which is exit 1 before the helper declared its key's storage:
+
+```json
+{
+  "v": 1,
+  "key": {
+    "label": "mac-2",
+    "pub": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGLcmPpBE+o1FRjAOBZUsJY1POTc/sTtEGe999/mOLd5zhGkzJmMo4369xaCWAxxZaByW2fqoQFVbr/R12ug8iw=",
+    "storage": null
+  },
+  "account": {
+    "tenant": "123e4567-e89b-42d3-a456-426614174000",
+    "url": "https://coordinator.example.com:8443",
+    "pin": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "candidates": [],
+  "labels_taken": [],
+  "chain_reached": null,
+  "drops": null,
+  "posted": false,
+  "cut_refused": [],
+  "retired": null,
+  "methods": [],
+  "confirm_methods": null,
+  "threshold": null,
+  "stop": "terminal-published",
+  "waiting_for": []
+}
+```
+
 From the build of the recovery engine (#1114), this form and the terminal's `tilism init --recover --key FILE` are 1
 recovery that differs only in how it asks the owner and in what signs for the device, and `tilism key revoke` takes the
 same drops, carry and re-vouch. Each asks 1 yes or no on the whole drops, after the same lines. This form's yes is
@@ -3778,10 +4095,10 @@ The rules, each of which holds for version 1:
    asks. The same keys under the same label, with the same FILE and the same account, are the same document for as long
    as the recovery is not done and the head is the same, and a recovery that is done prints its document of exit 0 by
    step 1 whatever the head is. Any other key on the device is refused, another key of CMD2 included, and so is another
-   label except after a `label` wait, another account, and a state that the terminal's form wrote, which signs with its
-   copy of the recovery key in `keys/` until the build of the recovery engine and with the new key file or security
-   key that it made from that build, where this form's state signs with the app's key under LABEL, or that holds a
-   sealed read key. With `--json` stdout holds the document alone, and the sentences of the terminal's form, the hosts
+   label except after a `label` wait, another account, and a state that holds a read key that no signer helper holds and
+   that no recovery of the terminal's form wrote, such as a sealed read key of an owner setup, where this form's state signs
+   with the app's key under LABEL. The state that the terminal's form wrote for this recovery is taken over (step 5), or
+   is the `terminal-published` stop (rule 12). With `--json` stdout holds the document alone, and the sentences of the terminal's form, the hosts
    that it pinned included, are not printed. The `tilism:` lines that step 8 prints beside a document are on stderr.
 8. It never holds a passphrase, a private key or a token. `pub` is the public line of the app's key, and the recovery key and the read key are not in it. `drops` holds hashes and the description's lines, and no byte of the policy or the records.
 9. The examples in this section are real output, because a test of the CLI compares each to what `init --recover --json` prints, from the build of this form on (#1114).
@@ -3909,8 +4226,9 @@ The rules, each of which holds for version 1:
         either read of the state directory and with the state directory left as it was (the paragraphs of the fresh
         state above). "This Mac still belongs to an account, so nothing changed. To set it up again, first remove this
         Mac from your account: on your other device, open your devices and choose Remove… on this Mac's row. Then try
-        again here. If this Mac belongs to a different account, take it off in Terminal with `tilism mode remove owner`
-        first."
+        again here." When this Mac belongs to a different account, the app offers to take that account off it as 1 action,
+        which is `tilism mode remove owner --json` (its section): the preview names the account, and the owner's yes
+        runs it again with that account's tenant, and then the app runs this again.
     17. `method-kept`: a sign-in method that the owner picked to drop and that the coordination service still lists,
         because it refused the removal, didn't answer, or applied it and still lists the method (the paragraphs of the
         drops of sign-in methods). The choice and the removal stay recorded, and the way on is a rerun with the same
@@ -3920,7 +4238,17 @@ The rules, each of which holds for version 1:
         different FILE or different `--confirm-*` flags. "That recovery key belongs to a different account than the
         one you chose, and nothing changed. Choose the recovery key of this account, or choose the account of this
         recovery key."
-    19. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
+    19. `terminal-published`: a run over the state of a recovery that the terminal's form started (`status --json` rule 15,
+        item 1, `form` `terminal`) that the run does not take over (step 5), because the terminal's keys may be in the
+        account: the head that the state holds has a key of this device, the state's read key is no longer waiting for a
+        policy, a signed policy waits in the state directory's `pending-publish.json`, or the state's head can't be read.
+        It stops before any helper runs or anything is written, so the state, the owner mode and the follower's record are as they were,
+        and a rerun with the same flags stops there again. "This Mac's recovery was started somewhere else, and its keys may
+        already be on your account, so nothing changed. To set up this Mac again, make new keys for it.", with Make new
+        keys, which is the form of the `new-key` stop's way on: this form again with `--fresh-state` and a new key of its
+        helper in `--pub`. A head that still holds a key of this device then ends that run with the `state-in-use` stop,
+        whose words send the owner to Remove… on this Mac's row from another device, which is the in-app way to remove it.
+    20. `other`: any other stop. "Something went wrong, and nothing more changed. Try again."
 
     A resend of the drops beside a recorded recovery publish (`tilism`'s steps 1 and 3 in spec/signer.md's
     "`sign-recovery-publish`") that the coordinator refuses is `helper-forget` when the helper signed that publish by
@@ -4454,7 +4782,7 @@ The rules, each of which holds for version 2:
 10. Exit 0, which is a join that is done, and exit 3, which is a join that is not, print the document, and the app reads `waiting_for` and `end` to know which, so it needs no exit for each. Beside a document of `follow`, of `expired` after a refusal of the walk and of `refused`, stderr holds 1 `tilism:` line with the refusal's reason (step 7 and rule 9). A call's answer carries stderr in its `stderr`, which may be cut and says so (cmd/tilism/call.go), and the Mac app reads the process's stderr. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, and means that another tilism command held the lock and that nothing was done, so the app runs the same command again. Exit 77 is as for `pending --json`, at every step, even after the record. Any other exit is exit 1. Before step 5's record write (the `invite` write, which makes the join's record), and for a rerun before step 4, it prints nothing on stdout and 1 `tilism:` line on stderr, and from there on it is a stop and prints the document (rule 13). A rerun with the same flags and FILE goes on from where it stopped, except after a refusal of the flags, FILE, the account, the signer's answer to `follow` or the state, which repeat until what they name changes, and a refusal by the coordination service that every rerun meets again once the join is recorded, which is the end `refused` (rule 9). So the app shows the line, or for a stop its words, and runs the command again only when the owner asks. A signer's refusal of the join (`refusing to sign this join`) or of its approval is one of those other exits, and nothing is sent after it. With `--json` stdout holds the document alone, and the sentences of the terminal's form are not printed.
 11. It never holds the token or a word of it other than its account, its `INVITE_ID` and its label, a passphrase or a private key. `pub` is the public line of the admin key, and the read key and the seal key are not in it. The only code in it is the pairing code that this device shows, and never one that the owner types into this device or the approver's own. The app shows that code on this device's screen alone, and never puts it in a push or a log (spec/pairing.md, "The rules of every flow"), so it logs no stdout of the call.
 12. The examples in this section are real output, because a test of the CLI compares each to what `init --device-token-file --json` prints, from the build of this form on (#764).
-13. From the build of the stop document (#1565), every exit 1 of a run that holds this join's record prints the document, and the `tilism:` line of the stop stays on stderr beside it. A run holds the record from step 5's `invite` write on, and a rerun of a join whose record an earlier run wrote holds it once steps 1 to 3 have held, so a refusal of steps 1 to 3 prints no document, as rule 10 says. So an exit 1 with no document is a run that wrote no join record, and a document is a record. A stop between the `keys` or `account` write and the `invite` write leaves a key and an account and no record, and the rerun starts over from them. A call that ends at its `timeout_s` and a Ctrl-C print nothing after the record either, because the process ends. The stops of a rerun include the last writes of a join whose first head the state records (step 7) and the print of a join that is done (step 2), whose state can fail to hold the device's key. Exit 75 and 77 print no document at any step, even after the record, as for `pending --json` (rule 9 of that section): each means that the run did no more, and the app runs the same command again, or tells the owner to run `tilism key unlock`. The app keeps the token on any stop document and on exit 75 or 77, and drops it only at any other exit with no document. The document is the record's as it stands, with `end` null and `waiting_for` `[]`, because a stop ends no join and waits for nothing, even when an earlier run recorded an end. `stop` is 1 id on exit 1 and null at every other end. The app shows the owner its own words for the id in place of the `tilism:` line, shows an id that it doesn't know as `other`, and runs the same command with the same FILE again, which goes on from the record (the paragraph on reruns above). `key` holds the state's admin key of the record's label, and when the state holds none (the stop is then `other`), the key that the record's join names, with `pub` and `storage` "" for a record whose join is not written yet. The CLI writes `stop` in 1 place, which reads the id that the step that failed gave its error, and an error that no step names is `other`. The terminal's form prints no document. The ids, with the stop that each names and what the app says, are these:
+13. From the build of the stop document (#1565), every exit 1 of a run that holds this join's record prints the document, and the `tilism:` line of the stop stays on stderr beside it. A run holds the record from step 5's `invite` write on, and a rerun of a join whose record an earlier run wrote holds it once steps 1 to 3 have held, so a refusal of steps 1 to 3 prints no document, as rule 10 says. So an exit 1 with no document is a run that wrote no join record, and a document is a record. A stop between the `keys` or `account` write and the `invite` write leaves a key and an account and no record, and the rerun starts over from them. A call that ends at its `timeout_s` and a Ctrl-C print nothing after the record either, because the process ends. The stops of a rerun include the last writes of a join whose first head the state records (step 7) and the print of a join that is done (step 2), whose state can fail to hold the device's key. Exit 75 and 77 print no document at any step, even after the record, as for `pending --json` (rule 9 of that section): each means that the run did no more, and the app runs the same command again, and after exit 77 it runs `tilism key unlock --json` first. The app keeps the token on any stop document and on exit 75 or 77, and drops it only at any other exit with no document. The document is the record's as it stands, with `end` null and `waiting_for` `[]`, because a stop ends no join and waits for nothing, even when an earlier run recorded an end. `stop` is 1 id on exit 1 and null at every other end. The app shows the owner its own words for the id in place of the `tilism:` line, shows an id that it doesn't know as `other`, and runs the same command with the same FILE again, which goes on from the record (the paragraph on reruns above). `key` holds the state's admin key of the record's label, and when the state holds none (the stop is then `other`), the key that the record's join names, with `pub` and `storage` "" for a record whose join is not written yet. The CLI writes `stop` in 1 place, which reads the id that the step that failed gave its error, and an error that no step names is `other`. The terminal's form prints no document. The ids, with the stop that each names and what the app says, are these:
     1. `service`: a coordination call that failed or timed out, which is a failed or timed out read of the invite, send of the join or of the role swap's proof, wait for a reveal, or send of the key list. A run that its caller cut short is `other`. "Couldn't reach your account's service. Nothing is lost. Try again."
     2. `signer`: a signer that failed to answer `seal-pub` or to sign the join or the key list, or to open this device's read key. "This device's key couldn't sign. Nothing is lost. Try again." The signer protocol has no answer for the owner's no at these 3, so a no is `signer` too.
     3. `state`: a read or a write of the owner state, the join record and the mode file included, that failed, and a save of the state after the key list's send. "This device couldn't read or save its own record of the join. Nothing is lost. Check that this device has room, and try again."
@@ -6722,7 +7050,7 @@ The rules, each of which holds for version 1:
    ```
    "overflow": {"id": "a-2f38017c792a0e2f657a587b55210865", "count": 12}
    ```
-13. `tilism audit --json` exit 0 prints the document, whatever it holds: an alarm, a refusal that stands and a run that ended early are shown and are never a failure of the command, so the app reads `open` and `not_checked` and needs no exit for each. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, which is "another tilism command is changing this machine's setup. Wait for it to finish, then try again.", and means that another tilism command holds the lock and that nothing was done, so the app keeps its last document and tries again. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr that says that this device's read key is locked and names `tilism key unlock`, and means that nothing was done, so the app keeps its last document and offers to unlock. Exit 2 prints nothing on stdout and 1 `tilism:` line that names the rule that the flags broke. Any other exit prints nothing on stdout and 1 `tilism:` line, and the device's audit state is as it was. Its causes are a device with no admin key or no published policy, which has nothing to check, and an audit state that can't be read whole or has a version that this build does not read, which the run refuses and never treats as a fresh state, because a fresh state would make its next run a first check.
+13. `tilism audit --json` exit 0 prints the document, whatever it holds: an alarm, a refusal that stands and a run that ended early are shown and are never a failure of the command, so the app reads `open` and `not_checked` and needs no exit for each. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, which is "another tilism command is changing this machine's setup. Wait for it to finish, then try again.", and means that another tilism command holds the lock and that nothing was done, so the app keeps its last document and tries again. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr that says that this device's read key is locked and names `tilism key unlock`, and means that nothing was done, so the app keeps its last document, runs `tilism key unlock --json`, and then runs the same command again. Exit 2 prints nothing on stdout and 1 `tilism:` line that names the rule that the flags broke. Any other exit prints nothing on stdout and 1 `tilism:` line, and the device's audit state is as it was. Its causes are a device with no admin key or no published policy, which has nothing to check, and an audit state that can't be read whole or has a version that this build does not read, which the run refuses and never treats as a fresh state, because a fresh state would make its next run a first check.
 14. `tilism audit dismiss ID` removes the group that ID names and nothing else, and the entries in it are not listed again unless the check finds them again. ID is `a-` and 32 lower-case hexadecimal digits, and any other spelling, a count of arguments other than 1, and `--json` are exit 2 with 1 `tilism:` line. Exit 0 removes the group. Exit 75 is as in rule 13, and exit 77 does not occur, because the command needs no key. An ID that no open group has, and so that a document of an earlier run named, is exit 1 with 1 `tilism:` line that says that no open group has that ID, and nothing changed, so the app runs `tilism audit --json` again and acts on what it lists.
 15. `tilism audit restart` takes no argument and no flag. Exit 0 is a restart whose read completed, which has dropped the held head, set the start and listed a gap, and the next document shows the gap and no `refusal` in `not_checked`. A restart sets the bound of every key that the device has seen dropped to 0, so a row that the device reads after it for such a key fails the issuance check, and the honest rows of a key dropped before the restart, and the logins with their certificates, are listed as alarms that the owner dismisses (auditlog.md 203). Exit 75 and 77 are as in rule 13. Exit 2 is an argument or a flag. Exit 1 prints 1 `tilism:` line and drops no head, and it is a run with no refusal standing, whose line says so and that there is nothing to restart, or a restart that ended early or refused again, whose line says that it ended before it stored anything, and which keeps only the head bytes that a run keeps ("A run", step 2, and "The chain check", step 6). The app offers the restart only while `not_checked` has `why` `refusal`.
 16. The command never holds a passphrase, a private key or a token, and the document holds no key and no certificate, only the facts above.

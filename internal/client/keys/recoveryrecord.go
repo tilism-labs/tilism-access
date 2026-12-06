@@ -822,6 +822,15 @@ func (s *State) LetGoKept(ids ...string) {
 	}
 }
 
+// KeepTerminalRecord keeps id, the lost device's record that the terminal's revoke posted, only while the terminal's form of a
+// recovery runs, so that the app's form that takes the state over posts no second record for the same keys. The caller saves.
+func (s *State) KeepTerminalRecord(id string) {
+	if s.RecoveryForm != RecoveryFormTerminal || !s.ChoiceRecorded() || slices.Contains(s.KeptIDs(), id) {
+		return
+	}
+	s.RecoveryKept = append(s.RecoveryKept, KeptRecord{ID: id, Device: true})
+}
+
 func (s *State) ClearRecoveryKept() { s.RecoveryKept = nil }
 
 // MarkRecoveryDone ends the recovery of s: it lets go of both publishes, the kept IDs, the recorded choice of lost devices and

@@ -59,14 +59,6 @@ func modeAddHandler(ctx context.Context, c *Call) error {
 	return c.refusal(c.machineFor().Add(ctx, mode))
 }
 
-func modeRemoveHandler(_ context.Context, c *Call) error {
-	mode, err := c.oneMode()
-	if err != nil {
-		return err
-	}
-	return c.machineFor().Remove(mode)
-}
-
 func (c *Call) oneMode() (machine.Mode, error) {
 	if len(c.Args) == 1 {
 		if mode, ok := machine.ParseMode(c.Args[0]); ok {

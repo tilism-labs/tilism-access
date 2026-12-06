@@ -132,6 +132,49 @@ func RemoveBreakGlass(data []byte, lines []string) ([]byte, error) {
 	return encode(&doc)
 }
 
+var ErrBreakGlassListed = errors.New("policy.yaml already lists that break-glass key")
+
+// AddBreakGlass is data, a policy.yaml, with the key line under `break_glass`, and a key that the list holds already, by
+// [names.SameKey], is [ErrBreakGlassListed]. It returns an error unless what it wrote decodes as the old list and the line.
+func AddBreakGlass(data []byte, line string) ([]byte, error) {
+	if _, err := names.KeyLine(line); err != nil {
+		return nil, fmt.Errorf("the break-glass key: %w", err)
+	}
+	before, found := Decode(data)
+	if len(found) > 0 {
+		return nil, fmt.Errorf("policy.yaml does not read: %s", found[0].Message)
+	}
+	listedBefore := breakGlassLines(before)
+	if containsKey(listedBefore, line) {
+		return nil, ErrBreakGlassListed
+	}
+	doc, _ := parse(data)
+	top := doc.Content[0]
+	listed := section(top, "break_glass")
+	if listed == nil {
+		listed = &yaml.Node{Kind: yaml.SequenceNode}
+		top.Content = append(top.Content, text("break_glass"), listed)
+	}
+	listed.Content = append(listed.Content, text(line))
+	out, err := encode(&doc)
+	if err != nil {
+		return nil, err
+	}
+	after, found := Decode(out)
+	if len(found) > 0 || !slices.Equal(breakGlassLines(after), append(listedBefore, line)) {
+		return nil, errors.New("the break-glass key was not written as the 1 key that the list gained")
+	}
+	return out, nil
+}
+
+func breakGlassLines(f File) []string {
+	lines := make([]string, 0, f.BreakGlass.Len())
+	for _, line := range f.BreakGlass.All() {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
 func containsKey(lines []string, line string) bool {
 	return slices.ContainsFunc(lines, func(l string) bool { return names.SameKey(l, line) })
 }

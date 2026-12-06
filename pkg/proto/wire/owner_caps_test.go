@@ -86,6 +86,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"ListChanges", 0, 0, &ownerv1.ListChangesResponse{Changes: slices.Repeat([]*ownerv1.CandidateChange{worstCandidateChange()}, 16)}, true},
 		{"ListCandidateGrants", 0, 0, &ownerv1.ListCandidateGrantsResponse{Grants: slices.Repeat([]*ownerv1.CandidateGrant{worstCandidateGrant()}, ownerv1.MaxPage), Next: worstCursor()}, true},
 		{"RevealInvite", 0, 0, &ownerv1.RevealInviteRequest{InviteId: strings.Repeat("f", 32), Device: strings.Repeat("a", 32), Reveal: make([]byte, agentdoc.NonceSize)}, false},
+		{"GetSignUp", commonv1.GetSignUpWireMax, 0, nil, false},
 		{"SignUp", commonv1.SignUpWireMax, 0, worstSignUp(t), false},
 		{"RegisterNotifications", 0, 0, nil, false},
 		{"UnregisterNotifications", 0, 0, nil, false},

@@ -120,7 +120,9 @@ type SignUpNet struct {
 	// coordinator's redirect carried while the browser waits. A second code while use runs ends it with an error that
 	// [ErrSecondCode] matches.
 	HandOff func(ctx context.Context, console, challenge string, use func(ctx context.Context, got SignUpCode) error) error
-	Call    func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, SignUpFailure, error)
+	// Offer asks s how it makes accounts, with no token and no tenant; the caller checks the answer.
+	Offer func(ctx context.Context, s *svc.Service) (*ownerv1.GetSignUpResponse, error)
+	Call  func(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*ownerv1.SignUpResponse, SignUpFailure, error)
 	// AppURL is the address of the console's hand-off page for a sign-up that the app opens in its own browser session, with
 	// the PKCE challenge. Its client is the Mac app outside a call, and the iPhone app in one (inCall).
 	AppURL func(console, challenge string, inCall bool) (string, error)
@@ -402,18 +404,45 @@ func (m Machine) setupOf(mode Mode, fl initFlags) Setup {
 	return m.Setups[mode]
 }
 
+var ErrNotStored = errors.New("this machine does not have that mode")
+
 // Remove drops a mode from the mode file and deletes nothing else, and says what it left behind.
 func (m Machine) Remove(mode Mode) error {
-	return m.changing(func(_ *localstate.ModeLock, p localstate.Paths, stored Stored) error {
+	p, _, err := m.RemoveIf(mode, func(localstate.Paths) (bool, error) { return true, nil })
+	if errors.Is(err, ErrNotStored) {
+		m.say("%s is not one of this machine's modes.\n", mode)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	m.say("Removed %s from this machine's modes. %s\n", mode, wordsOf(p)[mode].left)
+	return nil
+}
+
+// RemoveIf is the 1 place that drops a mode from the mode file, and it deletes nothing else and prints nothing. Under the mode
+// lock it asks approve, given the machine's paths, whether to drop the mode, and a no or an error leaves the file as it was. It
+// returns [ErrNotStored], without asking approve, for a mode that the file does not hold.
+func (m Machine) RemoveIf(mode Mode, approve func(localstate.Paths) (bool, error)) (localstate.Paths, bool, error) {
+	var (
+		paths   localstate.Paths
+		dropped bool
+	)
+	err := m.changing(func(_ *localstate.ModeLock, p localstate.Paths, stored Stored) error {
+		paths = p
 		if _, ok := stored[mode]; !ok {
-			m.say("%s is not one of this machine's modes.\n", mode)
-			return nil
+			return ErrNotStored
+		}
+		yes, err := approve(p)
+		if err != nil || !yes {
+			return err
 		}
 		delete(stored, mode)
 		if err := Write(p.Mode, stored); err != nil {
 			return err
 		}
-		m.say("Removed %s from this machine's modes. %s\n", mode, wordsOf(p)[mode].left)
+		dropped = true
 		return nil
 	})
+	return paths, dropped, err
 }

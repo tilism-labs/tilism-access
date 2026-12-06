@@ -829,6 +829,13 @@ func TestARecoveryIsDoneOnlyWhenTheServiceTookThePolicyThatLacksTheLostKey(t *te
 			if !strings.Contains(r.out.String(), "Run tilism init --recover again with the same flags") {
 				t.Errorf("the owner was not told how to go on:\n%s", r.out)
 			}
+			var posted []string
+			for _, e := range r.old.co.posted {
+				posted = append(posted, bundle.RecordID(e.GetObject()))
+			}
+			if got := r.state(t).KeptIDs(); !slices.Equal(got, posted) {
+				t.Errorf("the state keeps the IDs %v of the records, want the IDs %v of those that the service took", got, posted)
+			}
 			if tc.heal == nil {
 				return
 			}
@@ -840,8 +847,8 @@ func TestARecoveryIsDoneOnlyWhenTheServiceTookThePolicyThatLacksTheLostKey(t *te
 			if strings.Contains(r.out.String(), "Is the device of the admin key") {
 				t.Errorf("the rerun asked which device was lost, which the record of the first run answers:\n%s", r.out)
 			}
-			if s := r.state(t); s.Head == nil || s.Head.Version != 3 || s.ReadKeyStaged || r.mode(t) != machine.Done || slices.Contains(labelsOf(r.head(t)), "phone") {
-				t.Errorf("the rerun left the head at %+v, mode %q and the admin keys %v, want version 3 without phone, and done", s.Head, r.mode(t), labelsOf(r.head(t)))
+			if s := r.state(t); s.Head == nil || s.Head.Version != 3 || s.ReadKeyStaged || r.mode(t) != machine.Done || slices.Contains(labelsOf(r.head(t)), "phone") || len(s.RecoveryKept) != 0 {
+				t.Errorf("the rerun left the head at %+v, mode %q, the kept IDs %v and the admin keys %v, want version 3 without phone, no kept ID, and done", s.Head, r.mode(t), s.RecoveryKept, labelsOf(r.head(t)))
 			}
 		})
 	}

@@ -548,8 +548,16 @@ func readCertificate(path string) (*ssh.Certificate, error) {
 	return cert, nil
 }
 
-func sshAs(ctx context.Context, env []string, config, target string) (string, error) {
-	cmd := exec.CommandContext(ctx, "ssh", "-F", config, "-o", "BatchMode=yes", target, "id", "-un") //nolint:gosec // G204: literals and the journey's own paths
+func sshAs(ctx context.Context, env []string, config, target string, options ...string) (string, error) {
+	args := []string{"-F", config, "-o", "BatchMode=yes"}
+	for _, option := range options {
+		args = append(args, "-o", option)
+	}
+	return runSSH(ctx, env, target, append(args, target, "id", "-un")...)
+}
+
+func runSSH(ctx context.Context, env []string, target string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // G204: literals and the journey's own paths
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stdout, stderr bytes.Buffer

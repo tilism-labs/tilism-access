@@ -40,9 +40,10 @@ type retiredRecord struct {
 }
 
 type headline struct {
-	text  string
-	entry bundle.Target
-	reach serverReach
+	text   string
+	entry  bundle.Target
+	reach  serverReach
+	regain Regain
 }
 
 // headlines are the "regains" lines of rec, entry by entry, leaving out each entry that rec.quiet holds and each whose
@@ -54,11 +55,16 @@ func (rec retiredRecord) headlines(n entryNamer, record int) ([]headline, error)
 		if rec.quiet[i] || !ok {
 			continue
 		}
-		name, what, err := n.words(t, entryPlace{record: record, entry: i})
+		name, err := n.name(t, entryPlace{record: record, entry: i})
 		if err != nil {
 			return nil, fmt.Errorf("%w: the record %s: %w", errNotDescribed, rec.id, err)
 		}
-		out = append(out, headline{text: name + " (" + rec.rev.Role + " record) regains " + what + " on " + serversText(reach), entry: t, reach: reach})
+		out = append(out, headline{
+			text:   name.who + " (" + rec.rev.Role + " record) regains " + name.what + " on " + serversText(reach),
+			entry:  t,
+			reach:  reach,
+			regain: name.regain.on(reach),
+		})
 	}
 	return out, nil
 }
@@ -86,7 +92,7 @@ func (rec retiredRecord) reach(i int) (serverReach, bool) {
 	}
 	named := slices.DeleteFunc(slices.Clone(rec.on), func(s string) bool { return slices.Contains(marked, s) })
 	if len(named) == len(rec.servers) {
-		return r, true
+		return serverReach{named: named, later: true, judged: named}, true
 	}
 	return serverReach{named: named, later: true, judged: rec.servers, complement: true}, true
 }
@@ -296,46 +302,75 @@ func lineNameOf(t bundle.Target) (lineName, error) {
 	return lineName{ca: string(ca.Marshal()), principal: t.Principal}, nil
 }
 
-func (n entryNamer) words(t bundle.Target, at entryPlace) (who, what string, err error) {
-	under := func(lead string) (string, error) {
-		ca, err := keyName(n.head, t.CA)
-		return lead + " under " + ca, err
-	}
+// The `who.kind` of a [Regain]. A key that the head holds as nothing but a key, such as its narrowing key or its routine CA,
+// is [whoKey].
+const (
+	whoAgent  = "agent"
+	whoDevice = "device"
+	whoAdmin  = "admin"
+	whoKey    = "key"
+)
+
+const (
+	whatEveryLogin    = "every_login"
+	whatCertificates  = "certificates"
+	whatForcedCommand = "forced_command"
+)
+
+// entryName is the words of 1 entry's headline and the structure that the review's `regains` holds, without its servers.
+// Both come from 1 branch of [entryNamer.name], so that the text and the structure can't name different things.
+type entryName struct {
+	who, what string
+	regain    Regain
+}
+
+// name is the [entryName] of the entry t at place at. An entry that names nothing is an error, so that no entry is left
+// out of a description.
+func (n entryNamer) name(t bundle.Target, at entryPlace) (entryName, error) {
 	placed := func(kind string) string {
 		return kind + " " + strconv.Itoa(at.entry+1) + " of record " + strconv.Itoa(at.record+1)
 	}
+	under := func(lead string) (string, namedKey, error) {
+		ca, err := nameKeyLine(n.head, t.CA)
+		return lead + " under " + ca.text, ca, err
+	}
 	switch {
 	case t.Key != "":
-		who, err = keyName(n.head, t.Key)
-		return who, "every login it gives", err
+		k, err := nameKeyLine(n.head, t.Key)
+		return entryName{who: k.text, what: "every login it gives", regain: Regain{Who: k.who, What: whatEveryLogin}}, err
 	case t.ID != "":
-		lead := placed("ID entry")
+		lead, who := placed("ID entry"), RegainWho{Kind: whoAgent}
 		if n.head != nil {
 			if _, ok := n.head.Agents.Get(t.ID); ok {
-				lead = t.ID + "'s certificates"
+				lead, who.Name = t.ID+"'s certificates", &t.ID
 			}
 		}
-		who, err = under(lead)
-		return who, "their logins", err
+		text, _, err := under(lead)
+		return entryName{who: text, what: "their logins", regain: Regain{Who: who, What: whatCertificates}}, err
 	case t.Principal != "" && t.Command != "":
 		name, err := lineNameOf(t)
 		if err != nil {
-			return "", "", err
+			return entryName{}, err
 		}
 		lead := t.Principal + "'s forced-command line"
 		if n.shared[name] {
 			lead = placed("line entry")
 		}
-		who, err = under(lead)
-		return who, "its logins", err
+		text, ca, err := under(lead)
+		return entryName{who: text, what: "its logins", regain: Regain{Who: ca.who, What: whatForcedCommand, Principal: &t.Principal}}, err
 	case t.Principal != "":
-		ca, err := keyName(n.head, t.CA)
-		return t.Principal, "every line of " + ca, err
+		ca, err := nameKeyLine(n.head, t.CA)
+		return entryName{who: t.Principal, what: "every line of " + ca.text, regain: Regain{Who: ca.who, What: whatEveryLogin, Principal: &t.Principal}}, err
 	case t.CA != "":
-		who, err = under("certificate " + strconv.FormatUint(t.Serial, 10))
-		return who, "its logins", err
+		text, ca, err := under("certificate " + strconv.FormatUint(t.Serial, 10))
+		return entryName{who: text, what: "its logins", regain: Regain{Who: ca.who, What: whatCertificates}}, err
 	}
-	return "", "", errors.New("an entry names nothing")
+	return entryName{}, errors.New("an entry names nothing")
+}
+
+func (n entryNamer) words(t bundle.Target, at entryPlace) (who, what string, err error) {
+	name, err := n.name(t, at)
+	return name.who, name.what, err
 }
 
 // entryFields are the fields of t that a headline leaves out: an ID entry's `id` and a line entry's `command`, each quoted,
@@ -350,52 +385,70 @@ func entryFields(t bundle.Target) string {
 	return ""
 }
 
-func keyName(head *policydoc.Doc, line string) (string, error) {
-	k, err := names.KeyLine(line)
-	if err != nil {
-		return "", err
-	}
-	return keyNameOf(head, k), nil
+// namedKey is a key as head names it, the same as the [RegainWho] that the review's `regains` holds. Both come from 1 branch
+// of [nameKey], so that the 2 can't disagree.
+type namedKey struct {
+	text string
+	who  RegainWho
 }
 
-// keyNameOf names k by what head holds it as, matched by wire form ([names.SameKey]), and as "the key <fingerprint>" for
-// any other key or with a nil head. A key's comment never names it.
+func whoNamed(kind, name string) RegainWho {
+	if name == "" {
+		return RegainWho{Kind: kind}
+	}
+	return RegainWho{Kind: kind, Name: &name}
+}
+
+func nameKeyLine(head *policydoc.Doc, line string) (namedKey, error) {
+	k, err := names.KeyLine(line)
+	if err != nil {
+		return namedKey{}, err
+	}
+	return nameKey(head, k), nil
+}
+
 func keyNameOf(head *policydoc.Doc, k ssh.PublicKey) string {
+	return nameKey(head, k).text
+}
+
+// nameKey names k by what head holds it as, matched by wire form ([names.SameKey]), and as "the key <fingerprint>" for any
+// other key or with a nil head. A key's comment never names it.
+func nameKey(head *policydoc.Doc, k ssh.PublicKey) namedKey {
 	fp := ssh.FingerprintSHA256(k)
 	if head == nil {
-		return "the key " + fp
+		return namedKey{text: "the key " + fp, who: whoNamed(whoKey, "")}
 	}
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
 	same := func(other string) bool { return names.SameKey(other, line) }
 	for _, a := range head.AdminKeys.All() {
 		if same(a.Key) {
-			return a.Label + "'s admin key"
+			return namedKey{text: a.Label + "'s admin key", who: whoNamed(whoAdmin, a.Label)}
 		}
 	}
 	for a := range head.Agents.All() {
 		if same(a.Value.Key) {
-			return a.Name + "'s key"
+			return namedKey{text: a.Name + "'s key", who: whoNamed(whoAgent, a.Name)}
 		}
 	}
 	for d := range head.Delegations.All() {
 		for _, key := range d.Value.Keys.All() {
 			if same(key) {
-				return d.Name + "'s key " + fp
+				return namedKey{text: d.Name + "'s key " + fp, who: whoNamed(whoKey, d.Name)}
 			}
 		}
 	}
 	if same(head.NarrowingKey) {
-		return "the narrowing key"
+		return namedKey{text: "the narrowing key", who: whoNamed(whoKey, "")}
 	}
 	for _, r := range head.ReadKeys.All() {
 		if same(r.Key) {
-			return r.Device + "'s read key"
+			return namedKey{text: r.Device + "'s read key", who: whoNamed(whoDevice, r.Device)}
 		}
 	}
 	if same(head.RoutineCA) {
-		return "the routine CA"
+		return namedKey{text: "the routine CA", who: whoNamed(whoKey, "")}
 	}
-	return "the key " + fp
+	return namedKey{text: "the key " + fp, who: whoNamed(whoKey, "")}
 }
 
 func entryFingerprint(line string) (string, error) {

@@ -66,7 +66,7 @@ func TestAConsoleMoveIsRefusedBeforeAnythingIsSigned(t *testing.T) {
 		{name: "a --recovery LABEL that is no recovery key of the head", world: publishedBackupWorld, url: movedConsole,
 			choice: keys.RecoveryChoice{Label: "spare"}, want: keys.ErrNotHeadRecoveryKey, stop: stopOtherKey},
 		{name: "3 passphrases that do not open the recovery key file", world: publishedBackupWorld, url: movedConsole,
-			want: keys.ErrRecoveryPassphraseWrong, stop: stopNotSigned,
+			want: keys.ErrPassphraseWrong, stop: stopNotSigned,
 			prepare: func(t *testing.T, w *world) {
 				w.serveKeyLists(t, true, false)
 				w.admin.Passphrase = func(string) ([]byte, error) { return []byte("not the passphrase"), nil }

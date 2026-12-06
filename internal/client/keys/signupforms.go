@@ -86,8 +86,8 @@ func (a Admin) signUpForm(ctx context.Context, in machine.SetupInput) error {
 	return a.signUpFinish(ctx, in)
 }
 
-// signUpBegin refuses a done setup and a state that records an account under the owner lock, and keeps a fresh verifier in
-// [localstate.SignUpRunFile]. Nothing is written before the keys and the run file.
+// signUpBegin asks the service how it makes accounts ([askSignUpOffer]) before any key, so that no key or file is made for a
+// sign-in that the service has none of. Nothing is written before the keys and the run file.
 func (a Admin) signUpBegin(ctx context.Context, in machine.SetupInput) error {
 	f := *in.SignUp
 	inCall := in.Owner.App
@@ -109,6 +109,12 @@ func (a Admin) signUpBegin(ctx context.Context, in machine.SetupInput) error {
 		}
 		if !inCall && !s.AppHoldsKeys() {
 			return a.printBeginStop(errTerminalSigner)
+		}
+		switch err := askSignUpOffer(ctx, in, service); {
+		case errors.Is(err, errSignUpOperator):
+			return a.printBeginStop(err)
+		case err != nil:
+			return err
 		}
 		if inCall {
 			if s, err = a.phoneKeys(ctx, in, s, pass); err != nil {

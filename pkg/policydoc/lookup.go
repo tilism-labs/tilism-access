@@ -252,6 +252,22 @@ func (d Doc) HoldsSecret(key ssh.PublicKey) bool {
 	return slices.ContainsFunc(keyFieldLines(d), func(line string) bool { return secretID(line) == id })
 }
 
+// HoldsBreakGlass reports whether the `break_glass` of d holds a key with the secret of key, as [Doc.HoldsSecret] compares
+// keys. A key in another field is held by [Doc.HoldsSecret] and not by this, which tells a caller that it has another role
+// and so can't be added.
+func (d Doc) HoldsBreakGlass(key ssh.PublicKey) bool {
+	if key == nil {
+		return false
+	}
+	id := sshsig.SecretID(key)
+	for _, line := range d.BreakGlass.All() {
+		if secretID(line) == id {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckDelegation reports whether the delegation id can sign certificates at all: it exists, has not expired and has
 // the cert kind. The refusal wraps [ErrExpired] or [ErrScope]. [DelegateCovers] runs it first, so a refusal here is the
 // one it gives.

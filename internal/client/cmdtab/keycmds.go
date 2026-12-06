@@ -130,7 +130,14 @@ func keyUnlockHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
 		return &ExitError{ExitUsage, errors.New("key unlock takes no arguments. Run tilism help key unlock for its form")}
 	}
-	return c.adminFor().UnlockReadKey(ctx)
+	if !c.Has("json") {
+		return c.adminFor().UnlockReadKey(ctx)
+	}
+	err := c.adminFor().UnlockReadKeyJSON(ctx)
+	if errors.As(err, new(keys.UnlockStopped)) {
+		return &ExitError{ExitLook, err}
+	}
+	return err
 }
 
 func keyCheckHandler(ctx context.Context, c *Call) error {

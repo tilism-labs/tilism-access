@@ -142,10 +142,9 @@ type RecoverySigner struct {
 	key HeadRecoveryKey
 }
 
-// OpenRecoverySigner opens k: a file is asked its passphrase as "recovery key LABEL", up to [recoveryPassphraseTries] times,
-// and is held to the key that it was chosen as. A call's file opens under the call's passphrase ([CallRecoveryKey.Open]),
-// refusing with [errOtherRecoveryKey] or [ErrCallRecoveryPassphrase]. The passphrase is cleared once it has opened or
-// failed.
+// OpenRecoverySigner opens k: a file is asked its passphrase as "recovery key LABEL", up to [passphraseTries] times, and is
+// held to the key that it was chosen as. A call's file opens under the call's passphrase ([CallRecoveryKey.Open]), refusing
+// with [errOtherRecoveryKey] or [ErrCallRecoveryPassphrase]. The passphrase is cleared once it has opened or failed.
 func (a Admin) OpenRecoverySigner(ctx context.Context, k HeadRecoveryKey) (*RecoverySigner, error) {
 	if k.namespace == "" {
 		return nil, errRecoveryKeyUnchosen

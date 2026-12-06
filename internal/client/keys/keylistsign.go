@@ -75,11 +75,12 @@ func (a Admin) SignKeyList(ctx context.Context, s State, list []byte, except ...
 
 func recoveryKeyName(n, count int) string { return fmt.Sprintf("recovery key %d of %d", n, count) }
 
-// recoveryPassphraseTries is how many answers the passphrase of a recovery key file gets each time that the file is opened, so
-// that a program that answers for the person and keeps answering wrong is not run for ever.
-const recoveryPassphraseTries = 3
+// passphraseTries is how many answers a passphrase gets each time that its key is opened by a form that asks again, so that
+// a program that answers for the person ([signer.ReadPassphrase] runs SSH_ASKPASS) and keeps answering wrong is not run for
+// ever.
+const passphraseTries = 3
 
-var ErrRecoveryPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", recoveryPassphraseTries)
+var ErrPassphraseWrong = fmt.Errorf("the passphrase was wrong %d times", passphraseTries)
 
 func (a Admin) signKeyList(ctx context.Context, k Key, name string, kl policydoc.KeyList, list []byte) ([]byte, error) {
 	if err := listNames(kl, k); err != nil {
@@ -176,11 +177,23 @@ func (a Admin) openRecoveryFile(ctx context.Context, k Key, p recoveryPrompt) (*
 	return g, pub, err
 }
 
-// askRecoveryPassphrase asks a recovery key file's passphrase again after a wrong or empty answer, up to [recoveryPassphraseTries]
-// times, and then it is [ErrRecoveryPassphraseWrong]. Any other error ends the tries, so an askpass program that fails, as one does
-// when the person cancels, is asked once.
 func (a Admin) askRecoveryPassphrase(ctx context.Context, path string, p recoveryPrompt, open func(signer.Ask) (*gate.Gate, error)) (*gate.Gate, error) {
-	prompt := fmt.Sprintf("Enter passphrase for %s (%s): ", p.name, path)
+	var g *gate.Gate
+	err := a.retryPassphrase(ctx, fmt.Sprintf("Enter passphrase for %s (%s): ", p.name, path), p.retry, func(ask signer.Ask) error {
+		var err error
+		g, err = open(ask)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// retryPassphrase asks a passphrase again after a wrong answer, an error that wraps [x509.IncorrectPasswordError], and the
+// last wrong one is [ErrPassphraseWrong]. Any other error ends the tries, so an askpass program that fails, as one does when
+// the person cancels, is asked once.
+func (a Admin) retryPassphrase(ctx context.Context, prompt, retry string, open func(signer.Ask) error) error {
 	reason := ""
 	// An empty answer is a wrong passphrase for a file that has one, and the parser would refuse it with an error of its own,
 	// which would end the tries at the first press of Enter.
@@ -191,14 +204,14 @@ func (a Admin) askRecoveryPassphrase(ctx context.Context, path string, p recover
 		}
 		return pass, err
 	}
-	for range recoveryPassphraseTries {
-		g, err := open(ask)
+	for range passphraseTries {
+		err := open(ask)
 		if !errors.Is(err, x509.IncorrectPasswordError) {
-			return g, err
+			return err
 		}
-		reason = p.retry + "\n"
+		reason = retry + "\n"
 	}
-	return nil, ErrRecoveryPassphraseWrong
+	return ErrPassphraseWrong
 }
 
 // keyListRefusal is the error for a key that did not sign the first key list. A recovery key whose file is gone or whose
@@ -208,7 +221,7 @@ func (a Admin) keyListRefusal(k Key, err error) error {
 	switch {
 	case k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist):
 		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: its key file %s is not there. %s Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, kept, err)}
-	case errors.Is(err, ErrRecoveryPassphraseWrong):
+	case errors.Is(err, ErrPassphraseWrong):
 		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: %w for its key file %s. %s Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path, kept)}
 	}
 	return fmt.Errorf("%s did not sign the key list. %s Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, kept, err)

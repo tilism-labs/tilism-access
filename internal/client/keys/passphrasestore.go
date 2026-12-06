@@ -24,9 +24,27 @@ func readKeyNotice(getenv func(string) string, goos string) string {
 		"If you forget it, nobody can recover the key. " + machine.SetUpAgain("to make a new owner device") + ".\n"
 }
 
+var ErrHolderFailed = errors.New("the read key is unlocked but its holder did not start, so every command would ask again")
+
+// The 2 ends of a holder, which [readagent.EndsAtLogout] decides between. They are the words of `tilism key unlock
+// --json`.
+const (
+	endsAtLogout  = "logout"
+	endsAtRestart = "restart"
+)
+
+// holderEnd is when the holder of the unlocked read key ends, [endsAtLogout] or [endsAtRestart]. It is the only answer to
+// that question.
+func holderEnd(getenv func(string) string, goos string) string {
+	if readagent.EndsAtLogout(getenv, goos) {
+		return endsAtLogout
+	}
+	return endsAtRestart
+}
+
 // unlockedUntil is [holderEnd] as the person reads it, the only wording of how long the key stays unlocked.
 func unlockedUntil(getenv func(string) string, goos string) string {
-	if readagent.EndsAtLogout(getenv, goos) {
+	if holderEnd(getenv, goos) == endsAtLogout {
 		return "you log out"
 	}
 	return "this computer restarts"
@@ -154,7 +172,7 @@ func (p *passphraseStore) Open(ctx context.Context, sealed []byte) ([]byte, erro
 	}
 	if err := p.a.ensureHolder(ctx, p.dir, key, s.PublicKey()); err != nil {
 		clear(key)
-		return nil, fmt.Errorf("the read key is unlocked but its holder did not start, so every command would ask again: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrHolderFailed, err)
 	}
 	return key, nil
 }

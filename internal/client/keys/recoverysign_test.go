@@ -66,7 +66,7 @@ func TestTheRecoverySignerSignsOnlyItsNamespaceWithARecoveryKeyOfTheHead(t *test
 		{name: "a security key that signs with another key", lies: true, openFor: policydoc.Namespace, signIn: policydoc.Namespace,
 			want: sshsig.ErrUntrustedKey, loads: 1},
 		{name: "3 wrong passphrases", file: true, typed: []string{wrong, wrong, wrong, appRecoveryPassphrase},
-			openFor: policydoc.Namespace, signIn: policydoc.Namespace, want: ErrRecoveryPassphraseWrong, loads: 3},
+			openFor: policydoc.Namespace, signIn: policydoc.Namespace, want: ErrPassphraseWrong, loads: 3},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

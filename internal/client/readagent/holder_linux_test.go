@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -69,6 +70,59 @@ func TestStartOnARunningHolderIsErrAlreadyRunning(t *testing.T) {
 	if _, err := Dial(t.Context(), func(string) string { return "" }, state, s.PublicKey()); err != nil {
 		t.Errorf("the holder does not answer after the second Start: %v", err)
 	}
+}
+
+func TestHolderOutlivesTheProcessThatStartedIt(t *testing.T) {
+	pub, err := ssh.NewPublicKey(starterKey().Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := shortDir(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := exec.CommandContext(t.Context(), exe, starterArg) //nolint:gosec // G204: the test binary itself
+	starter.Dir = state
+	starter.Env = []string{}
+	starter.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if out, err := starter.CombinedOutput(); err != nil {
+		t.Fatalf("the starter failed: %v\n%s", err, out)
+	}
+	noEnv := func(string) string { return "" }
+	sock, err := SocketPath(noEnv, state, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := holderPID(t, sock)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if ppid, session := holderStat(t, pid); session != pid || ppid == starter.Process.Pid {
+		t.Errorf("the holder's session is %d and its parent %d, want its own session, %d, and a parent other than the ended starter, %d", session, ppid, pid, starter.Process.Pid)
+	}
+	if _, err := Dial(t.Context(), noEnv, state, pub); err != nil {
+		t.Errorf("the holder does not answer after its starter ended: %v", err)
+	}
+}
+
+func holderStat(t *testing.T, pid int) (ppid, session int) {
+	t.Helper()
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
+	if len(fields) < 4 {
+		t.Fatalf("/proc/%d/stat has too few fields: %q", pid, stat)
+	}
+	ppid, err = strconv.Atoi(string(fields[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = strconv.Atoi(string(fields[3]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ppid, session
 }
 
 func TestReadAgentGetsTheKeyOnlyOnItsPipe(t *testing.T) {

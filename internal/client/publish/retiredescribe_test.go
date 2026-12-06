@@ -3,6 +3,7 @@ package publish
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
 func agentOf(scope string, entries ...bundle.Target) retiredRecord {
@@ -139,6 +141,88 @@ func TestAServerLineTakesTheFirstOf4FormsThatFits(t *testing.T) {
 			r := serverReach{named: slices.Clone(all[:row.named]), judged: all[:row.judged], unjudged: all[row.judged : row.judged+row.unjudged], later: row.later, complement: row.complement}
 			if got := serversText(r); got != row.want {
 				t.Errorf("serversText = %q, want %q", got, row.want)
+			}
+		})
+	}
+}
+
+func TestAHeadlineHoldsWhoRegainsWhatAndWhereAsItsWordsSayIt(t *testing.T) {
+	t.Parallel()
+	admin, agent, read, narrowing, routine, delegate, stranger := keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t)
+	head := policydoc.Doc{
+		AdminKeys:    policydoc.NewList(policydoc.AdminKey{Key: admin, Label: "mac"}),
+		ReadKeys:     policydoc.NewList(policydoc.ReadKey{Key: read, Device: "phone"}),
+		NarrowingKey: narrowing,
+		RoutineCA:    routine,
+		Agents:       entries(t, policydoc.Entry[policydoc.Agent]{Name: "ci", Value: policydoc.Agent{Key: agent}}),
+		Delegations:  entries(t, policydoc.Entry[policydoc.Delegation]{Name: "d1", Value: policydoc.Delegation{Keys: policydoc.NewList(delegate)}}),
+	}
+	str := func(s string) *string { return &s }
+	servers := []string{"a", "b"}
+	tenant := func(e bundle.Target) retiredRecord {
+		rec := agentOf("tenant", e)
+		rec.servers, rec.on = servers, servers
+		return rec
+	}
+	for _, tc := range []struct {
+		name string
+		rec  retiredRecord
+		want Regain
+		text string
+	}{
+		{"an admin key of every server", tenant(bundle.Target{Key: admin}),
+			Regain{Who: RegainWho{Kind: whoAdmin, Name: str("mac")}, What: whatEveryLogin, Servers: servers, EveryServer: true},
+			"mac's admin key (agent record) regains every login it gives on every server of the tenant"},
+		{"an agent's key of 1 server", agentOf("server:a", bundle.Target{Key: agent}),
+			Regain{Who: RegainWho{Kind: whoAgent, Name: str("ci")}, What: whatEveryLogin, Servers: []string{"a"}},
+			"ci's key (agent record) regains every login it gives on a"},
+		{"a device's read key", tenant(bundle.Target{Key: read}),
+			Regain{Who: RegainWho{Kind: whoDevice, Name: str("phone")}, What: whatEveryLogin, Servers: servers, EveryServer: true},
+			"phone's read key (agent record) regains every login it gives"},
+		{"a delegation's key is named by the delegation", tenant(bundle.Target{Key: delegate}),
+			Regain{Who: RegainWho{Kind: whoKey, Name: str("d1")}, What: whatEveryLogin, Servers: servers, EveryServer: true},
+			"d1's key "},
+		{"the narrowing key has no label", tenant(bundle.Target{Key: narrowing}),
+			Regain{Who: RegainWho{Kind: whoKey}, What: whatEveryLogin, Servers: servers, EveryServer: true},
+			"the narrowing key (agent record) regains"},
+		{"a key that the head does not hold has no label, and is never named by its fingerprint", tenant(bundle.Target{Key: stranger}),
+			Regain{Who: RegainWho{Kind: whoKey}, What: whatEveryLogin, Servers: servers, EveryServer: true},
+			"the key " + fingerprint(t, stranger)},
+		{"certificates of an agent's ID", tenant(bundle.Target{CA: routine, ID: "ci"}),
+			Regain{Who: RegainWho{Kind: whoAgent, Name: str("ci")}, What: whatCertificates, Servers: servers, EveryServer: true},
+			"ci's certificates under the routine CA (agent record) regains their logins"},
+		{"certificates of an ID that is no agent's", tenant(bundle.Target{CA: routine, ID: "run-1"}),
+			Regain{Who: RegainWho{Kind: whoAgent}, What: whatCertificates, Servers: servers, EveryServer: true},
+			"ID entry 1 of record 1 under the routine CA (agent record) regains their logins"},
+		{"a certificate by serial is the CA's", tenant(bundle.Target{CA: routine, Serial: 7}),
+			Regain{Who: RegainWho{Kind: whoKey}, What: whatCertificates, Servers: servers, EveryServer: true},
+			"certificate 7 under the routine CA (agent record) regains its logins"},
+		{"a line that forces a command", tenant(bundle.Target{CA: routine, Principal: "deploy", Command: "ls -l"}),
+			Regain{Who: RegainWho{Kind: whoKey}, What: whatForcedCommand, Principal: str("deploy"), Servers: servers, EveryServer: true},
+			"deploy's forced-command line under the routine CA (agent record) regains its logins"},
+		{"every line of a principal", tenant(bundle.Target{CA: stranger, Principal: "deploy"}),
+			Regain{Who: RegainWho{Kind: whoKey}, What: whatEveryLogin, Principal: str("deploy"), Servers: servers, EveryServer: true},
+			"deploy (agent record) regains every line of the key " + fingerprint(t, stranger)},
+		{"an entry that the head keeps on b is given back on a and later servers alone", func() retiredRecord {
+			rec := tenant(bundle.Target{Key: admin})
+			rec.marked = map[int][]string{0: {"b"}}
+			return rec
+		}(),
+			Regain{Who: RegainWho{Kind: whoAdmin, Name: str("mac")}, What: whatEveryLogin, Servers: []string{"a"}, EveryServer: true},
+			"regains every login it gives on a, every server enrolled later"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			n, err := namerOf(&head, []retiredRecord{tc.rec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			heads, err := tc.rec.headlines(n, 0)
+			if err != nil || len(heads) != 1 {
+				t.Fatalf("headlines = %v, %v, want 1 headline", heads, err)
+			}
+			if got := heads[0]; !reflect.DeepEqual(got.regain, tc.want) || !strings.Contains(got.text, tc.text) {
+				t.Errorf("the headline %q holds %+v, want %+v and the words %q", got.text, got.regain, tc.want, tc.text)
 			}
 		})
 	}

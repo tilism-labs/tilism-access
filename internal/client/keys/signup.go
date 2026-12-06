@@ -42,6 +42,7 @@ var (
 	errSignUpNotSigned  = errors.New("the signer didn't sign the sign-up, so nothing was sent")
 	errSignUpOperator   = errors.New("your coordination service makes accounts through its operator, so nothing was made. Ask your operator for an account token")
 	errSignUpRefused    = errors.New("your coordination service refused the sign-up, so no account was recorded")
+	errSignUpNoOffer    = errors.New("your coordination service didn't say how it makes accounts, so Tilism Access can't sign up there and nothing was opened")
 	errSignUpExisting   = errors.New("the identity already holds an account")
 	// errSignUpUnfinished is what use gives the hand-off for every end but a recorded account, so that the browser's page
 	// says that the sign-in did not finish.
@@ -127,6 +128,32 @@ func signUpOutcome(resp *ownerv1.SignUpResponse, failure machine.SignUpFailure, 
 	return outcome{end: signUpStop, err: fmt.Errorf("the sign-up failed, and no account was recorded: %w", errors.Join(errSignUpRefused, err))}
 }
 
+// signUpOfferEnd is nil for a service that makes accounts by a sign-in, [errSignUpOperator] for one whose operator makes them,
+// and [errSignUpNoOffer] for every other answer, including an unknown offer. The switch holds the rule itself for a caller
+// whose response has not passed Validate.
+func signUpOfferEnd(resp *ownerv1.GetSignUpResponse, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSignUpNoOffer, err)
+	}
+	switch resp.GetOffer() {
+	case ownerv1.SignUpOffer_SIGN_UP_OFFER_SIGN_IN:
+		return nil
+	case ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR:
+		return errSignUpOperator
+	case ownerv1.SignUpOffer_SIGN_UP_OFFER_UNSPECIFIED:
+		return errSignUpNoOffer
+	}
+	return errSignUpNoOffer
+}
+
+func askSignUpOffer(ctx context.Context, in machine.SetupInput, service *svc.Service) error {
+	if in.Net.Offer == nil {
+		return errSignUpNoNet
+	}
+	resp, err := in.Net.Offer(ctx, service)
+	return signUpOfferEnd(resp, err)
+}
+
 // existingAccount is a sign-up whose identity already holds an account made at created. Its line says that the way back for
 // an owner who made it is a recovery from the recovery key's file and never a join.
 type existingAccount struct{ created time.Time }
@@ -184,6 +211,12 @@ func (a Admin) signUp(ctx context.Context, in machine.SetupInput, input *bufio.R
 	if in.Net.HandOff == nil || in.Net.Call == nil {
 		return errSignUpNoNet
 	}
+	switch err := askSignUpOffer(ctx, in, service); {
+	case errors.Is(err, errSignUpOperator):
+		return a.operatorMakesAccounts(in.Paths.Owner)
+	case err != nil:
+		return err
+	}
 	anchor, err := signUpAnchor(s)
 	if err != nil {
 		return err
@@ -195,7 +228,7 @@ func (a Admin) signUp(ctx context.Context, in machine.SetupInput, input *bufio.R
 			a.say(a.Out, "Your Tilism Access account is made, and this device is its owner. Next, run tilism publish to publish its first policy.\n")
 			return nil
 		case signUpOperator:
-			return a.waitForToken(in.Paths.Owner)
+			return a.operatorMakesAccounts(in.Paths.Owner)
 		case signUpStop:
 			return o.err
 		case signUpAgain:
@@ -211,6 +244,11 @@ func (a Admin) signUp(ctx context.Context, in machine.SetupInput, input *bufio.R
 			return errSignUpDeclined
 		}
 	}
+}
+
+func (a Admin) operatorMakesAccounts(dir string) error {
+	a.say(a.Err, "Your coordination service makes accounts through its operator, so there is no sign-in to open.\n")
+	return a.waitForToken(dir)
 }
 
 func (a Admin) signIn(ctx context.Context, in machine.SetupInput, s State, anchor signUpKeys, service *svc.Service) outcome {

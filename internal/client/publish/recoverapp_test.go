@@ -266,12 +266,24 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 			is: join.ErrOtherTenant, says: "is for tenant", stop: stopOtherAccount, declared: true},
 		{name: "a head whose admin threshold is 2", edits: []func(*policydoc.Doc){func(d *policydoc.Doc) { d.AdminThreshold = 2 }},
 			is: errAppRecoverThreshold, left: []string{localstate.FollowerFile}, stop: stopThreshold, threshold: 2, declared: true},
-		{name: "the state of a recovery in the terminal", prepare: func(t *testing.T, a *appRecovery) {
+		{name: "the state of a recovery in the terminal that records no form", prepare: func(t *testing.T, a *appRecovery) {
 			a.answer("n")
 			if err := a.recoverNow(t); !errors.Is(err, errNoLostDevice) {
 				t.Fatalf("the terminal's recovery = %v, want it to stop with its state written", err)
 			}
+			a.editState(t, func(s *keys.State) { s.RecoveryForm = "" })
 		}, says: "no signer helper holds", left: terminalLeft},
+		{name: "a terminal's recovery whose head holds this device's read key", prepare: func(t *testing.T, a *appRecovery) {
+			a.terminalPosted(t)
+			held := readKeysSlice(a.head(t))[0].Key
+			a.editState(t, func(s *keys.State) { s.ReadKey = held })
+		}, is: errTerminalPublished, says: "started in the terminal", left: terminalLeft, stop: stopTerminalPublished},
+		{name: "a terminal's recovery with a signed pair that waits", prepare: func(t *testing.T, a *appRecovery) { a.terminalPending(t) },
+			is: errTerminalPublished, says: "started in the terminal", left: terminalLeft, stop: stopTerminalPublished},
+		{name: "a terminal's recovery whose read key is no longer staged", prepare: func(t *testing.T, a *appRecovery) {
+			a.terminalPosted(t)
+			a.editState(t, func(s *keys.State) { s.ReadKeyStaged = false })
+		}, is: errTerminalPublished, says: "started in the terminal", left: terminalLeft, stop: stopTerminalPublished},
 		{name: "a recovery in the terminal over the state of the app's", prepare: func(t *testing.T, a *appRecovery) {
 			if err := a.run(t); !errors.Is(err, machine.ErrSetupWaiting) {
 				t.Fatalf("the app's recovery = %v, want it to stop with its state written", err)
@@ -295,6 +307,7 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 			if tc.prepare != nil {
 				tc.prepare(t, a)
 			}
+			before, _ := os.ReadFile(filepath.Join(a.paths.Owner, localstate.StateFile))
 			var err error
 			if tc.terminal {
 				a.answer()
@@ -302,6 +315,9 @@ func TestTheAppsRecoveryRefusesWhatItCanNotRecoverWithAndWritesNothingPastIt(t *
 			} else {
 				a.stdout.Reset()
 				err = a.run(t)
+			}
+			if after, _ := os.ReadFile(filepath.Join(a.paths.Owner, localstate.StateFile)); !bytes.Equal(after, before) {
+				t.Errorf("state.json changed in a refused run, want it as it was")
 			}
 			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("the run = %v, want an error that is %v and says %q", err, tc.is, tc.says)

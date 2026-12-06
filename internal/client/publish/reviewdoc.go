@@ -57,10 +57,35 @@ type ReviewOpen struct {
 }
 
 type ReviewRecord struct {
-	ID     string   `json:"id"`
-	Role   string   `json:"role"`
-	Retire string   `json:"retire"`
-	Lines  []string `json:"lines"`
+	ID      string   `json:"id"`
+	Role    string   `json:"role"`
+	Retire  string   `json:"retire"`
+	Lines   []string `json:"lines"`
+	Regains []Regain `json:"regains"`
+}
+
+// Regain is what 1 headline of a record's lines says: who regains what, and on which servers. It is built where the
+// headline's words are ([entryNamer.name] and [retiredRecord.headlines]), never from the words.
+type Regain struct {
+	Who  RegainWho `json:"who"`
+	What string    `json:"what"`
+	// Principal is the principal of an entry that names one, and null for any other. It is a field beside What so that What
+	// stays a plain value that a reader can switch on.
+	Principal   *string  `json:"principal"`
+	Servers     []string `json:"servers"`
+	EveryServer bool     `json:"every_server"`
+}
+
+// RegainWho is the key or the holder that regains access: its kind and the head's label for it, or null when the head gives
+// the key none. A fingerprint is never a name.
+type RegainWho struct {
+	Kind string  `json:"kind"`
+	Name *string `json:"name"`
+}
+
+func (r Regain) on(reach serverReach) Regain {
+	r.Servers, r.EveryServer = slices.Clone(reach.named), reach.later
+	return r
 }
 
 type ReviewEarlier struct {
@@ -74,6 +99,12 @@ func (d ReviewDoc) Write(w io.Writer) error {
 	d.Earlier.Records, d.Retired, d.WaitingFor = listOrEmpty(d.Earlier.Records), listOrEmpty(d.Retired), listOrEmpty(d.WaitingFor)
 	for i := range d.Reviews {
 		d.Reviews[i].OpenOn = listOrEmpty(d.Reviews[i].OpenOn)
+	}
+	for i := range d.Records {
+		d.Records[i].Regains = listOrEmpty(d.Records[i].Regains)
+		for j := range d.Records[i].Regains {
+			d.Records[i].Regains[j].Servers = listOrEmpty(d.Records[i].Regains[j].Servers)
+		}
 	}
 	return jsondoc.Write(w, d)
 }
@@ -134,11 +165,11 @@ func (rv *review) document(retired []string) (ReviewDoc, error) {
 			doc.Earlier.Records = append(doc.Earlier.Records, x.id)
 			continue
 		}
-		lines, err := x.lines(rv.now, n, offered)
+		lines, regains, err := x.lines(rv.now, n, offered)
 		if err != nil {
 			return ReviewDoc{Reviews: doc.Reviews, Retired: retired, Waiting: rv.waiting}, err
 		}
-		doc.Records = append(doc.Records, ReviewRecord{ID: x.id, Role: x.rev.Role, Retire: x.retire, Lines: lines})
+		doc.Records = append(doc.Records, ReviewRecord{ID: x.id, Role: x.rev.Role, Retire: x.retire, Lines: lines, Regains: regains})
 		if x.retire == retireOffered {
 			offered++
 		}
@@ -162,22 +193,23 @@ func (rv *review) document(retired []string) (ReviewDoc, error) {
 	return doc, nil
 }
 
-func (x *reviewed) lines(now time.Time, n entryNamer, at int) ([]string, error) {
+func (x *reviewed) lines(now time.Time, n entryNamer, at int) (lines []string, regains []Regain, err error) {
 	switch x.retire {
 	case retireCosigned:
-		return []string{"The record " + x.id + " was also signed by " + roleKeyWords(x.rev.Role) + " of the policy, so no retire is offered for it."}, nil
+		return []string{"The record " + x.id + " was also signed by " + roleKeyWords(x.rev.Role) + " of the policy, so no retire is offered for it."}, nil, nil
 	case retireStays:
-		return []string{"The record " + x.id + " can't be retired here, because it holds a retire or its retire needs more than 1 admin key's signature or a recovery key. Its entries stay in force on a server that holds it, and you give the access back by issuing it again, for example with a new certificate or key."}, nil
+		return []string{"The record " + x.id + " can't be retired here, because it holds a retire or its retire needs more than 1 admin key's signature or a recovery key. Its entries stay in force on a server that holds it, and you give the access back by issuing it again, for example with a new certificate or key."}, nil, nil
 	case retireSigned:
-		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and Tilism Access posts it again on each run."}, nil
+		return []string{"This device signed the retire of the record " + x.id + ", which the coordination service has not stored yet, and Tilism Access posts it again on each run."}, nil, nil
 	}
 	heads, err := x.headlines(n, at)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []string
 	for _, h := range heads {
 		out = append(out, h.text)
+		regains = append(regains, h.regain)
 	}
 	out = append(out, "The dropped key's record "+x.id+caseText[bundle.CaseNoSigner])
 	for i, t := range x.rev.Add.All() {
@@ -186,7 +218,7 @@ func (x *reviewed) lines(now time.Time, n entryNamer, at int) ([]string, error) 
 		}
 		who, what, err := n.words(t, entryPlace{record: at, entry: i})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		line := "An entry revokes " + who + " (" + what + ")" + entryFields(t) + "."
 		if x.quiet[i] {
@@ -194,7 +226,7 @@ func (x *reviewed) lines(now time.Time, n entryNamer, at int) ([]string, error) 
 		}
 		out = append(out, line)
 	}
-	return out, nil
+	return out, regains, nil
 }
 
 func roleKeyWords(role string) string {

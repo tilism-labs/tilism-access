@@ -192,6 +192,7 @@ func (r revocation) revokeKey(ctx context.Context, label string, next []string) 
 	quoted := canon.Quote([]byte(label))
 	say(r.p.Admin.Out, "Posted the revocation of the key %s to the coordination service. Hosts apply it once the policy without the key reaches them.\n", quoted)
 	r.s.Require = require
+	r.s.KeepTerminalRecord(bundle.RecordID(rec.entry.GetObject()))
 	if err := keys.Saved(r.p.Admin.Err, keys.Save(r.owner, *r.s)); err != nil {
 		return dropped{}, AfterRecordError{Err: fmt.Errorf("%w, so the key %s is not marked and the policy without it was not published: %w", ErrMarkNotSaved, quoted, err)}
 	}

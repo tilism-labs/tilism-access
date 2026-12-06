@@ -160,7 +160,7 @@ func (a Admin) joinAdminKey(ctx context.Context, flags machine.OwnerKey) (ssh.Pu
 	if flags.App {
 		return a.appPublicKey(ctx, appAdminKeyRole)
 	}
-	return readKeyLine(flags.Pub)
+	return ReadKeyLine(flags.Pub)
 }
 
 func (a Admin) pinJoinKeys(ctx context.Context, flags machine.OwnerKey, admin ssh.PublicKey) (JoinKeys, error) {

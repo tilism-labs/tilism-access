@@ -230,7 +230,7 @@ func (a Admin) AppRecoveryGate(ctx context.Context, k Key) (*gate.Gate, error) {
 // appRecoveryOpenRefusal is the error of the recovery key file at path when an opening of the app's recovery failed: 3 wrong
 // passphrases say so with the path, and any other error is said as it is.
 func appRecoveryOpenRefusal(path string, err error) error {
-	if errors.Is(err, ErrRecoveryPassphraseWrong) {
+	if errors.Is(err, ErrPassphraseWrong) {
 		return fmt.Errorf("%w for the key file %s, so the recovery key signed nothing more. Find the passphrase that was saved with the recovery key, and recover again", err, path)
 	}
 	return fmt.Errorf("the recovery key file %s did not sign: %w", path, err)
@@ -248,6 +248,30 @@ func RecoveredAppState(own AppRecoveryKeys, recovery Key, admin policydoc.AdminK
 	app.Staged = true
 	s := State{Keys: []Key{app, recovery}, ReadKeyStaged: true, RecoveryForm: RecoveryFormApp, Tenant: acct.Tenant, CoordinatorURL: acct.URL, CoordinatorPin: acct.Pin}
 	s.SetReadHelper(own.Read)
+	return s, nil
+}
+
+// IsTerminalRecovery reports whether s is the state that the terminal's form of a recovery of acct from recovery wrote: a
+// recovery's state with a read key that no signer helper holds. Only such a state is taken over ([State.AppTakeover]).
+func (s State) IsTerminalRecovery(acct Account, recovery ssh.PublicKey) bool {
+	ok, err := s.recoveredFrom(acct, recovery)
+	return err == nil && ok && s.RecoveryForm == RecoveryFormTerminal && s.ReadKey != "" && s.ReadKeyStore != helperReadKeyStore
+}
+
+// AppTakeover is s as the app's form writes it when it takes over the terminal's recovery: own's admin key is staged with the
+// recovery key under admin's label and kind, and the terminal's sealed read key and seal key leave the state. The caller follows
+// the head ([State.Follow]), saves, and then ends the terminal's keys ([Admin.RetireDevice] of s).
+func (s State) AppTakeover(own AppRecoveryKeys, recovery Key, admin policydoc.AdminKey) (State, error) {
+	if s.RecoveryForm != RecoveryFormTerminal {
+		return State{}, fmt.Errorf("keys: a state of the recovery form %q is not the terminal's, so nothing was taken over", s.RecoveryForm)
+	}
+	app, err := RecoveredAppState(own, recovery, admin, s.Account())
+	if err != nil {
+		return State{}, err
+	}
+	s.Keys, s.ReadKey, s.ReadKeyStore, s.ReadKeySigner = app.Keys, app.ReadKey, app.ReadKeyStore, app.ReadKeySigner
+	s.SealKey, s.ReadKeyStaged, s.RecoveryForm = app.SealKey, app.ReadKeyStaged, app.RecoveryForm
+	s.Removing, s.Require = nil, 0
 	return s, nil
 }
 
@@ -342,7 +366,7 @@ var errSetupCutShort = errors.New("this device began setting up this account wit
 
 var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the Tilism Access app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tilism --state DIR) to recover in the terminal")
 
-var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, such as the sealed read key that a recovery in the terminal writes, and the app's recovery never takes such a state over, so nothing was written. Finish that recovery with tilism init --recover --key FILE in the terminal, or use another state directory (tilism --state DIR) to recover with the app")
+var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, and the app's recovery takes over no such state but the one that a recovery in the terminal writes, so nothing was written. Finish that recovery with tilism init --recover --key FILE in the terminal, or use another state directory (tilism --state DIR) to recover with the app")
 
 // CheckRecoverable reports whether this state is what a recovery of acct from backup would make (done), so that a run cut short
 // is finished, and is nil for a directory with no state. A recovery's state whose read key a signer helper holds is the app's
@@ -359,7 +383,8 @@ func (s State) CheckRecoverable(acct Account, backup ssh.PublicKey) (done bool, 
 
 // CheckAppRecoverable is [State.CheckRecoverable] for the app's form of `tilism init --recover`: it reports whether this state
 // is what that form's step 5 writes, so that a rerun goes on at step 6 (resumed), and is nil for a directory with no state. A
-// recovery's state with a read key that no signer helper holds is [errOtherReadKeyState].
+// recovery's state with a read key that no signer helper holds is [errOtherReadKeyState]. The form takes the terminal's state
+// over before it asks this ([State.IsTerminalRecovery]).
 func (s State) CheckAppRecoverable(acct Account, recovery ssh.PublicKey) (resumed bool, err error) {
 	if resumed, err = s.recoveredFrom(acct, recovery); err != nil || !resumed {
 		return false, err

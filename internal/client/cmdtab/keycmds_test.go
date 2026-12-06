@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +23,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
@@ -156,15 +159,39 @@ func TestKeyAddTakesThePublicKeyFileOfItsFlag(t *testing.T) {
 	}
 }
 
-func TestKeyUnlockTakesNoArgumentsAndAnUnaskableLockedKeyExits77(t *testing.T) {
+func sealedReadKey(t *testing.T, owner string) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secretstore.EncryptKey(pem.EncodeToMemory(block), []byte("a passphrase of the test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.WriteNewKeyFile(filepath.Join(owner, keys.SealedReadKeyFile), sealed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeyUnlockExitCodes(t *testing.T) {
 	tests := []struct {
-		name string
-		args []string
-		code int
-		says string
+		name         string
+		args         []string
+		askpassFails bool
+		code         int
+		stdout       string
+		says         string
 	}{
-		{"an argument", []string{"key", "unlock", "mac"}, ExitUsage, "key unlock takes no arguments"},
-		{"no way to ask", []string{"key", "unlock"}, ExitLocked, "tilism key unlock"},
+		{name: "an argument", args: []string{"key", "unlock", "mac"}, code: ExitUsage, says: "key unlock takes no arguments"},
+		{name: "no way to ask", args: []string{"key", "unlock"}, code: ExitLocked, says: "tilism key unlock"},
+		{name: "no way to ask with --json", args: []string{"key", "unlock", "--json"}, code: ExitLocked, says: "tilism key unlock"},
+		{name: "a cancelled askpass with --json is a stop", args: []string{"key", "unlock", "--json"}, askpassFails: true, code: ExitLook,
+			stdout: `{"v":1,"outcome":null,"until":null,"stop":"cancelled"}` + "\n", says: "askpass program that failed"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,9 +200,19 @@ func TestKeyUnlockTakesNoArgumentsAndAnUnaskableLockedKeyExits77(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			askpass := ""
+			if tc.askpassFails {
+				askpass = filepath.Join(dir, "askpass")
+				if err := os.WriteFile(askpass, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a script that the test runs
+					t.Fatal(err)
+				}
+			}
 			getenv := func(k string) string {
-				if k == "XDG_CONFIG_HOME" {
+				switch k {
+				case "XDG_CONFIG_HOME":
 					return dir
+				case "SSH_ASKPASS":
+					return askpass
 				}
 				return ""
 			}
@@ -183,13 +220,17 @@ func TestKeyUnlockTakesNoArgumentsAndAnUnaskableLockedKeyExits77(t *testing.T) {
 				Keys:    []keys.Key{{Label: "mac", Pub: publicKeyLine(t)}},
 				ReadKey: publicKeyLine(t), ReadKeyStore: "passphrase",
 			}
-			if err := keys.Save(filepath.Join(dir, "tilism", "owner"), state); err != nil {
+			owner := filepath.Join(dir, "tilism", "owner")
+			if err := keys.Save(owner, state); err != nil {
 				t.Fatal(err)
+			}
+			if tc.askpassFails {
+				sealedReadKey(t, owner)
 			}
 			var out, errOut bytes.Buffer
 			env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
-			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || !strings.Contains(errOut.String(), tc.says) || out.Len() != 0 {
-				t.Errorf("%q = %d, stdout %q, stderr %q, want %d, no stdout and %q", tc.args, code, out.String(), errOut.String(), tc.code, tc.says)
+			if code := Dispatch(t.Context(), Commands(), env, tc.args); code != tc.code || !strings.Contains(errOut.String(), tc.says) || out.String() != tc.stdout {
+				t.Errorf("%q = %d, stdout %q, stderr %q, want %d, stdout %q and %q", tc.args, code, out.String(), errOut.String(), tc.code, tc.stdout, tc.says)
 			}
 		})
 	}

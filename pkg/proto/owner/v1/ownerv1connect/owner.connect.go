@@ -86,6 +86,8 @@ const (
 	OwnerServiceListCandidateGrantsProcedure = "/tilism.access.owner.v1.OwnerService/ListCandidateGrants"
 	// OwnerServiceRevealInviteProcedure is the procedure name of the OwnerService's RevealInvite RPC.
 	OwnerServiceRevealInviteProcedure = "/tilism.access.owner.v1.OwnerService/RevealInvite"
+	// OwnerServiceGetSignUpProcedure is the procedure name of the OwnerService's GetSignUp RPC.
+	OwnerServiceGetSignUpProcedure = "/tilism.access.owner.v1.OwnerService/GetSignUp"
 	// OwnerServiceSignUpProcedure is the procedure name of the OwnerService's SignUp RPC.
 	OwnerServiceSignUpProcedure = "/tilism.access.owner.v1.OwnerService/SignUp"
 	// OwnerServiceRegisterNotificationsProcedure is the procedure name of the OwnerService's
@@ -390,6 +392,14 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("RevealInvite"),
 			Procedure:  OwnerServiceRevealInviteProcedure,
+		}
+	})
+	ownerServiceGetSignUpSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("GetSignUp"),
+			Procedure:        OwnerServiceGetSignUpProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 	ownerServiceSignUpSpec = sync.OnceValue(func() connect.Spec {
@@ -698,6 +708,10 @@ type OwnerServiceClient interface {
 	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
 	// only reads are NO_SIDE_EFFECTS.
 	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
+	// GetSignUp says how the coordinator makes accounts, so that a device asks before it opens a sign-in that the coordinator
+	// would refuse. It takes no token and no tenant, as SignUp does, because it names no tenant and changes nothing. The
+	// NO_SIDE_EFFECTS marking only says that the call changes nothing.
+	GetSignUp(context.Context, *v1.GetSignUpRequest) (*v1.GetSignUpResponse, error)
 	// SignUp makes a managed tenant that already holds its anchor, from a one-use sign-up code, its PKCE verifier and the
 	// signature of each admin key of the anchor over the sign-up claims, in the namespace tlmaccess-signup. It takes no
 	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
@@ -886,6 +900,10 @@ type OwnerServiceHandler interface {
 	// RevealInvite stores 1 owner device's reveal nonce for a joined invite. It writes, so it has no idempotency level:
 	// only reads are NO_SIDE_EFFECTS.
 	RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error)
+	// GetSignUp says how the coordinator makes accounts, so that a device asks before it opens a sign-in that the coordinator
+	// would refuse. It takes no token and no tenant, as SignUp does, because it names no tenant and changes nothing. The
+	// NO_SIDE_EFFECTS marking only says that the call changes nothing.
+	GetSignUp(context.Context, *v1.GetSignUpRequest) (*v1.GetSignUpResponse, error)
 	// SignUp makes a managed tenant that already holds its anchor, from a one-use sign-up code, its PKCE verifier and the
 	// signature of each admin key of the anchor over the sign-up claims, in the namespace tlmaccess-signup. It takes no
 	// token, because the call makes the tenant. It spends a code and makes a tenant, so it has no idempotency level: only
@@ -1017,6 +1035,7 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceListChangesSpec(), Handler: adapter.listChanges},
 		connect.Method{Spec: ownerServiceListCandidateGrantsSpec(), Handler: adapter.listCandidateGrants},
 		connect.Method{Spec: ownerServiceRevealInviteSpec(), Handler: adapter.revealInvite},
+		connect.Method{Spec: ownerServiceGetSignUpSpec(), Handler: adapter.getSignUp},
 		connect.Method{Spec: ownerServiceSignUpSpec(), Handler: adapter.signUp},
 		connect.Method{Spec: ownerServiceRegisterNotificationsSpec(), Handler: adapter.registerNotifications},
 		connect.Method{Spec: ownerServiceUnregisterNotificationsSpec(), Handler: adapter.unregisterNotifications},
@@ -1167,6 +1186,10 @@ func (UnimplementedOwnerServiceHandler) ListCandidateGrants(context.Context, *v1
 
 func (UnimplementedOwnerServiceHandler) RevealInvite(context.Context, *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.RevealInvite is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) GetSignUp(context.Context, *v1.GetSignUpRequest) (*v1.GetSignUpResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.GetSignUp is not implemented")
 }
 
 func (UnimplementedOwnerServiceHandler) SignUp(context.Context, *v1.SignUpRequest) (*v1.SignUpResponse, error) {
@@ -1520,6 +1543,14 @@ func (c *ownerServiceClient) ListCandidateGrants(ctx context.Context, req *v1.Li
 func (c *ownerServiceClient) RevealInvite(ctx context.Context, req *v1.RevealInviteRequest) (*v1.RevealInviteResponse, error) {
 	var res v1.RevealInviteResponse
 	if err := c.client.CallUnary(ctx, ownerServiceRevealInviteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) GetSignUp(ctx context.Context, req *v1.GetSignUpRequest) (*v1.GetSignUpResponse, error) {
+	var res v1.GetSignUpResponse
+	if err := c.client.CallUnary(ctx, ownerServiceGetSignUpSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2109,6 +2140,18 @@ func (h ownerServiceHandler) revealInvite(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.RevealInvite(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) getSignUp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetSignUpRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetSignUp(ctx, &req)
 	if err != nil {
 		return err
 	}

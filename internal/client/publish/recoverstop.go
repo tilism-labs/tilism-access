@@ -24,14 +24,16 @@ const (
 	stopLostReadKey = "lost-read-key"
 	stopNewKey      = "new-key"
 	stopStateInUse  = "state-in-use"
-	stopService     = "service"
-	stopSigner      = "signer"
-	stopState       = "state"
-	stopDeclined    = "declined"
-	stopNoRecovery  = "helper-no-recovery"
-	stopRemovalHeld = "removal-held"
-	stopKeptChange  = "kept-change"
-	stopRefused     = "refused"
+	// stopTerminalPublished is a terminal's recovery that the app does not take over, because its keys may be in the account.
+	stopTerminalPublished = "terminal-published"
+	stopService           = "service"
+	stopSigner            = "signer"
+	stopState             = "state"
+	stopDeclined          = "declined"
+	stopNoRecovery        = "helper-no-recovery"
+	stopRemovalHeld       = "removal-held"
+	stopKeptChange        = "kept-change"
+	stopRefused           = "refused"
 	// stopMethodKept is a sign-in method that the drops of methods picked and could not remove.
 	stopMethodKept = "method-kept"
 	// stopOtherAccount is a key list that FILE's key signed, or a head that the walk reaches, for another tenant than
@@ -74,6 +76,7 @@ var stopIDs = stopTable{
 	{errAppRecoverLostReadAlone, stopLostReadKey},
 	{errRecoveryDoneThenRemoved, stopNewKey},
 	{errStateInUse, stopStateInUse},
+	{errTerminalPublished, stopTerminalPublished},
 	{errAppRecoverNoVerdict, stopService},
 	{errAppRecoverNoRecoveryCall, stopNoRecovery},
 	{errRemovalHeld, stopRemovalHeld},

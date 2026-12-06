@@ -517,16 +517,50 @@ func (j *agentJourney) sshRoutine(ctx context.Context) error {
 	})
 }
 
-type agentLogin struct{ target, certPath string }
+type agentLogin struct {
+	target, certPath string
+	options          []string
+}
 
 func (j *agentJourney) approvedLogin() (agentLogin, error) {
 	path, err := localstate.ApprovedCertFile(j.agentDir(), approvedAccount, journeyHost)
-	return agentLogin{approvedAccount + "@" + journeyHost, path}, err
+	return agentLogin{target: approvedAccount + "@" + journeyHost, certPath: path}, err
 }
 
 func (j *agentJourney) routineLogin() (agentLogin, error) {
 	path, err := localstate.RoutineCertFile(j.agentDir(), routineAlias)
-	return agentLogin{routineAlias, path}, err
+	return agentLogin{target: routineAlias, certPath: path}, err
+}
+
+var carriedOptions = []string{
+	"hostname", "port", "hostkeyalias", "hostkeyalgorithms", "identityfile", "identityagent", "userknownhostsfile",
+	"globalknownhostsfile", "stricthostkeychecking", "updatehostkeys", "verifyhostkeydns", "knownhostscommand", "forwardagent",
+}
+
+func (j *agentJourney) explicitRoutineLogin(ctx context.Context, approved, routine agentLogin) (agentLogin, error) {
+	ctx, cancel := context.WithTimeout(ctx, stepRunTimeout)
+	defer cancel()
+	out, err := runSSH(ctx, j.agent.Environ(), approved.target, "-G", "-F", sshconfig.ConfigPath(j.agentDir()), "-o", "BatchMode=yes", approved.target)
+	if err != nil {
+		return agentLogin{}, fmt.Errorf("%w%s", err, j.ensureFailure())
+	}
+	resolved := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		key, value, ok := strings.Cut(line, " ")
+		if _, seen := resolved[key]; ok && !seen {
+			resolved[key] = value
+		}
+	}
+	if resolved["hostkeyalias"] != journeyHost {
+		return agentLogin{}, fmt.Errorf("the config holds no block for %s, which the routine login takes its options from: ssh -G gave the host key alias %q, want %s", approved.target, resolved["hostkeyalias"], journeyHost)
+	}
+	options := []string{"IdentitiesOnly=yes", "CertificateFile=" + routine.certPath}
+	for _, name := range carriedOptions {
+		if value, ok := resolved[name]; ok {
+			options = append(options, name+"="+value)
+		}
+	}
+	return agentLogin{target: routineAccount + "@" + journeyHost, certPath: routine.certPath, options: options}, nil
 }
 
 func (j *agentJourney) ownerNarrows(ctx context.Context) error {
@@ -641,6 +675,9 @@ func (j *agentJourney) hostRefusesRevokedCertificates(ctx context.Context) error
 	if err != nil {
 		return err
 	}
+	if routine, err = j.explicitRoutineLogin(ctx, approved, routine); err != nil {
+		return err
+	}
 	for _, login := range []agentLogin{approved, routine} {
 		if err := j.requireRefused(ctx, login, j.host.revokedByFile(ssh.FingerprintSHA256(key))); err != nil {
 			return fmt.Errorf("the login %s: %w", login.target, err)
@@ -669,7 +706,7 @@ func (j *agentJourney) requireRefused(ctx context.Context, login agentLogin, pro
 		return err
 	}
 	var exit *exec.ExitError
-	switch _, err := sshAs(ctx, j.agent.Environ(), sshconfig.ConfigPath(j.agentDir()), login.target); {
+	switch _, err := sshAs(ctx, j.agent.Environ(), sshconfig.ConfigPath(j.agentDir()), login.target, login.options...); {
 	case err == nil:
 		return fmt.Errorf("ssh logged in, and the certificate has to be refused for %s", proof.cause)
 	case !errors.As(err, &exit) || exit.ExitCode() != sshRefused:
@@ -893,9 +930,12 @@ func TestTheNarrowingTakesOutOnlyTheRoutineGrant(t *testing.T) {
 func TestSSHAsTakesTheAccountFromStandardOutputAlone(t *testing.T) {
 	for _, c := range []struct {
 		name, script, want, wantErr string
+		options                     []string
 	}{
-		{"a login that prints a renewal on standard error", "echo 'tilism: certificate for build.web1 until 10:00' >&2\necho build", "build", ""},
-		{"a login that is refused", "echo 'Permission denied (publickey).' >&2\nexit 255", "", "Permission denied"},
+		{name: "a login that prints a renewal on standard error", script: "echo 'tilism: certificate for build.web1 until 10:00' >&2\necho build", want: "build"},
+		{name: "a login that is refused", script: "echo 'Permission denied (publickey).' >&2\nexit 255", wantErr: "Permission denied"},
+		{name: "a login with options", script: `echo "$@"`, options: []string{"IdentitiesOnly=yes", "CertificateFile=/c"},
+			want: "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o CertificateFile=/c build@web1 id -un"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -903,7 +943,7 @@ func TestSSHAsTakesTheAccountFromStandardOutputAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir)
-			got, err := sshAs(t.Context(), []string{"PATH=" + dir}, "/dev/null", "build@web1")
+			got, err := sshAs(t.Context(), []string{"PATH=" + dir}, "/dev/null", "build@web1", c.options...)
 			if c.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 					t.Fatalf("sshAs = %q, %v, want an error that holds %q", got, err, c.wantErr)

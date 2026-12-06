@@ -32,9 +32,10 @@ var errNoHeadToEdit = errors.New("no policy is published yet, so there is no hea
 
 var errAdoptedFirst = errors.New("this device recorded a publish whose answer was lost, so nothing was built or signed. Run it again")
 
-// PublishAppEdit publishes the 1 edit of policy.yaml that build makes for the owner change id, over the head it followed, with
-// no question asked. While another run's kept pair or a staged change waits, it is [WaitOtherChanges] and nothing is written or
-// signed. An agent's removal is signed and posted between the approval and the send.
+// PublishAppEdit publishes the 1 edit of policy.yaml that build makes for the owner change id, or for no change when id is ""
+// ([Publisher.PublishBreakGlass]), over the head it followed, with no question asked. While another run's kept pair or a staged
+// change waits, it is [WaitOtherChanges] and nothing is written or signed. An agent's removal is signed and posted between the
+// approval and the send.
 func (p Publisher) PublishAppEdit(ctx context.Context, id string, build AppEdit) (AppResult, error) {
 	if err := checkLife(p.Life); err != nil {
 		return AppResult{}, err
@@ -76,7 +77,7 @@ func (p Publisher) publishAppEdit(ctx context.Context, paths localstate.Paths, s
 	pl.ownerChange = id
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	switch kept, err := changes.Read(ctx, file); {
-	case err == nil && kept.OwnerChange == id:
+	case err == nil && id != "" && kept.OwnerChange == id:
 		return p.publishKept(ctx, paths, service, s, pl, file, kept)
 	case err == nil:
 		return p.keptBeside(s, pl, kept)

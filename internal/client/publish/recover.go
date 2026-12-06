@@ -548,6 +548,7 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan re
 		return err
 	}
 	s.ClearRecoveryLost()
+	s.ClearRecoveryKept()
 	if err := keys.Saved(p.Admin.Err, keys.Save(in.Paths.Owner, s)); err != nil {
 		return err
 	}

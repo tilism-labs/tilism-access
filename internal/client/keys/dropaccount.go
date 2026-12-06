@@ -72,7 +72,7 @@ func (a Admin) droppable(in machine.SetupInput, s State) (Key, error) {
 	if err := a.checkLabel(in.Owner.Label); err != nil {
 		return Key{}, err
 	}
-	pub, err := readKeyLine(in.Owner.Pub)
+	pub, err := ReadKeyLine(in.Owner.Pub)
 	if err != nil {
 		return Key{}, err
 	}

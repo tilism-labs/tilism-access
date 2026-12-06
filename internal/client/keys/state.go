@@ -116,7 +116,7 @@ type State struct {
 	Dismissed   []Dismissal    `json:"restore_dismissed,omitempty"`
 	RemovalWalk *RemovalWalk   `json:"removal_walk,omitempty"`
 	// RecoveryKept is the IDs of the drops' records, written in the same write as the signed drops and outliving the records. A
-	// record whose ID is kept is never signed or carried again.
+	// record whose ID is kept is never signed or carried again, so the app's form posts none that the terminal's form posted.
 	RecoveryKept []KeptRecord `json:"recovery_kept,omitempty"`
 	// HostKeyDocs is the host key document that this device keeps for each host that hosts.json holds no record of, so that a
 	// device that enrolled no server still holds each server's document. A host with a record in hosts.json keeps its document

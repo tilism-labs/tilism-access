@@ -418,3 +418,37 @@ func TestAddOwnerGrantWritesOneGrantForOneServerAndLeavesTheRestOfTheFile(t *tes
 		})
 	}
 }
+
+func TestAddBreakGlassAddsTheKeyOnceAndKeepsTheFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		want    []string
+		wantErr error
+	}{
+		{name: "a file with no list", file: "# my servers\nhosts: {}\n", want: []string{botKey}},
+		{name: "a file with a list", file: "hosts: {}\nbreak_glass: [\"" + otherKey + "\"]\n", want: []string{otherKey, botKey}},
+		{name: "a key that the list holds already", file: "hosts: {}\nbreak_glass: [\"" + botKey + " old laptop\"]\n", wantErr: ErrBreakGlassListed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AddBreakGlass([]byte(tc.file), botKey)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("AddBreakGlass = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			f, found := Decode(got)
+			if len(found) != 0 {
+				t.Fatalf("the result does not read as a policy file: %v\n%s", found, got)
+			}
+			if lines := breakGlassLines(f); !slices.Equal(lines, tc.want) {
+				t.Errorf("the result lists %q, want %q\n%s", lines, tc.want, got)
+			}
+			if strings.Contains(tc.file, "# my servers") && !strings.Contains(string(got), "# my servers") {
+				t.Errorf("the comment was dropped:\n%s", got)
+			}
+		})
+	}
+}

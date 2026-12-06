@@ -110,7 +110,7 @@ var consoleMoveStops = stopTable{
 	{ErrConsolePairFirst, stopConsolePair},
 	{signer.ErrDeclined, stopDeclined},
 	{keys.ErrNotHeadRecoveryKey, stopOtherKey},
-	{keys.ErrRecoveryPassphraseWrong, stopNotSigned},
+	{keys.ErrPassphraseWrong, stopNotSigned},
 	{keys.ErrCallRecoveryPassphrase, stopNotSigned},
 }
 
