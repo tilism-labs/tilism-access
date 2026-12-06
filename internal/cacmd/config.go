@@ -42,6 +42,10 @@ type Config struct {
 	// StatusFile, when set, is the absolute path of the file that says which head the CA holds. It sits in the unit's
 	// RuntimeDirectory, outside the private state directory.
 	StatusFile string `json:"status_file,omitempty"`
+	// Hosted makes this the vendor's hosted CA, which serves every managed tenant from this 1 process under the relay key
+	// in RelayKeyFile. It makes each tenant's keys itself, so it names no Tenant, CAKeyFile or KeyCustody, and it has no
+	// StatusFile.
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // LoadConfig reads the config file at path as the user uid's. It refuses, with [ErrConfig], a file that is not exactly 1
@@ -65,6 +69,9 @@ func LoadConfig(path string, uid int) (Config, error) {
 
 // Validate refuses what a config must have before anything is opened.
 func (c Config) Validate() error {
+	if c.Hosted {
+		return c.validateHosted()
+	}
 	for _, f := range []struct{ name, value string }{
 		{"coordinator_url", c.CoordinatorURL}, {"coordinator_pin", c.CoordinatorPin}, {"tenant", c.Tenant},
 		{"key_custody", c.KeyCustody}, {"ca_key_file", c.CAKeyFile}, {"relay_key_file", c.RelayKeyFile}, {"state_dir", c.StateDir},
@@ -80,6 +87,31 @@ func (c Config) Validate() error {
 		return err
 	}
 	for _, p := range []struct{ name, value string }{{"metrics_file", c.MetricsFile}, {"status_file", c.StatusFile}} {
+		if p.value != "" && !filepath.IsAbs(p.value) {
+			return fmt.Errorf("%s is not an absolute path", p.name)
+		}
+	}
+	return nil
+}
+
+// validateHosted is [Config.Validate] for the hosted CA. It refuses a field that belongs to a customer's CA, so that a config
+// that mixes the 2 is never read as either.
+func (c Config) validateHosted() error {
+	for _, f := range []struct{ name, value string }{
+		{"coordinator_url", c.CoordinatorURL}, {"coordinator_pin", c.CoordinatorPin}, {"relay_key_file", c.RelayKeyFile}, {"state_dir", c.StateDir},
+	} {
+		if f.value == "" {
+			return fmt.Errorf("%s is required", f.name)
+		}
+	}
+	for _, f := range []struct{ name, value string }{
+		{"tenant", c.Tenant}, {"key_custody", c.KeyCustody}, {"ca_key_file", c.CAKeyFile}, {"status_file", c.StatusFile},
+	} {
+		if f.value != "" {
+			return fmt.Errorf("%s is for a customer's CA, and a hosted CA has none", f.name)
+		}
+	}
+	for _, p := range []struct{ name, value string }{{"relay_key_file", c.RelayKeyFile}, {"state_dir", c.StateDir}, {"metrics_file", c.MetricsFile}} {
 		if p.value != "" && !filepath.IsAbs(p.value) {
 			return fmt.Errorf("%s is not an absolute path", p.name)
 		}

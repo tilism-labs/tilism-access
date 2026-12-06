@@ -72,6 +72,7 @@ type fakeCoordinator struct {
 	spent    map[string]bool
 	polls    int
 	leases   int
+	leaseReq []*cav1.LeaseRequest
 	posts    []string
 }
 
@@ -191,16 +192,21 @@ func (c *fakeCoordinator) Lease(_ context.Context, r *cav1.LeaseRequest) (*cav1.
 	}
 	c.lease = fakeLease{id: r.GetLeaseId(), until: c.clock.now().Add(time.Minute)}
 	c.leases++
+	c.leaseReq = append(c.leaseReq, r)
 	return &cav1.LeaseResponse{}, nil
 }
 
 func (c *fakeCoordinator) GetPolicy(_ context.Context, r *cav1.CAServiceGetPolicyRequest) (*cav1.CAServiceGetPolicyResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r.GetVersion() < 1 || r.GetVersion() > uint64(len(c.docs)) {
+	version := r.GetVersion()
+	if r.Version == nil {
+		version = uint64(len(c.docs))
+	}
+	if version < 1 || version > uint64(len(c.docs)) {
 		return nil, connect.NewError(connect.CodeNotFound, "")
 	}
-	d := c.docs[r.GetVersion()-1]
+	d := c.docs[version-1]
 	return &cav1.CAServiceGetPolicyResponse{Policy: &commonv1.Entry{Object: d.Doc, Sigs: d.Sigs}}, nil
 }
 
@@ -223,6 +229,10 @@ func (c *fakeCoordinator) Poll(_ context.Context, r *cav1.PollRequest) (*cav1.Po
 		if j.result == nil {
 			resp.Jobs = append(resp.Jobs, j.job)
 		}
+	}
+	if len(resp.Jobs) > 0 && resp.Jobs[0].GetBind() != nil {
+		// The vendor tenant has no policy, and a poll with bind jobs names none.
+		resp.PolicyVersion, resp.PolicyHash = nil, nil
 	}
 	return resp, nil
 }

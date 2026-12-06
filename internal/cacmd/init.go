@@ -90,6 +90,9 @@ func MakeKeys(ctx context.Context, f KeyFiles, opts Options) (Keys, error) {
 // of its anchor when it holds no record yet, and returns the public lines of the 2 keys that are there. Init makes no key,
 // so a key that is gone is a refusal.
 func Init(ctx context.Context, cfg Config, seed Seed, opts Options) (Keys, error) {
+	if cfg.Hosted {
+		return Keys{}, fmt.Errorf("%w: the hosted CA has no seed, because each tenant's anchor comes from its bind job", ErrConfig)
+	}
 	files := cfg.KeyFiles()
 	if err := checkDir(files.StateDir, os.Geteuid()); err != nil {
 		return Keys{}, fmt.Errorf("state_dir: %w", err)

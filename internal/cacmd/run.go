@@ -51,7 +51,8 @@ type process struct {
 
 // Run starts the CA that cfg describes and serves until ctx ends, which is a clean stop (nil). It returns the start's
 // refusal, which is [ErrNoFirstHead] for a seed that no served head passes yet, or the error that stopped the relay, which
-// is [policydoc.ErrChain] for a follower that refuses its chain.
+// is [policydoc.ErrChain] for a follower that refuses its chain. A config with Hosted set runs the hosted CA
+// ([cahosted.Host]) instead, which ends only with its context or with the failure of its bind relay.
 func Run(ctx context.Context, cfg Config, log *slog.Logger, opts Options) error {
 	p, err := start(ctx, cfg, log, opts)
 	switch {
@@ -77,7 +78,13 @@ func start(ctx context.Context, cfg Config, log *slog.Logger, opts Options) (*pr
 	if cfg.MetricsFile != "" {
 		p.sink = &fileSink{m: p.metrics, path: cfg.MetricsFile, every: metricsEvery, log: log}
 	}
-	relay, err := p.build(ctx, cfg, opts, os.Geteuid())
+	var relay runner
+	var err error
+	if cfg.Hosted {
+		relay, err = p.buildHosted(ctx, cfg, opts, os.Geteuid())
+	} else {
+		relay, err = p.build(ctx, cfg, opts, os.Geteuid())
+	}
 	if err != nil {
 		return nil, errors.Join(err, p.close())
 	}

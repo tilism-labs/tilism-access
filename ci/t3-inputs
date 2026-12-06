@@ -19,6 +19,7 @@ internal/approver/
 internal/ca/
 internal/cacmd/
 internal/cahost/
+internal/cahosted/
 internal/cakey/
 internal/canon/
 internal/capped/

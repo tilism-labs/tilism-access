@@ -43,6 +43,7 @@ type counts struct {
 	passFailures uint64
 	ignored      map[string]uint64
 	leaseHeld    time.Duration
+	hosted       *hostedCounts
 }
 
 // metrics is the CA's counters, collected as a [ca.Observer], and is safe for concurrent use. The relay's loop reports
@@ -95,6 +96,9 @@ func (m *metrics) snapshot() counts {
 	defer m.mu.Unlock()
 	c := m.counts
 	c.judged, c.calls, c.ignored = maps.Clone(m.judged), maps.Clone(m.calls), maps.Clone(m.ignored)
+	if m.hosted != nil {
+		c.hosted = m.hosted.clone()
+	}
 	return c
 }
 
@@ -114,6 +118,9 @@ func (c counts) render() []byte {
 	family(&out, metricIgnored, "Revocation records that a completed pass ignored, by reason.", rows(c.ignored, func(r string) string { return label("reason", r) }))
 	family(&out, metricLeaseHeld, "Seconds that the CA held the tenant's lease, counted when each hold ends, at the next Lease or at the loss.",
 		[]row{{"", strconv.FormatFloat(c.leaseHeld.Seconds(), 'g', -1, 64)}})
+	if c.hosted != nil {
+		c.hosted.render(&out)
+	}
 	return out.Bytes()
 }
 

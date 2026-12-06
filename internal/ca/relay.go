@@ -74,33 +74,59 @@ type Relay struct {
 	lease   leaser
 	obs     Observer
 	log     *slog.Logger
+	// stepper is the relay's 1 batch: [Relay.step] for a customer's CA, and the hosted CA's steps for the vendor tenant
+	// and each tenant it hosts.
+	stepper func(ctx context.Context) error
+	// hosted, session, binder and hobs belong to the hosted CA's steps and are nil for the others.
+	hosted  Tenant
+	session *Session
+	binder  Binder
+	hobs    releases
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
 	jitter  func() float64
 }
 
-// NewRelay is the relay of c, with a lease ID of 16 random bytes that it keeps for its life, so that a restarted CA gets
-// the lease only once its last one has lapsed. The judge signs through [leasedSigner], so that no signature is made once
-// the lease has lapsed, however long the judge took to get there.
-func NewRelay(c RelayConfig) (*Relay, error) {
-	if c.Remote == nil || c.Chain == nil || c.Now == nil || c.Log == nil || c.Judge.Key == nil {
-		return nil, errors.New("ca: a relay needs a remote, a chain, a CA key, a clock and a logger")
+// newCore is the part common to every relay: a lease ID of 16 random bytes kept for its life, so that a restarted CA gets
+// the lease only once its last one has lapsed, and the leaser over it. headless is whether the leaser may send a Lease that
+// reports no head, which only the hosted CA's relays may.
+func newCore(remote *Remote, now func() time.Time, log *slog.Logger, obs Observer, headless bool) (*Relay, error) {
+	if remote == nil || now == nil || log == nil {
+		return nil, errors.New("ca: a relay needs a remote, a clock and a logger")
 	}
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		return nil, fmt.Errorf("ca: the lease ID: %w", err)
 	}
-	r := &Relay{remote: c.Remote, chain: c.Chain, leaseID: hex.EncodeToString(id), obs: observerOr(c.Observer), log: c.Log,
-		now: c.Now, sleep: retry.Sleep, jitter: retry.RandomFraction}
-	r.lease = leaser{remote: c.Remote, id: r.leaseID, now: c.Now, obs: r.obs, log: c.Log}
-	c.Judge.Heads, c.Judge.RelayKey = c.Chain, c.Remote.relayKey
-	c.Judge.Key = leasedSigner{Signer: c.Judge.Key, lease: &r.lease, now: c.Now}
-	j, err := New(c.Judge)
+	r := &Relay{remote: remote, leaseID: hex.EncodeToString(id), obs: observerOr(obs), log: log, hobs: nopReleases{},
+		now: now, sleep: retry.Sleep, jitter: retry.RandomFraction}
+	r.lease = leaser{remote: remote, id: r.leaseID, now: now, obs: r.obs, log: log, headless: headless}
+	r.stepper = r.step
+	return r, nil
+}
+
+// NewRelay is the relay of c. The judge signs through [leasedSigner], so that no signature is made once the lease has
+// lapsed, however long the judge took to get there.
+func NewRelay(c RelayConfig) (*Relay, error) {
+	if c.Chain == nil || c.Judge.Key == nil {
+		return nil, errors.New("ca: a relay needs a chain and a CA key")
+	}
+	r, err := newCore(c.Remote, c.Now, c.Log, c.Observer, false)
 	if err != nil {
 		return nil, err
 	}
-	r.judge = j
+	j, err := r.judgeFor(c.Judge, c.Chain)
+	if err != nil {
+		return nil, err
+	}
+	r.chain, r.judge = c.Chain, j
 	return r, nil
+}
+
+func (r *Relay) judgeFor(cfg Config, chain Chain) (*Judge, error) {
+	cfg.Heads, cfg.RelayKey = chain, r.remote.relayKey
+	cfg.Key = leasedSigner{Signer: cfg.Key, lease: &r.lease, now: r.now}
+	return New(cfg)
 }
 
 // Run relays until ctx ends, and returns nil then. A failure waits [retry.Backoff], or [unauthenticatedWait] for a token
@@ -139,7 +165,7 @@ func (r *Relay) renewOnce(ctx context.Context) {
 func (r *Relay) loop(ctx context.Context) error {
 	failed, logged := 0, ""
 	for {
-		err := r.step(ctx)
+		err := r.stepper(ctx)
 		r.lease.beat(r.now())
 		if ctx.Err() != nil {
 			return nil //nolint:nilerr // a step that ends with its context ending is the clean stop, whatever it returned
@@ -233,6 +259,12 @@ func (r *Relay) advance(ctx context.Context) (headRef, error) {
 // because the next Poll offers the job again and check 4 answers with the stored certificate. A lease that is not held when
 // the job is judged or signed, or that a call reports lost, ends the batch.
 func (r *Relay) answer(ctx context.Context, jobs []*cav1.Job) error {
+	return r.answerWith(ctx, jobs, r.judge.Judge)
+}
+
+type verdict func(ctx context.Context, job *cav1.AskJob, now time.Time) (Result, error)
+
+func (r *Relay) answerWith(ctx context.Context, jobs []*cav1.Job, decide verdict) error {
 	open := 0
 	for _, job := range jobs {
 		// A job that finished is progress, which a stuck loop never makes, so a long batch keeps the renewer going.
@@ -246,7 +278,7 @@ func (r *Relay) answer(ctx context.Context, jobs []*cav1.Job) error {
 		if !r.lease.held(now) {
 			return errNoLease
 		}
-		res, err := r.judge.Judge(ctx, ask, now)
+		res, err := decide(ctx, ask, now)
 		if errors.Is(err, errNoLease) {
 			return err
 		}
@@ -305,6 +337,9 @@ type leaser struct {
 	now    func() time.Time
 	obs    Observer
 	log    *slog.Logger
+	// headless lets the leaser send a Lease that names no head, for a relay that holds none: the vendor tenant's, which has
+	// no policy, and a hosted tenant's before the hosted CA has verified one.
+	headless bool
 
 	// send serialises the Leases, so that 2 never go out with 1 body in 1 second, which would be 1 call token and a
 	// replay to the coordinator.
@@ -372,14 +407,18 @@ func (l *leaser) take(ctx context.Context, fresh time.Duration) error {
 	head, recent, repeat, last := l.head, !l.sent.IsZero() && now.Sub(l.sent) >= 0 && now.Sub(l.sent) < fresh, now.Unix() == l.tried.Unix(), l.err
 	l.mu.Unlock()
 	switch {
-	case head.version == 0:
+	case head.version == 0 && !l.headless:
 		return errors.New("ca: no policy head to lease under")
 	case recent:
 		return nil
 	case repeat:
 		return last
 	}
-	err := l.remote.lease(ctx, &cav1.LeaseRequest{LeaseId: l.id, PolicyVersion: &head.version, PolicyHash: &head.hash})
+	req := &cav1.LeaseRequest{LeaseId: l.id}
+	if head.version != 0 {
+		req.PolicyVersion, req.PolicyHash = &head.version, &head.hash
+	}
+	err := l.remote.lease(ctx, req)
 	returned := l.now()
 	l.mu.Lock()
 	l.tried, l.err = returned, err
