@@ -1,6 +1,6 @@
 // Package audittest is a fake coordination service for the tests of the owner device's check of the activity log, serving
-// hash-chained rows under heads that a test audit-head [Key] signed. A test makes a coordinator that lies by changing what
-// [Log.Answer] returns before it serves it.
+// hash-chained rows under heads that a test audit-head [Key] signed and host documents from [Hosts]. A test makes a
+// coordinator that lies by changing what [Log.Answer] or a [Hosts] member returns before it serves it.
 package audittest
 
 import (
@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/pkg/auditlog"
+	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
 	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
@@ -148,8 +149,20 @@ func (l *Log) Answer(key Key, req *ownerv1.ListAuditRowsRequest) *ownerv1.ListAu
 // answer.
 type Answerer func(n int, req *ownerv1.ListAuditRowsRequest) (*ownerv1.ListAuditRowsResponse, error)
 
-// Server is the fake OwnerService. It answers GetCoordinatorKeys and ListAuditRows, and Unimplemented for every other
-// procedure.
+// Hosts is what the fake serves for the reads of a host's documents. A member that is nil, or that answers (nil, nil), is a
+// host that has no such document, answered as not_found.
+type Hosts struct {
+	Key    func(host string) (*commonv1.Signed, error)
+	Report func(host string) (*commonv1.Signed, error)
+	Logins func(req *ownerv1.ListLoginReportsRequest) (*ownerv1.ListLoginReportsResponse, error)
+}
+
+func Stored(report *commonv1.Signed, receivedAt uint64) *ownerv1.StoredReport {
+	return &ownerv1.StoredReport{Report: report, ReceivedAt: receivedAt}
+}
+
+// Server is the fake OwnerService. It answers GetCoordinatorKeys and ListAuditRows, the reads of a host's documents from the
+// [Hosts] that [Server.ServeHosts] gives it, and Unimplemented for every other procedure.
 type Server struct {
 	ownerv1connect.UnimplementedOwnerServiceHandler
 	keys   []string
@@ -158,6 +171,7 @@ type Server struct {
 	mu         sync.Mutex
 	calls      int
 	procedures []string
+	hosts      Hosts
 }
 
 // Start serves answer for ListAuditRows and the key lines keys as the audit-head keys, over TLS, until the test ends. It returns
@@ -211,6 +225,61 @@ func (s *Server) ListAuditRows(_ context.Context, req *ownerv1.ListAuditRowsRequ
 	s.calls++
 	s.mu.Unlock()
 	return s.answer(n, req)
+}
+
+func (s *Server) ServeHosts(h Hosts) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hosts = h
+}
+
+func (s *Server) served() Hosts {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hosts
+}
+
+func (s *Server) GetHostKey(_ context.Context, req *ownerv1.GetHostKeyRequest) (*ownerv1.GetHostKeyResponse, error) {
+	read := s.served().Key
+	if read == nil {
+		return nil, NotFound()
+	}
+	doc, err := read(req.GetHost())
+	if err != nil || doc == nil {
+		return nil, orNotFound(err)
+	}
+	return &ownerv1.GetHostKeyResponse{KeyDoc: doc}, nil
+}
+
+func (s *Server) GetHostReport(_ context.Context, req *ownerv1.GetHostReportRequest) (*ownerv1.GetHostReportResponse, error) {
+	read := s.served().Report
+	if read == nil {
+		return nil, NotFound()
+	}
+	report, err := read(req.GetHost())
+	if err != nil || report == nil {
+		return nil, orNotFound(err)
+	}
+	return &ownerv1.GetHostReportResponse{Report: report, ReceivedAt: 1}, nil
+}
+
+func (s *Server) ListLoginReports(_ context.Context, req *ownerv1.ListLoginReportsRequest) (*ownerv1.ListLoginReportsResponse, error) {
+	read := s.served().Logins
+	if read == nil {
+		return nil, NotFound()
+	}
+	page, err := read(req)
+	if err != nil || page == nil {
+		return nil, orNotFound(err)
+	}
+	return page, nil
+}
+
+func orNotFound(err error) error {
+	if err != nil {
+		return err
+	}
+	return NotFound()
 }
 
 func NotFound() error { return connect.NewError(connect.CodeNotFound, "no row yet") }

@@ -161,6 +161,13 @@ func TestBindBoundsTheKeysOverEveryTenant(t *testing.T) {
 			_, err := s.Bind(tenantN(2), newAnchor(t), epoch)
 			return err
 		}, 0, nil, ErrFull},
+		{"a promotion past the cap of current keys destroys the pending key", 10, 1, func(t *testing.T, s *Store) error {
+			mustBind(t, s, tenantN(1), epoch)
+			mustBind(t, s, tenantN(2), epoch)
+			mustPromote(t, s, tenantN(1))
+			p, _ := s.Pending(tenantN(2), epoch)
+			return s.Promote(t.Context(), tenantN(2), p.ID, anchorAt(p.Anchor))
+		}, 0, nil, ErrFull},
 		{"a tenant with a current key is not refused at the cap", 10, 1, func(t *testing.T, s *Store) error {
 			mustBind(t, s, tenantN(1), epoch)
 			mustPromote(t, s, tenantN(1))

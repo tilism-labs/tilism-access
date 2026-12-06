@@ -82,6 +82,7 @@ type Env struct {
 	Verifier sigdoc.Verifier
 	Policy   Policy
 	Archive  Archive
+	HostKeys HostKeys
 	Now      func() time.Time
 	Store    *Store
 }
@@ -98,17 +99,21 @@ const (
 )
 
 // Result is what a run found. Issued is every cert.issued row that the chain check read and the issuance check judged, in
-// ascending seq, with its sealed detail dropped and without the row that only anchors the chain.
+// ascending seq, without the row that only anchors the chain, and Outside counts the distinct logins under a CA that no verified
+// policy version named, shown as outside Tilism Access with no alarm.
 type Result struct {
 	Outcome Outcome
 	Refusal error
 	Issued  []auditlog.Row
 	Newest  uint64
+	Hosts   []HostResult
+	Outside int
 }
 
-// Run is 1 run through the issuance check for the state s, and returns the state it leaves, storing it in env.Store only when the
-// run completed its chain check, refused, or ended on a head of the coordinator's clock. The caller holds [keys.Admin.LockedState]
-// from the read of s to this call's return, and Run takes no lock. A refusal is no error: it is stored and returned as [Refused].
+// Run is 1 run through the login check for the state s, and returns the state it leaves, storing it in env.Store only when the
+// run completed its chain check, refused, or ended on a head of the coordinator's clock. The caller holds
+// [keys.Admin.LockedState] from the read of s to this call's return, and Run takes no lock. A refusal is no error: it is stored
+// and returned as [Refused].
 func Run(ctx context.Context, env Env, s State) (State, Result, error) { return env.run(ctx, s, false) }
 
 // Restart reads as a first check does and replaces the held head with the run's head once it chains, listing the gap, but keeps
@@ -120,13 +125,16 @@ func Restart(ctx context.Context, env Env, s State) (State, Result, error) {
 
 type run struct {
 	Env
-	restart bool
-	now     uint64
-	state   State
-	keys    []ssh.PublicKey
-	target  auditlog.Head
-	signed  SignedHead
-	issued  []auditlog.Row
+	restart  bool
+	now      uint64
+	state    State
+	keys     []ssh.PublicKey
+	target   auditlog.Head
+	signed   SignedHead
+	issued   []auditlog.Row
+	versions []version
+	logins   *loginCheck
+	outside  map[string]bool
 }
 
 func (e Env) run(ctx context.Context, s State, restart bool) (State, Result, error) {
@@ -170,6 +178,11 @@ func (r *run) execute(ctx context.Context) (Result, error) {
 		return Result{}, err
 	}
 	pending := r.state.unboundedDrops()
+	// Hosts are read before the head, so that a login that a report holds has its row under the head that is fetched next.
+	reads, err := r.readHosts(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	if err := r.loadKeys(ctx); err != nil {
 		return Result{}, err
 	}
@@ -200,7 +213,15 @@ func (r *run) execute(ctx context.Context) (Result, error) {
 	if err := r.checkIssuance(ctx, scope, newest, w.equal); err != nil {
 		return Result{}, err
 	}
-	res := Result{Outcome: Stored, Issued: r.issued, Newest: newest}
+	r.logins, r.outside = newLoginCheck(&r.state, r.Archive, r.versions), make(map[string]bool)
+	hosts, err := r.coverage(ctx, reads)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := r.release(); err != nil {
+		return Result{}, err
+	}
+	res := Result{Outcome: Stored, Issued: r.issued, Newest: newest, Hosts: hosts, Outside: len(r.outside)}
 	if w.equal {
 		res.Outcome = Unchanged
 	}
@@ -262,7 +283,19 @@ func (r *run) checkIssuance(ctx context.Context, sc scope, newest uint64, equal 
 			return err
 		}
 	}
-	return r.state.dropKept(versions[len(versions)-1].hosts, r.now)
+	r.versions = versions
+	return nil
+}
+
+// release must run after coverage has moved the hosts' judged-through times. It drops the kept rows that the drop rules release
+// and the host entries that no listed host and no kept row needs.
+func (r *run) release() error {
+	listed := r.versions[len(r.versions)-1].hosts
+	if err := r.state.dropKept(listed, r.now); err != nil {
+		return err
+	}
+	r.state.pruneHosts(listed)
+	return nil
 }
 
 func last(versions []version) uint64 {

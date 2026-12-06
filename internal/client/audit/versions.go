@@ -22,17 +22,26 @@ type Archive interface {
 }
 
 type version struct {
-	number uint64
-	agents map[string]string
-	keys   map[string]bool
-	hosts  []string
-	ca     *RoutineCA
+	number  uint64
+	doc     policydoc.Doc
+	agents  map[string]string
+	keys    map[string]bool
+	hosts   []string
+	ca      *RoutineCA
+	signers map[string]bool
 }
 
 // readVersion is the version that doc holds. A key that is no key line can't be in a document that the follower verified, and
 // is an error.
 func readVersion(doc policydoc.Doc) (version, error) {
-	v := version{number: doc.Version, agents: make(map[string]string, doc.Agents.Len()), keys: make(map[string]bool, doc.Agents.Len())}
+	v := version{number: doc.Version, doc: doc, agents: make(map[string]string, doc.Agents.Len()), keys: make(map[string]bool, doc.Agents.Len()), signers: make(map[string]bool)}
+	signers, err := signerLines(doc)
+	if err != nil {
+		return version{}, fmt.Errorf("audit: policy version %d: %w", doc.Version, err)
+	}
+	for _, fp := range signers {
+		v.signers[fp] = true
+	}
 	for agent := range doc.Agents.All() {
 		fp, err := fingerprintOf(agent.Value.Key)
 		if err != nil {
@@ -51,6 +60,27 @@ func readVersion(doc policydoc.Doc) (version, error) {
 		v.ca = &RoutineCA{Fingerprint: fp, Operator: doc.RoutineCAOperator}
 	}
 	return v, nil
+}
+
+func signerLines(doc policydoc.Doc) ([]string, error) {
+	var lines []string
+	for _, k := range doc.AdminKeys.All() {
+		lines = append(lines, k.Key)
+	}
+	for d := range doc.Delegations.All() {
+		for _, k := range d.Value.Keys.All() {
+			lines = append(lines, k)
+		}
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		fp, err := fingerprintOf(line)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fp)
+	}
+	return out, nil
 }
 
 func fingerprintOf(line string) (string, error) {

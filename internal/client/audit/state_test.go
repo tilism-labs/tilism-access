@@ -230,7 +230,7 @@ func TestFailedSaveLeavesTheOldState(t *testing.T) {
 func TestEveryListIsCapped(t *testing.T) {
 	want := map[string]int{
 		".drop_bounds": MaxKeptRows, ".hosts": MaxHosts, ".kept": MaxKeptRows, ".routine_cas": MaxKeptRows,
-		".open.groups": MaxGroups, ".open.groups[].entries": MaxDetails,
+		".open.groups": MaxGroups, ".open.groups[].entries": MaxDetails, ".open.groups[].entries[].late": MaxLatePerEntry,
 		".hosts[].counts": MaxKeptRows, ".hosts[].judged": MaxKeptRows, ".hosts[].listed": MaxListed, ".hosts[].pending": MaxKeptRows,
 	}
 	if got := canon.Caps(reflect.TypeFor[State]()); !reflect.DeepEqual(got, want) {

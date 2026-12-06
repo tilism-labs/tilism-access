@@ -4,6 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -43,6 +46,20 @@ func (a *fakeArchive) Versions(_ context.Context, from uint64) ([]policydoc.Doc,
 
 func (a *fakeArchive) Prune(below uint64) error {
 	a.pruned = below
+	return nil
+}
+
+type fakeHostKeys struct {
+	kept    map[string]*hosts.KeptKeyDoc
+	dropped []ssh.PublicKey
+	saved   map[string]*hosts.KeptKeyDoc
+}
+
+func (f *fakeHostKeys) Kept(host string) *hosts.KeptKeyDoc { return f.kept[host] }
+func (f *fakeHostKeys) Dropped() []ssh.PublicKey           { return f.dropped }
+
+func (f *fakeHostKeys) Keep(docs map[string]*hosts.KeptKeyDoc) error {
+	f.saved = docs
 	return nil
 }
 

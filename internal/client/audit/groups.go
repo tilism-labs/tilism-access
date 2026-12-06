@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
 type Kind string
@@ -86,17 +87,35 @@ func (k Kind) Tier() (tier string, ok bool) {
 // Entry is the detail of 1 open entry: a member that its kind does not have is its zero value, and the group's kind decides
 // which are read. Times are UTC microseconds, and a time that the device has no value for is 0.
 type Entry struct {
-	Account   string `bundle:"account,omitempty"`
-	At        uint64 `bundle:"at"`
-	KeyID     string `bundle:"key_id,omitempty"`
-	Reason    string `bundle:"reason,omitempty"`
-	ReportKey string `bundle:"report_key,omitempty"`
-	SeqFrom   uint64 `bundle:"seq_from,omitempty"`
-	SeqTo     uint64 `bundle:"seq_to,omitempty"`
-	Serial    uint64 `bundle:"serial,omitempty,decimal"`
-	Since     uint64 `bundle:"since,omitempty"`
-	To        uint64 `bundle:"to,omitempty"`
+	Account   string      `bundle:"account,omitempty"`
+	At        uint64      `bundle:"at"`
+	KeyID     string      `bundle:"key_id,omitempty"`
+	Late      []LateLogin `bundle:"late,omitempty,max=500"`
+	Reason    string      `bundle:"reason,omitempty"`
+	ReportKey string      `bundle:"report_key,omitempty"`
+	SeqFrom   uint64      `bundle:"seq_from,omitempty"`
+	SeqTo     uint64      `bundle:"seq_to,omitempty"`
+	Serial    uint64      `bundle:"serial,omitempty,decimal"`
+	Since     uint64      `bundle:"since,omitempty"`
+	To        uint64      `bundle:"to,omitempty"`
 }
+
+// LateLogin is what the login check listed for a login of a report that a withheld run listed as missing and that a later run
+// read. It is kept in the run's entry and not in a group of its own, so that the run keeps its tier.
+type LateLogin struct {
+	Account string `bundle:"account"`
+	At      uint64 `bundle:"at"`
+	KeyID   string `bundle:"key_id"`
+	Reason  string `bundle:"reason,omitempty"`
+}
+
+const (
+	// MaxLatePerEntry is the most late logins of 1 entry, and MaxLate the most across all entries, so that a flood of late
+	// reports can't grow the state past its cap. A late login that [OpenSet.addLate] has no room for is listed in a group of its
+	// own, which over-reports and never hides it.
+	MaxLatePerEntry = hostreport.MaxBatch
+	MaxLate         = 4096
+)
 
 // Group is the open entries of 1 host, 1 kind and 1 UTC day, with their count and the details of the first 64 of them. A
 // flood on 1 host and 1 day grows Count and nothing else.
@@ -186,6 +205,39 @@ func (o *OpenSet) Add(host string, kind Kind, e Entry) error {
 	return nil
 }
 
+func (o OpenSet) lateCount() int {
+	n := 0
+	for _, g := range o.Groups {
+		for _, e := range g.Entries {
+			n += len(e.Late)
+		}
+	}
+	return n
+}
+
+// addLate adds l to the entry of the withheld run of host that lists the report seq of reportKey, and reports whether it did. It
+// does not when the owner dismissed the run, the run's entry has no detail, or the entry or the device holds all the late logins
+// that it may, and the caller then lists the login in a group of its own.
+func (o *OpenSet) addLate(host, reportKey string, seq uint64, l LateLogin) bool {
+	if o.lateCount() >= MaxLate {
+		return false
+	}
+	for gi := range o.Groups {
+		g := &o.Groups[gi]
+		if g.Host != host || g.Kind != KindWithheld {
+			continue
+		}
+		for ei := range g.Entries {
+			if e := &g.Entries[ei]; e.ReportKey == reportKey && e.SeqFrom <= seq && seq <= e.SeqTo && len(e.Late) < MaxLatePerEntry {
+				// The entry's list may be shared with the state that the run was given, so the append must copy.
+				e.Late = append(e.Late[:len(e.Late):len(e.Late)], l)
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Dismiss removes the group that id names, or the overflow alarm when it names that, and nothing else. An ID that no open
 // group has is [ErrNoGroup] and changes nothing.
 func (o *OpenSet) Dismiss(id string) error {
@@ -215,6 +267,9 @@ func (g Group) validate() error {
 		if e.ReportKey != "" && !names.ValidFingerprint(e.ReportKey) {
 			return fmt.Errorf("audit: group %s holds an entry whose report key is no fingerprint", g.ID())
 		}
+		if len(e.Late) > 0 && g.Kind != KindWithheld {
+			return fmt.Errorf("audit: group %s holds late logins, which only a withheld run takes", g.ID())
+		}
 	}
 	return nil
 }
@@ -222,6 +277,9 @@ func (g Group) validate() error {
 func (o OpenSet) validate() error {
 	if len(o.Groups) > MaxGroups {
 		return fmt.Errorf("audit: %d open groups, and the cap is %d", len(o.Groups), MaxGroups)
+	}
+	if n := o.lateCount(); n > MaxLate {
+		return fmt.Errorf("audit: %d late logins, and the cap is %d", n, MaxLate)
 	}
 	seen := make(map[string]bool, len(o.Groups))
 	for _, g := range o.Groups {

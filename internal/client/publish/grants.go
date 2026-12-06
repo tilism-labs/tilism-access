@@ -302,7 +302,7 @@ func (p Publisher) chainHeads(ctx context.Context, paths localstate.Paths, servi
 			continue
 		}
 		report := l.Report
-		if next, took := keepInRecord(store, server, store[server], l.Kept); took {
+		if next, took := KeepInRecord(store, server, store[server], l.Kept); took {
 			store[server], kept = next, true
 		}
 		base, chain, unconfirmed, err := reader.chainBase(ctx, server, served[server], report)

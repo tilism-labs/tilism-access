@@ -28,7 +28,8 @@ var ErrNoHead = errors.New("policyarchive: the follower's record holds no policy
 // archive before the record, so that a crash between the 2 never leaves a record that is ahead of the archive.
 type Store struct {
 	*followerstore.Store
-	dir string
+	dir   string
+	state string
 }
 
 var _ policydoc.Store = (*Store)(nil)
@@ -37,16 +38,34 @@ func New(owner string) *Store {
 	return &Store{
 		Store: followerstore.New(filepath.Join(owner, localstate.FollowerFile)),
 		dir:   filepath.Join(owner, localstate.AuditDir, dirName),
+		state: filepath.Join(owner, localstate.AuditDir, localstate.AuditStateFile),
 	}
 }
 
-// Save archives next's document and then makes the record's compare-and-save ([followerstore.Store.Save]). A refused save
-// leaves the document in the archive, where it is never read, because no document that the record's chain holds names its hash.
+// Save archives next's document, makes the record's compare-and-save ([followerstore.Store.Save]) and then bounds the archive
+// ([Store.boundUntilChecked]). A refused save leaves the document in the archive, where it is never read, because no document
+// that the record's chain holds names its hash.
 func (s *Store) Save(ctx context.Context, held uint64, next policydoc.Saved) error {
 	if err := s.Archive(next); err != nil {
 		return err
 	}
-	return s.Store.Save(ctx, held, next)
+	if err := s.Store.Save(ctx, held, next); err != nil {
+		return err
+	}
+	return s.boundUntilChecked(next.Version)
+}
+
+// boundUntilChecked keeps only the version of the record's head while the device has no audit state, because a first check
+// reads the newest version alone. Any state file, whatever it holds, ends the bound, so that a state that can't be read is
+// never made to lose versions that it needs.
+func (s *Store) boundUntilChecked(head uint64) error {
+	switch _, err := os.Lstat(s.state); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("policyarchive: %w", err)
+	}
+	return s.Prune(head)
 }
 
 // Archive writes the document of a record that holds a head. A caller that verified versions and keeps only the newest in

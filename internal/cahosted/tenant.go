@@ -120,7 +120,12 @@ func (t *tenantRun) HeadNamed(ctx context.Context, version uint64) (bool, error)
 		t.obs.Tried(TriedNone)
 		return false, ignoreGone(t.store.NoteTried(t.tenant, p.ID, version))
 	}
-	if err := t.store.Promote(ctx, t.tenant, p.ID, anchor); err != nil {
+	switch err := t.store.Promote(ctx, t.tenant, p.ID, anchor); {
+	case errors.Is(err, ErrFull):
+		// Promote destroyed the pending key, so the tenant holds no usable key and nothing is left to try.
+		t.obs.Tried(TriedFailed)
+		return false, nil
+	case err != nil:
 		return false, ignoreGone(err)
 	}
 	t.obs.Tried(TriedPromoted)

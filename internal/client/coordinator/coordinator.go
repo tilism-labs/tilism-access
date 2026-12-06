@@ -130,6 +130,20 @@ func BindHostedCA(ctx context.Context, s *svc.Service, tenant string, sign Signe
 	return call(ctx, s, tenant, readauth.CallHeader, sign, ownerv1connect.OwnerServiceClient.BindHostedCA, req)
 }
 
+// ListLoginReports returns the page of host's reports that req asks for, and ok false when the tenant has not enrolled the
+// host. The caller verifies each report under the host's key document, and takes nothing from a report's received_at but the
+// order of the page.
+func ListLoginReports(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.ListLoginReportsRequest) (page *ownerv1.ListLoginReportsResponse, ok bool, err error) {
+	resp, err := call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.ListLoginReports, req)
+	switch {
+	case connect.CodeOf(err) == connect.CodeNotFound:
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return resp, true, nil
+}
+
 func GetCoordinatorKeys(ctx context.Context, s *svc.Service, tenant string, sign Signer) (*ownerv1.GetCoordinatorKeysResponse, error) {
 	return call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.GetCoordinatorKeys, &ownerv1.GetCoordinatorKeysRequest{})
 }

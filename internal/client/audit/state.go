@@ -15,7 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/auditlog"
 )
 
-const StateFile = "state.json"
+const StateFile = localstate.AuditStateFile
 
 // Version is the format of the state that this build reads and writes. A file with another version is refused and never read
 // as a fresh state, because a fresh state makes the next run a first check.

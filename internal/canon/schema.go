@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -71,10 +72,31 @@ type field struct {
 	ptr bool
 }
 
-// compile memoises on the type so that a type that contains itself compiles, and the depth cap is what bounds a
-// document of such a type.
+// compiled holds the schema of every type that compile has built. Nothing writes to a node once compileType returns it, so
+// 1 schema per type serves every Encode and Decode.
+var compiled = struct {
+	sync.RWMutex
+	byType map[reflect.Type]*node
+}{byType: map[reflect.Type]*node{}}
+
+// compileType memoises on the type within 1 build so that a type that contains itself compiles, and the depth cap is
+// what bounds a document of such a type. A type that panics in compileType is never stored, so it panics on every call.
 func compile(t reflect.Type) *node {
-	return compileType(t, false, map[reflect.Type]*node{})
+	compiled.RLock()
+	n, ok := compiled.byType[t]
+	compiled.RUnlock()
+	if ok {
+		return n
+	}
+	n = compileType(t, false, map[reflect.Type]*node{})
+	compiled.Lock()
+	defer compiled.Unlock()
+	// 2 callers can build the same type at once; the first to store wins, so every caller gets the same schema.
+	if first, ok := compiled.byType[t]; ok {
+		return first
+	}
+	compiled.byType[t] = n
+	return n
 }
 
 func compileType(t reflect.Type, decimal bool, memo map[reflect.Type]*node) *node {

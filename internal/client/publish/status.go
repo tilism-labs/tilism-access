@@ -622,7 +622,7 @@ func keepInRecords(paths localstate.Paths, keeps []keyDocKeep) (unrecorded []key
 			}
 			continue
 		}
-		if next, took := keepInRecord(store, k.name, record, k.doc); took {
+		if next, took := KeepInRecord(store, k.name, record, k.doc); took {
 			store[k.name], changed = next, true
 		}
 	}

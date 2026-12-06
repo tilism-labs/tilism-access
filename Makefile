@@ -66,16 +66,19 @@ FUZZTIME ?= 30s
 # The images are built here, once, and the checks run with BUILD empty. A --build run is a cache hit for the layers but
 # still exports the image and names it, and 2 runs that name the same tag at once can fail with `image "...": already
 # exists` (seen with the containerd image store). Each service has its own tag, so the 1 build below names each once.
-# A CI VM has 3,584 MiB, and about 1 GiB of that is the guest's own, so the checks that run together must peak under
-# about 2.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous and tmpfs memory, the checks peak at
-# test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache and GOMEMLIMIT unset; see LINT_GOMEMLIMIT), vuln 1,320,
-# cross 647, and 540 or less for the rest.
+# A CI VM has 4,608 MiB (3,584 until 2026-11-27, #1662), and about 1 GiB of that is the guest's own, so the checks
+# that run together must peak under about 3.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous
+# and tmpfs memory, the checks peaked at test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache and GOMEMLIMIT
+# unset; see LINT_GOMEMLIMIT), vuln 1,320, cross 647, and 540 or less for the rest. The test has grown since: on
+# 2026-11-27 it ran alone for the last 14 minutes of a t0 and took the guest to 3,464 MiB, most of it
+# internal/client/publish's race binary, which peaks at about 2 GiB by itself (#1821).
 # 3 jobs ran as fast as 2, and the other checks one after another take about 440 s, less than the test alone, so 2 jobs
 # cost no time and leave at most 1 of them beside the test. T0_TEST_GOGC=25 makes the collector keep the heap, and the
 # race detector's shadow of it, small: in 2 runs the test peaked at 1,398 and 1,472 MiB instead of 2,183, and took about
 # 18% longer. The sums below take the higher run.
 # decode runs alone, before the rest, because it cannot be made to fit beside the test. On a cold cargo cache (a fresh
-# VM) it peaked at 1,795 MiB on 4 CPUs, and 1,795 + the test's 1,472 + 512 for subprocesses is 3,779 MiB, over the 3,584.
+# VM) it peaked at 1,795 MiB on 4 CPUs, and 1,795 + the test's 1,472 + 512 for subprocesses was 3,779 MiB, over the 3,584
+# guests of the time. The test's own peak has since passed 2 GiB, so the sum is over 4,608 too.
 # The peak is 1 rustc process, uniffi_bindgen's, at about 1.9 GiB, so fewer cargo jobs barely lower it: CARGO_BUILD_JOBS=2
 # peaked at 1,799 MiB and 1 at 1,605, which still leaves the sum 5 MiB over, and 1 job takes 302 s against 154. Cutting
 # the debug info of the dev profile did not lower it either (1,817 MiB). Running decode first costs its 154 s, and a

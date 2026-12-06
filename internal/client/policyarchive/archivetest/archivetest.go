@@ -5,12 +5,15 @@ package archivetest
 
 import (
 	"crypto/ed25519"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 // Version is 1 version of a chain. Every seed must differ from every other in the version, and from [AdminSeed].
@@ -18,6 +21,9 @@ type Version struct {
 	Agents   map[string]byte
 	CA       byte
 	Customer bool
+	Hosts    []string
+	Covers   map[string]string
+	Delegate byte
 }
 
 const AdminSeed = 250
@@ -26,14 +32,36 @@ const Tenant = "00000000-0000-4000-8000-00000000000b"
 
 const farFuture = 4_102_444_800
 
-func Key(tb testing.TB, n byte) (line, fingerprint string) {
+// Sign is the SSH signature of payload in namespace by the key with seed n. It hands out signatures and never the signer,
+// so no signer leaves the gate.
+func Sign(tb testing.TB, n byte, namespace string, payload []byte) []byte {
 	tb.Helper()
-	seed := make([]byte, ed25519.SeedSize)
-	seed[0], seed[1] = n, 'k'
-	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(seed).Public())
+	sig, err := sshsig.Sign(signer(tb, n), namespace, payload)
 	if err != nil {
 		tb.Fatal(err)
 	}
+	return sig
+}
+
+func PublicKey(tb testing.TB, n byte) ssh.PublicKey {
+	tb.Helper()
+	return signer(tb, n).PublicKey()
+}
+
+func signer(tb testing.TB, n byte) ssh.Signer {
+	tb.Helper()
+	seed := make([]byte, ed25519.SeedSize)
+	seed[0], seed[1] = n, 'k'
+	s, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return s
+}
+
+func Key(tb testing.TB, n byte) (line, fingerprint string) {
+	tb.Helper()
+	pub := PublicKey(tb, n)
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), ssh.FingerprintSHA256(pub)
 }
 
@@ -63,7 +91,7 @@ func document(tb testing.TB, version uint64, v Version) policydoc.Doc {
 		Tenant: Tenant, Version: version, Expires: farFuture,
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: admin, Label: "mac", Kind: "software"}),
 		AdminThreshold: 1,
-		Hosts:          entries(tb, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+		Hosts:          entries(tb, hostEntries(v.Hosts)...),
 	}
 	var agents []policydoc.Entry[policydoc.Agent]
 	for name, seed := range v.Agents {
@@ -77,7 +105,40 @@ func document(tb testing.TB, version uint64, v Version) policydoc.Doc {
 			doc.RoutineCAOperator = "customer"
 		}
 	}
+	doc.Roles, doc.Grants = rolesAndGrants(tb, v.Covers)
+	if v.Delegate != 0 {
+		line, _ := Key(tb, v.Delegate)
+		doc.Delegations = entries(tb, policydoc.Entry[policydoc.Delegation]{Name: "delegate", Value: policydoc.Delegation{
+			Keys: policydoc.NewList(line), Quorum: 1, Expires: farFuture,
+			Scope: policydoc.Scope{Hosts: policydoc.NewList("*"), Kinds: policydoc.NewList("cert")},
+		}})
+	}
 	return doc
+}
+
+func rolesAndGrants(tb testing.TB, covers map[string]string) (policydoc.Entries[policydoc.Role], policydoc.List[policydoc.Grant]) {
+	tb.Helper()
+	var roles []policydoc.Entry[policydoc.Role]
+	var grants []policydoc.Grant
+	for _, agent := range slices.Sorted(maps.Keys(covers)) {
+		account := covers[agent]
+		if !slices.ContainsFunc(roles, func(r policydoc.Entry[policydoc.Role]) bool { return r.Name == account }) {
+			roles = append(roles, policydoc.Entry[policydoc.Role]{Name: account, Value: policydoc.Role{Account: account}})
+		}
+		grants = append(grants, policydoc.Grant{Who: agent, As: account, On: "*"})
+	}
+	return entries(tb, roles...), policydoc.NewList(grants...)
+}
+
+func hostEntries(names []string) []policydoc.Entry[policydoc.Host] {
+	if len(names) == 0 {
+		names = []string{"s1"}
+	}
+	out := make([]policydoc.Entry[policydoc.Host], 0, len(names))
+	for _, n := range names {
+		out = append(out, policydoc.Entry[policydoc.Host]{Name: n, Value: policydoc.Host{Target: "aaraj@" + n + ".example.test"}})
+	}
+	return out
 }
 
 func entries[V any](tb testing.TB, pairs ...policydoc.Entry[V]) policydoc.Entries[V] {

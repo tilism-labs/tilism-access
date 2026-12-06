@@ -561,7 +561,7 @@ func TestARunChecksTheChainOfTheLog(t *testing.T) {
 			}
 			env := Env{
 				Service: service, Tenant: audittest.Tenant, Read: audittest.Read, Verifier: agenttest.NewVerifier(t),
-				Policy: policy, Archive: w.archive, Now: func() time.Time { return time.UnixMicro(int64(testAt)) }, Store: store,
+				Policy: policy, Archive: w.archive, HostKeys: &fakeHostKeys{}, Now: func() time.Time { return time.UnixMicro(int64(testAt)) }, Store: store,
 			}
 			run := Run
 			if tt.restart {
@@ -611,7 +611,7 @@ func TestARefusalKeepsTheFirstRefusedHead(t *testing.T) {
 		_, service := audittest.Start(t, []string{w.key.Line()}, func(_ int, req *ownerv1.ListAuditRowsRequest) (*ownerv1.ListAuditRowsResponse, error) {
 			return w.honest(req), nil
 		})
-		env := Env{Service: service, Tenant: audittest.Tenant, Read: audittest.Read, Verifier: verifier, Policy: fakePolicy{floor: 7, newest: 9}, Archive: defaultArchive(t),
+		env := Env{Service: service, Tenant: audittest.Tenant, Read: audittest.Read, Verifier: verifier, Policy: fakePolicy{floor: 7, newest: 9}, Archive: defaultArchive(t), HostKeys: &fakeHostKeys{},
 			Now: func() time.Time { return time.UnixMicro(int64(testAt)) }, Store: store}
 		var res Result
 		if state, res, err = Run(t.Context(), env, state); err != nil || res.Outcome != Refused {

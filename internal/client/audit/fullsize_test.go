@@ -3,6 +3,7 @@ package audit
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,6 +51,12 @@ func fullSizeState(t *testing.T) State {
 				t.Fatal(err)
 			}
 		}
+	}
+	late := LateLogin{Account: pad("account", 32), At: maxInt53, KeyID: pad("key", 128), Reason: pad("reason", 16)}
+	for left, e := MaxLate, 0; left > 0; e++ {
+		n := min(left, MaxLatePerEntry)
+		s.Open.Groups[0].Entries[e].Late = slices.Repeat([]LateLogin{late}, n)
+		left -= n
 	}
 	row := KeptRow{
 		CA: testFP, CertFP: testFP, KeyID: pad("key", 128), Passed: true, FirstCheck: true,

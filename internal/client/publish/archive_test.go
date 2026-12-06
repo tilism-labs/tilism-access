@@ -1,9 +1,12 @@
 package publish
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -12,6 +15,13 @@ func TestTheOwnersRecordIsWrittenOnlyWithTheVersionsArchived(t *testing.T) {
 	t.Parallel()
 	twoAhead := func(t *testing.T) *world {
 		w := publishedWorld(t)
+		dir := filepath.Join(w.paths.Owner, localstate.AuditDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, localstate.AuditStateFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
 		w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
 		return w

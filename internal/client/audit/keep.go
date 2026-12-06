@@ -8,8 +8,7 @@ import (
 
 const (
 	// keepAfter is how long past a row's valid_before every host must be judged through before the device lets the row go.
-	keepAfter     = time.Hour
-	coveredWithin = 24 * time.Hour
+	keepAfter = time.Hour
 )
 
 // satMicros is s in microseconds, saturating: a time that would overflow is the latest time, so a row with it is never old
@@ -32,10 +31,6 @@ func (h Host) holds(row KeptRow) bool {
 	return h.JudgedThrough < satAdd(satMicros(row.ValidBefore), micros(keepAfter))
 }
 
-func (h Host) covered(now uint64) bool {
-	return h.Applied != nil && h.Applied.Proof && h.Applied.TS <= now && now-h.Applied.TS < micros(coveredWithin)
-}
-
 func (s State) holders(row KeptRow) []int {
 	var out []int
 	for i, h := range s.Hosts {
@@ -51,7 +46,7 @@ func (s *State) raise(holders []int, row KeptRow, now uint64) (coveredHost bool)
 		h := &s.Hosts[i]
 		if row.ValidBefore > h.DropMark {
 			h.DropMark = row.ValidBefore
-			coveredHost = coveredHost || h.covered(now)
+			coveredHost = coveredHost || h.verdict(now).Standing == Covered
 		}
 	}
 	return coveredHost

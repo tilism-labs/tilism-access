@@ -100,6 +100,10 @@ const SignUpRunFile = "signup-run.json"
 // would refuse the whole state.
 const AuditDir = "audit"
 
+// AuditStateFile is the file in [AuditDir] that holds the device's audit state. It is here because the policy archive, which
+// the check imports, bounds itself while this file is absent.
+const AuditStateFile = "state.json"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

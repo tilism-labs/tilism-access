@@ -3,9 +3,11 @@ package policyarchive
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -39,6 +41,39 @@ func follow(t *testing.T, s *Store, docs [][]byte, n uint64) {
 		if err := s.Save(t.Context(), v-1, saved(t, docs, v)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func checkedStore(t *testing.T) *Store {
+	t.Helper()
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, localstate.AuditDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(owner, localstate.AuditDir, localstate.AuditStateFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return New(owner)
+}
+
+func TestTheArchiveKeepsOnlyTheHeadWhileNoAuditStateExists(t *testing.T) {
+	docs := chain(t, false)
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T) *Store
+		want  []uint64
+	}{
+		{"no audit state", func(t *testing.T) *Store { return New(t.TempDir()) }, []uint64{4}},
+		{"an audit state", checkedStore, []uint64{1, 2, 3, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.store(t)
+			follow(t, s, docs, 4)
+			got, err := s.Versions(t.Context(), 1)
+			if err != nil || !slices.Equal(versionsOf(got), tc.want) {
+				t.Errorf("versions %v, error %v; want %v", versionsOf(got), err, tc.want)
+			}
+		})
 	}
 }
 
@@ -88,7 +123,7 @@ func TestVersionsReadsOnlyWhatTheRecordsChainNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, docs := New(t.TempDir()), chain(t, false)
+			s, docs := checkedStore(t), chain(t, false)
 			follow(t, s, docs, 4)
 			if tt.change != nil {
 				tt.change(t, s, docs)
@@ -129,7 +164,7 @@ func TestSaveArchivesBeforeTheRecordAndSurvivesARefusedSave(t *testing.T) {
 		}
 	})
 	t.Run("a save that the record refuses leaves an extra file, and the next save goes through", func(t *testing.T) {
-		s, docs := New(t.TempDir()), chain(t, false)
+		s, docs := checkedStore(t), chain(t, false)
 		follow(t, s, docs, 2)
 		if err := s.Save(t.Context(), 1, saved(t, docs, 3)); !errors.Is(err, policydoc.ErrChain) {
 			t.Fatalf("a save from the wrong version gave %v, want a chain refusal", err)

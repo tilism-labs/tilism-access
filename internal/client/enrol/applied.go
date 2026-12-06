@@ -34,7 +34,7 @@ var (
 	ErrFuture = errors.New("enrol: the applied-state report is dated ahead of this device's clock")
 )
 
-var ErrReportHost = errors.New("enrol: the applied-state report is for another host")
+var ErrReportHost = errors.New("enrol: the host report is for another host")
 
 // plainError is an error whose text is the words that an owner reads, and that matches kind. The sentinel's own text
 // carries the package prefix, so it is never printed.
@@ -55,7 +55,7 @@ func ReadReport(ctx context.Context, r KeyDocRead) (hostreport.AppliedReport, *h
 	if err != nil {
 		return hostreport.AppliedReport{}, nil, err
 	}
-	report, err := verifiedReport(ctx, r, doc)
+	report, err := ReportUnder(ctx, r, doc)
 	if err != nil {
 		return hostreport.AppliedReport{}, nil, err
 	}
@@ -120,7 +120,7 @@ func ReadLatest(ctx context.Context, r KeyDocRead) Latest {
 // under the key of the document that the caller keeps and not of one that a second read returned. Every failure wraps
 // [ErrNoFreshReport] beside its cause.
 func AppliedUnder(ctx context.Context, r KeyDocRead, doc hostreport.KeyDoc) (hostreport.AppliedReport, error) {
-	report, err := verifiedReport(ctx, r, doc)
+	report, err := ReportUnder(ctx, r, doc)
 	if err == nil {
 		err = Fresh(report, r.Now)
 	}
@@ -153,7 +153,9 @@ func Reverted(report hostreport.AppliedReport) (Revert, bool) {
 // it is refused with REFUSAL_CHAIN.
 func (v Revert) Undid(path []string) bool { return slices.Contains(path, v.Undone.Hash) }
 
-func verifiedReport(ctx context.Context, r KeyDocRead, doc hostreport.KeyDoc) (hostreport.AppliedReport, error) {
+// ReportUnder fetches the report of r.Host and returns it when it verifies under the key of doc, from [ReadKeyDoc] for r, with
+// no bound on its age. A service that holds no report is [ErrNoReport], and a failed call a [CallError].
+func ReportUnder(ctx context.Context, r KeyDocRead, doc hostreport.KeyDoc) (hostreport.AppliedReport, error) {
 	key, err := doc.PublicKey()
 	if err != nil {
 		return hostreport.AppliedReport{}, &VerifyError{What: "the report key of " + r.Host + " is not a key", Err: err}
@@ -177,6 +179,20 @@ func CheckReport(ctx context.Context, v sigdoc.Verifier, key ssh.PublicKey, host
 	}
 	if report.Host != host {
 		return hostreport.AppliedReport{}, &plainError{"the applied-state report that was read for " + host + " is not for it", ErrReportHost}
+	}
+	return report, nil
+}
+
+// CheckLoginReport is [CheckReport] for a login report: it verifies under key, the report key of host's key document, and
+// under no other, in the login report's namespace, and it names host. So a coordinator can serve no host's report as
+// another's.
+func CheckLoginReport(ctx context.Context, v sigdoc.Verifier, key ssh.PublicKey, host string, payload, sig []byte) (hostreport.LoginReport, error) {
+	report, err := hostreport.VerifyLogins(ctx, v, key, payload, sig)
+	if err != nil {
+		return hostreport.LoginReport{}, &VerifyError{What: "a login report of " + host + " does not verify under its key document", Err: err}
+	}
+	if report.Host != host {
+		return hostreport.LoginReport{}, &plainError{"the login report that was read for " + host + " is not for it", ErrReportHost}
 	}
 	return report, nil
 }

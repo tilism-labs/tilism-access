@@ -168,14 +168,22 @@ func (s *Store) NoteTried(tenant, id string, version uint64) error {
 }
 
 // Promote makes the pending key id of tenant its current key under anchor and destroys the old current key; a key that is
-// not pending any more is [ErrGone]. The new anchor is written to the pending key's record before the swap, which is 1
-// replacement of slots.json, so a crash never leaves a key with another's anchor.
+// not pending any more is [ErrGone], and a tenant with no current key while the store holds [MaxCurrent] is [ErrFull]. The
+// new anchor is written to the pending key's record before the swap, which is 1 replacement of slots.json, so a crash
+// never leaves a key with another's anchor.
 func (s *Store) Promote(ctx context.Context, tenant, id string, anchor policydoc.Anchor) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.tenants[tenant]
 	if st == nil || st.pending == nil || st.pending.ID != id {
 		return ErrGone
+	}
+	if st.current == nil && s.nCurrent >= s.maxCurrent {
+		if err := s.dropPending(tenant); err != nil {
+			return err
+		}
+		s.log.Warn("a pending key is destroyed: the hosted CA holds as many current keys as it may", slog.String("tenant", tenant))
+		return ErrFull
 	}
 	next := st.pending.Key
 	if err := s.writeRecord(ctx, next, anchor); err != nil {

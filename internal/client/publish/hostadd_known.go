@@ -177,7 +177,7 @@ func (ad *addition) reportedAgain(ctx context.Context, f followed, record hosts.
 	_, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, record.KeyDoc))
 	switch {
 	case err == nil:
-		next, took := keepInRecord(f.store, ad.a.Name, record, kept)
+		next, took := KeepInRecord(f.store, ad.a.Name, record, kept)
 		return next, took, nil
 	case errors.Is(err, enrol.ErrCallFailed):
 		return record, false, err
@@ -185,10 +185,10 @@ func (ad *addition) reportedAgain(ctx context.Context, f followed, record hosts.
 	return record, false, nil
 }
 
-// keepInRecord gives record, the record of name in store, kept as its key document, and reports whether it changed. kept
+// KeepInRecord gives record, the record of name in store, kept as its key document, and reports whether it changed. kept
 // replaces a document only by a higher floor, and a record with no report key takes it only with the report key that kept
 // names, when no other host of store holds that key.
-func keepInRecord(store hosts.Hosts, name string, record hosts.Host, kept *hosts.KeptKeyDoc) (hosts.Host, bool) {
+func KeepInRecord(store hosts.Hosts, name string, record hosts.Host, kept *hosts.KeptKeyDoc) (hosts.Host, bool) {
 	switch {
 	case record.KeyDoc == nil || !newerKeyDoc(record.KeyDoc, kept):
 		return record, false
