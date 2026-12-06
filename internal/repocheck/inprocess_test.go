@@ -265,7 +265,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 	// init's other forms reach these, and the commands that a call does not run.
 	refusedAt("internal/client/machine/init.go callFormRefusal") + ", init's forms in a call": {
 		"cmd/tilism/main.go passwdHome os/user.Current",
-		"internal/client/agentdir/setup.go Setup.readyForSSH os.Executable",
+		"internal/client/agentdir/sshfiles.go WriteSSHFiles os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
 		"internal/client/keys/recoverysetup.go Admin.appRecoveryKeys path/filepath.Abs",

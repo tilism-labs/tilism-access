@@ -171,9 +171,10 @@ func holds(path string, cert *ssh.Certificate) bool {
 	return bytes.Equal(pub.Marshal(), cert.Marshal())
 }
 
-// prepareLogin drops the approved certificates that have ended, writes the ssh config that cfg describes and has the login
-// holder keep the agent's key. A login that the config leaves out is an error, and a login that [keepApproved] does not return
-// would pass for ready, so it is refused before the config is written.
+// prepareLogin drops the approved certificates that have ended, writes the ssh files that cfg describes and has the login
+// holder keep the agent's key. It calls [sshconfig.WriteAgent] itself and not [WriteSSHFiles], because it must read which
+// login the writer left out. A login that [keepApproved] does not return would pass for ready, so it is refused before the
+// files are written.
 func prepareLogin(ctx context.Context, a keys.Admin, cfg sshconfig.AgentInput, login sshconfig.Login, now time.Time) error {
 	var err error
 	if cfg.Approved, err = keepApproved(cfg.Dir, now); err != nil {

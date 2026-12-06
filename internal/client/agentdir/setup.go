@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -15,7 +14,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/join"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -256,19 +254,8 @@ func (s Setup) approved(ctx context.Context, dir string, key *keys.AgentKey, w *
 // logins of the approved certificates that the directory still holds, because a setup run again would otherwise leave a live
 // approval's login with no block until the next `wait`.
 func (s Setup) readyForSSH(ctx context.Context, dir string, head policydoc.Doc, name string, pub ssh.PublicKey) error {
-	exe := s.exe
-	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
-			return fmt.Errorf("the tilism program that ssh runs as ensure: %w", err)
-		}
-	}
-	approved, err := keepApproved(dir, s.Admin.Now())
-	if err != nil {
-		return fmt.Errorf("the agent's approved certificates could not be read: %w", err)
-	}
-	if _, err := sshconfig.WriteAgent(sshconfig.AgentInput{Dir: dir, Exe: exe, Head: head, Agent: name, Key: pub, Approved: approved}); err != nil {
-		return fmt.Errorf("the agent's ssh files could not be written: %w", err)
+	if err := WriteSSHFiles(dir, s.exe, head, name, pub, s.Admin.Now()); err != nil {
+		return err
 	}
 	if _, err := HoldLoginKey(ctx, s.Admin, dir, true); err != nil {
 		return fmt.Errorf("the agent's key could not be held for ssh: %w", err)

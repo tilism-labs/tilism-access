@@ -28,6 +28,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/daemon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
@@ -613,12 +614,12 @@ func TestInitAgentKeepsTheApprovedLoginsThatTheDirectoryHolds(t *testing.T) {
 	if err := w.run(false, "", "agent"); err != nil {
 		t.Fatalf("the second init agent: %v", err)
 	}
-	config, err := os.ReadFile(filepath.Join(w.dir, "ssh", "config"))
+	logins, err := os.ReadFile(sshconfig.AgentLoginsPath(w.dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), "Match originalhost s1 user deploy exec ") {
-		t.Errorf("the config that the second init agent wrote has no login of deploy on s1:\n%s", config)
+	if !strings.Contains(string(logins), "\nMatch originalhost s1 user deploy\n") {
+		t.Errorf("the logins that the second init agent wrote have none of deploy on s1:\n%s", logins)
 	}
 }
 

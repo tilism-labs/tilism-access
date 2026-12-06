@@ -67,12 +67,25 @@ func (*ModeLock) LockOwner(p Paths) (*OwnerLock, error) {
 // LockAgent takes the agent directory's lock, which no command takes without the mode lock first. It is apart from the
 // owner's lock because a machine that is both an owner and an agent has 2 directories that change on their own.
 func (*ModeLock) LockAgent(p Paths) (*AgentLock, error) {
-	l, err := take(filepath.Join(p.Agent, "lock"))
+	l, err := take(agentLockPath(p.Agent))
 	if err != nil {
 		return nil, err
 	}
 	return &AgentLock{*l}, nil
 }
+
+// TryAgent takes the lock of the agent directory agent without waiting and without the mode lock, for `tilism ensure`. A held
+// lock is [ErrBusy], and a missing directory is never made and is an error that wraps [fs.ErrNotExist]. Every take of the 3 locks
+// is without waiting, so no order of them can deadlock.
+func TryAgent(agent string) (*AgentLock, error) {
+	l, err := takeIn(agentLockPath(agent))
+	if err != nil {
+		return nil, err
+	}
+	return &AgentLock{*l}, nil
+}
+
+func agentLockPath(agent string) string { return filepath.Join(agent, "lock") }
 
 // LockEnsure takes the lock of the login certificate, and is a method of the owner lock so that no command can take it
 // before the owner lock. It gets [ErrBusy] when `ensure` is signing, and does not wait.

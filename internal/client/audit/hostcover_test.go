@@ -23,6 +23,7 @@ type covInput struct {
 	applied  *appliedSpec
 	logins   []loginSpec
 	endless  bool
+	emptyLog bool
 	kept     *hosts.KeptKeyDoc
 	keys     *fakeHostKeys
 	prep     func(*State)
@@ -58,8 +59,11 @@ func runCoverage(t *testing.T, in covInput) (State, Result, covWant) {
 	t.Helper()
 	w := &world{t: t, key: audittest.NewKey(t, 1)}
 	w.log = newLog(t, 1, recent(3)...)
-	state := w.heldFrom(w.log.Head(3))
-	state.Start = cmp.Or(in.start, ago(30*day))
+	state := New()
+	if !in.emptyLog {
+		state = w.heldFrom(w.log.Head(3))
+		state.Start = cmp.Or(in.start, ago(30*day))
+	}
 	for _, h := range in.entries {
 		h.Name, h.Key = cmp.Or(h.Name, covHost), cmp.Or(h.Key, reportKeyLine(t))
 		state.Hosts = append(state.Hosts, h)
@@ -74,6 +78,9 @@ func runCoverage(t *testing.T, in covInput) (State, Result, covWant) {
 		t.Fatal(err)
 	}
 	fake, service := audittest.Start(t, []string{w.key.Line()}, func(_ int, req *ownerv1.ListAuditRowsRequest) (*ownerv1.ListAuditRowsResponse, error) {
+		if in.emptyLog {
+			return nil, audittest.NotFound()
+		}
 		return w.honest(req), nil
 	})
 	var mu sync.Mutex
@@ -361,6 +368,19 @@ func TestCoverageWalksTheReportsThatTheHostNamed(t *testing.T) {
 				return h
 			}()}, applied: proof(90*minute, 3)},
 			want: released(90 * minute),
+		},
+		{
+			name: "a host whose key document went missing after a report was pending lists it as withheld once 24 hours have passed",
+			in: covInput{noKeyDoc: true, entries: []Host{func() Host {
+				h := chainEntry(4 * hour)
+				h.Pending[0].VerifiedAt = ago(day)
+				return h
+			}()}},
+			want: func() covWant {
+				w := released(2 * hour)
+				w.lists, w.listSince = 0, 0
+				return w
+			}(),
 		},
 		{
 			name: "the top report missing takes the ts of the first applied report that named it",

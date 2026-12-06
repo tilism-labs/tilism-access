@@ -25,10 +25,18 @@ func word(path string) string {
 	return path
 }
 
-// ensureExec is the `exec` word of a Match line that runs `exe flag dir ensure %n`. Its single quotes hold because exe and dir
-// passed [CheckPath], which refuses a quote in them.
-func ensureExec(exe, flag, dir string) string {
-	return ` exec "'` + exe + `' ` + flag + ` '` + dir + `' ensure %n"`
+// The spellings of the host name that ssh gives a Match exec command. The owner's blocks match only the policy's host names,
+// which hold no shell byte, so they pass it bare; the agent's stub matches any typed name, so it single-quotes it and keeps out
+// a name that holds a single quote ([agentMatchPattern]).
+const (
+	nameWord       = "%n"
+	quotedNameWord = "'%n'"
+)
+
+// ensureExec is the `exec` word of a Match line that runs `exe flag dir ensure NAME`, where name is [nameWord] or
+// [quotedNameWord]. The single quotes around exe and dir hold because both passed [CheckPath], which refuses a quote in them.
+func ensureExec(exe, flag, dir, name string) string {
+	return ` exec "'` + exe + `' ` + flag + ` '` + dir + `' ensure ` + name + `"`
 }
 
 // CheckPath is the 1 rule for a path that goes into an ssh config. It refuses a path that is not absolute or that holds a

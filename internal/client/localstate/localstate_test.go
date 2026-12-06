@@ -246,6 +246,9 @@ func TestASecondWriterIsRefusedUntilTheFirstReleases(t *testing.T) {
 	if _, err := first.LockAgent(p); !errors.Is(err, ErrBusy) {
 		t.Fatalf("second LockAgent = %v, want ErrBusy", err)
 	}
+	if _, err := TryAgent(p.Agent); !errors.Is(err, ErrBusy) {
+		t.Fatalf("TryAgent while LockAgent holds the lock = %v, want ErrBusy", err)
+	}
 	owner, err := first.LockOwner(p)
 	if err != nil {
 		t.Fatal(err)

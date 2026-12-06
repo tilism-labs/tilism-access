@@ -2,6 +2,8 @@ package publish
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,10 +19,66 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/hostedca"
+	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
+
+func TestACAMoveStopHasTheIDOfItsSentinel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{CAConfirmStop{Err: ErrCAConfirm}, "confirm-move"},
+		{CAGrantsStop{Err: ErrCAManagedGrants}, "blocking-grants"},
+		{fmt.Errorf("%w (refused)", ErrCAHostedRefused), "hosted-refused"},
+		{ErrCABindUnanswered, "hosted-unanswered"},
+		{fmt.Errorf("%w (%w)", ErrCANotHosted, hostedca.ErrUnpinned), "not-hosted"},
+		{fmt.Errorf("%w. web1 hasn't reported", ErrOldReport), "old-report"},
+		{ErrCAPairFirst, "pair-first"},
+		{ErrCAMoveDiffers, "other-changes"},
+		{signer.ErrDeclined, "declined"},
+		{ErrCAKeyHeld, "other"},
+		{errors.New("a failure that no row names"), "other"},
+	}
+	for _, tc := range tests {
+		if got := CAMoveStopID(tc.err); got != tc.want {
+			t.Errorf("the stop of %v is %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestTheAppFormsOfTheCAMoveAskNoQuestionWhateverTheTerminal(t *testing.T) {
+	t.Parallel()
+	t.Run("ca host", func(t *testing.T) {
+		t.Parallel()
+		a := addedWorld(t)
+		a.reportCA(caKeysOf(t, hostreport.CustodyTPM))
+		signWithKeyFile(t, a.world)
+		in := &readCounter{}
+		a.admin.Terminal, a.admin.In = true, io.Reader(in)
+		policies := len(a.co.requests)
+		if head, err := a.publisher().HostCAApp(t.Context(), HostCAArgs{Server: "web1"}); !errors.Is(err, ErrNeedsTerminal) || head != nil || in.n != 0 || len(a.co.requests) != policies {
+			t.Errorf("HostCAApp = %v, %v, read %d bytes and sent %d policies, want %v with nothing read or sent", head, err, in.n, len(a.co.requests)-policies, ErrNeedsTerminal)
+		}
+	})
+	t.Run("ca managed", func(t *testing.T) {
+		t.Parallel()
+		w, h := managedWorld(t)
+		signWithKeyFile(t, w)
+		in := &readCounter{}
+		w.admin.Terminal, w.admin.In = true, io.Reader(in)
+		policies := len(w.co.requests)
+		p := w.publisher()
+		p.RelayPins = pinned(t, w.co.service, h.relayLine)
+		if head, err := p.ManagedCAApp(t.Context(), ""); !errors.Is(err, ErrNeedsTerminal) || head != nil || in.n != 0 || len(w.co.requests) != policies {
+			t.Errorf("ManagedCAApp = %v, %v, read %d bytes and sent %d policies, want %v with nothing read or sent", head, err, in.n, len(w.co.requests)-policies, ErrNeedsTerminal)
+		}
+	})
+}
 
 func caMove(t *testing.T) CAMove {
 	t.Helper()
@@ -46,7 +104,8 @@ func (w *world) moveCA(t *testing.T, m CAMove) error {
 	w.admin.In = strings.NewReader("y\n")
 	p := w.publisher()
 	p.Republish = w.republish
-	return p.PublishCAMove(t.Context(), m)
+	_, err := p.PublishCAMove(t.Context(), m)
+	return err
 }
 
 func (w *world) lastPolicy(t *testing.T) policydoc.Doc {

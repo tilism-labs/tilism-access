@@ -107,16 +107,23 @@ func sameKeyLine(line string, k ssh.PublicKey) bool {
 // server's.
 const HostedCA = "@hosted"
 
-// caMovesFrom is the routine CA that making server the CA replaces under head: the name of the CA host when the owner runs
-// it, [HostedCA] when the vendor runs it, and "" when head names no CA or names server already.
-func caMovesFrom(head policydoc.Doc, server string) string {
+// caHolder is who runs the routine CA that head names: the name of the CA host when the owner runs it, [HostedCA] when the
+// vendor runs it, and "" when head names no routine CA.
+func caHolder(head policydoc.Doc) string {
 	switch {
 	case head.RoutineCA == "":
 		return ""
-	case head.RoutineCAOperator != names.OperatorCustomer:
+	case head.VendorOperated():
 		return HostedCA
-	case head.CAHost.Name != server:
-		return head.CAHost.Name
+	}
+	return head.CAHost.Name
+}
+
+// caMovesFrom is the routine CA that making server the CA replaces under head: [caHolder], except "" when head names server
+// already. It is the 1 reader of which CA a move replaces, for the words before the approval and for the join's document.
+func caMovesFrom(head policydoc.Doc, server string) string {
+	if holder := caHolder(head); holder != server {
+		return holder
 	}
 	return ""
 }

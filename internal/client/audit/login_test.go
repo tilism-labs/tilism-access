@@ -56,6 +56,18 @@ func coveredArchive(only int) func(testing.TB) *fakeArchive {
 	}
 }
 
+func movedCAArchive(t testing.TB) *fakeArchive {
+	t.Helper()
+	specs := make([]archivetest.Version, 9)
+	for i := range specs {
+		specs[i] = archivetest.Version{Agents: map[string]byte{"agent-m": agentSeed}, CA: vendorSeed}
+		if i >= 5 {
+			specs[i].CA, specs[i].Customer = customerSeed, true
+		}
+	}
+	return newArchive(t, specs...)
+}
+
 type found struct {
 	kind   Kind
 	reason string
@@ -147,6 +159,17 @@ func TestTheLoginCheckJudgesEachCoveredLogin(t *testing.T) {
 			row: func(r *KeptRow) { r.ScopeFrom, r.FirstCheck = 8, true }, want: []found{{KindLoginUnverified, reasonFirstCheckRow}},
 		},
 		{name: "a login that meets none of the 3 reasons and has no row is an alarm", noRow: true, want: []found{alarm}},
+		{
+			name: "a vendor-CA login of a device that holds no head, against a log with no row, is an alarm", noRow: true, want: []found{alarm},
+			in: func(_ *testing.T, _ loginKeys, in *covInput) { in.emptyLog = true },
+		},
+		{
+			name:  "a first check notes the vendor's routine CA key of an older version, so a login under it is judged and not outside Tilism Access",
+			noRow: true, want: []found{alarm},
+			in: func(_ *testing.T, _ loginKeys, in *covInput) {
+				in.emptyLog, in.prep, in.archive = true, nil, movedCAArchive
+			},
+		},
 		{name: "a login stamped past the times that the state keeps is an alarm, and the state stores", noRow: true, login: func(l *hostreport.Login) { l.At = canon.MaxSafeInt }, want: []found{alarm}},
 		{
 			name: "a login that 2 reports hold is judged once", noRow: true, want: []found{alarm},

@@ -45,3 +45,31 @@ func TestPlainShellWarningsNameEachGrantThatTheHostedCAWouldNewlyBeAbleToOpenASh
 		})
 	}
 }
+
+func TestHostedCAWarningsAreThoseOfTheHeadsOwnGrantsUnderTheVendorsCA(t *testing.T) {
+	t.Parallel()
+	const ca = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY6O3agneXvVUDFvK48Phw+bTMoBmoVxadjTLf+FJ20 " + names.HostedCAHost
+	bot := ents(t, policydoc.Entry[policydoc.Agent]{Name: "bot", Value: policydoc.Agent{Key: buildAgentKey}})
+	docOf := func(routineCA, operator string, g policydoc.Grant) policydoc.Doc {
+		return policydoc.Doc{RoutineCA: routineCA, RoutineCAOperator: operator, Grants: policydoc.NewList(g), Agents: bot}
+	}
+	plain := policydoc.Grant{Who: "bot", As: "deploy", On: "web1"}
+	tests := []struct {
+		name string
+		head policydoc.Doc
+		want int
+	}{
+		{"a head with no routine CA", docOf("", "", plain), 1},
+		{"a head whose routine CA the owner runs", docOf(ca, names.OperatorCustomer, plain), 1},
+		{"a head whose routine CA the vendor holds already", docOf(ca, "", plain), 0},
+		{"a grant with a command", docOf(ca, names.OperatorCustomer, policydoc.Grant{Who: "bot", As: "deploy", On: "web1", Command: "/usr/bin/id"}), 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := HostedCAWarnings(tc.head); len(got) != tc.want {
+				t.Errorf("HostedCAWarnings = %q, want %d lines", got, tc.want)
+			}
+		})
+	}
+}

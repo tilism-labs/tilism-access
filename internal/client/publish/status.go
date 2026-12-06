@@ -69,6 +69,7 @@ type Status struct {
 	Console         string
 	SignOuts        []SignOut
 	SignOutsListed  bool
+	RoutineCA       *RoutineCA
 }
 
 // consoleOf is the console's origin that the account names: the console_url of head, a lapsed one included, or while the
@@ -191,6 +192,7 @@ type ServerLine struct {
 	Report          *ReportFact
 	LookFindings    []enrol.Finding
 	InfoFindings    []enrol.Finding
+	CAReady         bool
 }
 
 // statusHosts is the servers of ask, each held to the host grammar before anything is read, sorted and with no repeat. A name
@@ -260,6 +262,8 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	if st.Head, err = newHead(f.head, f.headHash); err != nil {
 		return Status{}, err
 	}
+	ca := routineCAOf(f.head)
+	st.RoutineCA = &ca
 	f.records = newRecordsCheck(local.kept, f.verifier, f.service, f.tenant, f.head, f.read, p.listCap(), now, p.Admin.Now, keyDocsOf(f.store, f.keyDocs))
 	f.records.queue, f.records.changed = local.queue, local.queued
 	st.SignIns, st.SignInsUnlisted = signInsOf(ctx, f.service, f.tenant, f.read)
@@ -276,7 +280,9 @@ func (p Publisher) Status(ctx context.Context, ask StatusAsk) (Status, error) {
 	}
 	f.records.spendFirst()
 	for _, read := range reads {
-		st.Servers = append(st.Servers, f.finish(ctx, read))
+		line := f.finish(ctx, read)
+		line.CAReady = read.reported && p.hostCAWouldTake(snap.Paths, f.head, line.Name, read.report)
+		st.Servers = append(st.Servers, line)
 	}
 	var checked *checklistKeep
 	if ask.Checklist && f.expired == "" {

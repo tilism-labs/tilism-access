@@ -65,11 +65,14 @@ type AgentInput struct {
 	Follow func(ctx context.Context, key *keys.AgentKey) (head policydoc.Doc, name string, err error)
 	// Budget is how long the wait for the lock, the follow and the asks may take together. [AgentBudget] is the value to use.
 	Budget time.Duration
+	// Exe is the tilism binary that the rewritten ssh config runs as `ensure`, or "" for the running one.
+	Exe string
 }
 
 // RunAgent is `ensure --agent-dir DIR HOST`, which renews HOST's routine certificate when it is missing or past 2/3 of its life.
-// It takes only the directory's ensure lock, never the mode lock or the agent lock, because ssh runs it and must not wait for a
-// long setup. It returns [ErrHost] for a bad host, and with no terminal nil after it said why it can't.
+// It waits only for the directory's ensure lock, never for the mode lock or the agent lock, because ssh runs it and must not wait
+// for a long setup. It rewrites the agent's ssh files from the head before it looks for the alias, and returns [ErrHost] for a bad
+// host before it reads anything.
 func RunAgent(ctx context.Context, in AgentInput) error {
 	host, err := canonicalHost(in.Host)
 	if err != nil {
@@ -128,8 +131,8 @@ func (r *agentRun) run(ctx context.Context) error {
 	return r.renew(ctx, rec)
 }
 
-// renew follows the owner's policy and, when HOST is a routine alias of it, gets the alias's certificate from the CA. The caller
-// holds the ensure lock.
+// renew follows the owner's policy, rewrites the agent's ssh files from it, and, when HOST is a routine alias of it, gets the
+// alias's certificate from the CA. The caller holds the ensure lock.
 func (r *agentRun) renew(ctx context.Context, rec agentdir.Record) error {
 	key, err := agentdir.Open(ctx, r.in.Admin, r.in.Dir)
 	if err != nil {
@@ -139,6 +142,7 @@ func (r *agentRun) renew(ctx context.Context, rec agentdir.Record) error {
 	if err != nil {
 		return r.fail(followMessage(err))
 	}
+	r.refreshSSHFiles(head, name, key.PublicKey())
 	aliases, _ := sshconfig.AgentAliases(head, name)
 	alias, ok := findAlias(aliases, r.host)
 	if !ok {
@@ -162,6 +166,28 @@ func (r *agentRun) renew(ctx context.Context, rec agentdir.Record) error {
 		return r.fail(plainf("the certificate that the CA gave for %s is not one that your policy allows, so it was not kept: %s", alias.Name, err))
 	}
 	return r.keep(alias.Name, cert)
+}
+
+// refreshSSHFiles rewrites the agent's ssh files from head, and the caller holds the ensure lock. The agent lock is taken without
+// waiting, and a held one skips the write, because its holder is a setup command that writes the files itself. Taking the ensure
+// lock first is safe because the take never waits and no command takes the ensure lock while it holds the agent lock.
+func (r *agentRun) refreshSSHFiles(head policydoc.Doc, name string, pub ssh.PublicKey) {
+	lock, err := localstate.TryAgent(r.in.Dir)
+	switch {
+	case errors.Is(err, localstate.ErrBusy):
+		return
+	case err != nil:
+		r.shared.line(plainf("ensure could not take the agent lock, so the agent's ssh files were not refreshed: %s", err))
+		return
+	}
+	defer func() {
+		if err := lock.Release(); err != nil {
+			r.shared.line(plainf("ensure could not release the agent lock: %s", err))
+		}
+	}()
+	if err := agentdir.WriteSSHFiles(r.in.Dir, r.in.Exe, head, name, pub, r.in.Now()); err != nil {
+		r.shared.line(plainf("ensure could not refresh the agent's ssh files, so a login that your owner gave lately may be missing: %s", err))
+	}
 }
 
 // dropRefusedAsk removes the kept ask of alias when err is the CA's refusal of it, because the coordinator answers a retry of the same

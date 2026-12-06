@@ -52,14 +52,27 @@ func readVersion(doc policydoc.Doc) (version, error) {
 	for host := range doc.Hosts.All() {
 		v.hosts = append(v.hosts, host.Name)
 	}
-	if doc.RoutineCA != "" {
-		fp, err := fingerprintOf(doc.RoutineCA)
-		if err != nil {
-			return version{}, fmt.Errorf("audit: the routine CA of policy version %d: %w", doc.Version, err)
-		}
-		v.ca = &RoutineCA{Fingerprint: fp, Operator: doc.RoutineCAOperator}
+	ca, named, err := routineCAOf(doc)
+	if err != nil {
+		return version{}, err
+	}
+	if named {
+		v.ca = &ca
 	}
 	return v, nil
+}
+
+// routineCAOf is the routine CA key of doc with its operator, and whether doc names one. It is the 1 reader of that member, so a
+// run that notes the CA keys of versions whose agents it does not read takes the same key as one that reads them whole.
+func routineCAOf(doc policydoc.Doc) (ca RoutineCA, named bool, err error) {
+	if doc.RoutineCA == "" {
+		return RoutineCA{}, false, nil
+	}
+	fp, err := fingerprintOf(doc.RoutineCA)
+	if err != nil {
+		return RoutineCA{}, false, fmt.Errorf("audit: the routine CA of policy version %d: %w", doc.Version, err)
+	}
+	return RoutineCA{Fingerprint: fp, Operator: doc.RoutineCAOperator}, true, nil
 }
 
 func signerLines(doc policydoc.Doc) ([]string, error) {
@@ -107,8 +120,8 @@ func readVersions(docs []policydoc.Doc) ([]version, error) {
 // seen dropped has no bound until a later run stores a head, and one that was seen before keeps the bound that it has.
 func (s *State) noteVersions(versions []version) {
 	for i, v := range versions {
-		if v.ca != nil && !slices.Contains(s.RoutineCAs, *v.ca) {
-			s.RoutineCAs = append(s.RoutineCAs, *v.ca)
+		if v.ca != nil {
+			s.noteCA(*v.ca)
 		}
 		if i == 0 {
 			continue
@@ -119,6 +132,29 @@ func (s *State) noteVersions(versions []version) {
 			}
 		}
 	}
+}
+
+func (s *State) noteRoutineCAs(docs []policydoc.Doc) error {
+	for _, doc := range docs {
+		ca, named, err := routineCAOf(doc)
+		if err != nil {
+			return err
+		}
+		if named {
+			s.noteCA(ca)
+		}
+	}
+	return nil
+}
+
+func (s *State) noteCA(ca RoutineCA) {
+	if !slices.Contains(s.RoutineCAs, ca) {
+		s.RoutineCAs = append(s.RoutineCAs, ca)
+	}
+}
+
+func fromVersion(docs []policydoc.Doc, from uint64) []policydoc.Doc {
+	return slices.DeleteFunc(slices.Clone(docs), func(d policydoc.Doc) bool { return d.Version < from })
 }
 
 // scopeOf is the versions from the version from to the newest. When the archive lacks the oldest ones, the scope starts at

@@ -56,10 +56,11 @@ type statusDoc struct {
 	SignIns *statusSignIns `json:"sign_ins"`
 	// SignIn is the account's sign-in methods as this device judged them, nil while Account is, and not listed while status
 	// read no list.
-	SignIn   *statusSignInList `json:"sign_in"`
-	Console  *string           `json:"console"`
-	SignOuts *statusSignOuts   `json:"sign_outs"`
-	Stop     *string           `json:"stop"`
+	SignIn    *statusSignInList `json:"sign_in"`
+	Console   *string           `json:"console"`
+	SignOuts  *statusSignOuts   `json:"sign_outs"`
+	RoutineCA *statusRoutineCA  `json:"routine_ca"`
+	Stop      *string           `json:"stop"`
 }
 
 type statusRetired struct {
@@ -222,6 +223,14 @@ type statusServer struct {
 	Report          *statusReport   `json:"report"`
 	Looks           []statusFinding `json:"looks"`
 	Info            []statusFinding `json:"info"`
+	CAReady         bool            `json:"ca_ready"`
+}
+
+// statusRoutineCA is the `routine_ca` of [statusDoc]: Operator is a [publish.CAOperator], and Server is the holder's name for
+// the operator `server` and null for every other.
+type statusRoutineCA struct {
+	Operator publish.CAOperator `json:"operator"`
+	Server   *string            `json:"server"`
 }
 
 type statusReport struct {
@@ -338,6 +347,7 @@ func newStatusDoc(s publish.Status) statusDoc {
 		doc.Retired = append(doc.Retired, statusRetired{Dir: r.Dir, Since: jsondoc.Time(r.Since), Removable: r.Removable})
 	}
 	doc.Policy = &statusPolicy{Version: s.Head.Version, Hash: s.Head.Hash}
+	doc.RoutineCA = newStatusRoutineCA(s.RoutineCA)
 	doc.SignIns = newStatusSignIns(s)
 	doc.SignIn = newStatusSignInList(s)
 	doc.SignOuts = newStatusSignOuts(s)
@@ -352,6 +362,14 @@ func newStatusDoc(s publish.Status) statusDoc {
 	return doc
 }
 
+// newStatusRoutineCA: a status that judged no holder prints null, which a reader never takes for a signer.
+func newStatusRoutineCA(ca *publish.RoutineCA) *statusRoutineCA {
+	if ca == nil {
+		return nil
+	}
+	return &statusRoutineCA{Operator: ca.Operator, Server: orNull(ca.Server)}
+}
+
 const pinNone = "none"
 
 func pinWord(pin hosts.Pin) string {
@@ -364,7 +382,7 @@ func pinWord(pin hosts.Pin) string {
 func newStatusServer(l publish.ServerLine) statusServer {
 	s := statusServer{
 		Name: l.Name, Tags: l.Tags, HostKey: l.HostKey, Pin: pinWord(l.PinKind), State: l.State, ExpectedVersion: l.ExpectedVersion,
-		Looks: findings(l.LookFindings), Info: findings(l.InfoFindings),
+		Looks: findings(l.LookFindings), Info: findings(l.InfoFindings), CAReady: l.CAReady,
 	}
 	if l.Report != nil {
 		s.Report = &statusReport{ReportedAt: jsondoc.Time(l.Report.At), AppliedVersion: l.Report.Applied}

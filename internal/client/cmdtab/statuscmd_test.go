@@ -82,6 +82,16 @@ func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 		{"sign-in methods that the service didn't list, after the servers", publish.Status{Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignIn: &publish.SignInList{}}, nil, ExitDone,
 			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n" + signInMethodsUnread + "\n"},
+		{"the vendor's CA signs, said after the servers and before the sign-ins", publish.Status{Servers: []publish.ServerLine{
+			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, RoutineCA: &publish.RoutineCA{Operator: publish.CAOperatorVendor},
+			SignInsUnlisted: "The coordination service didn't list the sign-ins: down"}, nil, ExitDone,
+			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\nTilism Access signs your agents' certificates.\nThe coordination service didn't list the sign-ins: down\n"},
+		{"a server of the owner's signs", publish.Status{RoutineCA: &publish.RoutineCA{Operator: publish.CAOperatorServer, Server: "db1"}}, nil, ExitDone,
+			"This machine: owner\ndb1 signs your agents' certificates.\n"},
+		{"a routine CA that no server runs", publish.Status{RoutineCA: &publish.RoutineCA{Operator: publish.CAOperatorUnknown}}, nil, ExitDone,
+			"This machine: owner\nYour policy names a routine CA that none of your servers runs.\n"},
+		{"a head with no routine CA says nothing", publish.Status{RoutineCA: &publish.RoutineCA{Operator: publish.CAOperatorNone}}, nil, ExitDone,
+			"This machine: owner\n"},
 		{"a HOST that is no host name", publish.Status{}, &publish.UsageError{Err: errors.New("x is not a host name")}, ExitUsage, ""},
 	}
 	for _, tc := range tests {

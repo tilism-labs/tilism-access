@@ -188,7 +188,7 @@ func (h hostBlock) write(b *strings.Builder) {
 	if h.root != nil {
 		matched = append(slices.Clone(patterns), h.root.alias)
 	}
-	b.WriteString("\nMatch originalhost " + strings.Join(matched, ",") + ensureExec(h.in.Exe, "--state", h.in.State) + "\n")
+	b.WriteString("\nMatch originalhost " + strings.Join(matched, ",") + ensureExec(h.in.Exe, "--state", h.in.State, nameWord) + "\n")
 	h.options(b, patterns, h.user)
 	if h.root != nil {
 		h.options(b, []string{h.root.alias}, h.root.account)

@@ -26,18 +26,18 @@ type HostResult struct {
 }
 
 // coverage runs after the chain check and the issuance check, and returns the results of each host in the policy's order. A host
-// with no verified key document is held to the verdict of the entry that the device kept for the host name, and is not covered when
+// with no verified key document is covered as the entry that the device kept for the host name stands, and is not covered when
 // it kept none.
 func (r *run) coverage(ctx context.Context, reads []hostRead) ([]HostResult, error) {
 	results := make([]HostResult, 0, len(reads))
 	for _, rd := range reads {
-		if !rd.keyed {
-			results = append(results, r.state.unkeyedResult(rd.name, r.now))
-			continue
-		}
-		i, err := r.state.enter(rd, r.now)
+		i, err := r.entryFor(rd)
 		if err != nil {
 			return nil, err
+		}
+		if i < 0 {
+			results = append(results, HostResult{Name: rd.name, Verdict: Verdict{Standing: NotCovered, Why: WhyNoReport}})
+			continue
 		}
 		res, err := r.coverHost(ctx, &r.state.Hosts[i], rd)
 		if err != nil {
@@ -49,11 +49,27 @@ func (r *run) coverage(ctx context.Context, reads []hostRead) ([]HostResult, err
 	return results, nil
 }
 
-func (s State) unkeyedResult(name string, now uint64) HostResult {
-	if i := slices.IndexFunc(s.Hosts, func(h Host) bool { return h.Name == name }); i >= 0 {
-		return HostResult{Name: name, Verdict: s.Hosts[i].verdict(now), Pending: len(s.Hosts[i].Pending)}
+// entryFor is the index of the host entry that coverage walks for rd, or -1 for a host with no verified key document whose name
+// has no kept entry. A kept entry is walked with no report so that a coordinator that withholds the host's key document can't keep
+// a report pending for ever.
+func (r *run) entryFor(rd hostRead) (int, error) {
+	if rd.keyed {
+		return r.state.enter(rd, r.now)
 	}
-	return HostResult{Name: name, Verdict: Verdict{Standing: NotCovered, Why: WhyNoReport}}
+	return slices.IndexFunc(r.state.Hosts, func(h Host) bool { return h.Name == rd.name }), nil
+}
+
+// HeldHostResults is the verdict of each host that the state holds an entry for, at the device's clock now in microseconds,
+// in the order of the entries, shown when a run ended before its coverage. ClockAhead is false, because only a run that read
+// a report knows that one was ahead.
+func (s State) HeldHostResults(now uint64) []HostResult {
+	out := make([]HostResult, 0, len(s.Hosts))
+	for _, h := range s.Hosts {
+		if !slices.ContainsFunc(out, func(r HostResult) bool { return r.Name == h.Name }) {
+			out = append(out, HostResult{Name: h.Name, Verdict: h.verdict(now), Pending: len(h.Pending)})
+		}
+	}
+	return out
 }
 
 // coverHost does not cover a host that reused report numbers until a new entry starts, and reads its reports no further.

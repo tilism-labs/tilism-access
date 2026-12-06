@@ -42,6 +42,7 @@ func filledState(t testing.TB) State {
 	s.Held = heldHead(t)
 	s.RefusedFirst = &SignedHead{Key: testKey, Payload: "{}", Sig: "sig"}
 	s.RefusedLatest = &SignedHead{Key: testKey, Payload: "{}", Sig: "sig"}
+	s.RefusalStands = true
 	s.Checked, s.FirstCheckSeq, s.Start, s.LastRun = true, 2, testAt, testAt
 	s.AnchorVersion, s.AnchorHash = 3, testAnchorHash
 	s.RoutineCAs = []RoutineCA{{Fingerprint: testFP}, {Fingerprint: testFP, Operator: "customer"}}

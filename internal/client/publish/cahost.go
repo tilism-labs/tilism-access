@@ -89,19 +89,13 @@ var ErrOldReport = errors.New("publish: the server's latest report is more than 
 // latest verified report, in 1 approval. The publish checks the report again under its own lock, because another device may
 // have published since. A busy lock and a locked read key are exit 75 and 77.
 func (p Publisher) HostCA(ctx context.Context, a HostCAArgs) error {
-	if err := checkLife(p.Life); err != nil {
-		return err
-	}
-	if err := checkHostName(a.Server); err != nil {
+	if err := p.checkHostCA(a); err != nil {
 		return err
 	}
 	if err := p.needTerminal("ca host publishes the policy that names the CA", a.Command()); err != nil {
 		return err
 	}
-	move, err := p.reportedCA(ctx, a)
-	if err == nil {
-		err = p.PublishCAMove(ctx, move)
-	}
+	_, err := p.moveCAToServer(ctx, a)
 	switch {
 	case errors.Is(err, ErrCAUnchanged):
 		say(p.Admin.Out, "%s is already your routine CA.\n", a.Server)
@@ -111,6 +105,31 @@ func (p Publisher) HostCA(ctx context.Context, a HostCAArgs) error {
 	}
 	say(p.Admin.Out, "%s is now your routine CA, which it starts once it applies this policy.\n", a.Server)
 	return nil
+}
+
+// HostCAApp is [Publisher.HostCA]'s steps with no terminal, where the approval is the signer helper's window. It returns the
+// head that the coordination service holds once it took the move, and [ErrCAUnchanged] when the head names the server already.
+func (p Publisher) HostCAApp(ctx context.Context, a HostCAArgs) (*keys.Head, error) {
+	if err := p.checkHostCA(a); err != nil {
+		return nil, err
+	}
+	p.Admin.Terminal = false
+	return p.moveCAToServer(ctx, a)
+}
+
+func (p Publisher) checkHostCA(a HostCAArgs) error {
+	if err := checkLife(p.Life); err != nil {
+		return err
+	}
+	return checkHostName(a.Server)
+}
+
+func (p Publisher) moveCAToServer(ctx context.Context, a HostCAArgs) (*keys.Head, error) {
+	move, err := p.reportedCA(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	return p.PublishCAMove(ctx, move)
 }
 
 // reportedCA is step 3 of [Publisher.HostCA], under the owner lock and with no ssh: the routine CA that the server's latest
@@ -135,10 +154,7 @@ func (p Publisher) reportedCA(ctx context.Context, a HostCAArgs) (move CAMove, e
 			return err
 		}
 		head := followed.Doc()
-		if _, named := head.Hosts.Get(a.Server); !named {
-			return fmt.Errorf("%w: %s", ErrNotHeadHost, canon.Quote([]byte(a.Server)))
-		}
-		if err := checkCAServer(paths, a.Server, true); err != nil {
+		if err := checkCAHostable(paths, head, a.Server); err != nil {
 			return err
 		}
 		store, err := hosts.Load(paths.Owner)
@@ -164,6 +180,25 @@ func (p Publisher) reportedCA(ctx context.Context, a HostCAArgs) (move CAMove, e
 		return nil
 	})
 	return move, err
+}
+
+// checkCAHostable refuses, before the server's report is read, a server that head does not name ([ErrNotHeadHost]) or
+// that [checkCAServer] does not hold.
+func checkCAHostable(paths localstate.Paths, head policydoc.Doc, server string) error {
+	if _, named := head.Hosts.Get(server); !named {
+		return fmt.Errorf("%w: %s", ErrNotHeadHost, canon.Quote([]byte(server)))
+	}
+	return checkCAServer(paths, server, true)
+}
+
+// hostCAWouldTake is whether `tilism ca host server`, run now with no --no-tpm, would take report as its routine CA's keys. It is
+// the 1 owner of that question for `status --json`'s `ca_ready`, and any refusal, a state that can't be read included, is false.
+func (p Publisher) hostCAWouldTake(paths localstate.Paths, head policydoc.Doc, server string, report hostreport.AppliedReport) bool {
+	if checkCAHostable(paths, head, server) != nil {
+		return false
+	}
+	_, err := p.checkReportedCA(paths.Owner, HostCAArgs{Server: server}, head, report)
+	return err == nil
 }
 
 func (p Publisher) checkReportedCA(owner string, a HostCAArgs, head policydoc.Doc, report hostreport.AppliedReport) (CAMove, error) {

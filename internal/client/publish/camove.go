@@ -150,40 +150,51 @@ func addsCAHost(head, saved policydoc.Doc) bool {
 // PublishCAMove publishes the policy after the head with m as its routine CA, in 1 approval that signs the policy, its key
 // list and every server's grants document. Before a key opens it refuses [ErrCANoHead], [ErrCAPairFirst],
 // [policydoc.ErrExpired] and [ErrCAMoveDiffers], and a move the head already holds is [ErrCAUnchanged] whatever p.Republish
-// says. A failure after the signing leaves the pair for `tilism publish`.
-func (p Publisher) PublishCAMove(ctx context.Context, m CAMove) error {
+// says. A failure after the signing leaves the pair for `tilism publish`, and the result is the head that the service took, or
+// nil when none was published.
+func (p Publisher) PublishCAMove(ctx context.Context, m CAMove) (*keys.Head, error) {
 	if err := checkLife(p.Life); err != nil {
-		return err
+		return nil, err
 	}
 	p.Republish = false
-	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		return p.publishCAMove(ctx, paths, s, m)
+	var published *keys.Head
+	err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
+		var err error
+		published, err = p.publishCAMove(ctx, paths, s, m)
+		return err
 	})
+	return published, err
 }
 
-func (p Publisher) publishCAMove(ctx context.Context, paths localstate.Paths, s *keys.State, m CAMove) error {
+func (p Publisher) publishCAMove(ctx context.Context, paths localstate.Paths, s *keys.State, m CAMove) (*keys.Head, error) {
 	service, err := s.Service()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := checkLaterWithNoPair(paths, *s, ErrCANoHead, ErrCAPairFirst); err != nil {
-		return err
+		return nil, err
 	}
 	pl, adopted, err := p.laterPlan(ctx, paths, service, s, nil, &m, nil)
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case adopted:
-		return ErrCAPairFirst
+		return nil, ErrCAPairFirst
 	}
 	file := filepath.Join(paths.Owner, localstate.PendingPublishFile)
 	pub, err := p.pair(ctx, paths, file, s, pl)
 	switch {
 	case errors.Is(err, errNothing):
-		return ErrCAUnchanged
+		return nil, ErrCAUnchanged
 	case err != nil:
-		return err
+		return nil, err
 	}
-	_, err = p.send(ctx, service, paths, s, file, pub, pl)
-	return err
+	if _, err := p.send(ctx, service, paths, s, file, pub, pl); err != nil {
+		return nil, err
+	}
+	if s.Head == nil {
+		return nil, nil //nolint:nilnil // a state that records no head after a send has none to name, which is no failure
+	}
+	published := *s.Head
+	return &published, nil
 }

@@ -3,10 +3,13 @@ package publish
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
@@ -35,7 +38,8 @@ var (
 	// ErrCAHostedRefused is the hosted CA's own refusal of the bind job, which it gives only for an anchor that no tenant
 	// has.
 	ErrCAHostedRefused = errors.New("publish: the hosted CA refused to make a key for your account, so nothing was signed")
-	// ErrCABindUnanswered is a bind that the coordination service never answered, in as many tries as it keeps the job for.
+	// ErrCABindUnanswered is a bind that the coordination service never answered, in as many tries as it keeps the job for, or
+	// before the margin that the context's deadline leaves ([bindMargin]).
 	ErrCABindUnanswered = errors.New("publish: the hosted CA did not answer, so nothing was signed. Run this again in a minute")
 	// ErrCAAnchorMoved is a head whose admin keys or threshold are no longer those that the hosted CA's key was made for, so
 	// a publish under this binding would name a key that never signs.
@@ -47,6 +51,12 @@ const managedCommand = "tilism ca managed"
 // maxBindCalls is how many times a bind that ends `unavailable` is sent again with the same request. The service holds each call
 // for up to 25 seconds and keeps the job for 330, so 12 calls are the whole life of a job.
 const maxBindCalls = 12
+
+// bindMargin is how long before its context's deadline a bind gives up, so that the caller still has time to answer with its own
+// document. A context with less than [bindMarginShare] times this left gives up that share of what is left instead.
+const bindMargin = 5 * time.Second
+
+const bindMarginShare = 5
 
 const maxListed = 10
 
@@ -61,18 +71,81 @@ func (p Publisher) ManagedCA(ctx context.Context) error {
 	if err := p.needTerminal("ca managed publishes the policy that names the CA", managedCommand); err != nil {
 		return err
 	}
-	move, err := p.managedMove(ctx)
-	if err == nil {
-		err = p.PublishCAMove(ctx, move)
-	}
-	if err != nil {
+	if _, err := p.moveCAToHosted(ctx, nil); err != nil {
 		return err
 	}
 	say(p.Admin.Out, "Tilism Access holds your routine CA now, and signs your agents' routine certificates once it has taken this policy.\n")
 	return nil
 }
 
-func (p Publisher) managedMove(ctx context.Context) (move CAMove, err error) {
+// ManagedCAApp is [Publisher.ManagedCA] with no terminal, where the approval is the signer helper's window. That window does not
+// show what the hosted CA can sign, so a head whose grants newly open a plain shell to the hosted CA ends at [CAConfirmStop]
+// before the bind, until confirm is the hash that the stop printed.
+func (p Publisher) ManagedCAApp(ctx context.Context, confirm string) (*keys.Head, error) {
+	if err := checkLife(p.Life); err != nil {
+		return nil, err
+	}
+	p.Admin.Terminal = false
+	return p.moveCAToHosted(ctx, func(head policydoc.Parsed) error { return confirmedHostedWarnings(head, confirm) })
+}
+
+// moveCAToHosted: preview, when set, runs over the verified head before the hosted CA is asked for a key.
+func (p Publisher) moveCAToHosted(ctx context.Context, preview func(head policydoc.Parsed) error) (*keys.Head, error) {
+	move, err := p.managedMove(ctx, preview)
+	if err != nil {
+		return nil, err
+	}
+	return p.PublishCAMove(ctx, move)
+}
+
+// ErrCAConfirm is the `confirm-move` stop of `ca managed --json`: the owner has not seen the grants that open a plain shell to
+// the hosted CA's key.
+var ErrCAConfirm = errors.New("publish: the owner has not seen what the hosted CA could sign under these grants, so the hosted CA was not asked and nothing was signed")
+
+// CAConfirmStop is [ErrCAConfirm] with what the app shows before it runs again with `--confirm-move HASH`: the warning for
+// each grant that the move newly opens a plain shell for, and Hash over the head and those lines.
+type CAConfirmStop struct {
+	Err      error
+	Hash     string
+	Warnings []string
+}
+
+func (s CAConfirmStop) Error() string { return s.Err.Error() }
+
+func (s CAConfirmStop) Unwrap() error { return s.Err }
+
+// confirmedHostedWarnings is nil when the move opens no new plain shell or confirm is the hash of head and its warning
+// lines. Otherwise it is a [CAConfirmStop] with a fresh hash, so that no yes covers a head that moved or a list that
+// changed.
+func confirmedHostedWarnings(head policydoc.Parsed, confirm string) error {
+	warnings := policy.HostedCAWarnings(head.Doc())
+	if len(warnings) == 0 {
+		return nil
+	}
+	hash := hostedConfirmHash(head.Hash(), warnings)
+	if confirm == hash {
+		return nil
+	}
+	return CAConfirmStop{
+		Err:  fmt.Errorf("%w. Show the owner these lines, and run again with --confirm-move=%s on the owner's yes", ErrCAConfirm, hash),
+		Hash: hash, Warnings: warnings,
+	}
+}
+
+// hostedConfirmHash is `sha256:` and the lower-case hex of SHA-256 over the head's hash and each warning, each field prefixed by
+// its length, so that no 2 lists hash alike.
+func hostedConfirmHash(headHash string, warnings []string) string {
+	h := sha256.New()
+	writeField(h, []byte(headHash))
+	for _, w := range warnings {
+		writeField(h, []byte(w))
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// managedMove: preview, when set, runs over the head that the run follows once the compile is held to the CA alone, and before
+// the hosted CA is asked for a key.
+func (p Publisher) managedMove(ctx context.Context, preview func(head policydoc.Parsed) error) (move CAMove, err error) {
 	err = p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		service, err := s.Service()
 		if err != nil {
@@ -98,6 +171,11 @@ func (p Publisher) managedMove(ctx context.Context) (move CAMove, err error) {
 		}
 		if err := p.checkCAAloneWouldDiffer(ctx, paths, service, s, read.Read, followed); err != nil {
 			return err
+		}
+		if preview != nil {
+			if err := preview(followed); err != nil {
+				return err
+			}
 		}
 		move, err = bindHostedCA(ctx, hostedBind{service: service, sign: read.Call, verifier: verifier, head: followed.Doc(), relay: relay})
 		if err != nil {
@@ -128,9 +206,31 @@ func checkVendorGrants(paths localstate.Paths) error {
 	case err != nil:
 		return fmt.Errorf("nothing was signed, because %w:\n%s\nFix them and run tilism publish, and then %s again", err, listFindings(found), managedCommand)
 	case len(found) > 0:
-		return fmt.Errorf("%w:\n%s\nDrop them from policy.yaml, run tilism publish, and then %s again", ErrCAManagedGrants, listFindings(found), managedCommand)
+		return CAGrantsStop{
+			Err:   fmt.Errorf("%w:\n%s\nDrop them from policy.yaml, run tilism publish, and then %s again", ErrCAManagedGrants, listFindings(found), managedCommand),
+			Found: found,
+		}
 	}
 	return nil
+}
+
+// CAGrantsStop is [ErrCAManagedGrants] with each grant that rule 15 refuses, in policy.yaml's order. Err is the stop's sentence,
+// which wraps ErrCAManagedGrants.
+type CAGrantsStop struct {
+	Err   error
+	Found []policy.Finding
+}
+
+func (s CAGrantsStop) Error() string { return s.Err.Error() }
+
+func (s CAGrantsStop) Unwrap() error { return s.Err }
+
+// Listed is the first [maxListed] findings of s and the count of the rest.
+func (s CAGrantsStop) Listed() (shown []policy.Finding, more int) {
+	if len(s.Found) <= maxListed {
+		return s.Found, 0
+	}
+	return s.Found[:maxListed], len(s.Found) - maxListed
 }
 
 func policyFileData(paths localstate.Paths) ([]byte, error) {
@@ -165,7 +265,7 @@ type hostedBind struct {
 
 // bindHostedCA asks the hosted CA for a key over the head's own anchor and holds the answer to [hostedca.Check] under b.relay
 // alone. Every refusal ends the run with nothing signed, and a call that ends `unavailable` is sent again with the same request
-// ([maxBindCalls]).
+// ([maxBindCalls]) until ctx's deadline is near.
 func bindHostedCA(ctx context.Context, b hostedBind) (CAMove, error) {
 	run, err := hostedRun(b.head)
 	if err != nil {
@@ -219,22 +319,61 @@ func holdsAnchorOf(run hostedca.Run) func(policydoc.Doc) error {
 	}
 }
 
-// sendBind is the call of [coordinator.BindHostedCA], sent again with the same req while it ends `unavailable`. An answer of
-// `unimplemented` is a service that hosts no CA ([ErrCANotHosted]).
+// sendBind is the call of [coordinator.BindHostedCA], sent again with the same req while it ends `unavailable`, at most
+// [maxBindCalls] times. An answer of `unimplemented` is [ErrCANotHosted], and a call still held at [bindEnd] of ctx's deadline
+// is cut and is [ErrCABindUnanswered]. A ctx that ends first by its own cancel or deadline returns the call's own error.
 func sendBind(ctx context.Context, b hostedBind, req *ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
+	callCtx, cancel := bindContext(ctx)
+	defer cancel()
 	for range maxBindCalls {
-		answer, err := coordinator.BindHostedCA(ctx, b.service, b.head.Tenant, b.sign, req)
+		if callCtx.Err() != nil {
+			return nil, bindStopped(ctx, callCtx, callCtx.Err())
+		}
+		answer, err := coordinator.BindHostedCA(callCtx, b.service, b.head.Tenant, b.sign, req)
 		switch {
 		case connect.CodeOf(err) == connect.CodeUnavailable:
 			continue
 		case connect.CodeOf(err) == connect.CodeUnimplemented:
 			return nil, fmt.Errorf("%w: %w", ErrCANotHosted, err)
 		case err != nil:
-			return nil, fmt.Errorf("asking the hosted CA for a key: %w", err)
+			return nil, bindStopped(ctx, callCtx, err)
 		}
 		return answer, nil
 	}
 	return nil, ErrCABindUnanswered
+}
+
+func bindContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, bindEnd(deadline, time.Now()))
+}
+
+// bindEnd is [bindMargin] before deadline, or, when less than [bindMarginShare] times that is left at now, that share
+// of the time left. A passed deadline is its own end.
+func bindEnd(deadline, now time.Time) time.Time {
+	left := deadline.Sub(now)
+	if left <= 0 {
+		return deadline
+	}
+	return deadline.Add(-min(bindMargin, left/bindMarginShare))
+}
+
+// bindStopped is [ErrCABindUnanswered] only when callCtx's own deadline ended the call while ctx lives, and otherwise err, so
+// that a cancelled run or a refusal at the deadline is not reported as a CA that did not answer.
+func bindStopped(ctx, callCtx context.Context, err error) error {
+	if ctx.Err() == nil && callCtx.Err() != nil && endedByContext(err) {
+		return ErrCABindUnanswered
+	}
+	return fmt.Errorf("asking the hosted CA for a key: %w", err)
+}
+
+func endedByContext(err error) bool {
+	code := connect.CodeOf(err)
+	return code == connect.CodeCanceled || code == connect.CodeDeadlineExceeded ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (p Publisher) sayManagedChoice(head policydoc.Doc, m CAMove) {

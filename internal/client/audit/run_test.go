@@ -241,6 +241,9 @@ func TestARunChecksTheChainOfTheLog(t *testing.T) {
 					t.Errorf("refused %v, held %d, drop %+v, refusal listed %v; want the head kept, the held head and the drop as they were, and the refusal listed",
 						s.RefusedLatest != nil, s.Held.Seq, s.DropBounds[0], hasGroup(s, KindRefusal))
 				}
+				if err := s.Open.Dismiss(GroupID("", KindRefusal, dayOf(testAt))); err != nil || !s.RefusalStands {
+					t.Errorf("dismissing the refusal entry gave %v and the refusal stands is %v; want no error and true, because the owner's dismissal ends no refusal", err, s.RefusalStands)
+				}
 			},
 		},
 		{
@@ -256,8 +259,8 @@ func TestARunChecksTheChainOfTheLog(t *testing.T) {
 			},
 			outcome: Refused, refusal: ErrRewind, stored: true,
 			check: func(t *testing.T, _ *world, s State, _ Result) {
-				if s.RefusedLatest != nil || s.Held == nil {
-					t.Errorf("a rewind has no head to keep and drops none: refused %v, held %v", s.RefusedLatest, s.Held)
+				if s.RefusedLatest != nil || s.Held == nil || !s.RefusalStands {
+					t.Errorf("a rewind has no head to keep and drops none, and a refusal stands: refused %v, held %v, stands %v", s.RefusedLatest, s.Held, s.RefusalStands)
 				}
 			},
 		},
@@ -414,16 +417,16 @@ func TestARunChecksTheChainOfTheLog(t *testing.T) {
 			log:  func(t *testing.T) *audittest.Log { return newLog(t, 1, recent(6)...) },
 			state: func(w *world) State {
 				s := w.heldFrom(w.log.Head(3))
-				s.RefusedFirst, s.RefusedLatest = &s.Held.Signed, &s.Held.Signed
+				s.RefusedFirst, s.RefusedLatest, s.RefusalStands = &s.Held.Signed, &s.Held.Signed, true
 				s.DropBounds = []DropBound{{Fingerprint: testFP}, {Fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Bounded: true, Seq: 2}}
 				return s
 			},
 			restart: true, outcome: Stored, stored: true,
 			check: func(t *testing.T, w *world, s State, _ Result) {
 				first := w.log.Head(1)
-				if s.Held.Seq != 6 || s.Held.Floor != 4 || s.FirstCheckSeq != 2 || s.Start != first.TS || !hasGroup(s, KindGap) || s.RefusedLatest != nil {
-					t.Errorf("held %d floor %d, first check %d, start %d, gap %v, refused %v; want 6, 4, 2, %d, true, none",
-						s.Held.Seq, s.Held.Floor, s.FirstCheckSeq, s.Start, hasGroup(s, KindGap), s.RefusedLatest, first.TS)
+				if s.Held.Seq != 6 || s.Held.Floor != 4 || s.FirstCheckSeq != 2 || s.Start != first.TS || !hasGroup(s, KindGap) || s.RefusedLatest != nil || s.RefusalStands {
+					t.Errorf("held %d floor %d, first check %d, start %d, gap %v, refused %v, refusal stands %v; want 6, 4, 2, %d, true, none, false",
+						s.Held.Seq, s.Held.Floor, s.FirstCheckSeq, s.Start, hasGroup(s, KindGap), s.RefusedLatest, s.RefusalStands, first.TS)
 				}
 				for _, d := range s.DropBounds {
 					if !d.Bounded || d.Seq != 0 {

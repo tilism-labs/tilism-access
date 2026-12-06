@@ -203,12 +203,12 @@ func TestWaitGivesTheKeptCertificateItsLogin(t *testing.T) {
 	if _, err := w.accept(t, w.approval(w.chain.Cert(t, w.chain.Admin, w.req, w.now()))); err != nil {
 		t.Fatal(err)
 	}
-	config, err := os.ReadFile(filepath.Join(w.dir, "ssh", "config"))
+	logins, err := os.ReadFile(sshconfig.AgentLoginsPath(w.dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), "Match originalhost web1 user deploy exec ") {
-		t.Errorf("the config has no login of deploy on web1:\n%s", config)
+	if !strings.Contains(string(logins), "\nMatch originalhost web1 user deploy\n") {
+		t.Errorf("the logins have none of deploy on web1:\n%s", logins)
 	}
 	if w.started != 1 {
 		t.Errorf("%d login holders were started, want 1", w.started)

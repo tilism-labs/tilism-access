@@ -127,7 +127,20 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 	}
 	signInsUnlisted := head13()
 	signInsUnlisted.SignInsUnlisted = "The coordination service didn't list the sign-ins: down"
+	web1Ready := web1Current()
+	web1Ready.CAReady = true
+	web1Signs := head13(web1Ready)
+	web1Signs.RoutineCA = &publish.RoutineCA{Operator: publish.CAOperatorServer, Server: "web1"}
+	vendorSigns, unnamedSigns := head13(), head13()
+	vendorSigns.RoutineCA = &publish.RoutineCA{Operator: publish.CAOperatorVendor}
+	unnamedSigns.RoutineCA = &publish.RoutineCA{Operator: publish.CAOperatorUnknown}
 
+	headDoc := func(servers, routineCA string) string {
+		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":` + servers + `,` +
+			`"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},` +
+			`"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":` + routineCA + `,"stop":null}`
+	}
 	tests := []struct {
 		name   string
 		status publish.Status
@@ -136,32 +149,36 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 		{"a server that is current", head13(web1Current()), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"current","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a report that did not verify is no report", head13(unverifiable), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
-			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a server that is stale still prints the document, with its older report", head13(stale), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"stale","expected_version":13,` +
-			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a HOST that was asked for and is not in the head is dropped", head13(unlisted), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
-			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a server that this device holds no pin for says none, and no key", head13(unrecorded), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"db1","tags":[],"host_key":"","pin":"none","state":"unconfirmed","expected_version":13,` +
-			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[]}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"report":{"reported_at":"` + reportedAt + `","applied_version":13},"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a removal that this device records and the checklist that it leaves", withChecklist, `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,` +
-			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"the retired state directories, each with the time in its name", withRetired, `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],` +
 			`"retired":[{"dir":"/home/me/.config/tilism/owner-retired-20261123T110800Z","since":"2026-11-23T11:08:00Z","removable":true},` +
-			`{"dir":"/home/me/.config/tilism/owner-retired-20261124T090000Z","since":"2026-11-24T09:00:00Z","removable":false}],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`{"dir":"/home/me/.config/tilism/owner-retired-20261124T090000Z","since":"2026-11-24T09:00:00Z","removable":false}],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"sign-ins that the service didn't list are null", signInsUnlisted, `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],` +
-			`"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
+		{"a server that holds the routine CA, and a server that ca host would take", web1Signs, headDoc(`[{"name":"web1","tags":["web"],"host_key":"`+web1Print+`","pin":"host-cert","state":"current","expected_version":13,`+
+			`"report":{"reported_at":"`+reportedAt+`","applied_version":13},"looks":[],"info":[],"ca_ready":true}]`, `{"operator":"server","server":"web1"}`)},
+		{"the vendor holds the routine CA", vendorSigns, headDoc(`[]`, `{"operator":"vendor","server":null}`)},
+		{"a routine CA that no server of the head holds names no signer", unnamedSigns, headDoc(`[]`, `{"operator":"unknown","server":null}`)},
 		{"an account that published no policy", publish.Status{At: clockAt, Account: testAccount, Info: []string{"No policy is published yet, so there is no server to show."}},
-			`{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`},
+			`{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,8 +191,8 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 }
 
 func TestStatusJSONExits(t *testing.T) {
-	notSetUp := `{"v":2,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":null,"sign_in":null,"console":null,"sign_outs":null,"stop":null}`
-	lapsedDoc := `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`
+	notSetUp := `{"v":2,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":null,"sign_in":null,"console":null,"sign_outs":null,"routine_ca":null,"stop":null}`
+	lapsedDoc := `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	lapsed := head13(web1Current())
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
 	// A lapsed head prints a null policy, so its document lists no retired directory whatever status found.
@@ -186,12 +203,12 @@ func TestStatusJSONExits(t *testing.T) {
 	unrecorded := head13()
 	unrecorded.Head.Version = 1
 	unrecordedDoc := `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":1,"hash":"` + headHash + `"},` +
-		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`
+		`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	unlearned := func(cannotVerify bool, reason string) publish.Status {
 		return publish.Status{At: clockAt, Account: testAccount, Notes: []string{reason}, Unlearned: &publish.Unlearned{CannotVerify: cannotVerify, Reason: reason}}
 	}
 	waitsDoc := func(retry string) string {
-		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `","recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`
+		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["follow"],"retry":"` + retry + `","recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	}
 	owner := machine.Stored{machine.Owner: machine.Done}
 	tests := []struct {
@@ -263,7 +280,7 @@ func TestStatusJSONNamesTheKeptPair(t *testing.T) {
 	lapsed := noPolicy(kept(changes.RefusedFinal))
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
 	document := func(kept, waiting string) string {
-		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"stop":null}`
+		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	}
 	pair := func(refused string) string {
 		return `{"id":"` + keptID + `","version":1,"hash":"` + headHash + `","refused":` + refused + `}`
@@ -341,7 +358,7 @@ func TestStatusJSONIsOfferedByTheCommandTable(t *testing.T) {
 	c := statusCall(t, nil, &out, &errOut)
 	c.Admin.Now = func() time.Time { return clockAt }
 	env := Env{Machine: c.Machine, Admin: c.Admin, Stdout: &out, Stderr: &errOut}
-	want := compact(t, `{"v":2,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":null,"sign_in":null,"console":null,"sign_outs":null,"stop":null}`)
+	want := compact(t, `{"v":2,"set_up":false,"account":null,"checked_at":"`+checkedAt+`","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":null,"sign_in":null,"console":null,"sign_outs":null,"routine_ca":null,"stop":null}`)
 	if code := Dispatch(t.Context(), Commands(), env, []string{"status", "--json"}); code != ExitDone || out.String() != want || errOut.Len() != 0 {
 		t.Errorf("status --json = %d, stdout %q, stderr %q, want 0, %q and no stderr", code, out.String(), errOut.String(), want)
 	}

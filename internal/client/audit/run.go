@@ -193,7 +193,7 @@ func (r *run) execute(ctx context.Context) (Result, error) {
 	case !found && r.state.Held != nil:
 		return Result{}, &refusal{err: ErrRewind}
 	case !found:
-		return r.empty(ctx)
+		return r.empty(ctx, reads)
 	}
 	r.target, r.signed = first.head, first.signed
 	newest, err := r.follow(ctx)
@@ -210,15 +210,8 @@ func (r *run) execute(ctx context.Context) (Result, error) {
 	if err := r.store(floor, w, pending); err != nil {
 		return Result{}, err
 	}
-	if err := r.checkIssuance(ctx, scope, newest, w.equal); err != nil {
-		return Result{}, err
-	}
-	r.logins, r.outside = newLoginCheck(&r.state, r.Archive, r.versions), make(map[string]bool)
-	hosts, err := r.coverage(ctx, reads)
+	hosts, err := r.checkLogs(ctx, scope, newest, w.equal, reads)
 	if err != nil {
-		return Result{}, err
-	}
-	if err := r.release(); err != nil {
 		return Result{}, err
 	}
 	res := Result{Outcome: Stored, Issued: r.issued, Newest: newest, Hosts: hosts, Outside: len(r.outside)}
@@ -257,10 +250,39 @@ func (r *run) scopeStart(newest uint64) scope {
 	return scope{from: newest, firstCheck: true}
 }
 
-func (r *run) checkIssuance(ctx context.Context, sc scope, newest uint64, equal bool) error {
-	docs, err := r.Archive.Versions(ctx, sc.from)
+// checkLogs runs the issuance check, coverage and the login check after the chain check, and is the 1 owner of that order. A run
+// of an empty log follows it too, because a login that no row clears is an alarm whether or not the log holds a row.
+func (r *run) checkLogs(ctx context.Context, sc scope, newest uint64, noRows bool, reads []hostRead) ([]HostResult, error) {
+	if err := r.checkIssuance(ctx, sc, newest, noRows); err != nil {
+		return nil, err
+	}
+	r.logins, r.outside = newLoginCheck(&r.state, r.Archive, r.versions), make(map[string]bool)
+	hosts, err := r.coverage(ctx, reads)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.release(); err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}
+
+// checkIssuance notes the routine CA key of every version that the archive holds even in a first check, which judges against the
+// newest version alone, because a login under an older vendor CA key must be judged and not shown as outside Tilism Access.
+func (r *run) checkIssuance(ctx context.Context, sc scope, newest uint64, noRows bool) error {
+	readFrom := sc.from
+	if sc.firstCheck {
+		readFrom = 0
+	}
+	docs, err := r.Archive.Versions(ctx, readFrom)
 	if err != nil {
 		return fmt.Errorf("audit: the policy versions could not be read: %w", err)
+	}
+	if sc.firstCheck {
+		if err := r.state.noteRoutineCAs(docs); err != nil {
+			return err
+		}
+		docs = fromVersion(docs, sc.from)
 	}
 	versions, err := readVersions(docs)
 	if err != nil {
@@ -270,7 +292,7 @@ func (r *run) checkIssuance(ctx context.Context, sc scope, newest uint64, equal 
 		return fmt.Errorf("%w: it ends at version %d, and the run followed to %d", ErrArchive, last(versions), newest)
 	}
 	r.state.noteVersions(versions)
-	if !equal {
+	if !noRows {
 		rows, err := readIssued(r.issued)
 		if err != nil {
 			return err
@@ -326,15 +348,20 @@ func (r *run) follow(ctx context.Context) (uint64, error) {
 	return newest, nil
 }
 
-// empty ends a run whose tenant has no row, for a device that holds no head. It keeps no head and does not set Checked, so
-// that the first row of the log is read as a first check.
-func (r *run) empty(ctx context.Context) (Result, error) {
+// empty ends a run whose tenant has no row, for a device that holds no head, keeping no head and not setting Checked so that
+// the first row of the log is read as a first check. It still runs coverage and the login check, so that a coordinator that
+// answers not_found can't hide the logins that the hosts report.
+func (r *run) empty(ctx context.Context, reads []hostRead) (Result, error) {
 	newest, err := r.follow(ctx)
 	if err != nil {
 		return Result{}, err
 	}
+	hosts, err := r.checkLogs(ctx, r.scopeStart(newest), newest, true, reads)
+	if err != nil {
+		return Result{}, err
+	}
 	r.state.LastRun = uint64(r.Now().UnixMicro())
-	return Result{Outcome: Empty, Newest: newest}, nil
+	return Result{Outcome: Empty, Newest: newest, Hosts: hosts, Outside: len(r.outside)}, nil
 }
 
 // precheck holds the state to the run: the tenant's own, a held head exactly when a check has completed, and a head to drop
@@ -428,13 +455,12 @@ func (r *run) firstRequest() *ownerv1.ListAuditRowsRequest {
 	return req
 }
 
-// store applies a chain check that passed to the state and clears the refused heads. It moves the bound of each key that an
-// earlier run saw dropped to the head that this run stored or found equal, and of no key that this run saw dropped; a restart
-// sets every bound to 0.
+// store applies a chain check that passed to the state and clears the refused heads and the standing of the refusal. It moves the bound of each key that an
+// earlier run saw dropped to the head that this run stored or found equal, and of no key that this run saw dropped; a restart sets every bound to 0.
 func (r *run) store(floor uint64, w walked, pending []string) error {
 	s := &r.state
 	old := s.Held
-	s.RefusedFirst, s.RefusedLatest = nil, nil
+	s.RefusedFirst, s.RefusedLatest, s.RefusalStands = nil, nil, false
 	s.LastRun = uint64(r.Now().UnixMicro())
 	if w.equal {
 		s.bindDrops(pending, r.target.Seq)
@@ -460,11 +486,13 @@ func (r *run) store(floor uint64, w walked, pending []string) error {
 	return nil
 }
 
-// keepRefusal records a refusal: the held head stays, the refused head's bytes are kept as the first and the latest that
-// this device refused, and an open entry says when and since which head nothing is checked.
+// keepRefusal records a refusal: the held head stays, the refused head's bytes are kept, the refusal is marked as standing
+// and an open entry is listed. The mark, and not the entry, says that a refusal stands, because the owner may dismiss the
+// entry.
 func (r *run) keepRefusal(head *SignedHead) error {
 	s := &r.state
 	s.keepRefused(head)
+	s.RefusalStands = true
 	var since uint64
 	if s.Held != nil {
 		since = s.Held.TS

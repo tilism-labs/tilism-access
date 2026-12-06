@@ -1637,7 +1637,7 @@ a policy for the account, and that the app offers to finish a recovery or a remo
 every server of the head when it names none.
 
 The full document, from a device whose head is version 13, with a server that is behind and carries a finding of the host's, a
-server that has made no report, a server that is current and carries information, and 2 sign-ins, of which this device can
+server that has made no report, a server that is current and carries information and could take the routine CA that the vendor holds now, and 2 sign-ins, of which this device can
 read 1:
 
 ```json
@@ -1661,18 +1661,18 @@ read 1:
       "state": "behind", "expected_version": 13,
       "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 12},
       "looks": [{"kind": "render", "subject": "\"deploy\"", "text": "\"a grant is left out\""}],
-      "info": []
+      "info": [], "ca_ready": false
     },
     {
       "name": "db1", "tags": [], "host_key": "SHA256:NcKPfqzVsQqfON4VscEDYyaPCHL8jrqeX7RgV06KS8E", "pin": "first-use",
-      "state": "no-report", "expected_version": 13, "report": null, "looks": [], "info": []
+      "state": "no-report", "expected_version": 13, "report": null, "looks": [], "info": [], "ca_ready": false
     },
     {
       "name": "web1", "tags": ["web"], "host_key": "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q", "pin": "host-cert",
       "state": "current", "expected_version": 13,
       "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 13},
       "looks": [],
-      "info": [{"kind": "network-denial-residual", "subject": "", "text": "\"the kernel cannot deny it\""}]
+      "info": [{"kind": "network-denial-residual", "subject": "", "text": "\"the kernel cannot deny it\""}], "ca_ready": true
     }
   ],
   "kept_change": null,
@@ -1727,6 +1727,7 @@ read 1:
       }
     ]
   },
+  "routine_ca": {"operator": "vendor", "server": null},
   "stop": null
 }
 ```
@@ -1741,7 +1742,7 @@ The document of a device that is not a complete owner setup:
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": null,
-  "sign_in": null, "console": null, "sign_outs": null, "stop": null
+  "sign_in": null, "console": null, "sign_outs": null, "routine_ca": null, "stop": null
 }
 ```
 
@@ -1761,7 +1762,7 @@ only document that the start-over of rule 14 acts on:
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
   "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
-  "sign_outs": {"listed": false, "entries": []}, "stop": null
+  "sign_outs": {"listed": false, "entries": []}, "routine_ca": null, "stop": null
 }
 ```
 
@@ -1780,7 +1781,7 @@ The document of a device that has stored no head and could not ask its service (
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": ["follow"], "retry": "service",
   "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
   "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
-  "sign_outs": {"listed": false, "entries": []}, "stop": null
+  "sign_outs": {"listed": false, "entries": []}, "routine_ca": null, "stop": null
 }
 ```
 
@@ -2142,6 +2143,34 @@ The rules, each of which holds for version 2:
     own posts is kept by its ID alone, or past that pool's room of IDs leaves an over mark on its scope (step 3), with the information `its records can't be checked, because the
     revocations that you posted fill the room that this device keeps them in`, because the owner's own posts fill that
     pool and the service can't. A server with any look is `needs-look` unless an earlier `state` of rule 4 holds.
+23. From the build of the routine CA's signer (#559), the document has 2 more keys, `routine_ca` and the `ca_ready` of
+    each entry of `servers`, added within version 2 as rule 18's key was, because they are new keys and no key, type or
+    meaning before them changes, and the `json` examples gain them in that build. They let the app say who signs the
+    owner's agents' certificates and list the servers that could, and it reimplements no rule of either.
+    `routine_ca` is null exactly while `policy` is, because nothing judged a head then: a device that is not set up, a
+    device with no stored head (rule 13), a head that has lapsed (rule 12) and the stops of rule 17. Otherwise it is
+    `{"operator": O, "server": S}`, read from the verified head that `policy` names, by the reader that `tilism ca host`
+    and `tilism ca managed` name the CA that a move replaces by, so no second reading can differ from theirs. O is 1 of
+    4 words. `vendor` is a head that names a `routine_ca` and no `routine_ca_operator`, which is the vendor's hosted CA
+    (spec/policydoc.md, rule 15). `server` is a head whose `routine_ca_operator` is `customer` and whose `ca_host` names
+    one of the head's servers. `none` is a head that names no `routine_ca`. `unknown` is a head that names a routine CA
+    that the owner runs, from a `ca_host` that is no server of the head, so that no signer can be named. S is the name of
+    that server, a plain JSON string as `servers`' `name` is, for `server`, and null for the other 3. A reader treats an O
+    that it doesn't know as `unknown`, so only `vendor` and `server` name a signer, and a null `routine_ca` names none. The
+    text form of `tilism status` says the same from the same value, in 1 line after the servers: `Tilism Access signs your
+    agents' certificates.` for `vendor`, `NAME signs your agents' certificates.` for `server`, 1 sentence that the policy names a
+    routine CA that none of the owner's servers runs for `unknown`, and no line for `none` or a null `routine_ca`.
+    `ca_ready` is a JSON boolean that is always present. It is true exactly when `tilism ca host NAME`, run now with no
+    `--no-tpm`, would take the routine CA key of the newest verified report of the server NAME, by the checks that it
+    makes before it asks: the head names NAME, this device added it with a pin that vouches for its key, `policy.yaml`
+    names it, the report is within 10 minutes of this device's clock, it carries a CA key and a relay key that
+    `tilism ca uninstall` did not remove and the head does not hold, and the key is not in an unencrypted file, which only
+    `--no-tpm` accepts. It is false for every other server, such as one with no verified report (`report` null), one that
+    already runs the routine CA, one whose report is older than that, and one whose state on this device can't be read, so
+    an unknown state is never ready. It reads this device's files and the report that the entry already shows, so it makes
+    no call. `ca_ready` is not a promise, because `tilism ca host` makes its checks again under the owner lock over the
+    head that it publishes after, so the app lists the servers whose `ca_ready` is true and reads a refusal from that
+    command.
 
 The document from the device `phone` once its removal of the lost `mac` has landed, which also took the device `ipad`
 and the agent `backup`, while the server `db1` is behind and the coordination service didn't list the sign-in methods
@@ -2166,7 +2195,7 @@ and the agent `backup`, while the server `db1` is behind and the coordination se
       "name": "db1", "tags": [], "host_key": "SHA256:NcKPfqzVsQqfON4VscEDYyaPCHL8jrqeX7RgV06KS8E", "pin": "first-use",
       "state": "behind", "expected_version": 14,
       "report": {"reported_at": "2027-01-15T07:58:00Z", "applied_version": 13},
-      "looks": [], "info": []
+      "looks": [], "info": [], "ca_ready": false
     }
   ],
   "kept_change": null,
@@ -2184,6 +2213,7 @@ and the agent `backup`, while the server `db1` is behind and the coordination se
   "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false},
   "console": null,
   "sign_outs": {"listed": true, "entries": []},
+  "routine_ca": {"operator": "none", "server": null},
   "stop": null
 }
 ```
@@ -2198,7 +2228,7 @@ The document of a device whose owner mode a recovery started, while the recovery
   "checked_at": "2027-01-15T08:00:00Z",
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": {"unfinished": true, "posted": true, "form": "app"}, "removing": null, "restore": [], "retired": [], "sign_ins": null,
-  "sign_in": null, "console": null, "sign_outs": null, "stop": null
+  "sign_in": null, "console": null, "sign_outs": null, "routine_ca": null, "stop": null
 }
 ```
 
@@ -2217,7 +2247,7 @@ The document of a device whose coordination service no longer knows its account,
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
   "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
-  "sign_outs": {"listed": false, "entries": []}, "stop": "not-known"
+  "sign_outs": {"listed": false, "entries": []}, "routine_ca": null, "stop": "not-known"
 }
 ```
 
@@ -2236,7 +2266,7 @@ The document of a device that another device removed, which is exit 1 (rule 17):
   "policy": null, "devices": [], "servers": [], "kept_change": null, "waiting_for": [], "retry": null,
   "recovery": null, "removing": null, "restore": [], "retired": [], "sign_ins": {"listed": false, "entries": []},
   "sign_in": {"listed": false, "providers_on": null, "methods": [], "warning": false}, "console": null,
-  "sign_outs": {"listed": false, "entries": []}, "stop": "removed"
+  "sign_outs": {"listed": false, "entries": []}, "routine_ca": null, "stop": "removed"
 }
 ```
 
@@ -6309,6 +6339,190 @@ The rules, each of which holds for version 1:
 6. The examples in this section are real output, because a test of the CLI compares each to what `console move --json`
    prints, from the build of this form on (#1714).
 
+## `tilism ca host SERVER --json [--no-tpm]`
+
+This makes SERVER, a server that `host add` or `host join` added, the routine CA that signs the agents' certificates, with the
+CA key and relay key of its latest verified report, for the apps' move of the CA to one of the owner's servers (access-apps#559).
+The Mac app runs it as a child process, and the iPhone app runs it in a call (`TilismCall`), where the admin key signs through the
+call's callback with `--key admin`, as in `publish --json`'s step 5. It asks no question: the helper's prompt, rendered from the
+decoder's diff, which names the new routine CA and the one that it replaces, is the owner's 1 approval of the whole move. A call
+runs only this form. The terminal's `tilism ca host SERVER` asks y/N where this form does not, and `--no-tpm` is the owner's
+yes to a CA key that the server keeps in a file that only the CA's own user reads, which the app gives only after it showed
+that. The app lists a server for this move only when `status --json` says that its newest verified report carries a CA key that
+this command would take.
+
+The run goes in these steps.
+
+1. It holds the flags to their rules before it opens anything: 1 SERVER, which is a host name in lower case, and `--json`. A
+   call without `--json` is exit 2, and so is any other flag. Nothing is printed on stdout.
+2. Under the owner lock it follows the head, as `publish --json` does. An account with no published policy, a head that has
+   lapsed and a head that does not name SERVER are the stop `other`, with nothing signed. A signed pair that waits for the
+   coordination service or for more of the head's admin keys is the stop `pair-first`: the app has the owner publish or cancel
+   it first (`publish --json`, `change cancel`).
+3. It holds SERVER to what `ca host` holds it to, with no ssh and no login. This device added SERVER, and the pin of its record
+   vouches for SERVER's key, and policy.yaml still names it. SERVER's latest report verifies under the key document that the
+   head vouches for, and its `ts` is within 10 minutes of this device's clock on either side, or the stop is `old-report`. The
+   report holds a routine CA key and relay key, and neither is a key that `ca uninstall` removed from SERVER or a key that the
+   head already holds. A key in a file with no `--no-tpm` ends the run. Each of these ends but `old-report` is the stop `other`,
+   whose `tilism:` line says which. A head that names the report's keys on SERVER as its routine CA already is `unchanged` and
+   signs nothing.
+4. It compiles the policy, which must differ from the head in its routine CA, the CA's operator and its host alone, so a staged
+   change, an edit of policy.yaml or a raised threshold is the stop `other-changes`, and the owner publishes those first.
+5. The admin key signs the policy, its key list and the grants document of every server, through its helper's approval or the
+   call's callback, and they are sent as `publish --json` sends them. The owner's no at the helper is the stop `declined`. A
+   pair whose upload fails stays kept, and the next `publish --json` sends it with no new approval.
+
+The document of a move that the coordination service holds:
+
+```json
+{
+  "v": 1,
+  "policy": {"version": 9, "hash": "sha256:0f8a5c3e7d1b4a6c92e0b8d4f6a1c3e5b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5"},
+  "end": null,
+  "confirm_move": null,
+  "warnings": [],
+  "grants": [],
+  "grants_more": 0,
+  "stop": null
+}
+```
+
+The document of a run for a server that the head names as the CA already:
+
+```json
+{
+  "v": 1,
+  "policy": null,
+  "end": "unchanged",
+  "confirm_move": null,
+  "warnings": [],
+  "grants": [],
+  "grants_more": 0,
+  "stop": null
+}
+```
+
+The document of a run whose server has not reported in 10 minutes:
+
+```json
+{
+  "v": 1,
+  "policy": null,
+  "end": null,
+  "confirm_move": null,
+  "warnings": [],
+  "grants": [],
+  "grants_more": 0,
+  "stop": "old-report"
+}
+```
+
+The rules, each of which holds for version 1 of this document and of `ca managed --json`'s:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and so is a new `stop` id or `end`. A reader
+   refuses a `v` that it doesn't know. Every key is always present, and each list is `[]` when empty.
+2. `policy` is the version and hash of the policy that the coordination service holds once it took the move, spelled as in
+   `status --json`, and null when the run published nothing. `end` is `unchanged` for a CA that the head names already and null
+   otherwise. `confirm_move` and `warnings` are filled only at the stop `confirm-move`, and `grants` and `grants_more` only at
+   the stop `blocking-grants`, which `ca managed --json` alone gives, so every document of this command has them empty, null and
+   0.
+3. Exit 0 is a move that the coordination service holds and a CA that the head names already. Exit 1 is a stop, which prints the
+   document with `stop` set and 1 `tilism:` line on stderr that says why. Exit 2 is a flag that breaks step 1 and prints nothing on
+   stdout. Exit 75 and 77 are as for `pending --json` (its rule 9) and print nothing on stdout. `stop` is null at exit 0 and 1 of
+   these ids at exit 1:
+   - `confirm-move`: `ca managed --json`'s preview (its step 4).
+   - `blocking-grants`: `ca managed --json`'s refusal of grants (its step 2).
+   - `hosted-refused`, `hosted-unanswered` and `not-hosted`: `ca managed --json`'s hosted CA that refuses, does not answer or
+     does not exist (its steps 3 and 5).
+   - `old-report`: SERVER's latest report is more than 10 minutes from this device's clock (step 3).
+   - `pair-first`: a signed pair waits on this device (step 2).
+   - `other-changes`: the compile differs from the head in more than the CA (step 4).
+   - `declined`: the owner's no at the helper's approval (step 5).
+   - `other`: any other end, whose `tilism:` line says why.
+4. Nothing is signed before the stops of steps 1 to 4, so a rerun after any of them starts over. A stop after the admin key signed
+   leaves the pair kept with both signatures, which `status --json`'s `kept_change` names.
+5. It never holds a passphrase, a private key or a token.
+6. The examples in this section are real output, because a test of the CLI compares each to what `ca host --json` prints, from
+   the build of this form on (#559).
+
+## `tilism ca managed --json [--confirm-move HASH]`
+
+This gives the routine CA to Tilism Access's hosted CA, for the apps' move of the CA back to Tilism Access (access-apps#559), and
+it is the move that heals a hosted CA that answers `Released` for the account (spec/hostedca.md, rule 5 of "The pending slot").
+It runs as `ca host --json` runs, in a child process of the Mac app and in a call of the iPhone app, with no question and the
+helper's prompt as the 1 approval, and its document is `ca host --json`'s, with its rules and its exits. Its stops that `ca host
+--json` lacks are `confirm-move`, `blocking-grants`, `hosted-refused`, `hosted-unanswered` and `not-hosted`.
+
+The run goes in these steps.
+
+1. It holds the flags to their rules before it opens anything: no argument, `--json`, and `--confirm-move` at most once, only with
+   `--json`, and as HASH in the form `sha256:` and 64 lower-case hexadecimal digits, or the run is exit 2.
+2. Under the owner lock it follows the head as `ca host --json`'s step 2 does, and it reads policy.yaml. Every grant of the file
+   that rule 15 of spec/policydoc.md refuses under a routine CA that the vendor holds is the stop `blocking-grants`, with the
+   first 10 in `grants` as `line`, which is its line in policy.yaml, and `message`, which is the finding's words, and the count
+   of the rest in `grants_more`. The owner drops them from policy.yaml and publishes first. Nothing is asked of the hosted CA.
+3. It refuses a coordination service that this release has no vendor relay key for, or that answers `unimplemented`, as the stop
+   `not-hosted`, and a compile that differs from the head in more than the routine CA as the stop `other-changes`, both before the
+   hosted CA is asked for a key.
+4. The preview. The helper's prompt shows the policy's difference and not what the hosted CA's key can sign under the owner's
+   grants, so a head whose grants give an agent a plain shell on a server, which is a routine grant with no command, for an
+   agent with no `from` address, and which the hosted CA's key did not open before, ends the run at the stop `confirm-move`. Its
+   `warnings` are 1 sentence for each such grant, in the policy's order, and `confirm_move` is the hash of the head and those
+   sentences. The app shows the owner `warnings`, and on the owner's yes runs the form again with `--confirm-move` set to
+   `confirm_move`. A head that moved or a list that changed gives another hash, so a yes covers only what the owner saw. A head
+   with no such grant never stops here, and `--confirm-move` is not read for it. The hosted CA is not asked before the owner's yes.
+5. It asks the hosted CA for a key under the head's own admin keys and threshold, and checks the answer under the vendor relay
+   key that this release carries (spec/hostedca.md, "Where a binding runs"). A hosted CA that refuses the account is the stop
+   `hosted-refused`, and one that does not answer in the 330 seconds that the coordination service keeps the job is
+   `hosted-unanswered`, which the owner can run again. A call has a time limit, and the form gives up at 5 seconds before it (or
+   at a fifth of the time left, when less than 25 seconds are left), so a hosted CA that is still silent then is also
+   `hosted-unanswered`, and the document is written within the limit. A binding that fails its check, or a head whose admin keys moved while the
+   hosted CA made its key, is the stop `other`.
+6. The admin key signs and sends the policy as `ca host --json`'s step 5 says. A run that ends after step 5 and before the policy
+   is held, by the owner's no or by a failure, leaves a key in the hosted CA's pending slot, where it signs nothing and is
+   destroyed within 24 hours.
+
+The document of the run that stops for the owner's yes, for a head whose grant gives `bot` a plain shell as `deploy` on `web1`:
+
+```json
+{
+  "v": 1,
+  "policy": null,
+  "end": null,
+  "confirm_move": "sha256:6b0d3f5a7c9e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d",
+  "warnings": ["The grant to \"bot\" as \"deploy\" on \"web1\" opens a plain shell, so Tilism Access's hosted CA can sign a certificate that turns on a terminal as that account. A command on the grant, or a from address on the agent, bounds it."],
+  "grants": [],
+  "grants_more": 0,
+  "stop": "confirm-move"
+}
+```
+
+The document of the run that policy.yaml's grants refuse:
+
+```json
+{
+  "v": 1,
+  "policy": null,
+  "end": null,
+  "confirm_move": null,
+  "warnings": [],
+  "grants": [
+    {"line": 9, "message": "grants[0].ttl_s: policydoc: breaks a rule of the format: 7200, and the routine CA is run by the vendor, whose certificates last at most 3600 (Invalid)"},
+    {"line": 10, "message": "grants[1].as: policydoc: breaks a rule of the format: \"ops\" gives the account \"ops\", which reaches root (role \"ops\" has sudo), and the routine CA is run by the vendor (Invalid)"}
+  ],
+  "grants_more": 0,
+  "stop": "blocking-grants"
+}
+```
+
+The document of the move that the coordination service holds is `ca host --json`'s first example. The rules of this section are
+those of `ca host --json`, and these:
+
+1. `hosted-refused` is the hosted CA's own refusal of the bind (spec/hostedca.md, "The pending slot", rule 1), which it gives only
+   for an anchor that no tenant has, and a move is never `unchanged`, because each run asks for a new key.
+2. The examples in this section are real output, because a test of the CLI compares each to what `ca managed --json` prints, from
+   the build of this form on (#559).
+
 ## `tilism audit --json`, `tilism audit dismiss ID` and `tilism audit restart`
 
 This is what the owner device's check of the coordinator's activity log found, for a program that shows it, such as the
@@ -6374,7 +6588,7 @@ the kinds of rule 9 can give while the check is complete (a refusal and a clock 
       "id": "a-996c724eb5b20e612cdc25e478108f90", "kind": "withheld", "tier": "alarm", "host": "\"s2\"", "day": "2027-01-12", "count": 1,
       "entries": [
         {
-          "report_key": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "seq_from": 41, "seq_to": 43, "at": "2027-01-12T03:00:00Z", "to": "2027-01-12T05:00:00Z",
+          "report_key": "SHA256:NvxYBolo/2+5RKxd6aGiS98IFXoPYSXWMY1ibsC6yyM", "seq_from": 43, "seq_to": 43, "at": "2027-01-12T03:00:00Z", "to": "2027-01-12T05:00:00Z",
           "late": [{"account": "\"deploy\"", "key_id": "\"agent-m-3\"", "at": "2027-01-12T03:30:00Z", "tier": "alarm", "reason": null}]
         }
       ]
@@ -6385,7 +6599,7 @@ the kinds of rule 9 can give while the check is complete (a refusal and a clock 
     },
     {
       "id": "a-48edfe20d032547954e4da9d599f83b6", "kind": "lost-login", "tier": "alarm", "host": "\"s1\"", "day": "2027-01-14", "count": 1,
-      "entries": [{"report_key": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI", "seq_from": 57, "seq_to": 57, "at": "2027-01-14T06:00:00Z", "to": "2027-01-14T10:00:00Z"}]
+      "entries": [{"report_key": "SHA256:MReEP7EWd/+jDDHhYTOtsDzCS8awfAKP5iNSJp7jweU", "seq_from": 57, "seq_to": 57, "at": "2027-01-14T06:00:00Z", "to": "2027-01-14T10:00:00Z"}]
     },
     {
       "id": "a-85599c0ec7763e3001e28dccc9fb46e6", "kind": "login-alarm", "tier": "alarm", "host": "\"s1\"", "day": "2027-01-14", "count": 1,

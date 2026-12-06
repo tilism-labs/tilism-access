@@ -1,5 +1,5 @@
-// Package agentdir owns the agent directory, the only place that the agent set of `tilism` keeps credentials. A directory that
-// is a link, belongs to another user, or lets the group or others in is refused before anything in it is read.
+// Package agentdir owns the agent directory, the only place that the agent set of `tilism` keeps credentials. A directory that is
+// a link, belongs to another user, or lets the group or others in is refused before anything in it is read.
 package agentdir
 
 import (

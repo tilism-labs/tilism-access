@@ -215,9 +215,18 @@ type agentBlock struct {
 	cert     string
 }
 
-// WriteAgent writes the agent's ssh files from a verified head and returns the logins that the config left out; it takes no
-// lock, and the caller holds the agent's. The files are written public key, then known_hosts, then config, so that a config that
-// can't be written leaves no block without the trust line that its host needs.
+const loginsFile = "logins"
+
+// agentMatchPattern makes the agent config's `Match originalhost` line fire for every name. Its term `!*'*` keeps out a name
+// that holds a single quote, the only byte that ends the single-quoted word [quotedNameWord] in the exec command, so that no
+// name reaches a shell with more than itself.
+const agentMatchPattern = `"*,!*'*"`
+
+func AgentLoginsPath(dir string) string { return filepath.Join(dir, stateDir, loginsFile) }
+
+// WriteAgent writes the agent's ssh files from a verified head and returns the logins that the logins file left out; it takes no
+// lock, and the caller holds the agent's. The files are written public key, then known_hosts, then logins, then config, so that a
+// logins file that can't be written leaves no block without the trust line that its host needs.
 func WriteAgent(in AgentInput) ([]Skipped, error) {
 	if err := checkAgentInput(in); err != nil {
 		return nil, err
@@ -244,7 +253,10 @@ func WriteAgent(in AgentInput) ([]Skipped, error) {
 	if err := localstate.WriteFile(filepath.Join(in.Dir, stateDir, knownHostsFile), known); err != nil {
 		return nil, err
 	}
-	if err := localstate.WriteFile(ConfigPath(in.Dir), renderAgent(in, blocks, sock)); err != nil {
+	if err := localstate.WriteFile(AgentLoginsPath(in.Dir), renderAgentLogins(in, blocks, sock)); err != nil {
+		return nil, err
+	}
+	if err := localstate.WriteFile(ConfigPath(in.Dir), renderAgentStub(in)); err != nil {
 		return nil, err
 	}
 	return skipped, nil
@@ -353,20 +365,31 @@ func agentKnownHosts(head policydoc.Doc, withBlocks []hostLogins) ([]byte, error
 	return []byte(b.String()), nil
 }
 
-// renderAgent is the text of the agent's config. No option sits under an exec line, so that `ensure` can fail without
-// taking an option of the connection with it.
-func renderAgent(in AgentInput, withBlocks []hostLogins, sock string) []byte {
+// renderAgentStub is the agent's config, the same for every head: a Match line with no body that runs `ensure`, a Match line
+// true for every name, then an Include of the logins file. ssh opens the Include only when it reaches it, so it reads the logins
+// that `ensure` just rewrote, whatever `ensure` exits with. No option sits under the exec line, so a failing `ensure` takes no
+// option of the connection.
+func renderAgentStub(in AgentInput) []byte {
 	var b strings.Builder
 	b.WriteString(configHeader)
-	run := ensureExec(in.Exe, "--agent-dir", in.Dir)
+	b.WriteString("Match originalhost " + agentMatchPattern + ensureExec(in.Exe, "--agent-dir", in.Dir, quotedNameWord) + "\n")
+	b.WriteString("Match all\n")
+	b.WriteString("Include " + word(AgentLoginsPath(in.Dir)) + "\n")
+	return []byte(b.String())
+}
+
+// renderAgentLogins is the text of the agent's logins file: a Host line for a routine alias or a Match line for an approved
+// login, which only its own account matches. Neither line runs a command, since the stub's does for every name.
+func renderAgentLogins(in AgentInput, withBlocks []hostLogins, sock string) []byte {
+	var b strings.Builder
+	b.WriteString(configHeader)
 	for _, h := range withBlocks {
 		for _, blk := range h.blocks {
 			patterns := strings.Join(blk.matches, ",")
 			if blk.approved {
-				criteria := "Match originalhost " + patterns + " user " + blk.account
-				b.WriteString("\n" + criteria + run + "\n" + criteria + "\n")
+				b.WriteString("\nMatch originalhost " + patterns + " user " + blk.account + "\n")
 			} else {
-				b.WriteString("\nMatch originalhost " + patterns + run + "\nHost " + patterns + "\n")
+				b.WriteString("\nHost " + patterns + "\n")
 			}
 			writeAgentOptions(&b, in.Dir, sock, h.name, blk)
 		}

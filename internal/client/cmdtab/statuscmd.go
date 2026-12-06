@@ -120,8 +120,8 @@ func statusRecoveryOf(paths localstate.Paths, stored machine.Stored) *statusReco
 	return &statusRecovery{Unfinished: true, Posted: s.RecoveryPosted(), Form: s.RecoveryForm}
 }
 
-// printOwner prints the owner section of status, whose information-only lines do not change the exit code
-// ([publish.Status.Clean]). The owner journey of the end-to-end test reads its lines, so their words stay as they are.
+// printOwner prints the owner section of status, whose information-only lines do not change the exit code ([publish.Status.Clean]). The owner journey of the end-to-end test reads
+// its lines, so their words stay as they are.
 func (c *Call) printOwner(s publish.Status) {
 	for _, info := range s.Info {
 		say(c.Stdout, "%s\n", info)
@@ -141,8 +141,30 @@ func (c *Call) printOwner(s publish.Status) {
 			say(c.Stdout, "%s\n", enrol.InfoLine(l.Name, info))
 		}
 	}
+	if line := routineCALine(s.RoutineCA); line != "" {
+		say(c.Stdout, "%s\n", line)
+	}
 	c.printSignIns(s)
 	c.printSignInMethods(s)
+}
+
+// routineCALine says who signs the owner's agents' certificates, from the same [publish.RoutineCA] that `status --json` shows.
+// It is "" for a head that names no routine CA and for a status that judged no head.
+func routineCALine(ca *publish.RoutineCA) string {
+	if ca == nil {
+		return ""
+	}
+	switch ca.Operator {
+	case publish.CAOperatorVendor:
+		return "Tilism Access signs your agents' certificates."
+	case publish.CAOperatorServer:
+		return ca.Server + " signs your agents' certificates."
+	case publish.CAOperatorUnknown:
+		return "Your policy names a routine CA that none of your servers runs."
+	case publish.CAOperatorNone:
+		return ""
+	}
+	return ""
 }
 
 // printSignIns prints the sign-ins after the servers, newest first. None of it changes the exit code, because each row is

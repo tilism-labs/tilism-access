@@ -214,8 +214,8 @@ func (h Host) validate() error {
 	return nil
 }
 
-// State is the device's state for 1 tenant, in UTC microseconds unless a member says otherwise. A run that finds another
-// anchor than AnchorVersion and AnchorHash starts over with no state.
+// State is the device's state for 1 tenant, in UTC microseconds unless a member says otherwise. RefusalStands, and not the open set, answers whether a refusal stands, because the owner may dismiss a refusal entry and a flood of groups
+// may turn it into an overflow count.
 type State struct {
 	AnchorHash    string      `bundle:"anchor_hash,omitempty"`
 	AnchorVersion uint64      `bundle:"anchor_version,omitempty"`
@@ -227,6 +227,7 @@ type State struct {
 	Kept          []KeptRow   `bundle:"kept,omitempty,max=262144"`
 	LastRun       uint64      `bundle:"last_run,omitempty"`
 	Open          OpenSet     `bundle:"open"`
+	RefusalStands bool        `bundle:"refusal_stands,omitempty"`
 	RefusedFirst  *SignedHead `bundle:"refused_first,omitempty"`
 	RefusedLatest *SignedHead `bundle:"refused_latest,omitempty"`
 	RoutineCAs    []RoutineCA `bundle:"routine_cas,omitempty,max=262144"`

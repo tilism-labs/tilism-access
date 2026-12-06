@@ -22,7 +22,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	}
 	_, residual := noticesOf(hostreport.Refusal{Kind: hostreport.KindNetworkDenialResidual, Text: "the kernel cannot deny it"})
 	web1 := web1Current()
-	web1.InfoFindings = residual
+	web1.InfoFindings, web1.CAReady = residual, true
 	db1 := publish.ServerLine{Name: "db1", Listed: true, State: publish.StateNoReport, Tags: []string{}, HostKey: db1Print, PinKind: "first-use", ExpectedVersion: ptr(version13)}
 	render, _ := noticesOf(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})
 	app1 := web1Current()
@@ -30,6 +30,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	app1.LookFindings = render
 	full := head13(app1, db1, web1)
 	full.SignIns, full.SignIn, full.Console = exampleSignIns(), exampleSignInList(), "https://console.example.com"
+	full.RoutineCA = &publish.RoutineCA{Operator: publish.CAOperatorVendor}
 	full.SignOuts, full.SignOutsListed = []publish.SignOut{{At: at("2027-01-15T07:52:00Z"), SessionID: "0123456789abcdef0123456789abcdef",
 		SessionEnd: ownerchange.SessionEnd{ByKey: phonePrint, BySession: "fedcba9876543210fedcba9876543210"}}}, true
 	removed := publish.Status{
@@ -39,6 +40,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			Report: &publish.ReportFact{At: at(reportedAt), Applied: ptr(version13)}}},
 		Restore:        []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "devices", Name: ptr("ipad")}, {ID: "agents", Name: ptr("backup")}},
 		SignIn:         &publish.SignInList{},
+		RoutineCA:      &publish.RoutineCA{Operator: publish.CAOperatorNone},
 		SignOutsListed: true,
 	}
 	tests := []struct {

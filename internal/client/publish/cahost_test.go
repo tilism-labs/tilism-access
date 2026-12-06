@@ -339,6 +339,30 @@ func TestCAHostPublishesTheReportedKeysInOneApprovalWithNoSSH(t *testing.T) {
 	}
 }
 
+func TestCAHostAppPublishesInTheHelpersApprovalWithNoTerminal(t *testing.T) {
+	t.Parallel()
+	a := addedWorld(t)
+	a.reportCA(caKeysOf(t, hostreport.CustodyTPM))
+	a.admin.Terminal = false
+	approvals := t.TempDir()
+	a.helper.set(t, signertest.StateEnv, approvals)
+	args := HostCAArgs{Server: "web1"}
+	policies := len(a.co.requests)
+	if err := a.hostCA(t, args); !errors.Is(err, ErrNeedsTerminal) || len(a.co.requests) != policies {
+		t.Fatalf("the terminal's form = %v with %d policies more, want %v and none", err, len(a.co.requests)-policies, ErrNeedsTerminal)
+	}
+	head, err := a.publisher().HostCAApp(t.Context(), args)
+	if want := a.state(t).Head; err != nil || head == nil || want == nil || *head != *want || len(a.co.requests) != policies+1 {
+		t.Fatalf("HostCAApp = %+v, %v with %d policies more, want the head %+v and 1 policy", head, err, len(a.co.requests)-policies, want)
+	}
+	if got, err := signertest.Approvals(approvals); err != nil || !slices.Equal(got, []string{"sign-host-certs"}) {
+		t.Errorf("the owner was asked %v (%v), want 1 approval of sign-host-certs", got, err)
+	}
+	if head, err := a.publisher().HostCAApp(t.Context(), args); !errors.Is(err, ErrCAUnchanged) || head != nil || len(a.co.requests) != policies+1 {
+		t.Errorf("the run again = %+v, %v with %d policies, want %v, no head and no policy", head, err, len(a.co.requests), ErrCAUnchanged)
+	}
+}
+
 func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 	t.Parallel()
 	a := addedWorld(t)
@@ -355,7 +379,7 @@ func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 	}
 	policies := len(a.co.requests)
 	a.admin.In = strings.NewReader("y\n")
-	if err := a.publisher().PublishCAMove(t.Context(), move); !errors.Is(err, ErrCAKeyHeld) || len(a.co.requests) != policies {
+	if _, err := a.publisher().PublishCAMove(t.Context(), move); !errors.Is(err, ErrCAKeyHeld) || len(a.co.requests) != policies {
 		t.Errorf("the publish = %v with %d policies, want %v and none", err, len(a.co.requests)-policies, ErrCAKeyHeld)
 	}
 }

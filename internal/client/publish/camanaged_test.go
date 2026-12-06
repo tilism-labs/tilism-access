@@ -1,16 +1,21 @@
 package publish
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/client/policy"
 	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/hostedca"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -86,10 +91,15 @@ func pinned(t *testing.T, s *svc.Service, relay string) relaypin.Table {
 
 func (w *world) managed(t *testing.T, table relaypin.Table) error {
 	t.Helper()
+	return w.managedUnder(t, t.Context(), table)
+}
+
+func (w *world) managedUnder(t *testing.T, ctx context.Context, table relaypin.Table) error {
+	t.Helper()
 	w.admin.In = strings.NewReader("y\n")
 	p := w.publisher()
 	p.RelayPins = table
-	return p.ManagedCA(t.Context())
+	return p.ManagedCA(ctx)
 }
 
 func TestManagedCAMakesNothingSignedForABindingThatIsNotTheHostedCAs(t *testing.T) {
@@ -147,6 +157,7 @@ func TestManagedCAEndsBeforeOrAtTheBindWhenTheServiceCannotBindAHostedCA(t *test
 		name      string
 		unpinned  bool
 		answer    func(h hostedCA, t *testing.T, calls *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error)
+		deadline  time.Duration
 		want      error
 		wantBinds int64
 	}{
@@ -166,6 +177,13 @@ func TestManagedCAEndsBeforeOrAtTheBindWhenTheServiceCannotBindAHostedCA(t *test
 		{name: "a call that is never answered", want: ErrCABindUnanswered, wantBinds: maxBindCalls,
 			answer: func(hostedCA, *testing.T, *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
 				return func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) { return nil, unavailable }
+			}},
+		{name: "a call that is held until the run's deadline is near", want: ErrCABindUnanswered, wantBinds: 1, deadline: time.Second,
+			answer: func(_ hostedCA, t *testing.T, _ *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
+				return func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
+					<-t.Context().Done()
+					return nil, unavailable
+				}
 			}},
 		{name: "a call that is answered at the 3rd try", wantBinds: 3,
 			answer: func(h hostedCA, t *testing.T, calls *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
@@ -197,9 +215,18 @@ func TestManagedCAEndsBeforeOrAtTheBindWhenTheServiceCannotBindAHostedCA(t *test
 				table = relaypin.Table{}
 			}
 			before := len(w.co.requests)
-			err := w.managed(t, table)
+			ctx := t.Context()
+			if tc.deadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+				defer cancel()
+			}
+			err := w.managedUnder(t, ctx, table)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("error = %v, want %v", err, tc.want)
+			}
+			if ctx.Err() != nil {
+				t.Errorf("the run's deadline had passed when it ended with %v, which leaves the caller no time to answer", err)
 			}
 			if n := w.co.binds.Load(); n != tc.wantBinds {
 				t.Errorf("%d calls of BindHostedCA, want %d", n, tc.wantBinds)
@@ -293,6 +320,82 @@ func TestManagedCAListsEveryGrantThatTheVendorCANotHoldAndAsksNothing(t *testing
 	}
 	if w.co.binds.Load() != 0 || len(w.co.requests) != before {
 		t.Errorf("%d binds and %d policies, want none", w.co.binds.Load(), len(w.co.requests)-before)
+	}
+	var stop CAGrantsStop
+	if !errors.As(err, &stop) || len(stop.Found) != 3 {
+		t.Errorf("the refusal holds %+v, want the CAGrantsStop with its 3 findings", stop)
+	}
+}
+
+func TestACAGrantsStopListsAtMostMaxListedFindingsAndCountsTheRest(t *testing.T) {
+	t.Parallel()
+	found := make([]policy.Finding, maxListed+3)
+	for _, n := range []int{maxListed - 1, maxListed, maxListed + 3} {
+		shown, more := CAGrantsStop{Found: found[:n]}.Listed()
+		if want := min(n, maxListed); len(shown) != want || more != n-want {
+			t.Errorf("%d findings list %d and count %d more, want %d and %d", n, len(shown), more, want, n-want)
+		}
+	}
+}
+
+func TestManagedCAAppStopsAtTheGrantsThatOpenAPlainShellUntilTheOwnerSawThem(t *testing.T) {
+	t.Parallel()
+	const plainGrant = "agents:\n  bot: {key: %s}\ngrants:\n  - {who: bot, as: deploy, on: web1}\n"
+	other := hostedConfirmHash("sha256:"+strings.Repeat("0", 64), []string{"another line"})
+	tests := []struct {
+		name    string
+		plain   bool
+		confirm string
+		stops   bool
+	}{
+		{name: "no grant opens a plain shell", confirm: other},
+		{name: "a plain grant and no hash", plain: true, stops: true},
+		{name: "a plain grant and the hash of other lines", plain: true, confirm: other, stops: true},
+		{name: "a plain grant and the hash of the stop", plain: true, confirm: "stop"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, h := managedWorld(t)
+			if tc.plain {
+				if err := w.moveCA(t, caMove(t)); err != nil {
+					t.Fatalf("moving the CA to a server: %v", err)
+				}
+				if _, err := w.publishFile(t, serversChanged+fmt.Sprintf(plainGrant, keyLineOf(t))); err != nil {
+					t.Fatalf("publishing the grant: %v", err)
+				}
+			}
+			before := len(w.co.requests)
+			p := w.publisher()
+			p.RelayPins = pinned(t, w.co.service, h.relayLine)
+			confirm := tc.confirm
+			if confirm == "stop" {
+				var first CAConfirmStop
+				if _, err := p.ManagedCAApp(t.Context(), ""); !errors.As(err, &first) {
+					t.Fatalf("the run with no hash = %v, want the CAConfirmStop whose hash the owner's yes carries", err)
+				}
+				confirm = first.Hash
+			}
+			approvals := t.TempDir()
+			w.helper.set(t, signertest.StateEnv, approvals)
+			head, err := p.ManagedCAApp(t.Context(), confirm)
+			var stop CAConfirmStop
+			if tc.stops {
+				if !errors.As(err, &stop) || !errors.Is(err, ErrCAConfirm) || len(stop.Warnings) != 1 || !strings.Contains(stop.Warnings[0], `"bot" as "deploy" on "web1" opens a plain shell`) || head != nil {
+					t.Fatalf("ManagedCAApp = %v, %v, want the stop for the 1 plain grant", head, err)
+				}
+				if got := w.co.binds.Load(); got != 0 || len(w.co.requests) != before {
+					t.Errorf("%d binds and %d policies before the owner's yes, want none", got, len(w.co.requests)-before)
+				}
+				return
+			}
+			if err != nil || head == nil || len(w.co.requests)-before != 1 {
+				t.Fatalf("ManagedCAApp = %v, %v with %d policies, want the new head and 1 policy", head, err, len(w.co.requests)-before)
+			}
+			if got, err := signertest.Approvals(approvals); err != nil || len(got) != 1 {
+				t.Errorf("the owner was asked %v (%v), want the helper's 1 approval and no question at a terminal", got, err)
+			}
+		})
 	}
 }
 

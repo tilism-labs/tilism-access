@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -43,6 +45,7 @@ type certAnswer func(ctx context.Context, ask agentdoc.Ask, call int) (*agentv1.
 type agentRig struct {
 	t       *testing.T
 	dir     string
+	exe     string
 	store   *secretstoretest.Fake
 	admin   keys.Admin
 	fake    *agenttest.Fake
@@ -66,7 +69,11 @@ func newAgentRig(t *testing.T) *agentRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	r := &agentRig{t: t, dir: dir, store: secretstoretest.New(t, "fake-store"), out: &lockedBuffer{}, ca: newAgentSigner(t)}
+	exe := filepath.Join(t.TempDir(), "tilism")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a script that the test runs, in its own temporary directory
+		t.Fatal(err)
+	}
+	r := &agentRig{t: t, dir: dir, exe: exe, store: secretstoretest.New(t, "fake-store"), out: &lockedBuffer{}, ca: newAgentSigner(t)}
 	r.now.Store(epoch.Unix())
 	r.admin = keys.Admin{Stores: r.store, Now: r.clock, Getenv: func(string) string { return "" }}
 	r.admin.StartLoginAgent = keystest.ServeLoginHolder(t, &r.started)
@@ -184,7 +191,7 @@ func holdsTheCall(ctx context.Context, _ agentdoc.Ask, _ int) (*agentv1.RequestC
 
 func (r *agentRig) input(host string) AgentInput {
 	return AgentInput{
-		Dir: r.dir, Host: host, Now: r.clock, Err: r.out, Admin: r.admin, Budget: AgentBudget,
+		Dir: r.dir, Host: host, Now: r.clock, Err: r.out, Admin: r.admin, Budget: AgentBudget, Exe: r.exe,
 		Follow: func(context.Context, *keys.AgentKey) (policydoc.Doc, string, error) {
 			r.follows.Add(1)
 			if r.followErr != nil {
@@ -568,6 +575,9 @@ func TestAgentEnsureRenewsWhileTheModeAndAgentLocksAreHeld(t *testing.T) {
 	if err := RunAgent(t.Context(), in); err != nil || r.keptCert() == nil || time.Since(start) > 3*time.Second {
 		t.Errorf("RunAgent while a setup command holds its locks = %v after %v, certificate kept %v, want a certificate at once", err, time.Since(start), r.keptCert() != nil)
 	}
+	if _, err := os.Stat(r.loginsFile()); err == nil {
+		t.Error("ensure wrote the logins while a setup command held the agent lock")
+	}
 }
 
 func TestAgentEnsureStartsTheHolderAndAsksNothingForAnApprovedLogin(t *testing.T) {
@@ -607,6 +617,87 @@ func TestAgentEnsureStartsTheHolderWhateverTheRecordSays(t *testing.T) {
 
 			if r.started != tc.wantStarted || r.asks.Load() != 0 || strings.Count(r.out.String(), "\n") != 1 {
 				t.Errorf("%d holders started, %d asks, said %q, want %d starts, no ask and only the line of the first run", r.started, r.asks.Load(), r.out.String(), tc.wantStarted)
+			}
+		})
+	}
+}
+
+func (r *agentRig) loginsFile() string { return sshconfig.AgentLoginsPath(r.dir) }
+
+func (r *agentRig) writeSSHFilesFrom(head policydoc.Doc) {
+	r.t.Helper()
+	if err := agentdir.WriteSSHFiles(r.dir, r.exe, head, agentName, r.pub, r.clock()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *agentRig) resolves(name string) bool {
+	r.t.Helper()
+	sshPath, err := exec.LookPath("ssh")
+	if err != nil {
+		r.t.Skip("ssh is not installed")
+	}
+	cmd := exec.CommandContext(r.t.Context(), sshPath, "-G", "-F", sshconfig.ConfigPath(r.dir), name) //nolint:gosec // G204: the test's own ssh line, on files in its temporary directory
+	cmd.Env = []string{"HOME=" + r.t.TempDir()}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("ssh -G %s: %v\n%s", name, err, out)
+	}
+	return strings.Contains(string(out), "\nhostkeyalias web1\n")
+}
+
+func TestEnsureGivesAGrantThatTheHeadGainedItsLogin(t *testing.T) {
+	r := newAgentRig(t)
+	gained := r.head
+	r.head.Grants = policydoc.NewList[policydoc.Grant]()
+	r.writeSSHFilesFrom(r.head)
+	if r.resolves(agentAlias) {
+		t.Fatalf("the config resolves %s from a head with no grant for it", agentAlias)
+	}
+
+	r.head = gained
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !r.resolves(agentAlias) {
+		t.Errorf("the config does not resolve %s after ensure followed a head that grants it. The logins are\n%s", agentAlias, readFile(t, r.loginsFile()))
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestAgentEnsureRenewsWhenItCannotRewriteTheSSHFiles(t *testing.T) {
+	r := newAgentRig(t)
+	if err := os.MkdirAll(filepath.Join(r.loginsFile(), "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.run(); err != nil {
+		t.Fatalf("RunAgent = %v, want nil: a login that can't be written does not fail the renewal", err)
+	}
+
+	if r.keptCert() == nil || r.recordExists() || strings.Count(r.out.String(), "could not refresh the agent's ssh files") != 1 {
+		t.Errorf("certificate kept %v, record %v, said %q, want a certificate, no record and 1 line about the ssh files", r.keptCert() != nil, r.recordExists(), r.out.String())
+	}
+}
+
+func TestEnsureRefusesAHostOutsideItsGrammarBeforeItFollowsOrWrites(t *testing.T) {
+	for i, host := range []string{"a'b", "a$(id)b", "-oProxyCommand=x"} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			r := newAgentRig(t)
+			if err := RunAgent(t.Context(), r.input(host)); !errors.Is(err, ErrHost) {
+				t.Fatalf("RunAgent(%q) = %v, want %v", host, err, ErrHost)
+			}
+			if _, err := os.Stat(r.loginsFile()); r.follows.Load() != 0 || err == nil {
+				t.Errorf("RunAgent(%q) followed %d times and the logins file's state is %v, want no follow and no file", host, r.follows.Load(), err)
 			}
 		})
 	}

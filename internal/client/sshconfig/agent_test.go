@@ -118,6 +118,8 @@ func TestTheAgentsKnownHostsHoldOnlyTheAdminKeysAsHostCAs(t *testing.T) {
 
 func (a *agentFixture) knownHostsOf() string { return a.dirFile("ssh/known_hosts") }
 
+func (a *agentFixture) loginsOf() string { return a.dirFile("ssh/logins") }
+
 func TestAgentAliasesCoverEveryGrantShape(t *testing.T) {
 	two := func(a *agentFixture) {
 		a.host("web1", targetOf("ops@web1.example.test"))
@@ -329,6 +331,69 @@ func approvedFixture(t *testing.T) *agentFixture {
 	return a
 }
 
+// TestTheAgentConfigIsAFixedStubThatKeepsOutANameWithASingleQuote asserts the single-quote exclusion on the text, because OpenSSH
+// 9.6 and later refuse such a name before any Match runs, so real ssh can't show it.
+func TestTheAgentConfigIsAFixedStubThatKeepsOutANameWithASingleQuote(t *testing.T) {
+	rows := []struct {
+		name string
+		make func(t *testing.T) *agentFixture
+	}{
+		{"a head with no host", newAgentFixture},
+		{"a head with routine grants and an approval", approvedFixture},
+	}
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			a := tc.make(t)
+			if _, err := a.write(); err != nil {
+				t.Fatal(err)
+			}
+			want := configHeader +
+				`Match originalhost "*,!*'*" exec "'` + a.exe + `' --agent-dir '` + a.state + `' ensure '%n'"` + "\n" +
+				"Match all\n" +
+				"Include " + filepath.Join(a.state, "ssh", "logins") + "\n"
+			if got := a.dirFile("ssh/config"); got != want {
+				t.Errorf("the config is\n%s\nwant the stub\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestTheAgentConfigRunsNothingForANameWithShellSyntax(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh is not installed")
+	}
+	rows := []struct {
+		name string
+		runs bool
+	}{
+		{"deploy.web1", true},
+		{"a'b", false},
+		{"a$(id)b", false},
+		{"a`id`b", false},
+		{"a;id", false},
+		{"a\nb", false},
+	}
+	for i, tc := range rows {
+		// The subtest is named by its number, because t.TempDir puts a name into a path, and a path with these bytes is refused.
+		t.Run(fmt.Sprintf("name %d", i), func(t *testing.T) {
+			a := approvedFixture(t)
+			marker := filepath.Join(filepath.Dir(a.state), "ensure-ran")
+			a.exe = script(t, a.exe, `echo "$@" >> "`+marker+`"`)
+			if _, err := a.write(); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := sshG(t, ConfigPath(a.state), tc.name)
+			_, err := os.Stat(marker)
+			if ran := err == nil; ran != tc.runs {
+				t.Errorf("ssh -G %q ran ensure = %v, want %v", tc.name, ran, tc.runs)
+			}
+			if resolved := strings.Contains(out, "\nhostkeyalias "); resolved != tc.runs {
+				t.Errorf("ssh -G %q printed\n%s\nwant a block of the head = %v", tc.name, out, tc.runs)
+			}
+		})
+	}
+}
+
 func TestTheAgentConfigPutsNothingUnderAMatchExec(t *testing.T) {
 	a := approvedFixture(t)
 	marker := filepath.Join(filepath.Dir(a.state), "ensure-ran")
@@ -355,9 +420,10 @@ func TestTheAgentConfigNamesOnlyThePublicHalfAndTheHolder(t *testing.T) {
 	if _, err := a.write(); err != nil {
 		t.Fatal(err)
 	}
-	config := a.dirFile("ssh/config")
-	if strings.Contains(config, "ProxyJump") || strings.Contains(config, ".sealed") {
-		t.Errorf("the config names a jump or a sealed key:\n%s", config)
+	for _, file := range []string{"ssh/config", "ssh/logins"} {
+		if text := a.dirFile(file); strings.Contains(text, "ProxyJump") || strings.Contains(text, ".sealed") {
+			t.Errorf("%s names a jump or a sealed key:\n%s", file, text)
+		}
 	}
 	if want := keyOf(string(ssh.MarshalAuthorizedKey(a.key))) + "\n"; a.dirFile("ssh/id.pub") != want {
 		t.Errorf("ssh/id.pub is %q, want the 1 key line %q", a.dirFile("ssh/id.pub"), want)
@@ -446,8 +512,8 @@ func TestAnApprovedLoginThatTheHeadDoesNotGrantHasNoBlock(t *testing.T) {
 			if !strings.Contains(reasons[tc.skip], tc.reason) {
 				t.Errorf("the reason for %s is %q in %v, want it to hold %q", tc.skip, reasons[tc.skip], skipped, tc.reason)
 			}
-			if strings.Contains(a.dirFile("ssh/config"), " user "+tc.login.Account) {
-				t.Errorf("the config has a block for the login:\n%s", a.dirFile("ssh/config"))
+			if strings.Contains(a.loginsOf(), " user "+tc.login.Account) {
+				t.Errorf("the logins have a block for the login:\n%s", a.loginsOf())
 			}
 		})
 	}
@@ -467,7 +533,7 @@ func TestAnApprovedLoginWithBytesThatSSHReadsAsSyntaxHasNoBlock(t *testing.T) {
 			if _, err := a.write(); err != nil {
 				t.Fatal(err)
 			}
-			want := a.dirFile("ssh/config")
+			want := a.loginsOf()
 			a.approved = []Login{login}
 			skipped, err := a.write()
 			if err != nil {
@@ -476,8 +542,8 @@ func TestAnApprovedLoginWithBytesThatSSHReadsAsSyntaxHasNoBlock(t *testing.T) {
 			if len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "not an account and a host") {
 				t.Errorf("the result for %q is %v, want 1 login left out as not an account and a host", login, skipped)
 			}
-			if got := a.dirFile("ssh/config"); got != want {
-				t.Errorf("the config is\n%s\nwant the one of a write with no approved login", got)
+			if got := a.loginsOf(); got != want {
+				t.Errorf("the logins are\n%s\nwant the ones of a write with no approved login", got)
 			}
 		})
 	}
@@ -490,8 +556,8 @@ func TestAnApprovedLoginThatIsListedTwiceIsWrittenOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(a.dirFile("ssh/config"), " user ops exec "); n != 1 {
-		t.Errorf("the config has %d blocks of the login, want 1", n)
+	if n := strings.Count(a.loginsOf(), " user ops\n"); n != 1 {
+		t.Errorf("the logins have %d blocks of the login, want 1", n)
 	}
 	if len(skipped) != 1 || skipped[0].Name != "ops@web1" || !strings.Contains(skipped[0].Reason, "listed twice") {
 		t.Errorf("the result is %v, want the repeat as listed twice", skipped)
@@ -559,9 +625,9 @@ func TestAFailedAgentConfigWriteKeepsKnownHostsFirst(t *testing.T) {
 	a := newAgentFixture(t)
 	webHeads(a)
 	a.put(filepath.Join(a.state, "ssh", "known_hosts"), "old\n")
-	a.put(filepath.Join(ConfigPath(a.state), "occupied"), "x")
+	a.put(filepath.Join(AgentLoginsPath(a.state), "occupied"), "x")
 	if skipped, err := a.write(); err == nil {
-		t.Fatalf("WriteAgent = %v, nil; want an error for a config path that is a directory", skipped)
+		t.Fatalf("WriteAgent = %v, nil; want an error for a logins path that is a directory", skipped)
 	}
 	if got := a.knownHostsOf(); !strings.HasPrefix(got, "@cert-authority web1,web,10.0.0.5 ") {
 		t.Errorf("known_hosts is %q, want the new one", got)
@@ -670,7 +736,7 @@ func TestTheAgentConfigHasAPortOnlyWhenItIsNot22(t *testing.T) {
 			t.Errorf("ssh -G %s printed\n%s\nwant the port %d", alias, out, port)
 		}
 	}
-	if config := a.dirFile("ssh/config"); strings.Count(config, "    Port ") != 1 {
-		t.Errorf("the config writes a Port line for a host on 22:\n%s", config)
+	if logins := a.loginsOf(); strings.Count(logins, "    Port ") != 1 {
+		t.Errorf("the logins write a Port line for a host on 22:\n%s", logins)
 	}
 }

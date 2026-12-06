@@ -106,6 +106,7 @@ A device keeps this state for each tenant. The steps below read nothing else but
 
 - The held head, as its signed bytes and its payload, and its floor version, which is the newest policy version that the device had verified when it fetched that head.
 - The first and the latest head that it refused, as signed bytes.
+- Whether a refusal stands, which step 6 of "The chain check" sets and only a completed chain check or a restart clears. The owner's dismissal of a refusal entry, and the cap on open entries, leave it as it is, so the device keeps showing that it has checked nothing since the held head's `ts`.
 - Whether it has ever completed a chain check (step 5 of "The chain check"), and the `seq` of the first head of its first check.
 - The start, which is the `ts` of the first row of the latest first check, or of the first row after the latest gap or restart.
 - Every routine CA key that any verified policy version named, with its operator (`policydoc.md`, `routine_ca_operator`), for the life of this state.
