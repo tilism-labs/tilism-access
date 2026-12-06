@@ -22,8 +22,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
+	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
 	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -591,7 +591,7 @@ func (p Publisher) walkFromBackup(ctx context.Context, paths localstate.Paths, s
 	if err != nil {
 		return policydoc.Parsed{}, err
 	}
-	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	store := policyarchive.New(paths.Owner)
 	if err := anchorRecord(ctx, store, anchor); err != nil {
 		return policydoc.Parsed{}, err
 	}
@@ -601,7 +601,7 @@ func (p Publisher) walkFromBackup(ctx context.Context, paths localstate.Paths, s
 
 // anchorRecord makes the follower's record start from anchor, and keeps a record that holds this same anchor so that a
 // cut-short walk resumes. Any other record is [errRecordOfAnotherAnchor], so a run never writes over a walk.
-func anchorRecord(ctx context.Context, store *followerstore.Store, anchor policydoc.Anchor) error {
+func anchorRecord(ctx context.Context, store *policyarchive.Store, anchor policydoc.Anchor) error {
 	switch saved, ok, err := store.Load(ctx); {
 	case err != nil:
 		return err

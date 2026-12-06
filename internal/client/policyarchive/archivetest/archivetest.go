@@ -1,0 +1,90 @@
+// Package archivetest builds chains of policy documents for the tests of the policy archive and of the activity-log check that
+// reads it. The documents are valid and linked by `previous`, and nobody signed them, because the archive never checks a
+// signature itself.
+package archivetest
+
+import (
+	"crypto/ed25519"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+)
+
+// Version is 1 version of a chain. Every seed must differ from every other in the version, and from [AdminSeed].
+type Version struct {
+	Agents   map[string]byte
+	CA       byte
+	Customer bool
+}
+
+const AdminSeed = 250
+
+const Tenant = "00000000-0000-4000-8000-00000000000b"
+
+const farFuture = 4_102_444_800
+
+func Key(tb testing.TB, n byte) (line, fingerprint string) {
+	tb.Helper()
+	seed := make([]byte, ed25519.SeedSize)
+	seed[0], seed[1] = n, 'k'
+	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(seed).Public())
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), ssh.FingerprintSHA256(pub)
+}
+
+func Chain(tb testing.TB, versions ...Version) [][]byte {
+	tb.Helper()
+	out := make([][]byte, 0, len(versions))
+	var previous []byte
+	for i, v := range versions {
+		doc := document(tb, uint64(i+1), v)
+		if previous != nil {
+			doc.Previous = policydoc.Hash(previous)
+		}
+		raw, err := policydoc.Encode(&doc)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		out = append(out, raw)
+		previous = raw
+	}
+	return out
+}
+
+func document(tb testing.TB, version uint64, v Version) policydoc.Doc {
+	tb.Helper()
+	admin, _ := Key(tb, AdminSeed)
+	doc := policydoc.Doc{
+		Tenant: Tenant, Version: version, Expires: farFuture,
+		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: admin, Label: "mac", Kind: "software"}),
+		AdminThreshold: 1,
+		Hosts:          entries(tb, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+	}
+	var agents []policydoc.Entry[policydoc.Agent]
+	for name, seed := range v.Agents {
+		line, _ := Key(tb, seed)
+		agents = append(agents, policydoc.Entry[policydoc.Agent]{Name: name, Value: policydoc.Agent{Key: line}})
+	}
+	doc.Agents = entries(tb, agents...)
+	if v.CA != 0 {
+		doc.RoutineCA, _ = Key(tb, v.CA)
+		if v.Customer {
+			doc.RoutineCAOperator = "customer"
+		}
+	}
+	return doc
+}
+
+func entries[V any](tb testing.TB, pairs ...policydoc.Entry[V]) policydoc.Entries[V] {
+	tb.Helper()
+	e, err := policydoc.NewEntries(pairs...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return e
+}

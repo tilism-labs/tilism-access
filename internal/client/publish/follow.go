@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
 	"github.com/tilism-labs/tilism-access/internal/followerstore"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -115,7 +116,7 @@ func rejoinAdvice(label string) string {
 // it with whether it has expired and the dual verifier that read it. A head below the version that s recorded, or at it with
 // another document, is refused with [policydoc.ErrChain]. A lapsed head is returned only as the base of a renewal.
 func (p Publisher) followHead(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State, read coordinator.Signer) (head policydoc.Parsed, v sigdoc.Verifier, expired bool, err error) {
-	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	store := policyarchive.New(paths.Owner)
 	if _, ok, err := store.Load(ctx); err != nil {
 		return policydoc.Parsed{}, nil, false, err
 	} else if !ok {
@@ -189,6 +190,7 @@ type ReadFollow struct {
 	record   policydoc.Saved
 	held     uint64
 	recorded bool
+	verified []policydoc.Saved
 }
 
 func (f ReadFollow) Head() policydoc.Parsed { return f.head }
@@ -219,7 +221,7 @@ func (p Publisher) followToRead(ctx context.Context, paths localstate.Paths, ser
 	if !ok {
 		saved = policydoc.Saved{Anchor: s.Anchor()}
 	}
-	walked := &memoryStore{saved: saved}
+	walked := &recordingStore{memoryStore: memoryStore{saved: saved}}
 	w, err := p.walkHead(ctx, paths, service, *s, read, walked)
 	if err != nil {
 		return ReadFollow{}, err
@@ -227,20 +229,40 @@ func (p Publisher) followToRead(ctx context.Context, paths localstate.Paths, ser
 	if err := s.Follow(w.head.Doc(), w.head.Bytes()); err != nil {
 		return ReadFollow{}, err
 	}
-	return ReadFollow{walk: w, record: walked.saved, held: saved.Version, recorded: ok}, nil
+	return ReadFollow{walk: w, record: walked.saved, held: saved.Version, recorded: ok, verified: walked.saves}, nil
 }
 
-// KeepRead writes what f verified, in the order of [Publisher.followHead]: the follower's record, through the store's
-// compare-and-save from the version that the walk read, and then [Publisher.keepWalk] of s. The caller holds the read's second
-// hold ([keys.Snapshot.Keep]).
+// recordingStore keeps each record that a read's follower saves, so that [Publisher.KeepRead] archives every version the read
+// walked and not only the newest.
+type recordingStore struct {
+	memoryStore
+	saves []policydoc.Saved
+}
+
+func (r *recordingStore) Save(ctx context.Context, held uint64, next policydoc.Saved) error {
+	if err := r.memoryStore.Save(ctx, held, next); err != nil {
+		return err
+	}
+	r.saves = append(r.saves, next)
+	return nil
+}
+
+// KeepRead writes what f verified, in the order of [Publisher.followHead]: each version that the walk verified to the archive,
+// then the follower's record, through the store's compare-and-save from the version that the walk read, and then
+// [Publisher.keepWalk] of s. The caller holds the read's second hold ([keys.Snapshot.Keep]).
 func (p Publisher) KeepRead(ctx context.Context, paths localstate.Paths, s *keys.State, f ReadFollow) error {
-	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	store := policyarchive.New(paths.Owner)
 	if !f.recorded {
 		if err := store.WriteAnchor(ctx, f.record.Anchor); err != nil {
 			return err
 		}
 	}
 	if f.record.Version != f.held {
+		for _, saved := range f.verified {
+			if err := store.Archive(saved); err != nil {
+				return err
+			}
+		}
 		if err := store.Save(ctx, f.held, f.record); err != nil {
 			return err
 		}
@@ -407,7 +429,7 @@ func (p Publisher) storeOwnHead(ctx context.Context, paths localstate.Paths, s k
 	if err != nil {
 		return err
 	}
-	store := followerstore.New(filepath.Join(paths.Owner, localstate.FollowerFile))
+	store := policyarchive.New(paths.Owner)
 	held := map[uint64]policydoc.Signed{s.Head.Version: pair}
 	switch saved, ok, err := store.Load(ctx); {
 	case err != nil:

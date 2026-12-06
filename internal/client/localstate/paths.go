@@ -95,6 +95,11 @@ const SigninJoinFile = "signin-join.json"
 // begin can finish.
 const SignUpRunFile = "signup-run.json"
 
+// AuditDir is the directory that holds the device's activity-log check: its state and the policy versions that the check
+// reads back. It is not a field of state.json, because keys.Load refuses a field that it does not know, so an older tilism
+// would refuse the whole state.
+const AuditDir = "audit"
+
 // LoginCertFile is the owner's login certificate, below the owner state directory. It is here, and not in the package that
 // signs it, because the ssh config writer names it and that package may not import the one that signs.
 const LoginCertFile = "login/id-cert.pub"

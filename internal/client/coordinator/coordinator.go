@@ -127,6 +127,20 @@ func GetCoordinatorKeys(ctx context.Context, s *svc.Service, tenant string, sign
 	return call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.GetCoordinatorKeys, &ownerv1.GetCoordinatorKeysRequest{})
 }
 
+// ListAuditRows returns the rows and the signed head of the page of the tenant's activity log that req asks for, and ok false
+// when the tenant has no row yet. It is the service's word, and the caller verifies the head and chains the rows before it
+// trusts either.
+func ListAuditRows(ctx context.Context, s *svc.Service, tenant string, sign Signer, req *ownerv1.ListAuditRowsRequest) (page *ownerv1.ListAuditRowsResponse, ok bool, err error) {
+	resp, err := call(ctx, s, tenant, readauth.Header, sign, ownerv1connect.OwnerServiceClient.ListAuditRows, req)
+	switch {
+	case connect.CodeOf(err) == connect.CodeNotFound:
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return resp, true, nil
+}
+
 // PostRecords uploads entries, owner and agent revocation records, as the owner of tenant. It returns 1 result for each
 // entry, which the caller reads for its verdicts.
 func PostRecords(ctx context.Context, s *svc.Service, tenant string, sign Signer, entries []*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {

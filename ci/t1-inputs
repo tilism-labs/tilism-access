@@ -47,6 +47,7 @@ internal/client/notify/
 internal/client/ownerchange/
 internal/client/ownerssh/
 internal/client/policy/
+internal/client/policyarchive/
 internal/client/publish/
 internal/client/push/
 internal/client/readagent/
