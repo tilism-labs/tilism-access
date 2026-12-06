@@ -263,7 +263,7 @@ fn a_plain_sign_refuses_an_sshsig_and_empty_stdin() {
 /// does not is refused before any describer reads the message. A key that does reaches the describer, which refuses the
 /// 1-byte message of this test as not described yet, as malformed, or, for a policy, a grants document, a key list or a
 /// revocation record, as no document of its kind.
-const NAMESPACES: [(&str, bool, bool); 31] = [
+const NAMESPACES: [(&str, bool, bool); 32] = [
     ("tlmaccess-grants", true, false),
     ("tlmaccess-grants-delegated", false, false),
     ("tlmaccess-revoke-owner", true, false),
@@ -293,6 +293,7 @@ const NAMESPACES: [(&str, bool, bool); 31] = [
     ("tlmaccess-closure", true, false),
     ("tlmaccess-key-check", true, false),
     ("tlmaccess-audit-head", false, false),
+    ("tlmaccess-ca-binding", false, false),
     ("tlmaccess-release", false, false),
     ("tlmaccess-agent-invite-approval", false, false),
 ];

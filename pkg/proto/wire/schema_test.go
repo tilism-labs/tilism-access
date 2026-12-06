@@ -111,7 +111,8 @@ var zeroOK = map[protoreflect.FullName]string{
 	"tilism.access.approver.v1.ApproveResponse.verdict":        "an unspecified verdict is refused, so absent and unspecified are the same",
 	"tilism.access.approver.v1.CosignResponse.verdict":         "an unspecified verdict is refused, so absent and unspecified are the same",
 
-	"tilism.access.ca.v1.BindJob.threshold": "a threshold of 0 is refused, so absent and 0 are the same",
+	"tilism.access.ca.v1.BindJob.threshold":                "a threshold of 0 is refused, so absent and 0 are the same",
+	"tilism.access.owner.v1.BindHostedCARequest.threshold": "a threshold of 0 is refused, so absent and 0 are the same",
 }
 
 func ourFiles(t *testing.T) []protoreflect.FileDescriptor {

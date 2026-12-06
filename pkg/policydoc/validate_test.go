@@ -145,6 +145,19 @@ func TestAVendorRunGrantOfARoleInARootGroupParses(t *testing.T) {
 	}
 }
 
+func TestAVendorRunGrantOverAnHourParsesWithoutARoutineCA(t *testing.T) {
+	d := baseDoc()
+	d.RoutineCAOperator, d.RoutineCA, d.CAHost = "", "", CAHost{}
+	d.Grants = NewList(Grant{Who: "agent-m", As: "logs", On: "s1", TTL: MaxTTL})
+	raw, err := Encode(&d)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if _, err := ParseDraft(raw); err != nil {
+		t.Fatalf("ParseDraft: %v", err)
+	}
+}
+
 func TestACertOnlyScopeMayNameTilismRootAccount(t *testing.T) {
 	d := baseDoc()
 	delegationWith(func(x *Delegation) {
@@ -257,6 +270,7 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"an alias that ssh reads as another host's address", with(hostWith(func(h *Host) { h.Names = NewList("3221225995") })), ErrName, "names[0]"},
 		{"an address with a zone", with(hostWith(func(h *Host) { h.Addrs = NewList("fe80::1%eth0") })), ErrName, "addrs[0]"},
 		{"a tag in upper case", with(hostWith(func(h *Host) { h.Tags = NewList("Web") })), ErrName, "tag"},
+		{"an alias that is the reserved CA host name", with(hostWith(func(h *Host) { h.Names = NewList(names.HostedCAHost) })), ErrName, "reserved CA host name"},
 		{"a port over 65535", with(hostWith(func(h *Host) { h.Port = 65536 })), ErrInvalid, "port"},
 		{"a target that is an option", with(hostWith(func(h *Host) { h.Target = "-n@s1.example.test" })), ErrName, "target"},
 		{"a host role whose group is not a name", with(hostWith(func(h *Host) {
@@ -386,6 +400,10 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			d.Roles = put(d.Roles, "web", Role{Account: "app", SudoAs: ents(Entry[List[string]]{Name: "deploy", Value: NewList("/bin/sh")})})
 			d.Grants = NewList(Grant{Who: "agent-m", As: "web", On: "s1"})
 		}), ErrInvalid, `runs commands as "deploy"`},
+		{"a routine grant of 3,601 seconds under the vendor's CA", with(func(d *Doc) {
+			d.RoutineCAOperator = ""
+			d.Grants = NewList(Grant{Who: "agent-m", As: "logs", On: "s1", TTL: MaxVendorRoutineTTL + 1})
+		}), ErrInvalid, "whose certificates last at most 3600"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			d := row.doc()

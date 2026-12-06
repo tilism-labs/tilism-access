@@ -166,6 +166,8 @@ const (
 	OwnerServicePostClosureProcedure = "/tilism.access.owner.v1.OwnerService/PostClosure"
 	// OwnerServiceGetClosureProcedure is the procedure name of the OwnerService's GetClosure RPC.
 	OwnerServiceGetClosureProcedure = "/tilism.access.owner.v1.OwnerService/GetClosure"
+	// OwnerServiceBindHostedCAProcedure is the procedure name of the OwnerService's BindHostedCA RPC.
+	OwnerServiceBindHostedCAProcedure = "/tilism.access.owner.v1.OwnerService/BindHostedCA"
 )
 
 var (
@@ -602,6 +604,13 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	ownerServiceBindHostedCASpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_tilism_access_owner_v1_owner_proto.Services().ByName("OwnerService").Methods().ByName("BindHostedCA"),
+			Procedure:  OwnerServiceBindHostedCAProcedure,
+		}
+	})
 )
 
 // OwnerServiceClient is a client for the tilism.access.owner.v1.OwnerService service.
@@ -779,6 +788,11 @@ type OwnerServiceClient interface {
 	PostClosure(context.Context, *v1.PostClosureRequest) (*v1.PostClosureResponse, error)
 	// GetClosure returns the tenant's live candidate closure, as it was uploaded and merged.
 	GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error)
+	// BindHostedCA asks the hosted CA for a new key for the caller's tenant under the anchor and the nonce that the request
+	// carries, and returns the binding that ties the key to them or the CA's refusal (hostedca.md). It makes a key, so it
+	// has no idempotency level, and its default caps hold its largest request and answer. The coordinator holds the call
+	// for up to 25 seconds, so a client sets a timeout over that.
+	BindHostedCA(context.Context, *v1.BindHostedCARequest) (*v1.BindHostedCAResponse, error)
 }
 
 // NewOwnerServiceClient constructs a client for the tilism.access.owner.v1.OwnerService service.
@@ -962,6 +976,11 @@ type OwnerServiceHandler interface {
 	PostClosure(context.Context, *v1.PostClosureRequest) (*v1.PostClosureResponse, error)
 	// GetClosure returns the tenant's live candidate closure, as it was uploaded and merged.
 	GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error)
+	// BindHostedCA asks the hosted CA for a new key for the caller's tenant under the anchor and the nonce that the request
+	// carries, and returns the binding that ties the key to them or the CA's refusal (hostedca.md). It makes a key, so it
+	// has no idempotency level, and its default caps hold its largest request and answer. The coordinator holds the call
+	// for up to 25 seconds, so a client sets a timeout over that.
+	BindHostedCA(context.Context, *v1.BindHostedCARequest) (*v1.BindHostedCAResponse, error)
 }
 
 // RegisterOwnerServiceHandler registers svc as the tilism.access.owner.v1.OwnerService
@@ -1027,6 +1046,7 @@ func RegisterOwnerServiceHandler(server *connect.Server, svc OwnerServiceHandler
 		connect.Method{Spec: ownerServiceListSignInMethodsSpec(), Handler: adapter.listSignInMethods},
 		connect.Method{Spec: ownerServicePostClosureSpec(), Handler: adapter.postClosure},
 		connect.Method{Spec: ownerServiceGetClosureSpec(), Handler: adapter.getClosure},
+		connect.Method{Spec: ownerServiceBindHostedCASpec(), Handler: adapter.bindHostedCA},
 	)
 }
 
@@ -1263,6 +1283,10 @@ func (UnimplementedOwnerServiceHandler) PostClosure(context.Context, *v1.PostClo
 
 func (UnimplementedOwnerServiceHandler) GetClosure(context.Context, *v1.GetClosureRequest) (*v1.GetClosureResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.GetClosure is not implemented")
+}
+
+func (UnimplementedOwnerServiceHandler) BindHostedCA(context.Context, *v1.BindHostedCARequest) (*v1.BindHostedCAResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "tilism.access.owner.v1.OwnerService.BindHostedCA is not implemented")
 }
 
 type ownerServiceClient struct {
@@ -1728,6 +1752,14 @@ func (c *ownerServiceClient) PostClosure(ctx context.Context, req *v1.PostClosur
 func (c *ownerServiceClient) GetClosure(ctx context.Context, req *v1.GetClosureRequest) (*v1.GetClosureResponse, error) {
 	var res v1.GetClosureResponse
 	if err := c.client.CallUnary(ctx, ownerServiceGetClosureSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *ownerServiceClient) BindHostedCA(ctx context.Context, req *v1.BindHostedCARequest) (*v1.BindHostedCAResponse, error) {
+	var res v1.BindHostedCAResponse
+	if err := c.client.CallUnary(ctx, ownerServiceBindHostedCASpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2425,6 +2457,18 @@ func (h ownerServiceHandler) getClosure(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.GetClosure(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h ownerServiceHandler) bindHostedCA(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BindHostedCARequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BindHostedCA(ctx, &req)
 	if err != nil {
 		return err
 	}

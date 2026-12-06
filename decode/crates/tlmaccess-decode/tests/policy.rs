@@ -1031,6 +1031,16 @@ fn a_document_at_the_edge_of_rules_7_to_15_is_accepted() {
             "the vendor's CA with a routine grant of a role with no sudo",
             vendor_with_grants(r#"[{"as":"logs","on":"tag:web","who":"agent-m"}]"#),
         ),
+        (
+            "the vendor's CA with a routine grant of 3,600 seconds",
+            vendor_with_grants(r#"[{"as":"logs","on":"tag:web","ttl_s":3600,"who":"agent-m"}]"#),
+        ),
+        (
+            "a routine grant of 86,400 seconds under the vendor's CA when the document names no routine CA",
+            vendor_with_grants(r#"[{"as":"logs","on":"tag:web","ttl_s":86400,"who":"agent-m"}]"#)
+                .without("routine_ca")
+                .without("ca_host"),
+        ),
     ];
     for (what, doc) in rows {
         if let Err(fault) = doc.parse() {
@@ -1111,6 +1121,16 @@ fn a_document_that_breaks_rules_7_to_15_is_refused_with_the_reason_of_the_rule()
             Draft::full().edit("hosts", r#""tags":["web"]"#, r#""tags":["Web"]"#),
             name,
             "a host's tag",
+        ),
+        (
+            "an alias that is the reserved CA host name",
+            Draft::full().edit(
+                "hosts",
+                r#""names":["s1-alias"]"#,
+                r#""names":["tlmaccess-hosted-ca"]"#,
+            ),
+            name,
+            "reserved CA host name",
         ),
         (
             "a port over 65535",
@@ -1617,6 +1637,12 @@ fn a_document_that_breaks_rules_7_to_15_is_refused_with_the_reason_of_the_rule()
             ),
             invalid,
             "an account that has sudo",
+        ),
+        (
+            "a routine grant of 3,601 seconds under the vendor's CA",
+            vendor_with_grants(r#"[{"as":"logs","on":"tag:web","ttl_s":3601,"who":"agent-m"}]"#),
+            invalid,
+            "lifetime is over 3,600",
         ),
     ];
     // Every row runs, so that a change to 1 rule shows each row that it turns red.

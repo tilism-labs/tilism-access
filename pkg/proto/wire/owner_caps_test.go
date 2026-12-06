@@ -115,6 +115,7 @@ func TestOwnerCapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {
 		{"ListSignInMethods", 0, 0, worstSignInMethods(), true},
 		{"PostClosure", commonv1.PostClosureWireMax, 0, &ownerv1.PostClosureRequest{Closure: worstEntry(2 << 10)}, false},
 		{"GetClosure", 0, 0, &ownerv1.GetClosureResponse{Closure: worstEntry(2 << 10)}, true},
+		{"BindHostedCA", 0, 0, &ownerv1.BindHostedCAResponse{Result: &ownerv1.BindHostedCAResponse_Binding{Binding: worstBinding()}}, true},
 	}
 	if want := svc.Methods().Len(); len(tests) != want {
 		t.Fatalf("the table has %d methods and OwnerService has %d", len(tests), want)
@@ -194,6 +195,21 @@ func TestGetKeyHandleRequestFitsItsCap(t *testing.T) {
 	}
 	if len(b) > commonv1.GetKeyHandleWireMax {
 		t.Errorf("the largest legal request is %d bytes, over its cap of %d", len(b), commonv1.GetKeyHandleWireMax)
+	}
+}
+
+func TestBindHostedCARequestFitsItsCap(t *testing.T) {
+	job := worstBindJob(t).GetBind()
+	req := &ownerv1.BindHostedCARequest{AdminKeys: job.GetAdminKeys(), Threshold: job.GetThreshold(), Nonce: job.GetNonce()}
+	if err := req.Validate(); err != nil {
+		t.Fatalf("the largest request is not a legal one: %v", err)
+	}
+	b, err := protojson.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > commonv1.DefaultWireMax {
+		t.Errorf("the largest legal request is %d bytes, over its cap of %d", len(b), commonv1.DefaultWireMax)
 	}
 }
 

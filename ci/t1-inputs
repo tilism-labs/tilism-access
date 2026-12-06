@@ -83,6 +83,7 @@ pkg/agentdoc/
 pkg/approval/
 pkg/auditlog/
 pkg/bundle/
+pkg/hostedca/
 pkg/hostreport/
 pkg/policydoc/
 pkg/proto/agent/v1/

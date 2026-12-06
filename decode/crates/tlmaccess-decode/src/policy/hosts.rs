@@ -18,6 +18,10 @@ type Outcome = Result<(), Fault>;
 
 const MAX_PORT: u64 = 65_535;
 
+/// The reserved CA host name of hostedca.md. A `ca_host` of that name is the vendor's hosted CA, so no host of the
+/// document takes it for a key or a name.
+const HOSTED_CA_HOST: &str = "tlmaccess-hosted-ca";
+
 /// The host that holds each name and address of the document. A host's key, its `names` and its `addrs` are 1
 /// namespace, because the owner signs each host's certificate with the principals that the document gives it, so a
 /// host that listed another's name would be accepted as that host.
@@ -25,8 +29,15 @@ const MAX_PORT: u64 = 65_535;
 struct Claimed<'a>(HashMap<&'a str, &'a str>);
 
 impl<'a> Claimed<'a> {
-    /// Gives `name` to `host`. A host may claim a name twice, its own key included.
+    /// Gives `name` to `host`, and refuses the reserved CA host name for every host. A host may claim a name twice, its
+    /// own key included.
     fn claim(&mut self, host: &'a str, name: &'a str) -> Outcome {
+        if name == HOSTED_CA_HOST {
+            return Err(Fault::new(
+                Reason::Name,
+                "a host takes the reserved CA host name of the hosted CA",
+            ));
+        }
         match self.0.insert(name, host) {
             Some(owner) if owner != host => Err(Fault::new(
                 Reason::Name,

@@ -170,7 +170,7 @@ A verifier MUST refuse an empty namespace, and MUST refuse a namespace that has 
 
 A verifier MUST refuse a signature whose namespace is not the one the caller asked for, with the reason `Namespace`. [vector: sshsig/refusal-namespace-other]
 
-The table lists every namespace in which a Tilism Access component signs or verifies, and the ones that v0.2 and v0.2.1 specify before their code is built, whose rows say "from v0.2" or "from v0.2.1". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no Tilism Access object uses.
+The table lists every namespace in which a Tilism Access component signs or verifies, and the ones that v0.2, v0.2.1 and later releases specify before their code is built, whose rows say "from v0.2", "from v0.2.1" or "newer than v0.2.1". `tlmaccess-agent-invite-approval` is reserved and never signed, so a verifier refuses every signature in it. The `Who signs` column is a summary, and the file in the last column owns every rule of the namespace, including which keys a verifier trusts. The corpus signs its sshsig family in the namespace `tlmaccess-test`, which no Tilism Access object uses.
 
 | Namespace | What is signed | Who signs | Described in |
 |---|---|---|---|
@@ -203,6 +203,7 @@ The table lists every namespace in which a Tilism Access component signs or veri
 | `tlmaccess-closure` | an account closure document, from v0.2.1 | the threshold of the head's closing keys (`signin.md`, "What a closure needs"), as a list of 1 to 16, and never a recovery key or a read key | `signin.md` |
 | `tlmaccess-key-check` | a key check, which no other component reads | the owner's own new or existing admin key, on the owner's device | this file |
 | `tlmaccess-audit-head` | a head of a tenant's activity log | the tenant's audit-head key, which the coordinator holds | `auditlog.md` |
+| `tlmaccess-ca-binding` | the hosted CA's binding of a new routine CA key to an owner's run, newer than v0.2.1 | 2 signatures over the same bytes, the first by the `routine_ca` that the binding names and the second by the vendor relay key that the reader's release pins | `hostedca.md` |
 | `tlmaccess-release` | a release's `SHA256SUMS` | the release key pinned in the binary that checks it | the release process, outside this specification |
 | `tlmaccess-agent-invite-approval` | reserved, never signed: the publish that adds an agent's key is its invite's approval | none, and a verifier refuses every signature in it | `agentdoc.md` |
 

@@ -36,6 +36,7 @@ var corpusIDs = []string{
 	"policy-refuse-host-delegation-policy-kind",
 	"policy-refuse-host-delegation-shared-host",
 	"policy-refuse-host-delegation-unknown-host",
+	"policy-refuse-host-reserved-ca-name",
 	"policy-refuse-missing-field",
 	"policy-refuse-not-canonical",
 	"policy-refuse-other-namespace",
@@ -49,6 +50,7 @@ var corpusIDs = []string{
 	"policy-refuse-target-zone",
 	"policy-refuse-threshold-0",
 	"policy-refuse-unknown-field",
+	"policy-refuse-vendor-routine-ttl-over-3600",
 	"policy-refuse-wrong-type",
 }
 

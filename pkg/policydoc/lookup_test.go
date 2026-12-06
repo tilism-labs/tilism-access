@@ -215,6 +215,10 @@ func TestRoutineAllowsHoldsAnAskToARoutineOrEnvelopeGrant(t *testing.T) {
 			d.RoutineCAOperator = ""
 			d.Grants = NewList(Grant{Who: "agent-m", As: "deploy", On: "s1"})
 		}, "agent-m", "s1", "deploy", "", time.Minute, ErrScope},
+		{"a vendor-held CA and a routine grant of more than an hour", func(d *Doc) {
+			d.RoutineCAOperator = ""
+			d.Grants = NewList(Grant{Who: "agent-m", As: "logs", On: "s1", TTL: MaxVendorRoutineTTL + 1})
+		}, "agent-m", "s1", "logs", "", time.Minute, ErrScope},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			d := baseDoc()

@@ -1,6 +1,6 @@
-// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism
-// reaches on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is
-// embedded, so a test that loads it needs no path, no container and no network.
+// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism reaches
+// on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is embedded, so a
+// test that loads it needs no path, no container and no network.
 package testvectors
 
 import (
@@ -17,15 +17,17 @@ import (
 
 // The private halves of keys/ are not embedded; a test never needs one.
 //
-//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin closure revocation
+//go:embed README.md keys/*.pub sshsig bundle policydoc strings signer recoverykey pairing push auditlog hostcert hostjoin closure revocation hostedca
 var corpus embed.FS
 
 // Entry is 1 case of a manifest. Its fields are in the order RFC 8785 writes them.
 type Entry struct {
-	// Files maps a role (pub, msg, sig, doc, cert, key, keys, row-1 and on, and the hostjoin family's run and the names
-	// of the values that a case changes) to a path relative to the family directory.
+	// Files maps a role (pub, msg, sig, doc, cert, key, keys, row-1 and on, sig-1 and on, pin, the run of the hostjoin
+	// and hostedca families, and the names of the values that a hostjoin case changes) to a path relative to the family
+	// directory.
 	Files canon.Entries[string] `bundle:"files"`
-	// Hashes is the hash of each row of an accepted auditlog run, in order, as 64 lower-case hex digits.
+	// Hashes is the hash of each row of an accepted auditlog run, in order, or of the binding of an accepted hostedca
+	// case, as 64 lower-case hex digits.
 	Hashes canon.List[string] `bundle:"hashes,omitempty"`
 	// ID is unique in the family.
 	ID        string `bundle:"id"`

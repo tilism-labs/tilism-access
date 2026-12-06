@@ -6308,3 +6308,208 @@ The rules, each of which holds for version 1:
 5. It never holds a passphrase, a private key or a token.
 6. The examples in this section are real output, because a test of the CLI compares each to what `console move --json`
    prints, from the build of this form on (#1714).
+
+## `tilism audit --json`, `tilism audit dismiss ID` and `tilism audit restart`
+
+This is what the owner device's check of the coordinator's activity log found, for a program that shows it, such as the
+Tilism Access app. The check is spec/auditlog.md, "What an owner's device checks". It shows and never acts: nothing that it
+finds is refused or revoked, and it decides nothing from the coordinator's word, because it verifies every head, row and
+report that it reads. The app shows this document and reimplements no verdict, so that the app and the CLI cannot disagree.
+The document names verdicts and the app words them itself (auditlog.md 95). Everything in this section is from the build of
+`tilism audit` (#1347).
+
+There are 3 commands.
+
+- `tilism audit [--json]` runs 1 check, which is a run of "A run" in auditlog.md, under the owner lock, and then prints what
+  the device holds. With `--json` it prints the document below. Without it the command prints the same facts in sentences,
+  which the app never reads. The run takes the device's clock, the coordinator's answers and the device's own audit state
+  and nothing else, and it calls only read procedures.
+- `tilism audit dismiss ID` removes the open group that ID names, which `open` or `overflow` gave (rules 8 and 12), so that
+  the next document no longer lists it. It is not `tilism check --dismiss`, which hides a warning of policy.yaml in the file
+  `dismissed.json` and is another command with another file, so the app never sends one for the other. It needs no network
+  and no key.
+- `tilism audit restart` is the restart of auditlog.md, "The chain check", step 6. In 1 action it drops the held head,
+  reads the log as step 2 of "A run" does, sets the start and lists the gap, and it keeps everything else that the device
+  holds, so it is not a first check. It runs only while a refusal stands (rule 5). It sets the bound of every key that the
+  device has seen dropped to 0 (rule 15).
+
+`dismiss` and `restart` have no document to print, so they take no `--json`, and a run that gives it is exit 2. The app reads
+their outcome from the exit and then runs `tilism audit --json`. Their stdout, at exit 0, is 1 line for a terminal, which the
+app ignores.
+
+The full document, from a device whose policy lists the hosts `s1`, `s2`, `s3` and `s4`, and whose check has the groups that
+the kinds of rule 9 can give while the check is complete (a refusal and a clock alarm are the next 2 examples):
+
+```json
+{
+  "v": 1,
+  "read_at": "2027-01-15T08:00:00Z",
+  "completed_at": "2027-01-15T08:00:00Z",
+  "not_checked": null,
+  "seen": {"outside_tilism": 2},
+  "hosts": [
+    {"host": "\"s1\"", "verdict": "covered", "why": null, "since": null, "clock_ahead": false, "pending": 1},
+    {"host": "\"s2\"", "verdict": "not-covered", "why": "stale", "since": "2027-01-13T22:00:00Z", "clock_ahead": false, "pending": 0},
+    {"host": "\"s3\"", "verdict": "not-checkable", "why": null, "since": null, "clock_ahead": true, "pending": 0},
+    {"host": "\"s4\"", "verdict": "not-covered", "why": "reused-numbers", "since": "2027-01-13T20:00:00Z", "clock_ahead": false, "pending": 0}
+  ],
+  "open": [
+    {
+      "id": "a-28dcb41dbcad4af804cebc78b3b99e38", "kind": "gap", "tier": null, "host": null, "day": "2026-11-20", "count": 1,
+      "entries": [{"at": "2026-11-20T10:00:00Z", "to": "2026-12-10T09:00:00Z"}]
+    },
+    {
+      "id": "a-bbf291ee6888cdd3a1a98666da72b26c", "kind": "not-covered-run", "tier": "unverified", "host": "\"s1\"", "day": "2026-12-01", "count": 1,
+      "entries": [{"report_key": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI", "seq_from": 12, "seq_to": 14, "at": "2026-12-01T03:00:00Z", "to": "2026-12-01T09:00:00Z"}]
+    },
+    {
+      "id": "a-8ae319cbfd7723381c2541aaafeba280", "kind": "not-covered-period", "tier": null, "host": "\"s1\"", "day": "2027-01-05", "count": 1,
+      "entries": [{"at": "2027-01-05T01:00:00Z", "to": "2027-01-06T10:00:00Z"}]
+    },
+    {
+      "id": "a-bc9155f7e8cae9a360e8c0114f72b412", "kind": "row-unverifiable", "tier": "unverified", "host": null, "day": "2027-01-08", "count": 1,
+      "entries": [{"key_id": "\"agent-m\"", "serial": "17", "at": "2027-01-08T11:00:00Z", "reason": "key"}]
+    },
+    {
+      "id": "a-996c724eb5b20e612cdc25e478108f90", "kind": "withheld", "tier": "alarm", "host": "\"s2\"", "day": "2027-01-12", "count": 1,
+      "entries": [
+        {
+          "report_key": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs", "seq_from": 41, "seq_to": 43, "at": "2027-01-12T03:00:00Z", "to": "2027-01-12T05:00:00Z",
+          "late": [{"account": "\"deploy\"", "key_id": "\"agent-m-3\"", "at": "2027-01-12T03:30:00Z", "tier": "alarm", "reason": null}]
+        }
+      ]
+    },
+    {
+      "id": "a-53dea190b5fc335effb6edc374fe2e73", "kind": "reused-numbers", "tier": "alarm", "host": "\"s4\"", "day": "2027-01-13", "count": 1,
+      "entries": [{"at": "2027-01-13T20:00:00Z"}]
+    },
+    {
+      "id": "a-48edfe20d032547954e4da9d599f83b6", "kind": "lost-login", "tier": "alarm", "host": "\"s1\"", "day": "2027-01-14", "count": 1,
+      "entries": [{"report_key": "SHA256:mdW5ANCr4nE91OeGshvvpZAxcd7GrGSX2Y1JgmZxKJI", "seq_from": 57, "seq_to": 57, "at": "2027-01-14T06:00:00Z", "to": "2027-01-14T10:00:00Z"}]
+    },
+    {
+      "id": "a-85599c0ec7763e3001e28dccc9fb46e6", "kind": "login-alarm", "tier": "alarm", "host": "\"s1\"", "day": "2027-01-14", "count": 1,
+      "entries": [{"account": "\"deploy\"", "key_id": "\"agent-m-7\"", "at": "2027-01-14T23:58:00Z"}]
+    },
+    {
+      "id": "a-e5fcf27073d6c5ab77bc12dcd62c2f2b", "kind": "login-unverified", "tier": "unverified", "host": "\"s1\"", "day": "2027-01-14", "count": 3,
+      "entries": [
+        {"account": "\"deploy\"", "key_id": "\"agent-m-7\"", "at": "2027-01-14T01:10:00Z", "reason": "before-start"},
+        {"account": "\"root\"", "key_id": "\"agent-m-9\"", "at": "2027-01-14T01:12:00Z", "reason": "row-dropped"},
+        {"account": "\"deploy\"", "key_id": "\"agent-m\"", "at": "2027-01-14T01:15:00Z", "reason": "not-tied"}
+      ]
+    },
+    {
+      "id": "a-8b9e938c9ab3055110c6a13f75550917", "kind": "row-alarm", "tier": "alarm", "host": null, "day": "2027-01-14", "count": 1,
+      "entries": [{"key_id": "\"agent-m\"", "serial": "4096", "at": "2027-01-14T12:00:00Z", "reason": "lifetime"}]
+    },
+    {
+      "id": "a-b76deb5b5ea37876cd9e7703d5089316", "kind": "drop-notice", "tier": "notice", "host": null, "day": "2027-01-14", "count": 1,
+      "entries": [{"at": "2027-01-14T15:30:00Z"}]
+    },
+    {
+      "id": "a-ed45f94e5834caf931427a98ba760cf9", "kind": "drop-alarm", "tier": "alarm", "host": null, "day": "2027-01-14", "count": 1,
+      "entries": [{"at": "2027-01-14T16:00:00Z"}]
+    }
+  ],
+  "overflow": null
+}
+```
+
+The document of a check that found nothing to list, on a device whose policy lists no host:
+
+```json
+{"v": 1, "read_at": "2027-01-15T08:00:00Z", "completed_at": "2027-01-15T08:00:00Z", "not_checked": null, "seen": {"outside_tilism": 0}, "hosts": [], "open": [], "overflow": null}
+```
+
+The document of a run whose chain check ended in a refusal, when the held head's `ts` is 2027-01-14T19:59:30Z and the owner is
+offered the restart:
+
+```json
+{
+  "v": 1,
+  "read_at": "2027-01-15T08:00:00Z",
+  "completed_at": "2027-01-14T20:00:00Z",
+  "not_checked": {"since": "2027-01-14T19:59:30Z", "why": "refusal"},
+  "seen": {"outside_tilism": 0},
+  "hosts": [{"host": "\"s1\"", "verdict": "covered", "why": null, "since": null, "clock_ahead": false, "pending": 0}],
+  "open": [
+    {
+      "id": "a-c1e2f0bdada7323dd5632ca594f499f1", "kind": "refusal", "tier": null, "host": null, "day": "2027-01-15", "count": 1,
+      "entries": [{"at": "2027-01-15T08:00:00Z", "since": "2027-01-14T19:59:30Z"}]
+    }
+  ],
+  "overflow": null
+}
+```
+
+The document of a run that ended early, because the coordinator's head was 30 minutes past the device's clock, after a run that
+completed at 2027-01-14T20:00:00Z:
+
+```json
+{
+  "v": 1,
+  "read_at": "2027-01-15T08:00:00Z",
+  "completed_at": "2027-01-14T20:00:00Z",
+  "not_checked": {"since": "2027-01-14T20:00:00Z", "why": "ended"},
+  "seen": {"outside_tilism": 0},
+  "hosts": [{"host": "\"s1\"", "verdict": "covered", "why": null, "since": null, "clock_ahead": false, "pending": 0}],
+  "open": [
+    {
+      "id": "a-da71829c5c694f84a1fb206d49b88993", "kind": "clock", "tier": "alarm", "host": null, "day": "2027-01-15", "count": 1,
+      "entries": [{"at": "2027-01-15T08:30:00Z"}]
+    }
+  ],
+  "overflow": null
+}
+```
+
+The document of the first run of a device, which ended early because the coordinator did not answer and so has no run that
+completed:
+
+```json
+{"v": 1, "read_at": "2027-01-15T08:00:00Z", "completed_at": null, "not_checked": {"since": null, "why": "ended"}, "seen": {"outside_tilism": 0}, "hosts": [], "open": [], "overflow": null}
+```
+
+The rules, each of which holds for version 1:
+
+1. `v` is 1, any change to a key, a type or a meaning of version 1 is version 2, and a reader refuses a `v` that it doesn't know.
+2. Every key is always present, every list is `[]` when empty, and every entry of a group has every member that its kind gives in rules 9 and 10. A reader shows a `kind`, a `verdict`, a `why`, a `tier` or a `reason` that it doesn't know as one that it can't name, and never as clean.
+3. A time is RFC 3339 and UTC to the second. A time that the log gives in microseconds, such as a head's `ts`, is cut to the second and never rounded up. `day` is a UTC date, `YYYY-MM-DD`.
+4. `host` (here and in `hosts`), `account` and `key_id` are exactly the quoted text of the host's or the coordinator's own words (a Go-quoted string), and a reader shows them as they are and never unquotes them. The other text is a plain JSON string, because each is in a grammar with no character to escape: `serial` is a decimal string, `report_key` is the `SHA256:` fingerprint that `ssh-keygen -l` prints, and `kind`, `tier`, `verdict`, `why` and `reason` are the words of this section.
+5. `read_at` is this device's clock when the run ended. `completed_at` is when the last run that completed ended, and null when none has, and a run that ends early leaves it as it was. `not_checked` is null when this run completed and no refusal stands. Otherwise it names the time since which issuances and logins are not checked (auditlog.md, "A run", after step 4, and "The chain check", step 6). `why` is `refusal` while a refusal stands, which is a run whose chain check refused and that no later completed run or restart has cleared, and then `since` is the held head's `ts`, and null when the device holds no head, as for a refused first check, and the owner is offered `tilism audit restart`. `why` is `ended` when this run ended early, which is a coordinator that did not answer, a head that failed its check twice, a head more than 10 minutes past the device's clock, or another read that failed, and then `since` is `completed_at`, and null when none has. A refusal that stands wins over `ended`.
+6. `seen.outside_tilism` counts, among the logins of the login reports that this run read, each `LoginID` once that is under a CA that no verified policy version named as a routine CA, which auditlog.md shows as outside Tilism Access with no alarm (step 1 of "The login check"). A login that the check skips, as one under an admin key, a delegation's key or a customer's routine CA, is not counted. The count is no group of `open`, and it is 0 when the run read no report.
+7. `hosts` lists each host that step 1 of "A run" read, in the policy's order, so that a host that step 3 adds is listed from the next run, with the verdict of "Coverage", step 1, from the newest verified applied report that the device holds and the device's clock at `read_at`. A run that ended early adds no report. `verdict` is `covered`, `not-checkable` or `not-covered`. `why` is null unless `verdict` is `not-covered`, and then it is `stale` for a newest report over 24 hours old, `lost-proof` for a newest report that lacks `login-proof` after an earlier one had it, `no-report` for a host that has not reported (`GetHostReport` answered `not_found`), and `reused-numbers` for a host that reused report numbers (step 5 of "Coverage"). `since` is where that not-covered period runs from, which is 1 hour before the `ts` of the host's last report with `login-proof` for `stale` and `lost-proof`, the `ts` of its newest report for `stale` when no report had it, and the `ts` of the held report for `reused-numbers`, and it is null for `no-report` and for every other verdict. `clock_ahead` is true when the newest report that this run read was past the device's clock by more than 10 minutes, so that nothing was taken from it, and `verdict` is then the one of the report that the device holds. `pending` is the number of the host's login reports that the device needs, lacks and still waits for ("Coverage", step 3).
+8. `open` lists the open groups, which are the groups of 1 host, 1 kind and 1 UTC day that auditlog.md, "The device's state", keeps until the owner dismisses them, in the order in which the groups were made, which is the order that the cap of 4,096 keeps. `id` is `a-` and 32 lower-case hexadecimal digits, the first 32 of the SHA-256 of the group's host name as the policy spells it (empty for none), 1 NUL byte, its kind, 1 NUL byte and its `day`, so that a group has the same `id` whenever it exists, and `tilism audit dismiss` takes it. The app reads it as an opaque name, and the CLI holds an ID to this grammar before it reads the state. `host` is the group's host or null, `day` is the UTC date of the `at` of every entry in it, and `tier` is `alarm`, `unverified`, `notice` or null (rule 9). `count` is the number of the group's entries, and `entries` holds the details of the first 64 of them, in the order that the device listed them, which is ascending report `seq`, then the order of the logins in a report, within 1 run. So `entries` is at most 64 long, and `count` is above its length once the group has more, which the app shows as a count with no detail for the rest.
+9. A group has the `kind`, `tier` and entry members of 1 row of this table. Each kind is a spelling of a case that auditlog.md gives, with the lines that give it, and no other kind exists in version 1.
+
+   | `kind` | `tier` | `host` | entry members | auditlog.md |
+   |---|---|---|---|---|
+   | `login-alarm` | `alarm` | the host | `account`, `key_id`, `at` | 95, 186 |
+   | `login-unverified` | `unverified` | the host | `account`, `key_id`, `at`, `reason` | 95, 183, 187 to 189 |
+   | `row-alarm` | `alarm` | none | `key_id`, `serial`, `at`, `reason` | 172 to 174 |
+   | `row-unverifiable` | `unverified` | none | `key_id`, `serial`, `at`, `reason` | 174 |
+   | `withheld` | `alarm` | the host | `report_key`, `seq_from`, `seq_to`, `at`, `to`, `late` | 97, 161 |
+   | `not-covered-run` | `unverified` | the host | `report_key`, `seq_from`, `seq_to`, `at`, `to` | 97, 129, 161, 162 |
+   | `lost-login` | `alarm` | the host | `report_key`, `seq_from`, `seq_to`, `at`, `to` | 95, 162 |
+   | `not-covered-period` | null | the host | `at`, `to` | 127, 158 |
+   | `reused-numbers` | `alarm` | the host | `at` | 163 |
+   | `clock` | `alarm` | none | `at` | 136 |
+   | `gap` | null | none | `at`, `to` | 146, 149 |
+   | `refusal` | null | none | `at`, `since` | 144 to 149 |
+   | `drop-alarm` | `alarm` | none | `at` | 176 |
+   | `drop-notice` | `notice` | none | `at` | 176 |
+
+   An entry that names no host, which is every row's alarm, gap and refusal and the other kinds with host none, is grouped by its kind and day alone. A group with a host never names another.
+10. The entry members are these. `account` is the login's `user`, `key_id` is the login's or the row's key ID, and `at` is the login's time, the row's `ts`, the head's `ts` for `clock`, the device's clock for `refusal`, `drop-alarm` and `drop-notice`, the held report's `ts` for `reused-numbers`, and the start of the period, the gap or the run for the kinds that have a `to`. `to` is the end of that period, gap or run. For `gap` it is the new start that the gap sets, and `at` is the `ts` of the held head that it follows, or of the head that a restart dropped. For `withheld` and `not-covered-run` it is the `ts` of the report above the run or of the first applied report that named it, and for the not-covered run of a new host entry (auditlog.md 129) it is the `ts` of the new entry's first report. For `lost-login` it is the `ts` of the report with `lost`. For `not-covered-period` it is the `ts` of the report that made the host covered again. `since` of a `refusal` is the held head's `ts`, and null when the device holds none. `seq_from` and `seq_to` are the first and last `seq` of the missing login reports, as JSON integers, and both are the `seq` of the report with `lost` for `lost-login`. `reason` of a `login-unverified` is the first that holds of `not-tied` for a login with no `cert_fp` that a kept row matches in the rest (step 2), `row-dropped` for a login at or below the host's drop mark, `before-start` for a login too old for the start, and `first-check-row` for a login whose row is a row of the first check at or below its first head, when the login fails the issuance step only because that row failed or fails the account step. `reason` of a `row-alarm` and a `row-unverifiable` is the first that holds of `key` for a row whose `cert_fp` is no key of the agent in its scope, `lifetime` for a row over 86,460 s, and `ahead` for a row whose `ts` is more than 10 minutes past the device's clock.
+11. `late` is `[]` when no report of the run has arrived since the run was listed. A report that was listed in a `withheld` run and that a later run reads is judged then, and what the login check lists for its logins goes into that run's entry as an element of `late` and not into a group of its own, so the run keeps its tier `alarm`. An element is `{"account": ..., "key_id": ..., "at": ..., "tier": ..., "reason": ...}`, where `tier` is `alarm` with `reason` null, or `unverified` with a `reason` of `login-unverified`. An entry past the first 64 of its group has no detail, as rule 8 says, and so no `late`.
+12. `overflow` is null, or `{"id": "...", "count": N}` once more than 4,096 groups would be open. It is the 1 overflow alarm: `count` is the number of entries that the groups past the cap would have held, and it names no host, account, key ID or time, so that a flood can't push out what was listed first. Its `id` is the one that rule 8 gives for the host none, the kind `overflow` and an empty `day`, `a-2f38017c792a0e2f657a587b55210865`, and `tilism audit dismiss` takes it. The overflow of 12 entries is, in a document:
+
+   ```
+   "overflow": {"id": "a-2f38017c792a0e2f657a587b55210865", "count": 12}
+   ```
+13. `tilism audit --json` exit 0 prints the document, whatever it holds: an alarm, a refusal that stands and a run that ended early are shown and are never a failure of the command, so the app reads `open` and `not_checked` and needs no exit for each. Exit 75 prints nothing on stdout and the lock's `tilism:` line on stderr, which is "another tilism command is changing this machine's setup. Wait for it to finish, then try again.", and means that another tilism command holds the lock and that nothing was done, so the app keeps its last document and tries again. Exit 77 prints nothing on stdout and 1 `tilism:` line on stderr that says that this device's read key is locked and names `tilism key unlock`, and means that nothing was done, so the app keeps its last document and offers to unlock. Exit 2 prints nothing on stdout and 1 `tilism:` line that names the rule that the flags broke. Any other exit prints nothing on stdout and 1 `tilism:` line, and the device's audit state is as it was. Its causes are a device with no admin key or no published policy, which has nothing to check, and an audit state that can't be read whole or has a version that this build does not read, which the run refuses and never treats as a fresh state, because a fresh state would make its next run a first check.
+14. `tilism audit dismiss ID` removes the group that ID names and nothing else, and the entries in it are not listed again unless the check finds them again. ID is `a-` and 32 lower-case hexadecimal digits, and any other spelling, a count of arguments other than 1, and `--json` are exit 2 with 1 `tilism:` line. Exit 0 removes the group. Exit 75 is as in rule 13, and exit 77 does not occur, because the command needs no key. An ID that no open group has, and so that a document of an earlier run named, is exit 1 with 1 `tilism:` line that says that no open group has that ID, and nothing changed, so the app runs `tilism audit --json` again and acts on what it lists.
+15. `tilism audit restart` takes no argument and no flag. Exit 0 is a restart whose read completed, which has dropped the held head, set the start and listed a gap, and the next document shows the gap and no `refusal` in `not_checked`. A restart sets the bound of every key that the device has seen dropped to 0, so a row that the device reads after it for such a key fails the issuance check, and the honest rows of a key dropped before the restart, and the logins with their certificates, are listed as alarms that the owner dismisses (auditlog.md 203). Exit 75 and 77 are as in rule 13. Exit 2 is an argument or a flag. Exit 1 prints 1 `tilism:` line and drops no head, and it is a run with no refusal standing, whose line says so and that there is nothing to restart, or a restart that ended early or refused again, whose line says that it ended before it stored anything, and which keeps only the head bytes that a run keeps ("A run", step 2, and "The chain check", step 6). The app offers the restart only while `not_checked` has `why` `refusal`.
+16. The command never holds a passphrase, a private key or a token, and the document holds no key and no certificate, only the facts above.
+17. The examples in this section are real output, because a test of the CLI compares each `json` example to what `audit --json` prints, from the build of this command on (#1347). The overflow fragment of rule 12 is no document and no test compares it.

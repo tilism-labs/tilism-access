@@ -154,7 +154,9 @@ type LoginReport struct {
 	// Lost is the size of the batch's loss: text of the login log that may hold a login and that no report carries.
 	// Only the first report of a batch has it, and a batch with a loss and no login still writes a report, so that the
 	// loss surfaces.
-	Lost        uint64                  `bundle:"lost,omitempty"`
+	Lost uint64 `bundle:"lost,omitempty"`
+	// LostCert is how many of the Lost count named a certificate login, so it is never above Lost.
+	LostCert    uint64                  `bundle:"lost_cert,omitempty"`
 	PlainLogins bundle.List[PlainLogin] `bundle:"plain_logins,omitempty"`
 	// PrevNonEmpty is the Seq of the last earlier report that held a login or had a Lost, and PrevNonEmptyTS its TS, so
 	// that the chain runs through every loss. A reader that holds this report but not that one knows a report was
@@ -288,6 +290,8 @@ func (r LoginReport) validate() error {
 		return invalid("seq is 0, or prev_nonempty is not below it")
 	case (r.PrevNonEmpty == 0) != (r.PrevNonEmptyTS == 0):
 		return invalid("prev_nonempty and prev_nonempty_ts are given together or not at all")
+	case r.LostCert > r.Lost: // also refuses a lost_cert without a lost, which is 0
+		return invalid("lost_cert is given without lost, or is above it")
 	}
 	for _, l := range r.Logins.All() {
 		if err := l.validate(); err != nil {

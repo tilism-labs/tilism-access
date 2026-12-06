@@ -1,6 +1,7 @@
 package policydoc
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -26,7 +27,10 @@ const (
 	// start that a CA set ahead of the writer's clock.
 	UnprovenCertEnd = 90_000
 	MaxEnvelopeTTL  = 3600
-	DefaultTTL      = 3600
+	// MaxVendorRoutineTTL is the longest certificate that a routine grant may allow when the vendor holds the key of the
+	// routine CA, so a certificate stolen from a CA that the vendor holds lives at most an hour.
+	MaxVendorRoutineTTL = 3600
+	DefaultTTL          = 3600
 	// MaxExpires is the latest value of a policy's or a delegation's expires, 9999-12-31T23:59:59Z, the last second that
 	// an RFC 3339 spelling with 4 digits for the year can write, so every expires can be written in policy.yaml.
 	MaxExpires = 253_402_300_799
@@ -426,6 +430,9 @@ func (c *checker) hosts() error {
 	c.tags = map[string]bool{}
 	owner := map[string]string{}
 	claim := func(path, host, name string) error {
+		if name == names.HostedCAHost {
+			return refuseAt(path, ErrName, "%s is the reserved CA host name of the hosted CA, which no host takes", quote(name))
+		}
 		if o, taken := owner[name]; taken && o != host {
 			return refuseAt(path, ErrName, "%s is also a name or address of host %s", quote(name), quote(o))
 		}
@@ -780,8 +787,8 @@ func ValidConsoleURL(s string) error {
 }
 
 // vendor holds a vendor-run routine CA out of root and what reaches it, since an envelope or a routine grant whose
-// role's account reaches root would give root to whoever holds the CA key. A grant counts by its role's account because
-// a host merges the rules of every role of 1 account.
+// role's account reaches root would give root to whoever holds the CA key. When the document names a routine_ca, every
+// routine grant's lifetime is at most [MaxVendorRoutineTTL], and [RoutineAllows] gets that bound from here.
 func (c *checker) vendor() error {
 	if !c.vendorOperated() {
 		return nil
@@ -793,6 +800,10 @@ func (c *checker) vendor() error {
 		case EnvelopeGrant:
 			return refuseAt(canon.PathField(canon.PathIndex("grants", i), "envelope"), ErrInvalid, "an envelope, and the routine CA is run by the vendor, which gets none")
 		case RoutineGrant:
+			// A document that names no routine CA issues no routine certificate, so its lifetimes are not held to the bound.
+			if lifetime := cmp.Or(g.TTL, DefaultTTL); c.d.RoutineCA != "" && lifetime > MaxVendorRoutineTTL {
+				return refuseAt(canon.PathField(canon.PathIndex("grants", i), "ttl_s"), ErrInvalid, "%d, and the routine CA is run by the vendor, whose certificates last at most %d", lifetime, MaxVendorRoutineTTL)
+			}
 			// A grant of a role that the document lacks, which grant refuses, has no account and so no root.
 			r, ok := c.d.Roles.Get(g.As)
 			if !ok {

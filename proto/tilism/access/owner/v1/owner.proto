@@ -298,6 +298,11 @@ service OwnerService {
   rpc GetClosure(GetClosureRequest) returns (GetClosureResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // BindHostedCA asks the hosted CA for a new key for the caller's tenant under the anchor and the nonce that the request
+  // carries, and returns the binding that ties the key to them or the CA's refusal (hostedca.md). It makes a key, so it
+  // has no idempotency level, and its default caps hold its largest request and answer. The coordinator holds the call
+  // for up to 25 seconds, so a client sets a timeout over that.
+  rpc BindHostedCA(BindHostedCARequest) returns (BindHostedCAResponse) {}
 }
 
 // UploadVerdict is the coordinator's decision on 1 uploaded document or record.
@@ -1659,4 +1664,25 @@ message GetClosureRequest {}
 message GetClosureResponse {
   // closure is the live candidate closure as it was uploaded and merged, absent when the tenant holds none.
   optional tilism.access.common.v1.Entry closure = 1;
+}
+
+message BindHostedCARequest {
+  // admin_keys are the admin key lines of the run's anchor, 1 to 16, which are those of the policy document that will
+  // name the hosted CA's key (hostedca.md, "Terms").
+  repeated string admin_keys = 1;
+  // threshold is the admin_threshold of that document, 1 to the number of admin_keys and at most 15.
+  uint32 threshold = 2;
+  // nonce is the run's 32 random bytes, which the binding holds and which a retry of the run sends again.
+  bytes nonce = 3;
+}
+
+message BindHostedCAResponse {
+  // result is set, and exactly 1 of its members.
+  oneof result {
+    // binding is the hosted CA's binding with its 2 signatures, exactly as it posted them, at most 65,536 bytes in its
+    // object. The device checks it by hostedca.md, "Checking a binding".
+    tilism.access.common.v1.Entry binding = 1;
+    // refusal is the hosted CA's refusal of the bind job, which is REFUSAL_INVALID and no other.
+    Refusal refusal = 2;
+  }
 }

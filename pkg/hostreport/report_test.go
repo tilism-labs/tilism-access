@@ -137,7 +137,7 @@ func largestLogins(t testing.TB) LoginReport {
 		t.Fatal(err)
 	}
 	return LoginReport{
-		Host: longHost, Logins: repeat(largestLogin(), MaxBatch), Lost: canon.MaxSafeInt, PlainLogins: repeat(largestPlain(), MaxBatch),
+		Host: longHost, Logins: repeat(largestLogin(), MaxBatch), Lost: canon.MaxSafeInt, LostCert: canon.MaxSafeInt, PlainLogins: repeat(largestPlain(), MaxBatch),
 		PrevNonEmpty: canon.MaxSafeInt - 1, PrevNonEmptyTS: canon.MaxSafeInt, Seq: canon.MaxSafeInt, StaticKeys: static, TS: canon.MaxSafeInt,
 	}
 }
@@ -165,7 +165,7 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 	}{
 		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_447},
 		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_423},
-		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_257},
+		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_286},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},
 	} {
@@ -349,6 +349,7 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 			{name: "a previous seq's ts without the previous seq", edit: func(r *LoginReport) { r.PrevNonEmpty = 0 }, want: bundle.ErrInvalid},
 			{name: "a previous seq without its ts", edit: func(r *LoginReport) { r.PrevNonEmptyTS = 0 }, want: bundle.ErrInvalid},
 			{name: "a lost of 0", raw: lostOfZero, want: canon.ErrNotCanonical},
+			{name: "a lost_cert above lost", edit: func(r *LoginReport) { r.Lost, r.LostCert = 3, 4 }, want: bundle.ErrInvalid},
 			{name: "501 logins", edit: func(r *LoginReport) { r.Logins = repeat(baseLogin(), 501) }, want: bundle.ErrLimit},
 			{name: "a CA that is not a fingerprint", edit: login(func(l *Login) { l.CA = "SHA256:" + strings.Repeat("A", 42) }), want: bundle.ErrInvalid},
 			{name: "a certificate key that is not a fingerprint", edit: login(func(l *Login) { l.CertFP = "x" }), want: bundle.ErrInvalid},

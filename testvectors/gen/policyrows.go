@@ -210,6 +210,24 @@ func policyFamily() docFamily {
 			{id: "policy-refuse-target-bracketed-address", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@[2001:db8::10]")},
 			{id: "policy-refuse-target-zone", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@fe80::1%eth0")},
 			{id: "policy-refuse-target-port", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@s1.example.test:2222")},
+			// The reserved CA host name as a host's alias, so that a ca_host of that name never names a server.
+			{id: "policy-refuse-host-reserved-ca-name", signer: "ed25519", ns: ns, reason: "Name", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				h, _ := d.Hosts.Get("s2")
+				h.Names = policydoc.NewList(names.HostedCAHost)
+				d.Hosts = put(d.Hosts, "s2", h)
+				return nil
+			})},
+			// A document that names the hosted CA and a routine grant of 3,601 seconds, 1 over the bound. The base envelope
+			// grant is dropped, since that is refused first.
+			{id: "policy-refuse-vendor-routine-ttl-over-3600", signer: "ed25519", ns: ns, reason: "Invalid", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
+				d.RoutineCAOperator = ""
+				d.CAHost.Name = names.HostedCAHost
+				d.Grants = policydoc.NewList(
+					policydoc.Grant{Who: "owner", As: "deploy", On: "*"},
+					policydoc.Grant{Who: "agent-m", As: "logs", On: "tag:web", TTL: policydoc.MaxVendorRoutineTTL + 1, Command: "/usr/bin/journalctl"},
+				)
+				return nil
+			})},
 			{id: "policy-refuse-admin-key-twice", signer: "ed25519", ns: ns, reason: "Key", build: policy(func(m *docMaterial, d *policydoc.Doc) error {
 				d.AdminKeys = policydoc.NewList(
 					policydoc.AdminKey{Key: m.key("ed25519"), Label: "laptop", Kind: "se"},

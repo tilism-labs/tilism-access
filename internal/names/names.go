@@ -12,6 +12,10 @@ import (
 // of the routine CA, and absence says the vendor does.
 const OperatorCustomer = "customer"
 
+// HostedCAHost is the reserved name of the ca_host that names the vendor's hosted CA. No host of a policy takes it, so
+// the name never means a server of the document.
+const HostedCAHost = "tlmaccess-hosted-ca"
+
 // ValidHost reports whether s is a host name: dot-separated labels of letters, digits and hyphens, none empty or
 // starting or ending in a hyphen, at most 63 bytes each and 64 in all. The last label is not a [NumericLabel], so no
 // spelling of an IP address passes.

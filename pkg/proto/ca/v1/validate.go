@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tilism-labs/tilism-access/pkg/hostedca"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -19,17 +20,11 @@ const (
 	// MaxJobs is the most jobs that 1 Poll answers with.
 	MaxJobs = 64
 
-	// MaxBindingDoc is 64 KiB, above what a binding holds: a tenant, a threshold and 18 key lines of [names.MaxKeyLine]
-	// bytes, each up to twice that as escaped JSON.
-	MaxBindingDoc = 64 << 10
+	MaxBindingDoc = hostedca.MaxBinding
 
 	// NonceLen is the length of the random nonce that a tilism ca managed run sends in its bind job, which the binding
 	// document covers.
-	NonceLen = 32
-
-	// bindingSigs is the signatures of a binding: the new routine_ca key's, which proves that the hosted CA holds it, and
-	// the vendor relay key's, which a coordinator cannot make.
-	bindingSigs = 2
+	NonceLen = hostedca.NonceLen
 )
 
 func (x *LeaseRequest) Validate() error {
@@ -78,8 +73,8 @@ func (x *PollResponse) Validate() error {
 }
 
 // validate refuses a key that is not a hash and a job whose work is unset or fails its own check: an ask is held to the
-// rules of [agentv1.RequestCertRequest], an anchor to [policydoc.CheckAnchor], and a bind job's nonce is [NonceLen]
-// bytes.
+// rules of [agentv1.RequestCertRequest], and a bind job's anchor and nonce to [ownerv1.CheckBindRun], as BindHostedCA
+// judged them.
 func (j *Job) validate() error {
 	key := j.GetKey()
 	if err := ownerv1.CheckHash("key", &key); err != nil {
@@ -100,10 +95,7 @@ func (j *Job) validate() error {
 		if b.GetTenant() == VendorTenant {
 			return errors.New("tenant is the vendor tenant, which has no hosted CA of its own")
 		}
-		if n := len(b.GetNonce()); n != NonceLen {
-			return fmt.Errorf("nonce is %d bytes, and a bind job's is %d", n, NonceLen)
-		}
-		return policydoc.CheckAnchor(policydoc.Anchor{Keys: b.GetAdminKeys(), Threshold: int(b.GetThreshold())})
+		return ownerv1.CheckBindRun(b.GetAdminKeys(), b.GetThreshold(), b.GetNonce())
 	case nil:
 		return errors.New("job has no work")
 	default:
@@ -160,24 +152,12 @@ func (x *PostResultRequest) checkResult() error {
 		}
 		return nil
 	case *PostResultRequest_Binding:
-		return checkBinding(x.GetBinding())
+		return ownerv1.CheckBinding(x.GetBinding())
 	case nil:
 		return errors.New("result is unset")
 	default:
 		return fmt.Errorf("unknown result %T", r)
 	}
-}
-
-// checkBinding refuses a binding that [commonv1.ValidateEntry] refuses with a limit of [MaxBindingDoc], and one with
-// other than [bindingSigs] signatures. It does not verify them, which only the client can, under keys that it holds.
-func checkBinding(b *commonv1.Entry) error {
-	if err := commonv1.ValidateEntry(b, MaxBindingDoc); err != nil {
-		return err
-	}
-	if n := len(b.GetSigs()); n != bindingSigs {
-		return fmt.Errorf("binding has %d signatures, and a binding has %d, the new routine_ca key's and the vendor relay key's", n, bindingSigs)
-	}
-	return nil
 }
 
 func (*PostResultResponse) Validate() error { return nil }

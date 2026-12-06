@@ -338,6 +338,7 @@ var refusalFiles = map[string][]string{
 	"../pkg/bundle":      {"bundle.md", "revocation.md", "canonical-form.md"},
 	"../pkg/policydoc":   {"policydoc.md"},
 	"../pkg/hostreport":  {"hostreport.md"},
+	"../pkg/hostedca":    {"hostedca.md"},
 	"../pkg/agentdoc":    {"agentdoc.md", "pairing.md"},
 	"../pkg/sshsig":      {"sshsig.md"},
 	"../pkg/readauth":    {"readauth.md", "signin.md"},

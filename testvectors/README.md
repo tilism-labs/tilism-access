@@ -15,7 +15,9 @@ family, which holds the full run and the refusals of the PAKE of `spec/hostjoin.
 beside the draft's own vectors for that PAKE, and the `closure` family, which holds account closure documents and the
 verdict of their check (`spec/signin.md`, "Checking a closure"), and the `revocation` family, which holds scenarios of
 signed grants documents, records and sync proofs that a host takes in order, with its set, its digest and its verdict on
-each proof after each step (`spec/revocation.md`, "The records digest"). User certificates, KRLs and `authorized_keys` lines join with the first code that
+each proof after each step (`spec/revocation.md`, "The records digest"), and the `hostedca` family, which holds the hosted
+CA's bindings and the verdict of the owner's device's check of each (`spec/hostedca.md`, "Checking a binding"). User
+certificates, KRLs and `authorized_keys` lines join with the first code that
 reads or renders them.
 
 ## Layout
@@ -51,6 +53,8 @@ reads or renders them.
   "The hostcert family" below gives its fields.
 - `closure/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `closure/msg/` and
   `closure/stored/`. "The closure family" below gives its fields.
+- `hostedca/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in `hostedca/msg/` and
+  `hostedca/sig/`, beside `hostedca/run.json`. "The hostedca family" below gives its fields.
 - `revocation/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in
   `revocation/<id>/`. "The revocation family" below gives its fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
@@ -475,6 +479,34 @@ The coordinator is the one of `spec/readauth.md`'s worked example, which `closur
 `sha256:` and 32 bytes of 0xAB, and the clock 1,800,000,000. The case `closure-accept-head` is the example of "Example of a
 closure", byte for byte. `pkg/readauth`'s test runs each case through `ParseClosure` and `Closure.Check`, and the
 decoder reads the same cases.
+
+## The hostedca family
+
+A case of `hostedca` is a binding of the hosted CA (`spec/hostedca.md`, "The binding document") with its signatures, and
+the verdict that the steps of "Checking a binding" reach on it for 1 run. The family is written by hand: a scratch program
+wrote each document, and `ssh-keygen -Y sign` of `OpenSSH_10.2p1` made each signature, so `source` is `ssh-keygen`. The
+`ed25519` signatures are deterministic, so any version that signs the same bytes with that key writes the same file, and
+the `ecdsa-p384` ones are kept as they were made. A generator that joins later keeps the files, as the generator keeps
+every signed case. An entry has `id`, `namespace`, which is the namespace that the signatures were made in, `want`,
+`reason` for a refusal, with the reasons of `spec/hostedca.md`, "Refusals", and of `spec/sshsig.md`, `hashes` for an
+accept case, which is the SHA-256 of `msg` as 64 lower-case hexadecimal digits, and `files` with these roles.
+
+- `msg` is the binding object, under `msg/`. The cases that differ only in their signatures share 1 file.
+- `sig-1`, `sig-2` and on are the armored signatures of the `Entry`, in its order, under `sig/`, each named for its
+  document and its signer.
+- `pin` is the vendor relay key that the reader's table gives for the run, a path into `keys/`, which is `ecdsa-p384`
+  for every case.
+- `run` is `run.json`, canonical JSON of the run's anchor and its `tenant` and `nonce`, with the fields `admin_keys`,
+  `admin_threshold`, `nonce` and `tenant` spelled as the binding spells them. The run is that of the spec's example: the
+  tenant `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77`, the keys `ecdsa-p256` and `ecdsa-p521` at a threshold of 1, and the
+  nonce of the 32 bytes from 0x00 to 0x1f.
+
+The hosted CA's key in every case is `ed25519`, and `ed25519-other` is the key that a case does not trust, so the
+refusals that name `UntrustedKey` are a signature by it in either place and the 2 signatures swapped. Each refusal case
+breaks 1 step and passes every other, so its reason is the contract. The readers' tests join the family with the first
+code that checks a binding: pkg/hostedca, the Go reader of a run's binding (hostedca.md, "Where a binding runs"), runs
+every case through its check (access#676). No Rust reader checks a binding, because the apps show the CLI's result and
+never check one themselves.
 
 ## The recoverykey family
 
