@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/raceflag"
 	"github.com/tilism-labs/tilism-access/internal/testtier"
 )
 
@@ -107,8 +108,13 @@ func maxLoginID(n int) string {
 	return id.String()
 }
 
+// Under the race detector the test peaks at 4.0 GB, past a CI job VM, and the sizes it measures are the same without it, so
+// the race run skips it and make memtest runs it.
 func TestFullSizeStateSetsTheReadCap(t *testing.T) {
 	testtier.Heavy(t)
+	if raceflag.On {
+		t.Skip("make memtest measures the state without the race detector, which peaks at 4.0 GB with it")
+	}
 	s := fullSizeState(t)
 	if err := s.validate(); err != nil {
 		t.Fatal(err)

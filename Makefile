@@ -271,23 +271,24 @@ test: | download
 	$(RUN) bash -c 'set -eo pipefail; pkgs=./...; if [ -n "$$1" ]; then pkgs=$$(bash ci/test-pkgs.sh) || pkgs=; pkgs=$${pkgs:-./...}; fi; env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -json -race $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs | go run ./ci/testlines' bash '$(TEST_SKIP_UNREACHED)'
 
 ## test-heavy: run every test, the heavy ones included, with t0's memory settings (nightly.yml's heavy job)
-# A one-job CI VM has 3,584 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same
+# A one-job CI VM has 4,608 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same
 # TEST_TIMEOUT, and leaves TEST_SHORT empty. It is a target so that the workflow does not copy those values.
 test-heavy:
 	$(MAKE) TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT= test
 
-## memtest: measure apply's revocation pass at full rooms against its memory bound, without the race detector
-# Under -race the test took 736 s on the CI host and took internal/host/apply past TEST_TIMEOUT in make test (#1507), and without
-# it 99 s. The pass's heap is the same without the detector, whose memory is outside the Go heap, so the test skips under
-# -race and runs here. It is a heavy test, so no PR tier runs it: the nightly workflow
-# does, and a release tag waits for it to pass. TEST_GOGC is left out because the test measures the heap under the
-# collector that apply runs with.
-# The timeout is the test's own, 3 times the run of about 170 s that CI's runners take (1.7 times the CI host's), so that a
+## memtest: run the memory tests that skip under the race detector, 1 at a time, without it
+# MEMTESTS lists each as package:test. Apply's revocation pass at full rooms took 736 s under -race on the CI host and took
+# internal/host/apply past TEST_TIMEOUT in make test (#1507), and without it 99 s. The audit store's full-size state peaks
+# at 4.0 GB under -race, which the guest OOM killer ends, and at 1.5 GB without it. Both measure what the detector, whose
+# memory is outside the Go heap, does not change. They are heavy tests, so no PR tier
+# runs them: the nightly workflow does, and a release tag waits for them to pass. TEST_GOGC is left out because the
+# revocation test measures the heap under the collector that apply runs with.
+# The timeout is the revocation test's, 3 times the run of about 170 s that CI's runners take (1.7 times the CI host's), so that a
 # regression fails fast and doesn't hold a runner. -v prints each case's peak, which a flake is judged by. A run in which
-# the test did not pass fails, so that a rename that leaves -run matching nothing cannot pass by testing nothing.
-MEMTEST := TestTheRevocationPassAtFullRoomsStaysWithinApplysMemoryLimit
+# a test did not pass fails, so that a rename that leaves -run matching nothing cannot pass by testing nothing.
+MEMTESTS := internal/host/apply:TestTheRevocationPassAtFullRoomsStaysWithinApplysMemoryLimit internal/client/audit:TestFullSizeStateSetsTheReadCap
 memtest: | download
-	$(RUN) sh -c 'out=$$(go test -v -count=1 -timeout=9m -run "^$(MEMTEST)\$$" ./internal/host/apply/ 2>&1); status=$$?; printf "%s\n" "$$out"; test $$status -eq 0 || exit $$status; printf "%s\n" "$$out" | grep -q "^--- PASS: $(MEMTEST) " || { echo "make memtest stops: $(MEMTEST) did not run and pass"; exit 1; }'
+	$(RUN) sh -c 'for m in $(MEMTESTS); do p=$${m%%:*} t=$${m#*:}; out=$$(go test -v -count=1 -timeout=9m -run "^$$t\$$" ./$$p/ 2>&1); status=$$?; printf "%s\n" "$$out"; test $$status -eq 0 || exit $$status; printf "%s\n" "$$out" | grep -q "^--- PASS: $$t " || { echo "make memtest stops: $$t did not run and pass"; exit 1; }; done'
 
 ## stress: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the
