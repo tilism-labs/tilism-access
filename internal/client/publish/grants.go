@@ -654,10 +654,9 @@ func resendFrom(unsent []signedGrants, next string) string {
 	return fmt.Sprintf("The policy is published, and these servers hold no new access rules: %s. %s", strings.Join(names, ", "), next)
 }
 
-// refusedGrants is the 1 error for a grants document that the service refused. REFUSAL_QUORUM and REFUSAL_CHAIN get advice that
-// the owner can act on, the latter depending on whether the document followed the head or a reverted host's ancestor.
-// REFUSAL_SCOPE is a server with no host key document, which `tilism host add` sends, so it replaces the advice to publish
-// again.
+// refusedGrants is the 1 error for a grants document that the service refused, with advice for refusals the owner can act on.
+// REFUSAL_QUORUM needs a document signed by enough admin keys that the service holds. REFUSAL_SCOPE replaces the advice to
+// publish again, which would be refused the same way, because only `tilism host add` sends a host key document.
 func refusedGrants(g signedGrants, why ownerv1.Refusal, advice string) error {
 	meaning := ""
 	switch {
@@ -669,6 +668,8 @@ func refusedGrants(g signedGrants, why ownerv1.Refusal, advice string) error {
 		meaning = ", which means that the service already moved the head of this server for the host's revert, and the host has not applied or refused that document yet. Publish again after the host's next report"
 	case why == ownerv1.Refusal_REFUSAL_CHAIN:
 		meaning = ", which means that the head moved since this device read it, by another publish or by a recovery. Publishing again fetches the head"
+	case why == ownerv1.Refusal_REFUSAL_LIMIT:
+		meaning = ", which means that the access rules of all your servers would hold more than 16 MiB together. Remove grants or servers to make room"
 	}
 	return fmt.Errorf("the coordination service refused version %d of the access rules of %s with %s%s. %s", g.version, g.server, why, meaning, advice)
 }

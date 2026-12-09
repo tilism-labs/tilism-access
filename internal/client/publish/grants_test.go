@@ -987,6 +987,8 @@ func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
 			[]string{"refused version 1 of the access rules of web1 with REFUSAL_INVALID. The policy is published"}},
 		{"a refusal for a server that holds no host key document", nil, refused(ownerv1.Refusal_REFUSAL_SCOPE),
 			[]string{"refused version 1 of the access rules of web1 with REFUSAL_SCOPE, which means that it holds no host key document for this server", "Run tilism host add web1"}},
+		{"a refusal for the size of the account", nil, refused(ownerv1.Refusal_REFUSAL_LIMIT),
+			[]string{"of the access rules of web1 with REFUSAL_LIMIT, which means", "hold no new access rules: web1, web2"}},
 		{"a hash that is not the document's", nil, &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Hash: &wrong},
 			[]string{"another hash than the one that this device sent", "web1"}},
 	}

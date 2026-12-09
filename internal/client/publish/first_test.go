@@ -137,7 +137,7 @@ type coordinatorFake struct {
 	posted, listed []*commonv1.Entry
 	order          []string
 	page           int
-	listedIDs      map[*commonv1.Entry]string
+	facts          map[*commonv1.Entry]listedFacts
 	hides          map[string][]string
 	anyScope       bool
 	approved       []*ownerv1.AccessRequest
@@ -447,6 +447,10 @@ func (f *coordinatorFake) PostRecords(_ context.Context, req *ownerv1.OwnerServi
 	return resp, nil
 }
 
+// listedFacts is what a list reads of an entry, which costs a decode and a key parse under -race, so [coordinatorFake.ListRecords]
+// reads it once.
+type listedFacts struct{ id, scope string }
+
 func listedScope(e *commonv1.Entry) string {
 	ns, ok := namespaceOf(e)
 	if !ok {
@@ -478,17 +482,17 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.listedIDs == nil {
-		f.listedIDs = map[*commonv1.Entry]string{}
+	if f.facts == nil {
+		f.facts = map[*commonv1.Entry]listedFacts{}
 	}
 	for _, e := range f.listed {
-		if _, ok := f.listedIDs[e]; !ok {
-			f.listedIDs[e] = bundle.RecordID(e.GetObject())
+		if _, ok := f.facts[e]; !ok {
+			f.facts[e] = listedFacts{id: bundle.RecordID(e.GetObject()), scope: listedScope(e)}
 		}
 	}
-	listed := slices.SortedFunc(slices.Values(f.listed), func(a, b *commonv1.Entry) int { return strings.Compare(f.listedIDs[a], f.listedIDs[b]) })
+	listed := slices.SortedFunc(slices.Values(f.listed), func(a, b *commonv1.Entry) int { return strings.Compare(f.facts[a].id, f.facts[b].id) })
 	listed = slices.DeleteFunc(listed, func(e *commonv1.Entry) bool {
-		return (req.Server != nil && !f.anyScope && !kept.ScopeHolds(listedScope(e), req.GetServer())) || slices.Contains(f.hides[req.GetServer()], f.listedIDs[e])
+		return (req.Server != nil && !f.anyScope && !kept.ScopeHolds(f.facts[e].scope, req.GetServer())) || slices.Contains(f.hides[req.GetServer()], f.facts[e].id)
 	})
 	from, _ := strconv.Atoi(strings.TrimPrefix(req.GetAfter(), "at"))
 	from = min(from, len(listed))

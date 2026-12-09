@@ -798,10 +798,7 @@ func TestStatusLines(t *testing.T) {
 				replay[i] = w.limitedRecord(t, names.ScopeServerPrefix+"web1")
 				highest = max(highest, bundle.RecordID(replay[i].GetObject()))
 			}
-			r := agentRecord(t, "", w.read)
-			for bundle.RecordID(r.GetObject()) < highest {
-				r = agentRecord(t, "", w.read)
-			}
+			r := agentRecordAbove(t, "", highest, w.read)
 			w.listsInPages(100, false)
 			w.lists(append(replay, r)...)
 			w.holds(t, "web1", r)

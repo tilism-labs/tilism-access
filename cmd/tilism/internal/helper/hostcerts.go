@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -96,7 +97,7 @@ func (c *call) signHostCerts() (*decoded, error) {
 	}
 	d, err := c.hostCerts(r, q.bundles, certs, n, k)
 	switch {
-	case err != nil && strings.HasPrefix(err.Error(), "bad "+b.name+" framing"):
+	case errors.As(err, new(framingError)):
 		return nil, err
 	case err != nil:
 		return nil, reanswer(err, b.answer)

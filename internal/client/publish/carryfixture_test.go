@@ -62,8 +62,21 @@ func newCarryKeys(t *testing.T) carryKeys {
 
 func agentRecord(t *testing.T, tenantID string, signers ...ssh.Signer) *commonv1.Entry {
 	t.Helper()
-	rev := bundle.Revocation{Tenant: cmpTenant(tenantID), Role: "agent", Scope: names.ScopeTenant, TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)})}
-	return signedRecord(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, rev, signers...)
+	return agentRecordAbove(t, tenantID, "", signers...)
+}
+
+// agentRecordAbove is agentRecord with an ID above highest. It signs only the record that it returns, because under -race a
+// signature costs far more than a draft.
+func agentRecordAbove(t *testing.T, tenantID, highest string, signers ...ssh.Signer) *commonv1.Entry {
+	t.Helper()
+	for {
+		rev := bundle.Revocation{Tenant: cmpTenant(tenantID), Role: "agent", Scope: names.ScopeTenant, TS: 1, Add: bundle.NewList(bundle.Target{Key: keyLineOf(t)})}
+		if _, msg, err := bundle.NewRevocationDraft(bundle.KindRevokeAgent, rev); err != nil {
+			t.Fatal(err)
+		} else if bundle.RecordID(msg) > highest {
+			return signedRecord(t, bundle.KindRevokeAgent, bundle.NamespaceRevokeAgent, rev, signers...)
+		}
+	}
 }
 
 func ownerRecordOf(t *testing.T, retire []string, signers ...ssh.Signer) *commonv1.Entry {

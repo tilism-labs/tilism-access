@@ -178,7 +178,7 @@ func TestManagedCAEndsBeforeOrAtTheBindWhenTheServiceCannotBindAHostedCA(t *test
 			answer: func(hostedCA, *testing.T, *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
 				return func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) { return nil, unavailable }
 			}},
-		{name: "a call that is held until the run's deadline is near", want: ErrCABindUnanswered, wantBinds: 1, deadline: time.Second,
+		{name: "a call that is held until the run's deadline is near", want: ErrCABindUnanswered, wantBinds: 1, deadline: 5 * time.Second,
 			answer: func(_ hostedCA, t *testing.T, _ *int) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
 				return func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {
 					<-t.Context().Done()

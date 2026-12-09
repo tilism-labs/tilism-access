@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,8 +38,13 @@ const (
 	notPreimage   = "a pair does not start with an SSHSIG preimage of sha512 that holds the SHA-512 of its message"
 )
 
+// framingError is a batch's "bad <name> framing" refusal, which signHostCerts answers as it is.
+type framingError struct{ refusal }
+
+func (e framingError) Unwrap() error { return e.refusal }
+
 func (b batch) framing(format string, args ...any) error {
-	return refuse("bad "+b.name+" framing", format, args...)
+	return framingError{refusal{"bad " + b.name + " framing: " + fmt.Sprintf(format, args...)}}
 }
 
 func (b batch) split(in []byte, limit, most int) ([][]byte, error) {

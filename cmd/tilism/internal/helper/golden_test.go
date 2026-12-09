@@ -25,11 +25,15 @@ type golden struct {
 	Test   string          `json:"test"`
 }
 
-// answerPrefix is the fixed start of a refusal. The reason after it is the implementation's own words, so a refusal
-// matches its golden when this part does and an accept matches in full.
-func answerPrefix(line string) string {
-	prefix, _, _ := strings.Cut(line, ": ")
-	return prefix
+// refusalKind is the answer kind that a refusal starts with, so a refusal matches its golden when its kind does.
+// `refusing to sign: unconfirmed baseline` is its own kind, because tilism acts on it apart from any other `refusing to
+// sign`.
+func refusalKind(line string) string {
+	if unconfirmed := "refusing to sign: unconfirmed baseline"; strings.HasPrefix(line, unconfirmed) {
+		return unconfirmed
+	}
+	answer, _, _ := strings.Cut(line, ": ")
+	return answer
 }
 
 func TestEveryCallAnswersItsGolden(t *testing.T) {
@@ -67,7 +71,7 @@ func TestEveryCallAnswersItsGolden(t *testing.T) {
 			got, want := valueOf(t, Answer(g.Request, second)), valueOf(t, g.Answer)
 			gr, _ := got["refusal"].(string)
 			wr, _ := want["refusal"].(string)
-			if wr != "" && gr != wr && answerPrefix(gr) == answerPrefix(wr) {
+			if wr != "" && gr != wr && refusalKind(gr) == refusalKind(wr) {
 				reworded++
 				return
 			}

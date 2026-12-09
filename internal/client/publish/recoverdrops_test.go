@@ -1245,6 +1245,9 @@ func TestADropCarryRunBuildsDropsThatCarryNothingAndEveryLaterBuildCarriesNothin
 	a := carryRecovery(t)
 	a.phoneSigns(t, bundle.Revocation{TS: 1, Add: bundle.NewList(bundle.Target{Key: newKeyLine(t)})})
 	kept := a.dropsWait(t)
+	// The next policy's expiry is the clock's second plus the life, so 2 builds in the same second give 1 policy.
+	a.admin.Now = func() time.Time { return time.Now().Add(time.Minute) }
+	a.old.co.now = a.admin.Now
 	a.dropCarry = true
 	dropped := a.dropsWait(t)
 	d, _ := a.recordedDrops(t)

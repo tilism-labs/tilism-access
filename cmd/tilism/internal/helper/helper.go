@@ -145,7 +145,7 @@ func Answer(raw []byte, second Verifier) []byte {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		a.Refusal = toSignAnswer + ": the request is not the helper's JSON"
 	} else if err := req.answerOp(second, &a); err != nil {
-		a = answer{Refusal: err.Error(), UnknownCommand: err.Error() == unknownCommand}
+		a = answer{Refusal: err.Error(), UnknownCommand: errors.Is(err, refusal{unknownCommand})}
 	}
 	out, err := json.Marshal(a)
 	if err != nil {

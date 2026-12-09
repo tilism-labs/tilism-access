@@ -73,6 +73,10 @@ T0_TEST_GOGC ?= 25
 # T0_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
 # TEST_SHORT).
 T0_TEST_SHORT ?= 1
+# T0_TEST_NORACE lists the packages that t0 tests without -race (see TEST_NORACE). internal/client/publish needs about
+# 3,900 CPU-seconds under the detector, which timed out its 30 minutes on a 4-CPU job VM that the other checks share (#1856),
+# and it takes a few minutes without it. test-heavy leaves the list empty, so the nightly run still races it.
+T0_TEST_NORACE ?= ./internal/client/publish
 # A PR's t0 (TEST_SKIP_UNREACHED set, see test below) skips licences when ci/check-needed.sh says that the diff cannot
 # reach it. The script runs here, when make reads this file, because the recipe needs its answer to choose the targets,
 # and only for `make t0` itself, not for the sub-makes that t0 starts. It prints each decision and reason to the log,
@@ -86,7 +90,7 @@ endif
 T0_CHECKS := test cross vuln lint cache-isolation anyuid licences tidy proto offline
 t0:
 	$(BUILD_T0_IMAGES)
-	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) $(filter-out $(T0_SKIPPED),$(T0_CHECKS))
+	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) TEST_NORACE=$(T0_TEST_NORACE) $(filter-out $(T0_SKIPPED),$(T0_CHECKS))
 
 ## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
 # Only a tla-ci runner whose Docker daemon is rootless may run it, because the root service lets a test act as root with
@@ -226,7 +230,7 @@ lint: | download
 # TEST_TIMEOUT is per package. internal/client/publish took 1,075 s under -race on a loaded CI runner (#1509), near a
 # 20-minute bound, and no test in it takes over 30 s alone, so none moves behind the heavy gate. 30 minutes leaves the
 # package room under t0's 45-minute job timeout, and a slow runner then fails no package with no test at fault (#1024
-# tracks the package's run time).
+# tracks the package's run time). t0 runs the package without -race (T0_TEST_NORACE), and the nightly runs it under -race.
 TEST_SKIP_UNREACHED ?=
 TEST_TIMEOUT ?= 30m
 # TEST_GOGC is the garbage collector's GOGC for the build and the test binaries. Empty leaves Go's default of 100, which
@@ -239,6 +243,10 @@ TEST_GOGC ?=
 # passed. The `v*` tag push runs the workflow again after the tag exists, which makes that run a check and not the
 # gate. Release prep is not written yet; it is a release-only item.
 TEST_SHORT ?=
+# TEST_NORACE lists packages that run without -race, as go list takes them. The detector costs about 10 times the CPU in a
+# package that signs and verifies P-384 in most of its tests, and t0 sets it for internal/client/publish (see T0_TEST_NORACE),
+# whose race run the nightly's test-heavy keeps. A listed path that no package matches fails the recipe.
+TEST_NORACE ?=
 # go test -json goes through ci/testlines, which prints go test's own output, 1 TLA-TESTFAIL line per failed test that
 # has no failed subtest and 1 TLA-TESTPKG line per package, for the flake collector (tilism/access#1677; the contract is
 # in ci/testlines). The recipe runs in bash and not sh, because the image's sh is dash, which has no pipefail, and
@@ -247,7 +255,7 @@ TEST_SHORT ?=
 # write. GOGC goes to go test alone,
 # so that testlines' build does not run under t0's small-heap setting.
 test: | download
-	$(RUN) bash -c 'set -eo pipefail; pkgs=./...; if [ -n "$$1" ]; then pkgs=$$(bash ci/test-pkgs.sh) || pkgs=; pkgs=$${pkgs:-./...}; fi; env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -json -race $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) $$pkgs | go run ./ci/testlines' bash '$(TEST_SKIP_UNREACHED)'
+	$(RUN) bash -c 'set -eo pipefail; pkgs=./...; if [ -n "$$1" ]; then pkgs=$$(bash ci/test-pkgs.sh) || pkgs=; pkgs=$${pkgs:-./...}; fi; norace=; if [ -n "$$2" ]; then norace=$$(go list $$2); fi; all=$$(go list $$pkgs); raced=$$(grep -vxFf <(echo "$$norace") <<<"$$all" || true); plain=$$(grep -xFf <(echo "$$norace") <<<"$$all" || true); gotest() { env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -json $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) "$$@"; }; { s=0; test -z "$$raced" || gotest -race $$raced || s=1; test -z "$$plain" || gotest $$plain || s=1; exit $$s; } | go run ./ci/testlines' bash '$(TEST_SKIP_UNREACHED)' '$(TEST_NORACE)'
 
 ## test-heavy: run every test, the heavy ones included, with t0's memory settings (nightly.yml's heavy job)
 # A one-job CI VM has 4,608 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same

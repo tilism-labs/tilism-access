@@ -31,10 +31,11 @@ const (
 
 func Principal(account, server string) string { return account + "@" + server }
 
-// Coordinator is the coordination service that an anchor sends a host to: a tenant that the service holds, its URL, and
-// the pin of its TLS certificate.
+// Coordinator is the coordination service that an anchor sends a host to: a tenant that the service holds, its URL, and the
+// pin of its TLS certificate. Recovery are the tenant's recovery keys, which the first document has to name.
 type Coordinator struct {
 	Tenant, URL, Pin string
+	Recovery         []ssh.PublicKey
 }
 
 // Anchor is the enrolment anchor that `tilism host add` sends to `tlmaccess-apply enroll`, with a coordinator that
@@ -50,7 +51,8 @@ func AnchorAt(c Coordinator, server string, admin ssh.PublicKey) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("fixture: coordinator: %w", err)
 	}
-	return hostanchor.Encode(hostanchor.Anchor{Tenant: c.Tenant, Server: server, AdminKeys: []ssh.PublicKey{admin}, Threshold: 1, Coordinator: coord})
+	return hostanchor.Encode(hostanchor.Anchor{Tenant: c.Tenant, Server: server, AdminKeys: []ssh.PublicKey{admin}, Threshold: 1,
+		RecoveryKeys: c.Recovery, Coordinator: coord})
 }
 
 // Document is a signed grants document or revocation record: the signed bytes, their detached signature, and the hash
