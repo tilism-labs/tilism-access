@@ -16,7 +16,7 @@
 #     matter would go stale, and the rule is "anything but Go". A .go file is also read by path, by the source readers
 #     below, and does not escape that way.
 #   - a changed .go file is in a directory that no package of the checked-out commit lists: a deleted package, or a
-#     directory whose files a build tag excludes (internal/difffuzz, behind difffuzz, is one). This script cannot
+#     directory whose files a build tag excludes. This script cannot
 #     place that file, so it places no skip on it. A .go file under testdata/ is such a file, because go build never
 #     reads it and no package lists its directory.
 #   - the diff is empty, or any command fails (see diff-lib.sh).

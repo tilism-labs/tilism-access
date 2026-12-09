@@ -6,15 +6,14 @@
 # (ci/compose.yaml says why).
 PROJECT := tla-$(shell printf %s "$(CURDIR)" | git hash-object --stdin | cut -c1-12)
 COMPOSE := HOST_UID=$(shell id -u) HOST_GID=$(shell id -g) docker compose -p $(PROJECT) -f ci/compose.yaml
-# The module cache and the crate registry are 1 volume each per user, shared by every checkout (ci/compose.yaml says why
-# that is safe), and `make clean` leaves them. A PROJECT given on the command line, as CI does, keeps them per project,
-# named $(PROJECT)_gomod and so on: CI's golden image holds the caches of tla-ci under those names.
+# The module cache is 1 volume per user, shared by every checkout (ci/compose.yaml says why that is safe), and
+# `make clean` leaves it. A PROJECT given on the command line, as CI does, keeps it per project, named $(PROJECT)_gomod:
+# CI's golden image holds the cache of tla-ci under that name.
 ifneq ($(origin PROJECT),command line)
 SHARED := tla-shared-$(shell id -u)
 export TLA_SHARED_VOLUMES := true
 export TLA_GOMOD_VOLUME := $(SHARED)-gomod
-export TLA_CARGO_REGISTRY_VOLUME := $(SHARED)-cargo-registry
-CREATE_SHARED := docker volume create $(TLA_GOMOD_VOLUME) && docker volume create $(TLA_CARGO_REGISTRY_VOLUME)
+CREATE_SHARED := docker volume create $(TLA_GOMOD_VOLUME)
 endif
 # --build, unless `make t0` has built the images itself (see t0 below) and empties it for its checks.
 BUILD ?= --build
@@ -24,10 +23,8 @@ RUN_WRITE := $(COMPOSE) run $(BUILD) --rm write
 RUN_DOWNLOAD := $(COMPOSE) run $(BUILD) --rm download
 RUN_GET := $(COMPOSE) run $(BUILD) --rm get
 RUN_ROOT := $(COMPOSE) run $(BUILD) --rm root
-RUN_SWIFT := $(COMPOSE) run --rm swift
-PULL_SWIFT := $(COMPOSE) pull --quiet swift
 RUN_E2E := $(COMPOSE) run $(BUILD) --rm e2e-build
-# The services that t0's checks run (directly, or through ci/cargo-home.sh), which all build the same Dockerfile.
+# The services that t0's checks run, which all build the same Dockerfile.
 BUILD_T0_IMAGES := $(COMPOSE) build build download get write
 else
 RUN :=
@@ -35,15 +32,10 @@ RUN_WRITE :=
 RUN_DOWNLOAD :=
 RUN_GET :=
 RUN_ROOT :=
-RUN_SWIFT :=
-PULL_SWIFT :=
 RUN_E2E :=
 BUILD_T0_IMAGES :=
 CREATE_SHARED :=
 endif
-
-# Where `make decode-swift` leaves the Swift bindings and the library they were generated from, in the cargo volume.
-SWIFT_OUT := /cache/cargo/swift
 
 # Host binaries ship for these targets, so every package must build for each.
 PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64
@@ -56,7 +48,7 @@ CLI_PLATFORMS := darwin/arm64
 # nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew t0 by each target.
 FUZZTIME ?= 30s
 
-.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test test-heavy memtest stress fuzz difffuzz cross vuln licences decode decode-swift decode-cargo-home cache-isolation anyuid generate fmt get decode-cargo image shell shell-write vectors
+.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test test-heavy memtest stress fuzz cross vuln licences cache-isolation anyuid generate fmt get image shell shell-write vectors
 
 ## t0: everything a PR must pass before merge (testing tier T0)
 # The checks are independent, so a sub-make runs them T0_JOBS at a time, after download has run alone. Output is kept
@@ -68,40 +60,32 @@ FUZZTIME ?= 30s
 # exists` (seen with the containerd image store). Each service has its own tag, so the 1 build below names each once.
 # A CI VM has 4,608 MiB (3,584 until 2026-11-27, #1662), and about 1 GiB of that is the guest's own, so the checks
 # that run together must peak under about 3.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous
-# and tmpfs memory, the checks peaked at test 2,183 MiB, decode 1,819, lint 1,742 (with a cold lint cache and GOMEMLIMIT
+# and tmpfs memory, the checks peaked at test 2,183 MiB, lint 1,742 (with a cold lint cache and GOMEMLIMIT
 # unset; see LINT_GOMEMLIMIT), vuln 1,320, cross 647, and 540 or less for the rest. The test has grown since: on
 # 2026-11-27 it ran alone for the last 14 minutes of a t0 and took the guest to 3,464 MiB, most of it
 # internal/client/publish's race binary, which peaks at about 2 GiB by itself (#1821).
 # 3 jobs ran as fast as 2, and the other checks one after another take about 440 s, less than the test alone, so 2 jobs
 # cost no time and leave at most 1 of them beside the test. T0_TEST_GOGC=25 makes the collector keep the heap, and the
 # race detector's shadow of it, small: in 2 runs the test peaked at 1,398 and 1,472 MiB instead of 2,183, and took about
-# 18% longer. The sums below take the higher run.
-# decode runs alone, before the rest, because it cannot be made to fit beside the test. On a cold cargo cache (a fresh
-# VM) it peaked at 1,795 MiB on 4 CPUs, and 1,795 + the test's 1,472 + 512 for subprocesses was 3,779 MiB, over the 3,584
-# guests of the time. The test's own peak has since passed 2 GiB, so the sum is over 4,608 too.
-# The peak is 1 rustc process, uniffi_bindgen's, at about 1.9 GiB, so fewer cargo jobs barely lower it: CARGO_BUILD_JOBS=2
-# peaked at 1,799 MiB and 1 at 1,605, which still leaves the sum 5 MiB over, and 1 job takes 302 s against 154. Cutting
-# the debug info of the dev profile did not lower it either (1,817 MiB). Running decode first costs its 154 s, and a
-# decode that fails stops t0 before the test starts.
+# 18% longer.
 T0_JOBS ?= 2
 T0_TEST_GOGC ?= 25
 # T0_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
 # TEST_SHORT).
 T0_TEST_SHORT ?= 1
-# A PR's t0 (TEST_SKIP_UNREACHED set, see test below) skips decode and licences when ci/check-needed.sh says that
-# the diff cannot reach them. The script runs here, when make reads this file, because the recipe needs its answers to
-# choose the targets, and only for `make t0` itself, not for the sub-makes that t0 starts. It prints each decision and
-# reason to the log, and anything but "false" leaves the check in. Pushes to main, the nightly and manual runs leave the
-# variable empty and run every check. vuln is never skipped: govulncheck takes about 3 s, and any .go change can make a
-# known vulnerability reachable.
-T0_SKIPPABLE := decode licences
+# A PR's t0 (TEST_SKIP_UNREACHED set, see test below) skips licences when ci/check-needed.sh says that the diff cannot
+# reach it. The script runs here, when make reads this file, because the recipe needs its answer to choose the targets,
+# and only for `make t0` itself, not for the sub-makes that t0 starts. It prints each decision and reason to the log,
+# and anything but "false" leaves the check in. Pushes to main, the nightly and manual runs leave the variable empty
+# and run every check. vuln is never skipped: govulncheck takes about 3 s, and any .go change can make a known
+# vulnerability reachable.
+T0_SKIPPABLE := licences
 ifneq ($(and $(filter t0,$(MAKECMDGOALS)),$(TEST_SKIP_UNREACHED)),)
 T0_SKIPPED := $(foreach c,$(T0_SKIPPABLE),$(if $(filter false,$(shell bash ci/check-needed.sh $(c))),$(c)))
 endif
-T0_CHECKS := test cross vuln lint decode-cargo-home cache-isolation anyuid licences tidy proto offline
+T0_CHECKS := test cross vuln lint cache-isolation anyuid licences tidy proto offline
 t0:
 	$(BUILD_T0_IMAGES)
-	$(if $(filter decode,$(T0_SKIPPED)),echo "make t0: decode skipped",$(MAKE) BUILD= decode)
 	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) $(filter-out $(T0_SKIPPED),$(T0_CHECKS))
 
 ## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
@@ -206,29 +190,25 @@ clean:
 shared-volumes:
 	$(CREATE_SHARED)
 
-## download: fill the module cache with what the 5 modules build, test and tidy with, and the crate cache with what decode/ builds with, so other targets run offline
+## download: fill the module cache with what the 5 modules build, test and tidy with, so other targets run offline
 # go mod download alone skips modules that only tests of dependencies need, which go mod tidy loads, and
 # go mod download all writes go.sum, which is read-only here. tidy -diff fetches what tidy needs and writes nothing.
 # Its verdict is make tidy's to report, so an untidy go.mod doesn't stop make test or make shell here.
-# cargo fetch --locked takes exactly the crates that decode/Cargo.lock names and fails if the lock needs a change.
-# It also pulls the swift image (about 1.4 GB), so that no check starts that pull inside the parallel window.
 # The offline targets take it as an order-only prerequisite, so they work on a fresh clone and under make -j, and
 # on a warm cache it costs a container start.
 download: | shared-volumes
-	$(RUN_DOWNLOAD) sh -c 'for m in . ci/lint ci/licences ci/proto/buf ci/proto/plugins; do (cd $$m && go mod download && { go mod tidy -diff >/dev/null || true; }) || exit 1; done; cd decode && cargo fetch --locked && cd tools/bindgen && cargo fetch --locked'
-	$(PULL_SWIFT)
+	$(RUN_DOWNLOAD) sh -c 'for m in . ci/lint ci/licences ci/proto/buf ci/proto/plugins; do (cd $$m && go mod download && { go mod tidy -diff >/dev/null || true; }) || exit 1; done'
 
 ## offline: fail unless the build service's only network interface is loopback
 # The isolation is a property of ci/compose.yaml that no Go test can see, and CI passes the same way with a network,
 # so this is what fails if network_mode: none is lost.
 offline: | download
 	$(RUN) sh -c 'test "$$(ls /sys/class/net)" = lo || { echo "the build service has a network: $$(ls /sys/class/net)"; exit 1; }'
-	$(RUN_SWIFT) sh -c 'test "$$(ls /sys/class/net)" = lo || { echo "the swift service has a network: $$(ls /sys/class/net)"; exit 1; }; ! touch /src/.probe 2>/dev/null || { echo "the swift service can write the tree"; exit 1; }; ! touch /cache/cargo/.probe 2>/dev/null || { echo "the swift service can write the cargo volume"; exit 1; }'
 
 tidy: | download
 	$(RUN) sh -c 'go mod tidy -diff && go mod verify && for d in ci/lint ci/proto/buf ci/proto/plugins; do (cd $$d && go mod tidy -diff && go mod verify) || exit 1; done'
 
-## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go, and internal/difffuzz under its tag, because the default run skips its fuzz targets
+## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go
 # LINT_GOMEMLIMIT is the Go runtime's soft memory limit for golangci-lint, which halves lint's peak beside the test (see
 # t0's budget). Measured by docker stats, which counts more than t0's anonymous and tmpfs figures, a run of ./... on 4
 # CPUs with a cold lint cache peaked at 2,300 MiB with GOMEMLIMIT unset and at 1,141 MiB with 1 GiB. The limit is soft, so
@@ -238,7 +218,6 @@ LINT_GOMEMLIMIT ?= 1GiB
 lint: | download
 	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run ./...
 	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tilism/...
-	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags difffuzz ./internal/difffuzz/...
 
 ## test: run every package's tests, or only the packages that ci/test-pkgs.sh says the diff can reach when TEST_SKIP_UNREACHED is set
 # Most of a PR's diff is a few packages, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs leave it
@@ -314,19 +293,6 @@ stress: | download
 fuzz: | download
 	$(RUN) sh -c 'set -e; go clean -fuzzcache; mkdir /tmp/fuzz-src; tar -C /src --exclude=./.git -cf /tmp/fuzz-src.tar .; tar -C /tmp/fuzz-src -xf /tmp/fuzz-src.tar; touch /tmp/fuzz-start; cd /tmp/fuzz-src; for pkg in $$(go list ./...); do names=$$(go test -list "^Fuzz" $$pkg) || exit 1; for f in $$(echo "$$names" | grep "^Fuzz" || true); do echo "fuzz $$pkg $$f for $(FUZZTIME)"; if ! go test -run "^$$" -fuzz "^$$f$$" -fuzztime $(FUZZTIME) $$pkg; then echo "new fuzz inputs:"; find . -path "*/testdata/fuzz/*" -type f -newer /tmp/fuzz-start -print -exec cat {} \;; exit 1; fi; done; done'
 
-## difffuzz: fuzz the Go parsers against the Rust decoder for FUZZTIME per target, and fail on any input they judge differently
-# The targets are in internal/difffuzz behind the difffuzz build tag, so `make test` and `make fuzz` never run them and
-# t0 does not change. The Rust entry (decode/crates/tlmaccess-decode-diff) is built once, in release mode like the
-# library that the apps ship, and the targets find it through TLA_DIFFUZZ_DECODE. Each target runs even when an earlier
-# one failed, so that 1 finding doesn't hide another, and the run fails at the end. The tree is read-only in the image,
-# so the fuzz runs in a copy under /tmp as `make fuzz` does, and Go writes a failing input to the copy's
-# internal/difffuzz/testdata/fuzz/<target>/ in its corpus-file form. The run prints those files, because the copy goes
-# with the container: a finding is filed with the input and both verdicts (testvectors/README.md, "Findings from the
-# differential fuzz"). The fuzz cache is emptied first, for the reason given at `make fuzz`.
-DIFFFUZZ_PKG := ./internal/difffuzz
-difffuzz: | download
-	$(RUN) sh -c 'set -e; cargo build --locked --release --manifest-path decode/Cargo.toml --package tlmaccess-decode-diff; export TLA_DIFFUZZ_DECODE=$$CARGO_TARGET_DIR/release/tlmaccess-decode-diff; go clean -fuzzcache; mkdir /tmp/fuzz-src; tar -C /src --exclude=./.git -cf /tmp/fuzz-src.tar .; tar -C /tmp/fuzz-src -xf /tmp/fuzz-src.tar; touch /tmp/fuzz-start; cd /tmp/fuzz-src; names=$$(go test -tags difffuzz -list "^Fuzz" $(DIFFFUZZ_PKG)) || exit 1; targets=$$(echo "$$names" | grep "^Fuzz") || { echo "no difffuzz target"; exit 1; }; failed=; for f in $$targets; do echo "difffuzz $$f for $(FUZZTIME)"; go test -tags difffuzz -run "^$$" -fuzz "^$$f$$" -fuzztime $(FUZZTIME) $(DIFFFUZZ_PKG) || failed=1; done; if [ -n "$$failed" ]; then echo "new fuzz inputs:"; find . -path "*/testdata/fuzz/*" -type f -newer /tmp/fuzz-start -print -exec cat {} \;; exit 1; fi'
-
 ## cross: build every package for each platform, cmd/tilism for the Mac, then the cgo archive for linux/amd64
 # The image's gcc targets its own architecture, so on an arm64 host the archive build needs the amd64 cross compiler
 # that ci/install-tools.sh installs. The command is unchanged on amd64.
@@ -343,33 +309,10 @@ vuln: | download
 licences: | download
 	$(RUN) sh -c 'cd ci/licences && go mod tidy -diff && go mod verify && golangci-lint run ./... && go test -race -count=1 ./... && go run . -root ../.. $(PLATFORMS)'
 
-## decode: format, clippy and test the Rust workspace in decode/ offline, run the Swift test, then cargo-deny the dependencies of the library and of the binding generator
-# ci/decode.sh runs the 3 offline checks, and decode-swift the Swift test through the built library. cargo deny runs in
-# the download service like govulncheck, because its advisory database is live, so a new advisory can turn an unrelated
-# PR red; that is intended. It runs no code from the tree. It also checks licences, duplicate versions and sources
-# against decode/deny.toml, and the generator, which is a workspace of its own, against decode/tools/bindgen/deny.toml.
-decode: decode-swift | download
-	$(RUN) ci/decode.sh
-	$(RUN_DOWNLOAD) sh -c 'cd decode && cargo deny --locked check && cd tools/bindgen && cargo deny --locked check'
-
-## decode-swift: write the Swift bindings of the library and run the Swift test that decodes a key check through it
-# The build service builds the library and the generator and writes the bindings, with the library they were generated
-# from, into the cargo volume. The swift service then reads that volume and compiles and runs the test, with the build
-# service's isolation: no network, a read-only tree. The generated Swift is a build output and is not committed, so the
-# app's build runs decode/darwin.sh, which writes the bindings from the libraries it ships.
-decode-swift: | download
-	$(RUN) sh -c 'rm -rf $(SWIFT_OUT) && decode/bindings.sh $(SWIFT_OUT)'
-	$(RUN_SWIFT) decode/swift-test.sh $(SWIFT_OUT)
-
 ## cache-isolation: fail if the build service can write the module cache, or the write service sees a cache the build service writes
-# ci/cache-isolation.sh starts both services itself, so it runs on the host like decode-cargo-home.
+# ci/cache-isolation.sh starts both services itself, so it runs on the host.
 cache-isolation: | download
 	PROJECT=$(PROJECT) ci/cache-isolation.sh
-
-## decode-cargo-home: fail if a cargo config planted from the build service runs in the services with a network or a writable tree
-# ci/cargo-home.sh starts those services itself, so like vectors it runs on the host, and t0 runs it there.
-decode-cargo-home: | download
-	PROJECT=$(PROJECT) BUILD="$(BUILD)" ci/cargo-home.sh
 
 ## anyuid: run pkg/sshsig's tests as uid 1501, so the build image keeps working for a caller whose uid is not 1000
 # ssh-keygen refuses a uid with no passwd entry, and every other check runs as the caller, which in CI is usually 1000.
@@ -394,7 +337,6 @@ generate: | shared-volumes
 ## fmt: rewrite files to the configured formatters (with generate, shell-write and get, the only targets that write the tree)
 fmt: | shared-volumes
 	$(RUN_WRITE) golangci-lint fmt ./...
-	$(RUN_WRITE) sh -c 'cd decode && cargo fmt && cd tools/bindgen && cargo fmt'
 
 image:
 	$(COMPOSE) build build
@@ -420,9 +362,3 @@ vectors:
 MODDIR ?= .
 get: | shared-volumes
 	$(RUN_GET) sh -c 'cd $(MODDIR) && go get $(ARGS) && go mod tidy'
-
-## decode-cargo: run a cargo command that changes decode/'s dependencies or Cargo.lock, as in make decode-cargo ARGS='update -p sha2'
-# It runs in the get service, which has a network and can write the tree, so use it for commands that run no project code
-# (add, update, generate-lockfile), never for build or test.
-decode-cargo: | shared-volumes
-	$(RUN_GET) sh -c 'cd decode && cargo $(ARGS)'

@@ -1,1 +1,0 @@
-refusing to sign the recovery publish: the policy's chunk of signatures holds no signature of its recovery keys that both checks accept, Quorum: too few distinct trusted signers made a good signature

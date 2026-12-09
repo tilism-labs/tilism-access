@@ -50,7 +50,7 @@ func newDeviceOf(t testing.TB) newDevice {
 		t.Fatal(err)
 	}
 	return newDevice{
-		admin: edSigner(t, 6), readKey: keyLine(edSigner(t, 7).PublicKey()), sealKey: base64.StdEncoding.EncodeToString(seal.PublicKey().Bytes()),
+		admin: edSigner(t, 6), readKey: keyLine(readSigner(t, 7).PublicKey()), sealKey: base64.StdEncoding.EncodeToString(seal.PublicKey().Bytes()),
 	}
 }
 
@@ -166,7 +166,7 @@ func mustToken(t testing.TB, p *Pending) Token {
 func TestAnInviteVerifiesOnlyUnderTheKeysOfItsFlow(t *testing.T) {
 	v := newVerifier(t)
 	admin := edSigner(t, 3)
-	phoneRead := edSigner(t, 0x54)
+	phoneRead := readSigner(t, 0x54)
 	h := headWith(t, v, admin, tenantID, readKeyOf(t, macReadKey(t), "mac"), readKeyOf(t, phoneRead, "phone"))
 	device, agent := newDevicePending(t, h, 1), newPending(t, h, 1)
 	for _, row := range []struct {
@@ -179,7 +179,7 @@ func TestAnInviteVerifiesOnlyUnderTheKeysOfItsFlow(t *testing.T) {
 		{"a device invite by the 1st read key of the head", device, macReadKey(t), nil, "mac"},
 		{"a device invite by the 2nd read key of the head", device, phoneRead, nil, "phone"},
 		{"a device invite by an admin key of the head", device, admin, sshsig.ErrUntrustedKey, ""},
-		{"a device invite by a read key outside the head", device, edSigner(t, 0x53), sshsig.ErrUntrustedKey, ""},
+		{"a device invite by a read key outside the head", device, readSigner(t, 0x53), sshsig.ErrUntrustedKey, ""},
 		{"an agent invite by a read key of the head", agent, macReadKey(t), sshsig.ErrUntrustedKey, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestVerifyRefusesADeviceInviteOfAnotherLabelOrID(t *testing.T) {
 
 const (
 	workedDeviceInvite = `{"commits":[{"commit":"90c2adfbeb95823a181c56cca853c088855458265b7d5ca5383e270322cef338","device":"laptop"},{"commit":"827207d7c0e1e9752c9212141dabbe8f38cc2f7359f03f1223df4689392254ae","device":"phone"}],"expires":1700000900,"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","invite_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c","label":"desktop","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000000}`
-	workedDeviceJoin   = `{"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X","kind":"software","read_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs","seal_key":"BDrasV1mJWvxXNcWA1s/BBRE5RL+0d1k1Lp1WX0g42bxVG0skKg+uroBWVCZ5fP/u9M4THSU3mdZ/dXmXvrpzGc=","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000100}`
+	workedDeviceJoin   = `{"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X","kind":"software","read_key":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBLAb/Eotf+IJXmYnzFyvmr0VPVtVH+f22mFdqdG/0QHo0ZHoWQLAo06qOhbmZogLcwWfZYxNam5XwJWd6AEJsPprVr1j0dVwGpPRUyLyJnoVUmZBxgzQfJEqbfWKqZPYmw==","seal_key":"BDrasV1mJWvxXNcWA1s/BBRE5RL+0d1k1Lp1WX0g42bxVG0skKg+uroBWVCZ5fP/u9M4THSU3mdZ/dXmXvrpzGc=","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000100}`
 	workedHead         = "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658"
 	otherHead          = "sha256:2f69e1c0473f581e3384a5fa3215f054c087816ec244cd93287be46a7c7e958e"
 )
@@ -233,7 +233,7 @@ const (
 func workedDeviceJoined(t *testing.T) *Joined {
 	t.Helper()
 	v := newVerifier(t)
-	laptopRead := edSigner(t, 3)
+	laptopRead := readSigner(t, 3)
 	sig, err := sshsig.Sign(laptopRead, agentdoc.NamespaceDeviceInvite, []byte(workedDeviceInvite))
 	if err != nil {
 		t.Fatal(err)

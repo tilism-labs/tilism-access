@@ -21,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
@@ -287,7 +288,7 @@ func sshdHostKey(path string) (ssh.PublicKey, error) {
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("sshd's host key %s does not parse: %w", canon.Quote([]byte(path)), err)
-	case k.Type() != ssh.KeyAlgoED25519:
+	case !names.HostKey.Allows(k):
 		return nil, fmt.Errorf("%w (%s holds a %s key)", errNoHostKey, canon.Quote([]byte(path)), k.Type())
 	}
 	return k, nil

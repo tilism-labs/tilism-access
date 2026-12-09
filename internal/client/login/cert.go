@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/certshape"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -93,9 +94,9 @@ func Servers(principals []string) int {
 }
 
 // Build is the unsigned owner login certificate for key under the verified head d, valid from [certshape.Leeway] before now for
-// life or until d ends. It refuses with [ErrInvalid] a life that [CheckLife] refuses, a key that is nil, not ed25519 or the same
-// as ca, a nil ca and a clock before 1970. No logins or too many are [ErrNoLogins] and [ErrTooManyLogins], and a now at or after
-// d.Expires is [policydoc.ErrExpired].
+// life or until d ends. It refuses with [ErrInvalid] a life that [CheckLife] refuses, a key that is nil, not of [names.LoginKey]
+// or the same as ca, a nil ca and a clock before 1970. No logins or too many are [ErrNoLogins] and [ErrTooManyLogins], and a now
+// at or after d.Expires is [policydoc.ErrExpired].
 func Build(d policydoc.Doc, key, ca ssh.PublicKey, now time.Time, life time.Duration) (*ssh.Certificate, error) {
 	if err := CheckLife(life); err != nil {
 		return nil, err
@@ -103,8 +104,8 @@ func Build(d policydoc.Doc, key, ca ssh.PublicKey, now time.Time, life time.Dura
 	switch {
 	case key == nil || ca == nil:
 		return nil, fmt.Errorf("%w: it needs a key and the key that signs it", ErrInvalid)
-	case key.Type() != ssh.KeyAlgoED25519:
-		return nil, fmt.Errorf("%w: the login key is %s, and it must be ssh-ed25519", ErrInvalid, key.Type())
+	case !names.LoginKey.Allows(key):
+		return nil, fmt.Errorf("%w: the login key is %s, and it must be %s", ErrInvalid, key.Type(), names.LoginKey.Wanted())
 	case bytes.Equal(key.Marshal(), ca.Marshal()):
 		return nil, fmt.Errorf("%w: the login key is the key that signs it", ErrInvalid)
 	}

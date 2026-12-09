@@ -18,7 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-const fixtureDir = "../../../decode/crates/tlmaccess-decode/tests/fixtures/signer/"
+const fixtureDir = "testdata/carry/"
 
 const ownFirst = "Remove tablet's admin key"
 

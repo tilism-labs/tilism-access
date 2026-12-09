@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -60,7 +61,7 @@ func (a Admin) recoveryKeys(ctx context.Context, in *bufio.Reader, dir string, s
 		if _, err := a.checkRecoveryFile(cfg.Path); err != nil {
 			return err
 		}
-		k, err := a.checked(ctx, label, cfg, keyFileTypes)
+		k, err := a.checked(ctx, label, cfg, names.OwnerKeyFile)
 		if err != nil {
 			return err
 		}

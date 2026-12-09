@@ -2,7 +2,8 @@ package testrelease
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
@@ -64,7 +65,7 @@ func OpenFixture(dir string) (Fixture, error) {
 }
 
 func writeKey(dir, name string) (ssh.Signer, error) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("testrelease: key: %w", err)
 	}

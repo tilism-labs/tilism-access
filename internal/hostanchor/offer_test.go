@@ -14,11 +14,11 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
-const workedOffer = `{"addrs":["10.0.0.12","2001:db8::12"],"arch":"amd64","build":"v0.2.0@3f2a9c1e3f2a9c1e3f2a9c1e3f2a9c1e3f2a9c1e","delegate_pub":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils=","ek_issuer":"CN=Infineon OPTIGA(TM) RSA Manufacturing CA 003,OU=OPTIGA(TM) TPM2.0,O=Infineon Technologies AG,C=DE","host_pub":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV","hostname":"db2","install_user":"ops","krl_listing":true,"os":"linux","report_pub":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOd9kMuRnmyQb1xZx+5oIm58d+oQrtI5kHgM+Uy/vkLP","root_login":"account","v":1}`
+const workedOffer = `{"addrs":["10.0.0.12","2001:db8::12"],"arch":"amd64","build":"v0.2.0@3f2a9c1e3f2a9c1e3f2a9c1e3f2a9c1e3f2a9c1e","delegate_pub":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils=","ek_issuer":"CN=Infineon OPTIGA(TM) RSA Manufacturing CA 003,OU=OPTIGA(TM) TPM2.0,O=Infineon Technologies AG,C=DE","host_pub":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV","hostname":"db2","install_user":"ops","krl_listing":true,"os":"linux","report_pub":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIv2Fw8GulN7aoC4EC3wIkL+ijzbltzxZeMf4aqi795Clqe5f2hRYDpd8yCRtBihAjO8PXI2u8gvEdbdFLVul0qd1k67qp0HZNwKZxKbFu6L58AANXMhuYDrLKc9bDV8rA==","root_login":"account","v":1}`
 
 func TestTheWorkedOfferReadsAndWritesBackToItsBytes(t *testing.T) {
 	sum := sha256.Sum256([]byte(workedOffer))
-	if got := hex.EncodeToString(sum[:]); got != "5b5069dfe2abfe6aed3207657aab9107f7a9e3f60d66e67943af8293471650a3" || len(workedOffer) != 693 {
+	if got := hex.EncodeToString(sum[:]); got != "885cf455b4b53a8a1c411a36d45a49e280d666c073141c6e946c42d2ce3167f2" || len(workedOffer) != 817 {
 		t.Fatalf("the worked offer is %d bytes with the SHA-256 %s, which is not the spec's", len(workedOffer), got)
 	}
 	o, err := DecodeOffer([]byte(workedOffer))
@@ -45,13 +45,13 @@ func TestTheLargestLegalOfferReads(t *testing.T) {
 	f.Build, f.EKIssuer = strings.Repeat(`\`, hostreport.MaxBuild), strings.Repeat(`\`, MaxIssuer)
 	f.InstallUser, f.KRLListing = strings.Repeat("a", 32), false
 	f.RootLogin, f.RootLoginWhy = string(RootBlocked), strings.Repeat(`\`, MaxRootLoginWhy)
-	f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyTPM, keyLine(ecKey(t, elliptic.P256())), keyLine(key(t, "relay"))
+	f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyFile, keyLine(ecKey(t, elliptic.P384())), keyLine(ecKey(t, elliptic.P384()))
 	raw, err := canon.Encode(&f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) != 4973 {
-		t.Errorf("the largest offer is %d bytes, and hostjoin.md says 4,973", len(raw))
+	if len(raw) != 5266 {
+		t.Errorf("the largest offer is %d bytes, and hostjoin.md says 5,266", len(raw))
 	}
 	o, err := DecodeOffer(raw)
 	if err != nil {
@@ -81,12 +81,13 @@ func TestDecodeOfferRefusesEachRuleOfItsFieldsWithItsReason(t *testing.T) {
 	}{
 		{"v 2", func(f *offerFile) { f.V = 2 }, bundle.ErrInvalid},
 		{"a host_pub that is not ed25519", func(f *offerFile) { f.HostPub = p384 }, bundle.ErrKey},
-		{"a host_pub with a comment", func(f *offerFile) { f.HostPub += " db2" }, bundle.ErrKey},
-		{"a report_pub that is the host_pub", func(f *offerFile) { f.ReportPub = f.HostPub }, bundle.ErrKey},
+		{"a ca_pub in a file that is the report_pub", func(f *offerFile) {
+			f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyFile, f.ReportPub, p384
+		}, bundle.ErrKey},
 		{"a report_pub that is no key", func(f *offerFile) { f.ReportPub = "ssh-ed25519 AAAA" }, bundle.ErrKey},
 		{"a delegate_pub that is not P-256", func(f *offerFile) { f.DelegatePub = ed }, bundle.ErrKey},
 		{"a ca_pub that is the delegate_pub", func(f *offerFile) {
-			f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyTPM, f.DelegatePub, ed
+			f.CACustody, f.CAPub, f.CARelayPub = hostreport.CustodyTPM, f.DelegatePub, p384
 		}, bundle.ErrKey},
 		{"17 addrs", func(f *offerFile) {
 			for i := range 15 {

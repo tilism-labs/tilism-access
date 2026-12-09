@@ -180,11 +180,11 @@ func baseGrants(m *docMaterial) bundle.Grants {
 	return bundle.Grants{
 		Tenant: tenantID, Server: "s2", Version: 2, Previous: "sha256:" + strings.Repeat("0", 64), Expires: 2_000_000_000,
 		AdminKeys: bundle.NewList(m.key("ed25519"), m.key("ecdsa-p256")), AdminThreshold: 2,
-		ReadKeys:     bundle.NewList(m.key("ed25519-other")),
+		ReadKeys:     bundle.NewList(seedP384Key(1)),
 		Agents:       ents(canon.Entry[bundle.Agent]{Name: "agent-m", Value: bundle.Agent{Keys: bundle.NewList(m.key("rsa-2048"))}}),
 		RoutineCA:    seedKey(5),
 		NarrowingKey: m.key("ecdsa-p521"),
-		SyncKeys:     bundle.NewList(seedKey(7)), RoutineSyncHours: 24,
+		SyncKeys:     bundle.NewList(seedP384Key(7)), RoutineSyncHours: 24,
 		Delegations: ents(canon.Entry[bundle.Delegation]{Name: "ci", Value: bundle.Delegation{
 			Keys: bundle.NewList(m.key("ecdsa-p384"), seedKey(9)), Quorum: 2, Expires: 4_000_000_000,
 			Scope: bundle.DelegationScope{
@@ -335,28 +335,28 @@ func bundleFamily() docFamily {
 			{id: "grants-refuse-missing-field", signer: "ed25519", ns: g, reason: "MissingField", build: mutate(base, withoutTenant(tenantID))},
 			{id: "grants-refuse-wrong-type", signer: "ed25519", ns: g, reason: "FieldType", build: mutate(base, versionAsText)},
 			{id: "grants-refuse-over-a-cap", signer: "ed25519", ns: g, reason: "Limit", build: grants(func(_ *docMaterial, g *bundle.Grants) error {
-				g.SyncKeys = bundle.NewList(seedKey(31), seedKey(32), seedKey(33), seedKey(34), seedKey(35))
+				g.SyncKeys = bundle.NewList(seedP384Key(31), seedP384Key(32), seedP384Key(33), seedP384Key(34), seedP384Key(35))
 				return nil
 			})},
 
 			{id: "grants-refuse-unknown-namespace", signer: "ed25519", ns: "tlmaccess-other", reason: "UnknownNamespace", build: base},
 
-			{id: "sync-accept", signer: "ed25519", ns: sy, build: syncProof(nil)},
-			{id: "sync-refuse-aud-over-cap", signer: "ed25519", ns: sy, reason: "Limit", build: syncProof(func(p *bundle.SyncProof) { p.Aud = strings.Repeat("a", 225) })},
-			{id: "sync-refuse-not-canonical", signer: "ed25519", ns: sy, reason: "NotCanonical", build: mutate(syncProof(nil), withSpace)},
-			{id: "sync-refuse-wrong-type", signer: "ed25519", ns: sy, reason: "FieldType", build: mutate(syncProof(nil), func(s string) string {
+			{id: "sync-accept", signer: "ecdsa-p384", ns: sy, build: syncProof(nil)},
+			{id: "sync-refuse-aud-over-cap", signer: "ecdsa-p384", ns: sy, reason: "Limit", build: syncProof(func(p *bundle.SyncProof) { p.Aud = strings.Repeat("a", 225) })},
+			{id: "sync-refuse-not-canonical", signer: "ecdsa-p384", ns: sy, reason: "NotCanonical", build: mutate(syncProof(nil), withSpace)},
+			{id: "sync-refuse-wrong-type", signer: "ecdsa-p384", ns: sy, reason: "FieldType", build: mutate(syncProof(nil), func(s string) string {
 				return strings.Replace(s, `"head_version":2`, `"head_version":"2"`, 1)
 			})},
-			{id: "sync-refuse-empty-aud", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Aud = "" })},
-			{id: "sync-refuse-missing-field", signer: "ed25519", ns: sy, reason: "MissingField", build: mutate(syncProof(nil), func(s string) string {
+			{id: "sync-refuse-empty-aud", signer: "ecdsa-p384", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Aud = "" })},
+			{id: "sync-refuse-missing-field", signer: "ecdsa-p384", ns: sy, reason: "MissingField", build: mutate(syncProof(nil), func(s string) string {
 				return strings.Replace(s, `,"ts":1700000000`, ``, 1)
 			})},
-			{id: "sync-refuse-head-hash-without-prefix", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.HeadHash = strings.Repeat("0", 64) })},
-			{id: "sync-refuse-head-version-0", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.HeadVersion = 0 })},
-			{id: "sync-refuse-host-that-is-no-host-name", signer: "ed25519", ns: sy, reason: "Name", build: syncProof(func(p *bundle.SyncProof) { p.Host = "s_2" })},
-			{id: "sync-refuse-nonce-of-63-digits", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Nonce = p.Nonce[1:] })},
-			{id: "sync-refuse-records-in-upper-case", signer: "ed25519", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Records = "sha256:" + strings.Repeat("AB", 32) })},
-			{id: "sync-refuse-ns-field", signer: "ed25519", ns: sy, reason: "UnknownField", build: mutate(syncProof(nil), func(s string) string {
+			{id: "sync-refuse-head-hash-without-prefix", signer: "ecdsa-p384", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.HeadHash = strings.Repeat("0", 64) })},
+			{id: "sync-refuse-head-version-0", signer: "ecdsa-p384", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.HeadVersion = 0 })},
+			{id: "sync-refuse-host-that-is-no-host-name", signer: "ecdsa-p384", ns: sy, reason: "Name", build: syncProof(func(p *bundle.SyncProof) { p.Host = "s_2" })},
+			{id: "sync-refuse-nonce-of-63-digits", signer: "ecdsa-p384", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Nonce = p.Nonce[1:] })},
+			{id: "sync-refuse-records-in-upper-case", signer: "ecdsa-p384", ns: sy, reason: "Invalid", build: syncProof(func(p *bundle.SyncProof) { p.Records = "sha256:" + strings.Repeat("AB", 32) })},
+			{id: "sync-refuse-ns-field", signer: "ecdsa-p384", ns: sy, reason: "UnknownField", build: mutate(syncProof(nil), func(s string) string {
 				return strings.Replace(s, `,"records":`, `,"ns":"`+sy+`","records":`, 1)
 			})},
 

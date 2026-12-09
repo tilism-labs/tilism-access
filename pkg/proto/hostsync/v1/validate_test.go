@@ -57,7 +57,7 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"login report payload at its cap", &hostsyncv1.PostLoginsRequest{Report: &commonv1.Signed{Payload: make([]byte, commonv1.MaxLoginsDocBytes), Sig: []byte("s")}}, ""},
 		{"claims report payload at its cap", &hostsyncv1.PostClaimsRequest{Report: &commonv1.Signed{Payload: make([]byte, commonv1.MaxClaimsDocBytes), Sig: []byte("s")}}, ""},
 		// The sizes are written out, so that a swap of the cap constants fails a row and not only the rows at the caps.
-		{"report payload of 19,457 bytes", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: make([]byte, 19<<10+1), Sig: []byte("s")}}, "over the 19456"},
+		{"report payload of 20,481 bytes", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: make([]byte, 20<<10+1), Sig: []byte("s")}}, "over the 20480"},
 		{"login report payload of 458,753 bytes", &hostsyncv1.PostLoginsRequest{Report: &commonv1.Signed{Payload: make([]byte, 448<<10+1), Sig: []byte("s")}}, "over the 458752"},
 		{"claims report payload of 327,681 bytes", &hostsyncv1.PostClaimsRequest{Report: &commonv1.Signed{Payload: make([]byte, 320<<10+1), Sig: []byte("s")}}, "over the 327680"},
 		{"report signature of 4,097 bytes", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: []byte("p"), Sig: make([]byte, 4097)}}, "over the 4096"},

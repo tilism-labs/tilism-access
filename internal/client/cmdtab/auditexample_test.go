@@ -39,6 +39,10 @@ func (w *auditWorld) fullExample() {
 		_, fp := archivetest.Key(t, seed)
 		return fp
 	}
+	reportFingerprint := func(seed byte) string {
+		_, fp := archivetest.ReportKey(t, seed)
+		return fp
+	}
 	vendor, outside, agent := fingerprint(vendorSeed), fingerprint(outsideSeed), fingerprint(agentSeed)
 	proofAt := func(loginSeq uint64, rfc3339 string) *audit.Applied {
 		return &audit.Applied{LoginSeq: loginSeq, Proof: true, TS: micros(rfc3339)}
@@ -95,7 +99,7 @@ func (w *auditWorld) fullExample() {
 	state.Hosts = nil
 	for _, h := range hosts {
 		h.entry.Name = h.name
-		h.entry.Key, _ = archivetest.Key(t, h.seed)
+		h.entry.Key, _ = archivetest.ReportKey(t, h.seed)
 		state.Hosts = append(state.Hosts, h.entry)
 	}
 	state.Kept = []audit.KeptRow{{
@@ -109,9 +113,9 @@ func (w *auditWorld) fullExample() {
 		}},
 		{"s1", audit.KindNotCoveredPeriod, audit.Entry{At: micros("2027-01-05T01:00:00Z"), To: micros("2027-01-06T10:00:00Z")}},
 		{"", audit.KindRowUnverifiable, audit.Entry{KeyID: "agent-m", Serial: 17, At: micros("2027-01-08T11:00:00Z"), Reason: "key"}},
-		{"s2", audit.KindWithheld, audit.Entry{ReportKey: fingerprint(10), SeqFrom: 43, SeqTo: 43, At: micros("2027-01-12T03:00:00Z"), To: micros("2027-01-12T05:00:00Z")}},
+		{"s2", audit.KindWithheld, audit.Entry{ReportKey: reportFingerprint(10), SeqFrom: 43, SeqTo: 43, At: micros("2027-01-12T03:00:00Z"), To: micros("2027-01-12T05:00:00Z")}},
 		{"s4", audit.KindReusedNumbers, audit.Entry{At: micros("2027-01-13T20:00:00Z")}},
-		{"s1", audit.KindLostLogin, audit.Entry{ReportKey: fingerprint(9), SeqFrom: 57, SeqTo: 57, At: micros("2027-01-14T06:00:00Z"), To: micros("2027-01-14T10:00:00Z")}},
+		{"s1", audit.KindLostLogin, audit.Entry{ReportKey: reportFingerprint(9), SeqFrom: 57, SeqTo: 57, At: micros("2027-01-14T06:00:00Z"), To: micros("2027-01-14T10:00:00Z")}},
 		{"s1", audit.KindLoginAlarm, audit.Entry{Account: "deploy", KeyID: "agent-m-7", At: micros("2027-01-14T23:58:00Z")}},
 		{"s1", audit.KindLoginUnverified, audit.Entry{Account: "deploy", KeyID: "agent-m-7", At: micros("2027-01-14T01:10:00Z"), Reason: "before-start"}},
 		{"", audit.KindRowAlarm, audit.Entry{KeyID: "agent-m", Serial: 4096, At: micros("2027-01-14T12:00:00Z"), Reason: "lifetime"}},

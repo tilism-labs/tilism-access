@@ -1,1 +1,0 @@
-refusing to sign the move publish: the head that the request carries already holds this key among its admin keys, so its signature alone could publish the policy

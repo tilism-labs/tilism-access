@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,8 +19,21 @@ const (
 	host   = "web1.example.test"
 )
 
+func reportKey(t testing.TB) keyPair {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keyPair{signer, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))}
+}
+
 func TestNewKeyDocBuildsWhatTheReaderReadsBack(t *testing.T) {
-	report := newKey(t, "report")
+	report := reportKey(t)
 	raw, err := NewKeyDoc(tenant, host, report.pub(), now)
 	if err != nil {
 		t.Fatal(err)
@@ -32,15 +46,8 @@ func TestNewKeyDocBuildsWhatTheReaderReadsBack(t *testing.T) {
 }
 
 func TestNewKeyDocRefuses(t *testing.T) {
-	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ecdsaPub, err := ssh.NewPublicKey(&ecdsaKey.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	report := newKey(t, "report").pub()
+	other := newKey(t, "report").pub()
+	report := reportKey(t).pub()
 	for _, tc := range []struct {
 		name   string
 		tenant string
@@ -48,7 +55,7 @@ func TestNewKeyDocRefuses(t *testing.T) {
 		key    ssh.PublicKey
 		now    time.Time
 	}{
-		{"a report key that is not ed25519", tenant, host, ecdsaPub, now},
+		{"a report key of another type than a report key's", tenant, host, other, now},
 		{"no report key", tenant, host, nil, now},
 		{"a tenant that is not a tenant ID", "bad tenant", host, report, now},
 		{"a host outside the host name grammar", tenant, "web 1", report, now},

@@ -1,7 +1,9 @@
 package publish
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -35,6 +37,25 @@ const (
 )
 
 func lineOf(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+
+func p384Signer(t *testing.T) (ssh.Signer, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, lineOf(s.PublicKey())
+}
+
+func p384LineOf(t *testing.T) string {
+	t.Helper()
+	_, line := p384Signer(t)
+	return line
+}
 
 func ed25519Signer(t *testing.T) (ssh.Signer, string) {
 	t.Helper()
@@ -88,7 +109,7 @@ func newRevokeWorld(t *testing.T, edit ...func(*policydoc.Doc)) *revokeWorld {
 	w.co.now = w.admin.Now
 	var narrowing string
 	w.narrowing, narrowing = ed25519Signer(t)
-	sync := keyLineOf(t)
+	sync := p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: botServer})

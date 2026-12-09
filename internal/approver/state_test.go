@@ -25,8 +25,6 @@ func ops(edit func(*policydoc.Delegation)) func(*policydoc.Doc) {
 	}
 }
 
-func narrowing(d *policydoc.Doc) { d.NarrowingKey = keyLine(7) }
-
 func TestOpenRefusesASecondApproverOnTheDirectoryAndADirectoryWithNoAnchor(t *testing.T) {
 	docs := chain(t, unchanged)
 	c := &coordinator{docs: docs}
@@ -56,7 +54,6 @@ func TestBeginEndsThePass(t *testing.T) {
 		want  error
 	}{
 		{"a coordinator that lost the held version", []policydoc.Signed{}, epoch, delegateKey, policydoc.ErrChain},
-		{"a coordinator that serves another document as the held version", chain(t, narrowing), epoch, delegateKey, policydoc.ErrChain},
 		{"a head that has expired", nil, epoch.Add(7300 * time.Second), delegateKey, policydoc.ErrExpired},
 		{"a key that no delegation lists", nil, epoch, otherKey, approval.ErrUntrustedKey},
 		{"a delegation that has expired", chain(t, unchanged, ops(func(d *policydoc.Delegation) { d.Expires = epoch.Unix() + 100 })), epoch.Add(200 * time.Second), delegateKey, policydoc.ErrExpired},

@@ -57,6 +57,9 @@ var (
 	// ErrKeyDocTainted is the same refusal for the signature of the host's key document, which also names the report key that
 	// the pin keeps.
 	ErrKeyDocTainted = errors.New("publish: the host's key document was signed by a key that this recovery does not trust")
+	// ErrHostKeyRevoked is a host key that the head's `revoked_host_keys` lists. No device trusts it for any server, so it is
+	// never pinned, plain or in a certificate.
+	ErrHostKeyRevoked = errors.New("publish: the host key is one that your published policy revokes")
 	// ErrNoHeadReport is a host that has not reported, freshly and under its key document, that it runs the grants document
 	// whose certificate would pin its key.
 	ErrNoHeadReport = errors.New("publish: the host has not reported that it runs the access rules whose certificate would pin its key")
@@ -171,6 +174,9 @@ func (p Publisher) pinFromCert(ctx context.Context, c pinCall) (hosts.Host, erro
 	}
 	if keyID, principals := hosts.CertNames(c.name, entry); cert.KeyId != keyID || !slices.Equal(cert.ValidPrincipals, principals) {
 		return hosts.Host{}, fmt.Errorf("%w: host %q, key ID %s", ErrCertNames, c.name, canon.Quote([]byte(cert.KeyId)))
+	}
+	if head.RevokesHostKey(cert.Key) {
+		return hosts.Host{}, fmt.Errorf("%w: host %q", ErrHostKeyRevoked, c.name)
 	}
 	if err := store.CheckNotHeld(c.name, cert.Key); err != nil {
 		return hosts.Host{}, err

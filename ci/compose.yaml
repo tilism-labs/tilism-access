@@ -2,13 +2,12 @@
 # path, so each checkout gets its own image and its own build caches, and CI runs the same `make t0` on a fresh VM. The
 # module caches are 1 per user (see the volumes at the end), and `make clean` removes what a checkout owns.
 #
-# The source is mounted read-only for everything except `make fmt`, `make generate`, `make shell-write`, `make get` and
-# `make decode-cargo`. Code that runs in the container (a test, a dependency, a generator) could otherwise edit the
+# The source is mounted read-only for everything except `make fmt`, `make generate`, `make shell-write` and `make get`.
+# Code that runs in the container (a test, a dependency, a generator) could otherwise edit the
 # Makefile or this file, and the host's next `make` would run the edit with the developer's Docker access, which is
 # root-equivalent. Caches are per checkout because Go's build cache trusts what it reads, so one checkout's PR run could
-# otherwise poison another's builds and lint results. Cargo's target directory is as trusting, and sits in the cargo volume.
-# Cargo's home, which holds its config, is a tmpfs per container, with only the crate registry in a volume (`make decode-cargo-home`).
-# The isolation every service has, whatever image it runs: the swift service takes it without the build image.
+# otherwise poison another's builds and lint results.
+# The isolation every service has.
 x-sandbox: &sandbox
   # No network for anything that runs project code (tests, fuzzing, lint, builds, generators), so a test can't reach
   # another build's container on the shared bridge, the host's services, or the internet. Only download and get, which
@@ -24,16 +23,10 @@ x-sandbox: &sandbox
     # A private scratch directory for tests that need one whose ancestors only root and the user can write, such as
     # pkg/sshsig's verifier. /tmp is sticky and world-writable, so it never qualifies.
     - /scratch:mode=0700,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000},size=256m
-    # CARGO_HOME. Cargo reads its config from here, so it must not be shared: a rustc-wrapper that code in the build
-    # service wrote into a shared directory would run in the services with a network or a writable tree. Only the
-    # registry cache below it is a volume, and a config file there is not read.
-    - /cache/cargo-home:mode=0700,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000},size=256m
   environment: &env
     TLMACCESS_TEST_SCRATCH: /scratch
     # A module missing from the cache then fails with a message naming GOPROXY, rather than a network error.
     GOPROXY: "off"
-    # The same for a crate: cargo then fails on a missing one, and never reaches a registry.
-    CARGO_NET_OFFLINE: "true"
     # The ref ci/proto.sh's buf breaking compares with, empty for origin/main.
     BUF_BASE: ${BUF_BASE:-}
   read_only: true
@@ -47,21 +40,18 @@ x-build: &build
     context: .
     dockerfile: build.Dockerfile
 services:
-  # The build service runs project code, so it reads the module cache and the crate registry without writing them: only
-  # download and get, which run no project code, fill them, and cargo fetch unpacks every crate it fetches. Code here
-  # could otherwise edit a module's or a crate's extracted source, which the go tool and cargo trust once it's there, and
-  # the edit would reach what another service builds or what govulncheck and cargo-deny check.
+  # The build service runs project code, so it reads the module cache without writing it: only download and get, which
+  # run no project code, fill it. Code here could otherwise edit a module's extracted source, which the go tool trusts
+  # once it's there, and the edit would reach what another service builds or what govulncheck checks.
   build:
     <<: *build
     volumes:
       - ..:/src:ro
       - gomod:/cache/gomod:ro
-      - cargo:/cache/cargo
-      - cargo-registry:/cache/cargo-home/registry:ro
       - gocache:/cache/gocache
   # Only `make fmt`, `make generate` and `make shell-write` use this service, because only they must write the tree. It still mounts
-  # .git read-only so nothing can plant a hook. It shares no cache that the build service writes: Go's build cache,
-  # golangci-lint's and cargo's target directory trust what they read, so an entry that code in the build service planted
+  # .git read-only so nothing can plant a hook. It shares no cache that the build service writes: Go's build cache and
+  # golangci-lint's trust what they read, so an entry that code in the build service planted
   # would run here, with the tree writable, the first time a command in `make shell-write` builds or tests. Its caches are
   # in /tmp, so a build here starts cold. `make cache-isolation` checks both.
   write:
@@ -71,56 +61,39 @@ services:
       GOCACHE: /tmp/gocache
       GOPATH: /tmp/gopath
       GOLANGCI_LINT_CACHE: /tmp/golangci-lint
-      CARGO_TARGET_DIR: /tmp/cargo-target
     volumes:
       - ..:/src
       - ../.git:/src/.git:ro
       - gomod:/cache/gomod:ro
-  # Fills the module and crate caches, and runs govulncheck and cargo-deny, which need their advisory databases. Like
-  # write, it keeps Go's build cache in /tmp: the cache holds the module index, which the go tool trusts without
-  # checking the source, so an entry planted from the build service could change what govulncheck analyses here.
+  # Fills the module cache, and runs govulncheck, which needs its advisory database. Like write, it keeps Go's build
+  # cache in /tmp: the cache holds the module index, which the go tool trusts without checking the source, so an entry
+  # planted from the build service could change what govulncheck analyses here.
   download:
     <<: *build
     network_mode: bridge
     environment:
       <<: *env
       GOPROXY: https://proxy.golang.org
-      CARGO_NET_OFFLINE: "false"
       GOCACHE: /tmp/gocache
       GOPATH: /tmp/gopath
     volumes:
       - ..:/src:ro
       - gomod:/cache/gomod
-      - cargo-registry:/cache/cargo-home/registry
-  # Only `make get` and `make decode-cargo` use this service: go get and go mod tidy, which write go.mod and go.sum, and
-  # cargo commands that write decode/Cargo.lock. It keeps Go's build cache in /tmp for the reason download does, and
-  # here a planted module index entry could change the go.mod that go mod tidy writes.
+  # Only `make get` uses this service: go get and go mod tidy, which write go.mod and go.sum. It keeps Go's build cache
+  # in /tmp for the reason download does, and here a planted module index entry could change the go.mod that go mod tidy
+  # writes.
   get:
     <<: *build
     network_mode: bridge
     environment:
       <<: *env
       GOPROXY: https://proxy.golang.org
-      CARGO_NET_OFFLINE: "false"
       GOCACHE: /tmp/gocache
       GOPATH: /tmp/gopath
     volumes:
       - ..:/src
       - ../.git:/src/.git:ro
       - gomod:/cache/gomod
-      - cargo-registry:/cache/cargo-home/registry
-  # Only `make decode-swift` uses this service: it compiles the generated Swift bindings with the Swift toolchain, which the
-  # build image doesn't have, and runs decode/swift-tests against the library that the build service built. It has the
-  # build service's isolation and reads the cargo volume without writing it, so what the build service made is all it
-  # runs. The image is Debian trixie like the build image, so the library's libc is the one it loads against. Moving the
-  # pin is a deliberate edit here: take the digest of the multi-arch index of a new tag, which `docker buildx imagetools
-  # inspect` prints, and rerun `make decode`.
-  swift:
-    <<: *sandbox
-    image: swift:6.4.2-trixie@sha256:9733821cc4c736ac43a2b400b2bd08aa54fc7d98c9f58270a7392d7623430097
-    volumes:
-      - ..:/src:ro
-      - cargo:/cache/cargo:ro
   # Only `make t2` uses this service: the TestRoot* tests (testing tier T2), which run as uid 0. It keeps the build
   # service's isolation (no network, a read-only tree, a root filesystem that is read-only outside /etc, /home, /tmp and
   # /scratch, no-new-privileges, the same limits) and changes the user and what a root process may do. The capabilities
@@ -180,20 +153,16 @@ services:
         bind:
           create_host_path: false
 volumes:
-  # The module cache and the crate registry are what the Makefile shares between a user's checkouts (TLA_SHARED_VOLUMES
-  # is true then), so that a new clone downloads nothing and deleting a clone leaves no copy behind: `down -v` removes only
-  # the volumes a project owns, and these are external. Sharing is safe because only download and get write them, and
-  # they run no project code. Every service that runs project code mounts them read-only (`make cache-isolation` fails
-  # on a read-write mount), and go.sum and Cargo.lock verify what is read. Two checkouts that download at once are safe
-  # too, because Go's module cache and cargo's package cache lock what they write. When a project name is given to make
-  # (CI, whose golden image holds tla-ci's caches), they are the project's own volumes, named as compose names them.
+  # The module cache is what the Makefile shares between a user's checkouts (TLA_SHARED_VOLUMES is true then), so that a
+  # new clone downloads nothing and deleting a clone leaves no copy behind: `down -v` removes only the volumes a project
+  # owns, and this one is external. Sharing is safe because only download and get write it, and they run no project
+  # code. Every service that runs project code mounts it read-only (`make cache-isolation` fails on a read-write mount),
+  # and go.sum verifies what is read. Two checkouts that download at once are safe too, because Go's module cache locks
+  # what it writes. When a project name is given to make (CI, whose golden image holds tla-ci's cache), it is the
+  # project's own volume, named as compose names it.
   gomod:
     name: ${TLA_GOMOD_VOLUME:-${COMPOSE_PROJECT_NAME}_gomod}
     external: ${TLA_SHARED_VOLUMES:-false}
-  cargo-registry:
-    name: ${TLA_CARGO_REGISTRY_VOLUME:-${COMPOSE_PROJECT_NAME}_cargo-registry}
-    external: ${TLA_SHARED_VOLUMES:-false}
-  # The caches that trust what they read, and the cargo target directory, are never shared: see the header.
-  cargo:
+  # The caches that trust what they read are never shared: see the header.
   gocache:
   gocache-root:

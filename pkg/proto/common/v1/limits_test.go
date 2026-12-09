@@ -1,7 +1,8 @@
 package commonv1_test
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -84,7 +85,7 @@ func TestProofWireCapIsDerivedFromTheFormat(t *testing.T) {
 	if commonv1.MaxProofDocBytes != bundle.MaxSyncProof {
 		t.Errorf("MaxProofDocBytes is %d, but bundle caps a sync proof at %d", commonv1.MaxProofDocBytes, bundle.MaxSyncProof)
 	}
-	_, sk, err := ed25519.GenerateKey(rand.Reader)
+	sk, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +93,15 @@ func TestProofWireCapIsDerivedFromTheFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	armored, err := sshsig.Sign(signer, bundle.NamespaceSync, []byte("a proof"))
-	if err != nil {
-		t.Fatal(err)
+	longest := 0
+	for range 128 {
+		armored, err := sshsig.Sign(signer, bundle.NamespaceSync, []byte("a proof"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		longest = max(longest, len(armored))
 	}
-	if len(armored) != commonv1.MaxProofSigBytes {
-		t.Errorf("an ed25519 signature in %s is %d bytes, but MaxProofSigBytes is %d", bundle.NamespaceSync, len(armored), commonv1.MaxProofSigBytes)
+	if longest != commonv1.MaxProofSigBytes {
+		t.Errorf("the longest of 128 P-384 signatures in %s is %d bytes, but MaxProofSigBytes is %d", bundle.NamespaceSync, longest, commonv1.MaxProofSigBytes)
 	}
 }

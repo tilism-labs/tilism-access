@@ -2,7 +2,8 @@ package cmdtab
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"os"
 	"path/filepath"
@@ -22,11 +23,11 @@ func TestCheckOfflineJudgesTheFileOfTheOwnerStateOrOfItsFlag(t *testing.T) {
 		}
 		return ""
 	}
-	readPub, _, err := ed25519.GenerateKey(rand.Reader)
+	readPriv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readSSH, err := ssh.NewPublicKey(readPub)
+	readSSH, err := ssh.NewPublicKey(&readPriv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

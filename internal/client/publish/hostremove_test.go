@@ -44,7 +44,7 @@ func newRemoveWorld(t *testing.T, delegate bool) *addWorld {
 		t.Fatalf("host add: %v\n%s", err, a.out)
 	}
 	store := a.hostStore(t)
-	store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+	store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 	a.saveStore(t, store)
 	a.co.keyHost(t, "db1")
 	file, err := policy.AddHost(a.policyBytes(t), "db1", removeDB1)

@@ -1,1 +1,0 @@
-refusing to sign the recovery publish: the recovery publish has an admin_threshold of 2, and it must be 1

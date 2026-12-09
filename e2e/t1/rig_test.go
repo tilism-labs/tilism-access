@@ -28,14 +28,12 @@ type rig struct {
 	applied string
 }
 
-// eachEnrollingRow runs body on a rig of every row whose host enrols and applies a document, as parallel subtests of the
-// test that calls it, which calls citier.Require first.
+// eachEnrollingRow runs body on a rig of every row, as parallel subtests of the test that calls it, which calls
+// citier.Require first.
 func eachEnrollingRow(t *testing.T, body func(t *testing.T, r *rig)) {
 	t.Helper()
-	eachRowWhere(t, enrolls, body)
+	eachRowWhere(t, func(traits) bool { return true }, body)
 }
-
-func enrolls(tr traits) bool { return tr.refusedID == "" && !tr.belowFloor }
 
 func eachRowWhere(t *testing.T, keep func(traits) bool, body func(t *testing.T, r *rig)) {
 	t.Helper()

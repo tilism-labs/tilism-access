@@ -30,8 +30,8 @@ type Grants struct {
 	RoutineCA         string `bundle:"routine_ca,omitempty"`
 	RoutineCAOperator string `bundle:"routine_ca_operator,omitempty"`
 	NarrowingKey      string `bundle:"narrowing_key,omitempty"`
-	// SyncKeys are the coordinator's keys for the sync proof, ed25519 only. RoutineSyncHours is how long the host keeps
-	// routine access without a verified sync, and it needs a sync key, since otherwise routine access would always
+	// SyncKeys are the coordinator's keys for the sync proof, ecdsa-sha2-nistp384 only. RoutineSyncHours is how long the host
+	// keeps routine access without a verified sync, and it needs a sync key, since otherwise routine access would always
 	// drop.
 	SyncKeys         List[string]        `bundle:"sync_keys,omitempty,max=4"`
 	RoutineSyncHours uint64              `bundle:"routine_sync_hours,omitempty"`

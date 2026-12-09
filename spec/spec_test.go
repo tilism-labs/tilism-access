@@ -132,7 +132,7 @@ func TestTheDeviceInviteAndDeviceJoinExamplesOfPairingMdDecode(t *testing.T) {
 	if _, err := agentdoc.DecodeDeviceInvite([]byte(block("The device invite is the 450 bytes below"))); err != nil {
 		t.Errorf("the device invite example: %v", err)
 	}
-	if _, err := agentdoc.DecodeDeviceJoin([]byte(block("The device join is the 415 bytes below"))); err != nil {
+	if _, err := agentdoc.DecodeDeviceJoin([]byte(block("The device join is the 539 bytes below"))); err != nil {
 		t.Errorf("the device join example: %v", err)
 	}
 }

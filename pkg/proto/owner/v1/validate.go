@@ -277,22 +277,22 @@ func (x *GetCoordinatorKeysResponse) Validate() error {
 		return fmt.Errorf("%d sync keys, over the %d limit", len(x.GetSyncKeys()), maxSyncKeys)
 	}
 	for i, k := range x.GetSyncKeys() {
-		if err := checkKey(k, true); err != nil {
+		if err := checkKeyOf(k, names.SyncKey); err != nil {
 			return fmt.Errorf("sync key %d: %w", i, err)
 		}
 	}
 	if x.NextSyncKey != nil {
-		if err := checkKey(x.GetNextSyncKey(), true); err != nil {
+		if err := checkKeyOf(x.GetNextSyncKey(), names.SyncKey); err != nil {
 			return fmt.Errorf("next_sync_key: %w", err)
 		}
 	}
 	if x.NarrowingKey != nil {
-		if err := checkKey(x.GetNarrowingKey(), false); err != nil {
+		if err := checkKey(x.GetNarrowingKey()); err != nil {
 			return fmt.Errorf("narrowing_key: %w", err)
 		}
 	}
 	for i, k := range x.GetAuditHeadKeys() {
-		if err := checkKey(k, false); err != nil {
+		if err := checkKey(k); err != nil {
 			return fmt.Errorf("audit head key %d: %w", i, err)
 		}
 	}
@@ -356,7 +356,7 @@ func (x *NarrowRequest) Validate() error {
 	if !names.ValidScope(x.GetScope()) {
 		return errors.New("scope is neither tenant nor server:<name>")
 	}
-	if err := checkKey(x.GetCa(), false); err != nil {
+	if err := checkKey(x.GetCa()); err != nil {
 		return fmt.Errorf("ca: %w", err)
 	}
 	if err := CheckTime("ts", x.GetTs()); err != nil {
@@ -831,7 +831,7 @@ func (x *AuditHead) Validate() error {
 	if err := commonv1.ValidateSigned(&commonv1.Signed{Payload: x.GetPayload(), Sig: x.GetSig()}, auditlog.MaxHeadPayload); err != nil {
 		return err
 	}
-	if err := checkKey(x.GetKey(), false); err != nil {
+	if err := checkKey(x.GetKey()); err != nil {
 		return fmt.Errorf("key: %w", err)
 	}
 	return nil
@@ -1055,7 +1055,7 @@ func (x *OwnerChangeCaHost) Validate() error {
 	if err := checkHost(x.GetName()); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
-	if err := checkKey(x.GetRelayKey(), false); err != nil {
+	if err := checkKey(x.GetRelayKey()); err != nil {
 		return fmt.Errorf("relay_key: %w", err)
 	}
 	return nil
@@ -1550,13 +1550,18 @@ func checkLimit(n, max uint32) error {
 	return nil
 }
 
-func checkKey(line string, ed25519 bool) error {
+func checkKey(line string) error {
+	_, err := names.KeyLine(line)
+	return err
+}
+
+func checkKeyOf(line string, role names.KeyRole) error {
 	k, err := names.KeyLine(line)
 	if err != nil {
 		return err
 	}
-	if ed25519 && k.Type() != ssh.KeyAlgoED25519 {
-		return fmt.Errorf("key type is %s, not %s", k.Type(), ssh.KeyAlgoED25519)
+	if !role.Allows(k) {
+		return fmt.Errorf("key type is %s, not %s", k.Type(), role.Wanted())
 	}
 	return nil
 }

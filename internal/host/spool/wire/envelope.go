@@ -35,7 +35,7 @@ const (
 	maxGrantsObject  = 4 << 20
 	maxRecordObject  = 64 << 10
 	maxProofObject   = 1024
-	maxProofSig      = 310
+	maxProofSig      = 493
 	maxRequestObject = 2 << 10
 	maxSig           = 4096
 )

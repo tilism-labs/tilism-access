@@ -141,7 +141,7 @@ func TestTheDropsAddNoKeyWhateverPolicyYamlAndTheStateStage(t *testing.T) {
 
 func TestAPolicyThatAddsAReadKeyIsNotTheDrops(t *testing.T) {
 	t.Parallel()
-	next := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: newKeyLine(t), Device: "stranger"})}
+	next := policydoc.Doc{ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: p384LineOf(t), Device: "stranger"})}
 	if err := addsNoKey(policydoc.Doc{}, next); err == nil || !strings.Contains(err.Error(), `read key of the device "stranger"`) {
 		t.Errorf("addsNoKey = %v, want the refusal of the read key of the device stranger", err)
 	}
@@ -679,7 +679,7 @@ func (a *appRecovery) postedIDs() []string {
 
 func TestTheYesPostsTheRecordsBeforeThePolicyAndTheCutsAfterItsGrants(t *testing.T) {
 	t.Parallel()
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	a := newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"), withAServer(t, narrowing, sync))
 	co := a.old.co
 	co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})

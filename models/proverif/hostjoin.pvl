@@ -1,0 +1,158 @@
+(* The CPace host join of spec/hostjoin.md, as a ProVerif library. The top files
+   hostjoin_*.pv pick the server's path (terminal or code file) and whether the code
+   leaks, and hold the queries. Line numbers cite spec/hostjoin.md at access
+   93bca1522b59abb58d2cefe228d92b0485e9bcc9.
+
+   Abstractions (models/README.md lists them with the reasons):
+   - ristretto255 is a perfect prime-order group: exp() with the 1 DH equation. The
+     aborts for a Y that does not decode and for K = G.I (line 72) are not modelled,
+     because a symbolic group has no such elements. The reflection abort is.
+   - SHA-512, HMAC and the generator map are free constructors (random oracles), so
+     the 80-bit account check has no second preimage at all (line 93).
+   - lv_cat and S() framing are injective tuples (lines 23, 65-66).
+   - The admin key set is 1 term, which stands for the set compared by wire()
+     (line 187, step 5). The threshold is 1 term.
+   - No clock. The 900 s life of a code and the 5-code cap of a join (line 38) are
+     over-approximated: a server draws unboundedly many codes, each live until its
+     1 answer. Every property proven here holds a fortiori with the caps.
+   - The handle is not modelled: it is no input of the PAKE and nothing is computed
+     from it (line 29). The coordinator is the attacker and serves the device any
+     message 1 at the claim (line 202). *)
+
+free c: channel.                  (* every message goes through the coordinator (line 5) *)
+free code_ch: channel [private].  (* the code on the server's screen or file, carried to 1 owner device by the owner *)
+
+type scalar.
+type G.
+type prs_t.
+type skey.
+
+(* G.calculate_generator(H, PRS, CI, sid), line 63. *)
+fun gen(prs_t, bitstring, bitstring): G.
+(* The group, a perfect DH group. The equation holds for every base that is a generator,
+   which is every base that an honest side uses. ProVerif does not complete the equation
+   over a variable base, and an attacker-chosen base gains nothing that a generator does not. *)
+fun exp(G, scalar): G.
+equation forall p: prs_t, ci: bitstring, s: bitstring, x: scalar, y: scalar;
+  exp(exp(gen(p, ci, s), x), y) = exp(exp(gen(p, ci, s), y), x).
+
+(* ISK = SHA-512(lv_cat(DSI||"_ISK", sid, K) || lv_cat(Ya, ADa) || lv_cat(Yb, ADb)), line 65. *)
+fun hISK(bitstring, G, G, bitstring, G, bitstring): bitstring.
+(* mac_key = SHA-512("CPaceMac" || sid || ISK), line 66. *)
+fun hMac(bitstring, bitstring): bitstring.
+(* HMAC-SHA512(mac_key, lv_cat(Y, AD)), line 66. *)
+fun hmac(bitstring, bitstring): bitstring.
+(* CI = lv_cat("tlmaccess-host-join-v1", "initiator:server", "responder:owner"), line 54. *)
+const CI: bitstring.
+
+(* Keys and signatures. *)
+fun pk(skey): bitstring.
+fun sign(bitstring, skey): bitstring.
+
+(* The offer, ADa (lines 95-117): host_pub and report_pub, the keys that the join binds.
+   The other fields are the server's word and bind the same way. *)
+fun offer(bitstring, bitstring): bitstring [data].
+(* The answer, ADb (lines 139-150): tenant, server name, anchor, policy anchor. *)
+fun answer(bitstring, bitstring, bitstring, bitstring): bitstring [data].
+(* bundle.md's anchor: admin keys, threshold, tenant, server, coordinator (url and pin as 1 term). *)
+fun anchor(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring [data].
+(* The policy anchor (lines 152-159): admin keys, threshold, head hash. *)
+fun pol(bitstring, bitstring, bitstring): bitstring [data].
+(* account_check = first 10 bytes of SHA-256(S(label) || S(tenant) || S(threshold) || S(keys)), line 88. *)
+fun acheck(bitstring, bitstring, bitstring): bitstring.
+
+(* The owner's account. skOwner never leaves the owner's devices. *)
+free skOwner: skey [private].
+const tOwner: bitstring.
+const thrOwner: bitstring.
+const headOwner: bitstring.
+const coordinator: bitstring.     (* the coordinator with which the server registered (line 186) *)
+(* A stranger's account, whose key the attacker holds. *)
+free skStranger: skey.
+const tStranger: bitstring.
+
+event Leaked(prs_t).
+event ServerInstall(bitstring, bitstring, bitstring, bitstring).  (* host_pub, sid, anchor, tenant *)
+event ServerTa(bitstring, bitstring, bitstring, bitstring).       (* host_pub, sid, anchor, tenant *)
+event InstallForeign(bitstring).                                  (* host_pub; the anchor is not the owner's *)
+event RootDeclined(bitstring).
+event DevSent(bitstring, bitstring, bitstring, bitstring).        (* host_pub read from the offer, sid, anchor, tenant *)
+event DevAccept(bitstring, bitstring, bitstring, bitstring).      (* the same, once Ta verifies *)
+
+(* "When every step has passed, the server first holds the answer's anchor and policy
+   anchor as its pending join ... and only then sends Ta" (line 190). *)
+let ServerAccept(hp: bitstring, sid: bitstring, anc: bitstring, t: bitstring,
+                 ks: bitstring, thr: bitstring, mk: bitstring, Ya: G, ADa: bitstring) =
+  event ServerInstall(hp, sid, anc, t);
+  event ServerTa(hp, sid, anc, t);
+  out(c, hmac(mk, (Ya, ADa)));
+  if (t, ks, thr) = (tOwner, pk(skOwner), thrOwner) then 0 else event InstallForeign(hp).
+
+(* 1 code of 1 server (lines 36-38, 63-68, 179-190). terminal picks step 6, leak makes
+   the code known to the attacker (someone saw it, line 294). *)
+let ServerRun(hk: skey, rk: skey, terminal: bool, leak: bool, prs: prs_t) =
+  new sid: bitstring;                   (* sid, drawn per code (line 32) *)
+  new ya: scalar;                       (* drawn afresh per run (line 70) *)
+  let ADa = offer(pk(hk), pk(rk)) in
+  let Ya = exp(gen(prs, CI, sid), ya) in
+  (* The code is shown to root only (line 34), and 1 owner device takes it. The display
+     runs in parallel so that a code nobody types does not block the server. *)
+  (out(code_ch, prs))
+  | (if leak then (event Leaked(prs); out(c, prs)) else 0)
+  | (
+  out(c, (sid, Ya, ADa));               (* message 1 *)
+  in(c, (Yb: G, ADb: bitstring, Tb: bitstring));   (* the 1 answer that the code takes (line 38) *)
+  if Yb <> Ya then                      (* the reflection abort (line 72) *)
+  let K = exp(Yb, ya) in
+  let iskS = hISK(sid, K, Ya, ADa, Yb, ADb) in
+  let mk = hMac(sid, iskS) in
+  if Tb = hmac(mk, (Yb, ADb)) then      (* step 2: Tb before any field (line 76, 184) *)
+  let answer(t: bitstring, sn: bitstring, anc: bitstring, pa: bitstring) = ADb in
+  let anchor(ks: bitstring, thr: bitstring, t2: bitstring, sn2: bitstring, co: bitstring) = anc in
+  if t2 = t && sn2 = sn then            (* step 3 (line 185) *)
+  if co = coordinator then              (* step 4 (line 186) *)
+  let pol(ks2: bitstring, thr2: bitstring, hh: bitstring) = pa in
+  if ks2 = ks && thr2 = thr then        (* step 5 (line 187) *)
+  if terminal then (
+    (* step 6 (line 188): root compares the check on its terminal with the one that the
+       owner's device shows, which the device computes from its own verified head
+       (line 93), so root says yes exactly when the 2 are equal. *)
+    if acheck(t, thr, ks) = acheck(tOwner, thrOwner, pk(skOwner)) then
+      ServerAccept(pk(hk), sid, anc, t, ks, thr, mk, Ya, ADa)
+    else event RootDeclined(pk(hk))
+  ) else
+    ServerAccept(pk(hk), sid, anc, t, ks, thr, mk, Ya, ADa)
+  ).
+
+let ServerCode(hk: skey, rk: skey, terminal: bool, leak: bool) =
+  new prs: prs_t;                       (* the secret, drawn per code (line 32) *)
+  ServerRun(hk, rk, terminal, leak, prs).
+
+(* 1 server: its host key and report key, and its codes. The keys are public. *)
+let Server(terminal: bool, leak: bool) =
+  new hk: skey; new rk: skey;
+  out(c, (pk(hk), pk(rk)));
+  !ServerCode(hk, rk, terminal, leak).
+
+(* 1 answer of an owner's device (lines 196-213). It takes 1 code from the owner, which
+   models "answer each secret at most once" (line 39): the owner carries each code once,
+   and a second typing is Tried. *)
+let Device() =
+  in(code_ch, prs: prs_t);                          (* step 1 *)
+  in(c, (sid: bitstring, Ya: G, ADa: bitstring));   (* step 3, the claim: whatever the coordinator serves *)
+  let offer(hp: bitstring, rp: bitstring) = ADa in  (* step 4, the offer's form *)
+  new sn: bitstring;                                (* step 5, the name that the owner gives *)
+  let anc = anchor(pk(skOwner), thrOwner, tOwner, sn, coordinator) in
+  let ADb = answer(tOwner, sn, anc, pol(pk(skOwner), thrOwner, headOwner)) in
+  new yb: scalar;
+  let Yb = exp(gen(prs, CI, sid), yb) in
+  if Ya <> Yb then
+  let K = exp(Ya, yb) in
+  let iskD = hISK(sid, K, Ya, ADa, Yb, ADb) in
+  let mk = hMac(sid, iskD) in
+  event DevSent(hp, sid, anc, tOwner);
+  out(c, (Yb, ADb, hmac(mk, (Yb, ADb))));           (* step 6, message 2 *)
+  in(c, Ta: bitstring);
+  if Ta = hmac(mk, (Ya, ADa)) then                  (* step 7 *)
+  event DevAccept(hp, sid, anc, tOwner);
+  out(c, sign((sn, hp), skOwner)).                  (* the publish under the owner's approval (line 213) *)

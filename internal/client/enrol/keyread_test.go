@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ func signerOf(t *testing.T, seed byte) ssh.Signer {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func reportSignerOf(seed byte) ssh.Signer {
+	return sshsigtest.P384(fmt.Sprint("tlmaccess enrol report key ", seed))
 }
 
 func headOf(admins ...ssh.Signer) policydoc.Doc {
@@ -58,7 +63,7 @@ func realVerifier(t *testing.T) *sshsig.OpenSSHVerifier {
 
 func signedBy(t *testing.T, owner ssh.Signer, tenant, host string, ts int64) (doc, sig []byte) {
 	t.Helper()
-	report := signerOf(t, 9).PublicKey()
+	report := reportSignerOf(9).PublicKey()
 	doc, err := hostcert.NewKeyDoc(tenant, host, report, time.Unix(ts, 0))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +141,7 @@ func TestReadKeyDocKeepsADocumentThatTheHeadVouchesForAndTheFloorAllows(t *testi
 	held := keptBy(t, admin, base+200)
 	held.HeadVersion, held.RekeyedAfter = 7, 2
 	newer, newerSig := signedBy(t, admin, tenant, host, base+300)
-	otherKey, err := hostcert.NewKeyDoc(tenant, host, signerOf(t, 8).PublicKey(), time.Unix(base+200, 0))
+	otherKey, err := hostcert.NewKeyDoc(tenant, host, reportSignerOf(8).PublicKey(), time.Unix(base+200, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

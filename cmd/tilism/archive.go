@@ -44,6 +44,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/tilism-labs/tilism-access/cmd/tilism/internal/helper"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
 )
@@ -110,7 +111,33 @@ func TilismJudge(armored *C.char, armoredLen C.int, message *C.char, messageLen 
 	return C.int(code)
 }
 
-// TilismFree frees an answer that TilismCall returned or a refusal of TilismJudge. A nil pointer is ignored.
+// maxHelperRequest bounds a TilismHelper request: the largest stdin of a batch, about 20 MiB, and 2 policies of 4 MiB,
+// each base64 in JSON, and room for the bases.
+const maxHelperRequest = 64 << 20
+
+// TilismHelper runs the apps' decode-and-sign helper on the JSON request of 1 call, at most 64 MiB, and returns JSON that
+// the caller frees with TilismFree. It takes no lock and keeps no state, so it can run inside a TilismCall's signer
+// callback. A request over the bound, or a panic of the helper, is a refusal, which signs nothing.
+//
+//export TilismHelper
+func TilismHelper(request *C.char, length C.int) (answer *C.char) {
+	defer func() {
+		// A panic that reached C would end the app.
+		if p := recover(); p != nil {
+			answer = C.CString(`{"refusal":"refusing to sign: internal error"}`)
+		}
+	}()
+	if int(length) > maxHelperRequest {
+		return C.CString(`{"refusal":"refusing to sign: the request is over 64 MiB"}`)
+	}
+	var raw []byte
+	if request != nil && length > 0 {
+		raw = C.GoBytes(C.tilismBytes(request), length)
+	}
+	return C.CString(string(helper.Answer(raw, helper.Verifier(hostVerifier(registeredVerifier())))))
+}
+
+// TilismFree frees an answer that TilismCall or TilismHelper returned or a refusal of TilismJudge. A nil pointer is ignored.
 //
 //export TilismFree
 func TilismFree(p *C.char) { C.tilismFree(p) }

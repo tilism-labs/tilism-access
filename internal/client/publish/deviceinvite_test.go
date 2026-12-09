@@ -465,7 +465,7 @@ func (w *inviteWorld) deviceJoinsWith(t *testing.T, raw, read string) joiningDev
 	}
 	deviceKey, deviceLine := ed25519Signer(t)
 	if read == "" {
-		_, read = ed25519Signer(t)
+		_, read = p384Signer(t)
 	}
 	doc, err := canon.Encode(agentdoc.DeviceJoin{InviteID: token.InviteID(), Key: deviceLine, Kind: "software", ReadKey: read, Tenant: tenant, TS: uint64(w.clock.Now().Unix())}) //nolint:gosec // G115: the clock is after 1970
 	if err != nil {
@@ -1282,7 +1282,7 @@ func TestAJoinRefusedAtStep7WhoseCancelReadsApprovedIsJoinedFromTheHead(t *testi
 	w := newInviteWorld(t)
 	_, file := w.madeDevice(t)
 	w.phonePublishes(t, labelTaken(newDevice, keyLineOf(t), ""))
-	_, read := ed25519Signer(t)
+	_, read := p384Signer(t)
 	d := w.deviceJoins(t, file, read)
 	w.inv.cancelAnswer = func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 		if _, err := w.tryNextPolicy(labelTaken(newDevice, keyLine(d.key), read), nil); err != nil {

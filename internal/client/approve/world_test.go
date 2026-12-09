@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -392,11 +391,8 @@ func newWorldAt(t *testing.T, threshold uint64) *world {
 	logPath := filepath.Join(dir, "helper-calls")
 	t.Setenv(signertest.LogEnv, logPath)
 
-	readPub, readPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	readLine, err := ssh.NewPublicKey(readPub)
+	readPriv := keystest.NewReadKey(t)
+	readLine, err := ssh.NewPublicKey(&readPriv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

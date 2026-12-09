@@ -3,10 +3,7 @@ package publish
 import (
 	"cmp"
 	"maps"
-	"os"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -248,20 +245,5 @@ func TestTheListingEndsWithTheNotesOfTheDroppedRolesAndTheOwnerRoom(t *testing.T
 				t.Errorf("the notes are %q, want %q", got[1:], tc.want)
 			}
 		})
-	}
-}
-
-func TestTheDecodersOwnerRoomIsBundles(t *testing.T) {
-	t.Parallel()
-	src, err := os.ReadFile("../../../decode/crates/tlmaccess-decode/src/sign_publish/carried.rs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`(?m)^const OWNER_ROOM: usize = ([0-9_]+);$`).FindSubmatch(src)
-	if m == nil {
-		t.Fatal("carried.rs has no line const OWNER_ROOM: usize = N;")
-	}
-	if got, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", "")); err != nil || got != ownerRoom {
-		t.Errorf("the decoder's OWNER_ROOM is %s; want bundle's %d", m[1], ownerRoom)
 	}
 }

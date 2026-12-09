@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -14,7 +15,7 @@ const (
 	answerRecord        = "refusing to sign this record"
 	// maxNamedRecords is the most named records that a helper must accept.
 	maxNamedRecords = 256
-	// recordStdinLimit is the most stdin that the decoder reads a request from: the preimage chunk, the record chunk and
+	// recordStdinLimit is the most stdin that the helper reads a request from: the preimage chunk, the record chunk and
 	// 256 named chunks, each at the 64 KiB cap of a record with its 4-byte length. A request past this is past what any
 	// helper must read.
 	recordStdinLimit = (4 + 114) + (4 + 64<<10) + maxNamedRecords*(4+64<<10)
@@ -34,6 +35,12 @@ func (c *carryKit) ownerRecord(scope string, add []bundle.Target, named ...[]byt
 		ids[i] = bundle.RecordID(n)
 	}
 	_, raw, err := bundle.NewRevocationDraft(bundle.KindRevokeOwner, ownerPair(scope, add, ids))
+	c.keep(err)
+	return raw
+}
+
+func (c *carryKit) encodeHead(head policydoc.Doc) []byte {
+	raw, err := policydoc.Encode(&head)
 	c.keep(err)
 	return raw
 }

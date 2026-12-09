@@ -81,12 +81,12 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 		}, extra...)...)
 	}
 	sealedPhone := func(n int) policydoc.ReadKey {
-		return policydoc.ReadKey{Key: keyOf(3), Device: "phone", SealKey: sealKeyN(t, n)}
+		return policydoc.ReadKey{Key: p384N(3), Device: "phone", SealKey: sealKeyN(t, n)}
 	}
 	phoneSealed := func(n int) string {
-		return `the read key of "phone" (` + fp(3) + `, seal key ` + sealFingerprintN(t, n) + `)`
+		return `the read key of "phone" (` + fingerprint(p384N(3)) + `, seal key ` + sealFingerprintN(t, n) + `)`
 	}
-	phoneUnsealed := `the read key of "phone" (` + fp(3) + `, no seal key)`
+	phoneUnsealed := `the read key of "phone" (` + fingerprint(p384N(3)) + `, no seal key)`
 	withRecovery := policydoc.NewList(policydoc.AdminKey{Key: keyOf(1), Label: "laptop", Kind: "se"}, policydoc.AdminKey{Key: keyOf(2), Label: "phone", Kind: "recovery"})
 	const (
 		needsRecoveryKey = ", and this change needs a recovery key's signature"
@@ -156,9 +156,9 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 			next: func(s *Sources) { s.AdminThreshold = 1 }, widens: true},
 		{name: "a higher admin threshold", fields: []string{"AdminThreshold"}, says: "a key change needs 2 of your admin keys, and the head needs 1",
 			head: func(s *Sources) { s.AdminThreshold = 1 }},
-		{name: "a new read key", fields: []string{"ReadKeys"}, says: `the read key of "laptop" (` + fp(33) + `, no seal key)`,
+		{name: "a new read key", fields: []string{"ReadKeys"}, says: `the read key of "laptop" (` + fingerprint(p384N(33)) + `, no seal key)`,
 			next: func(s *Sources) {
-				s.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: keyOf(3), Device: "phone"}, policydoc.ReadKey{Key: keyOf(33), Device: "laptop"})
+				s.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: p384N(3), Device: "phone"}, policydoc.ReadKey{Key: p384N(33), Device: "laptop"})
 			}, widens: true},
 		{name: "a seal key added to a read key", fields: []string{"ReadKeys"}, says: phoneSealed(1),
 			gone: phoneUnsealed,
@@ -183,8 +183,8 @@ func TestDiffMarksWhatWidensAccess(t *testing.T) {
 			next: func(s *Sources) { s.CAHost.RelayKey = keyOf(36) }, widens: true},
 		{name: "a rotated narrowing key", fields: []string{"NarrowingKey"}, says: "the coordination service's narrowing key " + fp(34) + coordinatorKey,
 			next: func(s *Sources) { s.NarrowingKey = keyOf(34) }},
-		{name: "a new sync key", fields: []string{"SyncKeys"}, says: "the coordination service's sync key " + fp(35) + coordinatorKey,
-			next: func(s *Sources) { s.SyncKeys = policydoc.NewList(keyOf(7), keyOf(35)) }},
+		{name: "a new sync key", fields: []string{"SyncKeys"}, says: "the coordination service's sync key " + fingerprint(p384N(35)) + coordinatorKey,
+			next: func(s *Sources) { s.SyncKeys = policydoc.NewList(p384N(7), p384N(35)) }},
 		{name: "another certificate authority service", fields: []string{"Services"},
 			says: coordHead + ` with the root none, CA "https://ca.example.test" ` + Verbatim("sha256:"+strings.Repeat("0b", 32)) + ` with the root none`,
 			next: func(s *Sources) {

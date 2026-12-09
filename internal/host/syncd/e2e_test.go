@@ -30,10 +30,10 @@ import (
 
 func TestAFetchedDocumentAndAForgedProofReachApplyAsSent(t *testing.T) {
 	v := newVerifier(t)
-	admin, syncKey, forger := testSigner(t, "admin"), testSigner(t, "sync"), testSigner(t, "forger")
+	admin, forger := testSigner(t, "admin"), testSigner(t, "forger")
 	_, doc, err := bundle.NewGrantsDraft(bundle.Grants{
 		Tenant: testTenant, Server: "s1", Version: 1, Expires: 2_000_000_000,
-		AdminKeys: bundle.NewList(keyLine(admin)), AdminThreshold: 1, SyncKeys: bundle.NewList(keyLine(syncKey)),
+		AdminKeys: bundle.NewList(keyLine(admin)), AdminThreshold: 1, SyncKeys: bundle.NewList(testKeyLine),
 		NarrowingKey: keyLine(testSigner(t, "narrowing")), RoutineCA: keyLine(testSigner(t, "routine")),
 	})
 	if err != nil {

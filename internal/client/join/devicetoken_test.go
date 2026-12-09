@@ -136,7 +136,7 @@ func TestDeviceTokenNewJoinMakesTheWorkedJoinAndRefusesWhatTheServiceWould(t *te
 	tok, _ := workedToken(t)
 	device := newDeviceOf(t)
 	invite := edSigner(t, 1).PublicKey()
-	worked := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: edSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
+	worked := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: readSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
 	workedAt := time.Unix(1_700_000_100, 0)
 	for _, row := range []struct {
 		name    string

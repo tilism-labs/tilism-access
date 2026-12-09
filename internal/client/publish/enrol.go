@@ -46,9 +46,9 @@ var (
 	// ErrAnchorVersion is a first grants document for the host that is not the version that its anchor names, which the
 	// host would refuse.
 	ErrAnchorVersion = errors.New("publish: the host's first access rules would not be the version that its anchor names. Run host add again")
-	// ErrAdminChange is a publish that changes the admin keys or their threshold and enrols a host at once. The anchor holds
-	// the head's, and the host verifies its first document under them.
-	ErrAdminChange = errors.New("publish: this publish changes the admin keys or their threshold, which the host's anchor holds. Publish the key change first, then add the host")
+	// ErrAdminChange is a publish that changes the admin keys, their threshold, the break-glass keys or the recovery keys
+	// and enrols a host at once. The anchor holds the head's, and the host refuses a first document that names others.
+	ErrAdminChange = errors.New("publish: this publish changes the admin keys, their threshold, the break-glass keys or the recovery keys, which the host's anchor holds. Publish the key change first, then add the host")
 	ErrNoChange    = errors.New("publish: policy.yaml is the published policy, so no publish carries the host's key document")
 	// ErrEnrolmentDeclined is a publish that went out with no signature on the host's key document, because the helper
 	// declined it. The policy and the record stand, and nothing was uploaded for the host.
@@ -266,9 +266,9 @@ func (p Publisher) enrollingOf(ctx context.Context, paths localstate.Paths, tena
 	return &enrolling{Enrolment: *e, tenant: tenant, trust: enrol.KeptTrust{Verifier: v, Head: head.Doc()}}, nil
 }
 
-// vet holds the compile c to the enrolment before the owner confirms it and before any key is opened. The host must be a
-// server of the policy, its first grants document must have the anchor's version, and the admin keys and their threshold must
-// be head's. A skipped host whose chain this device can't follow is [ErrUnfollowed].
+// vet holds the compile c to the enrolment before the owner confirms it and before any key is opened. The host must be a server of the policy, its first
+// grants document must have the anchor's version, and the admin keys, their threshold, the break-glass keys and the recovery keys must be head's. A
+// skipped host whose chain this device can't follow is [ErrUnfollowed].
 func (en *enrolling) vet(head policydoc.Doc, c compiled) error {
 	at := canon.Quote([]byte(en.Name))
 	if _, ok := c.doc.Hosts.Get(en.Name); !ok {
@@ -283,7 +283,7 @@ func (en *enrolling) vet(head policydoc.Doc, c compiled) error {
 	case c.grants[i].Grants.Version != en.Version:
 		return fmt.Errorf("%w: host %s would get version %d, and the anchor says %d", ErrAnchorVersion, at, c.grants[i].Grants.Version, en.Version)
 	}
-	if c.doc.AdminThreshold != head.AdminThreshold || !slices.Equal(adminIdentities(c.doc), adminIdentities(head)) {
+	if c.doc.AdminThreshold != head.AdminThreshold || !slices.EqualFunc(anchorIdentities(c.doc), anchorIdentities(head), slices.Equal[[]string]) {
 		return fmt.Errorf("%w: host %s", ErrAdminChange, at)
 	}
 	// A change that waits for more keys is kept without the host key document, which rides in this approval alone, so the enrolment
@@ -294,14 +294,19 @@ func (en *enrolling) vet(head policydoc.Doc, c compiled) error {
 	return nil
 }
 
-// adminIdentities are the encodings of the admin keys of d, sorted, so that 2 policies have the same keys when these are
-// equal, whatever the order and labels of their entries.
-func adminIdentities(d policydoc.Doc) []string {
-	var out []string
-	for _, k := range policydoc.NamespaceKeys(d) {
-		out = append(out, string(k.Marshal()))
+// anchorIdentities are the keys of d that a host's anchor holds its first grants document to: admin, break-glass and
+// recovery keys, each as sorted encodings, so that order and labels do not change the anchor.
+func anchorIdentities(d policydoc.Doc) [][]string {
+	admin, breakGlass, recovery := enrol.AnchorKeys(d)
+	out := make([][]string, 0, 3)
+	for _, keys := range [][]ssh.PublicKey{admin, breakGlass, recovery} {
+		set := make([]string, 0, len(keys))
+		for _, k := range keys {
+			set = append(set, string(k.Marshal()))
+		}
+		slices.Sort(set)
+		out = append(out, set)
 	}
-	slices.Sort(out)
 	return out
 }
 

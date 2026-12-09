@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/tty"
 )
 
@@ -40,8 +41,8 @@ func loadSK(ctx context.Context, c Config) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("signer: sk: %s.pub: %w", c.Path, err)
 	}
-	if t := pk.Type(); t != ssh.KeyAlgoSKECDSA256 && t != ssh.KeyAlgoSKED25519 {
-		return nil, fmt.Errorf("signer: sk: %s.pub is a %s key, not a FIDO sk key", c.Path, t)
+	if !names.FIDOKey.Allows(pk) {
+		return nil, fmt.Errorf("signer: sk: %s.pub is a %s key, not a FIDO sk key", c.Path, pk.Type())
 	}
 	return &skSigner{ctx: ctx, cfg: c, pub: pk}, nil
 }

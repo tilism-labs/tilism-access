@@ -72,7 +72,7 @@ func TestRecordKeysGivesTheRoleKeysOfARevocationNamespaceOnly(t *testing.T) {
 		want      []ssh.PublicKey
 		ok        bool
 	}{
-		{bundle.NamespaceRevokeAgent, []ssh.PublicKey{signerN(4).PublicKey()}, true},
+		{bundle.NamespaceRevokeAgent, []ssh.PublicKey{p384SignerN(4).PublicKey()}, true},
 		{bundle.NamespaceGrants, nil, false},
 	} {
 		t.Run(row.namespace, func(t *testing.T) {

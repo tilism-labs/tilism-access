@@ -94,15 +94,50 @@ The caps on a message are not the limits on what it carries. A wire cap is chose
 | Armored signature, in `Entry.sigs` and `Signed.sig` | 1 to 4,096 bytes |
 | Records in 1 `PostRecords` call | 1 to 16 |
 | Encoded length of the records of 1 `Fetch` answer | at most 524,288 (512 KiB) |
-| Payload of a `Signed` in a host report | 1 to 19,456 bytes, the largest applied-state report of `hostreport.md` |
+| Payload of a `Signed` in a host report | 1 to 20,480 bytes, the largest applied-state report of `hostreport.md` |
 | Payload of a `Signed` in a login report | 1 to 458,752 bytes, the largest login report |
 | Payload of a `Signed` in a claims report | 1 to 327,680 bytes, the largest claim report |
 | Payload of a `Signed` in a host key document | 1 to 2,048 bytes, the cap of the host key document of `hostreport.md` |
-| Base64 length of `Proof.proof` and `Proof.sig` together | at most 1,784 |
+| Base64 length of `Proof.proof` and `Proof.sig` together | at most 2,028 |
 
-The encoded length of an `Entry` is an upper bound on the length of its JSON encoding, and the coordinator and the client both count by it. It is 64 plus the base64 length of the object, plus for each signature the base64 length of the signature and 3. The base64 length of n bytes is the integer part of (n + 2) / 3, times 4. The 64 allows for the field names, the quotes, the separators and the white space that the reference writer adds. The sum for the records of 1 answer is the sum over its entries. The 1,784 for a proof is the base64 length of the 1,024 bytes that syncproof.md allows for the document, which is 1,368, plus the base64 length of 310, the bytes of the armored ed25519 SSHSIG that a sync key makes, which is 416. The caps of every procedure of `HostSyncService` are in the table of the service below.
+The encoded length of an `Entry` is an upper bound on the length of its JSON encoding, and the coordinator and the client both count by it. It is 64 plus the base64 length of the object, plus for each signature the base64 length of the signature and 3. The base64 length of n bytes is the integer part of (n + 2) / 3, times 4. The 64 allows for the field names, the quotes, the separators and the white space that the reference writer adds. The sum for the records of 1 answer is the sum over its entries. The 2,028 for a proof is the base64 length of the 1,024 bytes that syncproof.md allows for the document, which is 1,368, plus the base64 length of 493, the bytes of the longest armored SSHSIG that a P-384 sync key makes, which is 660. The caps of every procedure of `HostSyncService` are in the table of the service below.
 
 A coordinator MUST stop a `Fetch` answer of records before the entry that would take the encoded length of the answer past 524,288, and a record at its own limit is at most 196,608 (192 KiB) encoded, so an answer always holds a record. (no vector: the corpus holds no proto message and the check depends on the coordinator's stored records, and pkg/proto/hostsync/v1's tests cover the client's refusal of a larger answer)
+
+## Compatibility after release
+
+Until the first public release every message, procedure and rule in this file may change in any way, because nothing
+is released and nobody runs an old build. Just before the first public release every version number restarts at 1: proto
+packages, field numbers left by removals, document `v` values and schema versions. From the first public release the rules below hold, and `buf breaking`
+runs against the last release's tag instead of the PR's base.
+
+The packages of this file are `v1`. A breaking change is any of these, made to a `v1` package after release:
+
+- removing or renaming a service, a procedure, a message, a field or an enum value, or changing its path;
+- changing a field's number, type, JSON name, cardinality or presence, or what its value means;
+- a request rule that refuses a request a released handler accepted, or a size cap lowered below a released one;
+- a response rule that lets a handler send what a released client refuses, which includes a new value of an enum that
+  a response carries, unless that enum's text says how a client treats a value it doesn't know;
+- a new refusal code for a case that a released client acts on.
+
+Adding a procedure, a message, an optional request field that a handler treats as absent when it is left out, or a
+response field is not breaking. A breaking change goes into a new package, `v2`, beside `v1`. A coordinator serves `v1`
+and `v2` side by side, and serves `v1` for at least 12 months after the first release that ships `v2`, and until no
+supported release of the CLI, the host service or the apps calls it. A field or procedure that is going away is marked
+`deprecated` in its `.proto` file and in its row here for that whole time.
+
+From the first public release, a client MUST NOT refuse a response for a field the message does not have, and MUST
+ignore that field, so that a coordinator can add a response field without breaking released clients. A handler MUST
+still refuse a request field that the message does not have, so that a newer client never has a request reduced
+without knowing it, and a client that needs a newer handler learns it from that refusal. Every other rule of "The JSON
+encoding" stays. (no vector: this rule starts at the first release, and until then the client refuses an unknown
+response field as "What a client enforces" says)
+
+Signed documents don't change with this. The bytes inside a `Signed` message, and every document of `bundle.md`,
+`policydoc.md`, `revocation.md`, `agentdoc.md`, `hostreport.md` and the other formats, keep closed field sets: a reader
+MUST refuse an unknown field there, and a new field in a signed format is a new value of its `v`, because a signature
+must cover exactly what every reader reads. (no vector: a rule of how the schema changes over time, which no single
+message can show)
 
 ## The schema
 
@@ -343,7 +378,7 @@ The messages have checks that a receiver runs after it decodes them. A handler r
 | Signed check, given a limit on the payload | An absent `Signed`, which is read as an empty payload. An empty payload, or a payload longer than the limit. A signature that is empty or longer than 4,096 bytes. |
 | Hash check | A string that is not `sha256:` followed by exactly 64 characters, each a digit or a lower-case letter from `a` to `f`. An upper-case letter from `A` to `F`, a bare string of 64 digits and any other prefix are refused. |
 | Nonce check | A string that is not exactly 64 characters, each a digit or a lower-case letter from `a` to `f`. |
-| ReportRequest, PostLoginsRequest and PostClaimsRequest | A `report` that fails the signed check with a limit of 19,456 (ReportRequest), 458,752 (PostLoginsRequest) or 327,680 (PostClaimsRequest). |
+| ReportRequest, PostLoginsRequest and PostClaimsRequest | A `report` that fails the signed check with a limit of 20,480 (ReportRequest), 458,752 (PostLoginsRequest) or 327,680 (PostClaimsRequest). |
 | PostRecordsRequest | No entries. More than 16 entries. An entry that fails the entry check with a limit of 65,536. |
 | FetchRequest | A `previous`, `after` or `after_record` that is present and fails the hash check, which includes a present and empty one. A `nonce` that fails the nonce check. An `audience` that is absent, present and empty, or longer than 224 bytes. |
 | ReportResponse, PostLoginsResponse and PostClaimsResponse | Nothing. These always pass. |
@@ -351,7 +386,7 @@ The messages have checks that a receiver runs after it decodes them. A handler r
 | FetchResponse with no answer | Nothing. This passes. |
 | FetchResponse with `grants` | An entry that fails the entry check with a limit of 4,194,304. |
 | FetchResponse with `records` | No entries. An entry that fails the entry check with a limit of 65,536. A total encoded length of the entries above 524,288. |
-| FetchResponse with `proof` | An empty `proof` or an empty `sig`. A sum of the base64 lengths of `proof` and `sig` above 1,784. |
+| FetchResponse with `proof` | An empty `proof` or an empty `sig`. A sum of the base64 lengths of `proof` and `sig` above 2,028. |
 | HostSyncServiceGetPolicyRequest | A `version` of 0 or above 2^53-1. An `if_not` that is present and fails the hash check. A request that sets both passes. |
 | HostSyncServiceGetPolicyResponse | A `policy` that is set and fails the entry check with a limit of 4,194,304. A `head` of 0 or above 2^53-1. An unset `policy` passes. |
 | HostSyncServiceListPendingRequest | The checks of ListPendingRequest. |
@@ -639,7 +674,7 @@ Both times of condition 4 are the coordinator's own receipt and storing times, n
 
 So the head moves this way once for each revert, and again only after the host has refused or reverted the document it moved to, which its report says in `rejected` (hostreport.md). A retry or a second device that chains on the same ancestor before the host has judged that document finds the ancestor's child newer than the run and not rejected. The ancestor may be a delegated document, and the new document chains on it as on any other. A coordinator MUST refuse an upload of an owner grants document whose bytes it does not hold, that neither follows nor replaces the head, and whose `previous` names a document on that path, when any of conditions 1 to 4 fails, and store nothing. The answer is `UPLOAD_VERDICT_REFUSED` with `REFUSAL_CHAIN` when any condition other than condition 2, the head's quorum, fails, and with `REFUSAL_QUORUM` when condition 2 is the only one that fails, so that the owner's tool can tell signing with more current admin keys from fetching the head and the host's report again. So no upload strands the host on a document off the path, and the owner's tool never gets `UPLOAD_VERDICT_STORED` for new bytes that are never served. The last case is how the owner reaches a host whose dead-man revert landed an earlier document of the chain (`bundle.md`, "The confirm window"): the host's applied document is then that ancestor, and only a document that follows it can apply there. Condition 2 counts the head's quorum as well as the ancestor's, which the host checks, so that admin keys and recovery keys that the owner removed after the ancestor cannot move the head. A recovery key that the owner replaced after the ancestor still meets the ancestor's count, so without the head's count 2 a thief who holds it and 1 device key could move the head to a document that drops its replacement. The head's quorum is checked once, when the coordinator stores the document. A later upload of the same bytes is merged under the keys that `bundle.md` lets sign a grants document, which may drop those signatures, and no reader checks the head's quorum on a stored document again. The owner's tool chains on the ancestor only when a `GetHostReport` whose report verifies under the host's report key and is within the 10-minute window of hostreport.md names the ancestor, has `rolled_back` set, which the host writes until a document applies and so tells a reverted host from a lagging one, and names in `rejected` the ancestor's child on the path to the head or a document after it on the path, which is the second alternative of condition 4. A host names there the document that it reverted or refused (hostreport.md), so this holds after a revert, and again after the host refuses or reverts the document that the head moved to, even when later publishes have moved the head past it, so a narrowing that the refused document carried still reaches the host. Otherwise the tool publishes on the head as usual. Once the head has moved to a document that chains on the ancestor, the report's `rejected` names a document off the path until the host judges the new one, and rule 1 of `Fetch` serves the host that document and then each one after it. The document is compiled from the owner's current policy, as every publish is, and its `version` is the head's plus 1, so the head's version only grows. A host takes it because it follows the applied document and is at most 1,000 versions above it (bundle.md, "Version, chain and hash"). When the head is further above the ancestor than that, or the owner's current admin keys can't meet the ancestor's threshold, no document can reach the host, and the owner removes the host, reinstalls Tilism Access on it, and enrols it again (hostreport.md, rule 8). The same holds for a host that reverts at boot before it ever reported the change it reverts, because its report then names the ancestor without `rolled_back` and both checks fail closed. A delegated document never moves the head this way, and a delegated document that names a document off that path is stored and never served, as rule 1 of `Fetch` says. A coordinator MUST refuse an upload of an owner grants document whose bytes it does not hold and whose `previous` names a document of the chain off that path, such as one that a recovery moved off it, with `UPLOAD_VERDICT_REFUSED` and `REFUSAL_CHAIN`, and store nothing, because rule 1 would never serve it and the narrowing it carries would reach no host. The owner's tool then fetches the head and publishes on it. (no vector: the coordinator implements this, and the corpus holds no stored copy)
 
-The coordinator checks a tenant's first grants document against the admin keys and the threshold of the policy head, and a host checks it against its own enrolment anchor, so a host that enrolled before an admin key change can refuse a first document that the coordinator stored. The host then reports the refusal or defers, and the owner publishes the document again, because the host is the verifier and the check of the coordinator is a filter.
+A coordinator MUST check a tenant's first grants document against the admin keys, the threshold, the break-glass keys and the recovery keys of the policy head, and MUST refuse it with `UPLOAD_VERDICT_REFUSED` and `REFUSAL_STALE` when its `expires` is at or before the coordinator's clock. (no vector: the coordinator implements this, and the corpus holds no stored copy) A host checks it against its own enrolment anchor, which carries the same admin keys, threshold, break-glass keys and recovery keys as they stood when the host enrolled (bundle.md, "The enrolment anchor"), and refuses it with `Stale` when its `expires` is at or before the host's time mark (bundle.md, "Version, chain and hash", step 5 of the first-document checks). So a host that enrolled before a change of any of those keys can refuse a first document that the coordinator stored. The host then reports the refusal or defers, and the owner publishes the document again, because the host is the verifier and the check of the coordinator is a filter.
 
 `GetGrants` with no hash answers with the head of the server's documents. With `if_not` set and the head's hash equal to it, the answer holds no document, so a caller that is current pays nothing for the document. A request with no `if_not` for a document that is not stored MUST be answered with `not_found`, and never with an answer that holds no document. A client that sent no `if_not` MUST refuse an answer that holds none. (no vector: the first rule is the coordinator's, and the second needs the request that goes with the response)
 
@@ -1260,8 +1295,8 @@ A coordinator MUST send exactly 1 result for each record of the request, and a c
 
 | Field | JSON name | Type | Number | Presence | Meaning |
 |---|---|---|---|---|---|
-| `sync_keys` | `syncKeys` | `repeated string` | 1 | Repeated. Absent is an empty list. | The current sync keys, at most 4, each an `ssh-ed25519` key line. |
-| `next_sync_key` | `nextSyncKey` | `optional string` | 2 | Explicit presence. Absent means there is none. | The sync key that follows the current ones, an `ssh-ed25519` key line. |
+| `sync_keys` | `syncKeys` | `repeated string` | 1 | Repeated. Absent is an empty list. | The current sync keys, at most 4, each an `ecdsa-sha2-nistp384` key line. |
+| `next_sync_key` | `nextSyncKey` | `optional string` | 2 | Explicit presence. Absent means there is none. | The sync key that follows the current ones, an `ecdsa-sha2-nistp384` key line. |
 | `narrowing_key` | `narrowingKey` | `optional string` | 3 | Explicit presence. Absent means the coordinator has none. | The key line of the narrowing key. |
 | `audit_head_keys` | `auditHeadKeys` | `repeated string` | 4 | Repeated. Absent is an empty list. | The current audit-head key and every earlier one, as key lines. |
 
@@ -1337,7 +1372,7 @@ The length of an event is 128 plus twice the length of its `actor`, `subject` an
 
 | Field | JSON name | Type | Number | Presence | Meaning |
 |---|---|---|---|---|---|
-| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The applied-state report exactly as the host signed it, in the namespace `tlmaccess-host-report`. The payload is at most 19,456 bytes. |
+| `report` | `report` | `Signed` | 1 | Message field with presence. Absent is refused as a payload that is empty. | The applied-state report exactly as the host signed it, in the namespace `tlmaccess-host-report`. The payload is at most 20,480 bytes. |
 | `received_at` | `receivedAt` | `uint64` | 2 | No presence. Absent and 0 are the same, and a time of 0 is refused. | When the coordinator received the report, in Unix seconds, from 1 to 2^53-1. It is advisory. |
 
 ### The `PutHostKeyRequest` message
@@ -2325,7 +2360,7 @@ The checks below are run as the validation section above says, by a handler on a
 |---|---|
 | Verdict check, given a verdict and a refusal | A verdict that is `UPLOAD_VERDICT_UNSPECIFIED` or a number that names no value. A refusal on a verdict that is not `UPLOAD_VERDICT_REFUSED`. A `UPLOAD_VERDICT_REFUSED` with no refusal. A refusal that is `REFUSAL_UNSPECIFIED`, `REFUSAL_RELEASED`, `REFUSAL_REVOKED` or a number that names no value. |
 | Cursor check | A cursor that is present and empty, longer than 128 bytes, or not printable ASCII. |
-| Key line check | A string that is not 1 key line in the 1 spelling of `revocation.md`. The sync key check also refuses a key that is not `ssh-ed25519`. |
+| Key line check | A string that is not 1 key line in the 1 spelling of `revocation.md`. The sync key check also refuses a key that is not `ecdsa-sha2-nistp384`. |
 | Limit check | A limit below 1 or above 1,000. |
 | Handle check | A handle of a host join that is not exactly 4 characters of pairing.md's alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, which refuses a lower-case letter, a hyphen and the letters `I`, `L`, `O` and `U`. |
 | PublishPolicyRequest | A `policy` that fails the entry check with a limit of 4,194,304. A `keylist` that fails the entry check with a limit of 73,728. |
@@ -2349,7 +2384,7 @@ The checks below are run as the validation section above says, by a handler on a
 | NarrowRequest | A `scope` that is neither `tenant` nor `server:` and a host name. A `ca` that fails the key line check. A `ts` of 0 or above 2^53-1. No entries, or more than 1,000. An entry with no shape. A `serial` that is not a decimal from 1 to 2^64-1 with no leading zero. An `id` that is not 1 to 128 printable ASCII characters without a space. A `principal`, or the principal of a `line`, that is not `account@host` with an account of `[a-z_][a-z0-9_+-]{0,40}` that is not reserved. The command of a `line` that is empty, longer than 8,192 bytes, or not printable ASCII without a double quote and a backslash. |
 | NarrowResponse | A `refusal` that is present and is unspecified, `REFUSAL_RELEASED`, `REFUSAL_REVOKED` or a number that names no value. A `refusal` with records. Without a refusal, no records, more than 16 records, or a record that fails the entry check with a limit of 65,536. |
 | GetHostReportRequest and GetHostKeyRequest | A `host` that is not a host name. |
-| GetHostReportResponse | A `report` that fails the signed check with a limit of 19,456. A `received_at` of 0 or above 2^53-1. |
+| GetHostReportResponse | A `report` that fails the signed check with a limit of 20,480. A `received_at` of 0 or above 2^53-1. |
 | PutHostKeyRequest and GetHostKeyResponse | A `key_doc` that fails the signed check with a limit of 2,048. |
 | PutHostKeyResponse | A failed verdict check. |
 | OwnerServiceListRequestsRequest | A failed cursor check on `after`. A `limit` below 1 or above 100. A `state` that is present and is unspecified or a number that names no value. |

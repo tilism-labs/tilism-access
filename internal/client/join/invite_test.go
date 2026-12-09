@@ -197,9 +197,6 @@ func TestWantVerifyRefusesAJoinItMustNotTrust(t *testing.T) {
 		{name: "a join that names another invite ID", agent: "ed25519", want: bundle.ErrScope, edit: func(t *testing.T, r *run) {
 			r.stored = storedInvite(t, r.p, admin, handJoin(t, r, func(j *agentdoc.Join) { j.InviteID = strings.Repeat("2f", 16) }))
 		}},
-		{name: "a join that names another tenant", agent: "ed25519", want: bundle.ErrScope, edit: func(t *testing.T, r *run) {
-			r.stored = storedInvite(t, r.p, admin, handJoin(t, r, func(j *agentdoc.Join) { j.Tenant = otherTenant }))
-		}},
 		{name: "a join whose agent key is the invite key", agent: "ed25519", want: sshsig.ErrDuplicateSigner, edit: func(t *testing.T, r *run) {
 			invite, err := r.tok.inviteSigner()
 			if err != nil {

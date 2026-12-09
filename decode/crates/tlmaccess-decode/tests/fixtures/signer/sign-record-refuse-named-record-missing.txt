@@ -1,1 +1,0 @@
-refusing to sign this record: the request holds no record for the ID sha256:f217181173143dbddd3309421139eae3bf5e890461545bf90519aac5e83fa72c that the retire names, so the owner would approve an end of revocation they can't see

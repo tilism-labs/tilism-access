@@ -60,16 +60,3 @@ func TestPutRefusesAPathUnderATmpfsMountOfAStartedContainer(t *testing.T) {
 		t.Errorf("docker cp ran %d times, want 4, once for each path that Put let through: %q", got, calls)
 	}
 }
-
-// The test's cleanup reports a removal through Remove's error, so a docker that exits 1 must not read as a removed container.
-func TestRemoveReportsADockerThatExitedNonzero(t *testing.T) {
-	dir := t.TempDir()
-	fake := "#!/bin/sh\necho 'Error response from daemon: removal of container x is already in progress' >&2\nexit 1\n"
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil { //nolint:gosec // G306: the script must be executable
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if err := (&Container{Name: "x"}).Remove(t.Context()); err == nil || !strings.Contains(err.Error(), "already in progress") {
-		t.Errorf("Remove = %v, want an error that carries docker's message", err)
-	}
-}

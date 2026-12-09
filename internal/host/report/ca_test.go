@@ -1,7 +1,8 @@
 package report
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -16,11 +17,11 @@ func testCAPair(t testing.TB) hostreport.CAKeys {
 	t.Helper()
 	var keys [2]ssh.PublicKey
 	for i := range keys {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if keys[i], err = ssh.NewPublicKey(pub); err != nil {
+		if keys[i], err = ssh.NewPublicKey(&k.PublicKey); err != nil {
 			t.Fatal(err)
 		}
 	}

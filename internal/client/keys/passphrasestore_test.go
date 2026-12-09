@@ -3,7 +3,9 @@ package keys
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -107,9 +109,22 @@ func passphraseDevice(pub ssh.PublicKey) State {
 	return State{ReadKey: keyLine(pub), ReadKeyStore: passphraseStoreName}
 }
 
-func newReadKeyPair(t *testing.T) (ed25519.PrivateKey, ssh.PublicKey) {
+func newLoginKeyPair(t *testing.T) (ed25519.PrivateKey, ssh.PublicKey) {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, k
+}
+
+func newReadKeyPair(t *testing.T) (*ecdsa.PrivateKey, ssh.PublicKey) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

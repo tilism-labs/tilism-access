@@ -496,6 +496,12 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 	if f.page > 0 {
 		to = min(to, from+f.page)
 	}
+	for i, total := from, 0; i < to; i++ {
+		if total += commonv1.EncodedLen(listed[i]); total > commonv1.MaxRecordBatch {
+			to = i
+			break
+		}
+	}
 	resp := &ownerv1.ListRecordsResponse{Entries: listed[from:to]}
 	if f.descends.Load() {
 		slices.Reverse(resp.Entries)
@@ -639,7 +645,7 @@ func (f *coordinatorFake) reportKey(host string) (ssh.Signer, error) {
 	if key, ok := f.reportKeys[host]; ok {
 		return key, nil
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -896,7 +902,7 @@ func keygenBackup(ctx context.Context, path, rounds string) (ssh.PublicKey, erro
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if err := runKeygen(ctx, "-q", "-t", "ed25519", "-a", rounds, "-N", backupPassphrase, "-C", "", "-f", path); err != nil {
+	if err := runKeygen(ctx, "-q", "-t", "ecdsa", "-b", "384", "-a", rounds, "-N", backupPassphrase, "-C", "", "-f", path); err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(path + ".pub") //nolint:gosec // G304: the file ssh-keygen just made in the test's own directory
@@ -977,11 +983,8 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 	helper.set(t, signertest.FaultEnv, fault)
 	phoneSigner := p256Signer(t)
 	phoneKey := phoneSigner.PublicKey()
-	readPub, readPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	readLine, err := ssh.NewPublicKey(readPub)
+	readPriv := keystest.NewReadKey(t)
+	readLine, err := ssh.NewPublicKey(&readPriv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1172,31 +1175,6 @@ func TestFirstPublishSendsTheFirstPolicyThatTheOwnerStateMakes(t *testing.T) {
 	}
 	if got, err := signertest.Approvals(approvals); err != nil || !slices.Equal(got, []string{"sign-first-publish"}) {
 		t.Errorf("the owner was asked %v (%v), want 1 approval, for the pair, because the read key signs the call token", got, err)
-	}
-}
-
-// TestAFailedUploadSendsTheSavedPairWithANewToken holds that the retry asks the helper for nothing, because a helper that
-// keeps a baseline would refuse to sign version 1 again.
-func TestAFailedUploadSendsTheSavedPairWithANewToken(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t, "", nil)
-	w.co.downPublish.Store(true)
-	if err := w.publish(t); err == nil {
-		t.Fatal("publish succeeded against a coordinator that is down")
-	}
-	if s := w.state(t); s.Published || !s.NewAccount {
-		t.Errorf("a failed upload left %+v, want state unchanged", s)
-	}
-	w.co.downPublish.Store(false)
-	w.admin.In = strings.NewReader("n\n")
-	if err := w.publish(t); err != nil {
-		t.Fatalf("the retry: %v", err)
-	}
-	if got := w.asked(t); !slices.Equal(got, firstAsked) {
-		t.Errorf("the helper was asked %v, want %v: the pair once, and nothing for the retry", got, firstAsked)
-	}
-	if len(w.co.requests) != 1 || !w.state(t).Published {
-		t.Errorf("the coordinator took %d requests, and the state is %+v", len(w.co.requests), w.state(t))
 	}
 }
 

@@ -91,7 +91,7 @@ func (a Admin) LoginKey(ctx context.Context, dir string, s State, start bool) (s
 // isLoginPub is false for a file that is missing, too large or not 1 key line, so the holder is then started again, which
 // repairs the file.
 func isLoginPub(held ssh.PublicKey, pubPath string) bool {
-	if held.Type() != ssh.KeyAlgoED25519 {
+	if !names.LoginKey.Allows(held) {
 		return false
 	}
 	named, err := readLoginPub(pubPath)

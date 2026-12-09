@@ -59,7 +59,7 @@ func newLoginRig(t *testing.T, tier string) *loginRig {
 	if r.sock, err = readagent.LoginSocketPath(dir); err != nil {
 		t.Fatal(err)
 	}
-	_, pub := newReadKeyPair(t)
+	_, pub := newLoginKeyPair(t)
 	r.state = State{ReadKey: keyLine(pub), ReadKeyStore: tier}
 	r.admin = New(func(string) string { return "" })
 	r.admin.Stores = r.store
@@ -125,14 +125,14 @@ func (r *loginRig) recordReadHelper(t *testing.T) {
 
 func (r *loginRig) seal(t *testing.T) {
 	t.Helper()
-	priv, pub := newReadKeyPair(t)
+	priv, pub := newLoginKeyPair(t)
 	writeFile(t, r.path(SealedLoginKeyFile), string(sealedKeyFile(t, r.store, priv)))
 	r.sealedPub = pub
 }
 
 func (r *loginRig) startHolderOf(t *testing.T) ssh.PublicKey {
 	t.Helper()
-	priv, pub := newReadKeyPair(t)
+	priv, pub := newLoginKeyPair(t)
 	if err := r.start(t.Context(), r.sock, pub, privateKeyFile(t, priv)); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestLoginKeyCoversEveryStoreAndHolder(t *testing.T) {
 		{
 			name: "a plain OpenSSH key where the sealed file goes", tiers: keyring,
 			setup: func(t *testing.T, r *loginRig) {
-				priv, _ := newReadKeyPair(t)
+				priv, _ := newLoginKeyPair(t)
 				writeFile(t, r.path(SealedLoginKeyFile), string(privateKeyFile(t, priv)))
 			},
 			wantErr: "is a plain key that no store sealed", kept: SealedLoginKeyFile,
@@ -331,7 +331,7 @@ func TestLoginKeyCoversEveryStoreAndHolder(t *testing.T) {
 		{
 			name: "a plain login/id from the earlier design: refused before the store is called", tiers: []string{tierSecretService, passphraseStoreName},
 			setup: func(t *testing.T, r *loginRig) {
-				priv, _ := newReadKeyPair(t)
+				priv, _ := newLoginKeyPair(t)
 				writeFile(t, r.path("login/id"), string(privateKeyFile(t, priv)))
 			},
 			wantErr: "is a login key in a plain file", kept: "login/id",
@@ -423,8 +423,8 @@ func (r *loginRig) checkHeld(t *testing.T, tier string, got ssh.PublicKey, want 
 }
 
 func TestOnlyAnEd25519KeyThatLoginPubNamesIsTheLoginKey(t *testing.T) {
-	_, ed := newReadKeyPair(t)
-	_, other := newReadKeyPair(t)
+	_, ed := newLoginKeyPair(t)
+	_, other := newLoginKeyPair(t)
 	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)

@@ -2031,9 +2031,9 @@ func (*GetCoordinatorKeysRequest) Descriptor() ([]byte, []int) {
 
 type GetCoordinatorKeysResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// sync_keys are the current sync keys, at most 4, each an ssh-ed25519 key line.
+	// sync_keys are the current sync keys, at most 4, each an ecdsa-sha2-nistp384 key line.
 	SyncKeys []string `protobuf:"bytes,1,rep,name=sync_keys,json=syncKeys,proto3" json:"sync_keys,omitempty"`
-	// next_sync_key is the key that the coordinator will sign with after the current ones, an ssh-ed25519 key line.
+	// next_sync_key is the key that the coordinator will sign with after the current ones, an ecdsa-sha2-nistp384 key line.
 	NextSyncKey *string `protobuf:"bytes,2,opt,name=next_sync_key,json=nextSyncKey,proto3,oneof" json:"next_sync_key,omitempty"`
 	// narrowing_key is the key line of the narrowing key. It is absent when the coordinator has none.
 	NarrowingKey *string `protobuf:"bytes,3,opt,name=narrowing_key,json=narrowingKey,proto3,oneof" json:"narrowing_key,omitempty"`

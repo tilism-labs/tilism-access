@@ -1,1 +1,0 @@
-refusing to sign the recovery publish: the policy lists this device's key as the recovery key "laptop", and a recovery key is the owner's offline key, so this device alone would meet a recovery count

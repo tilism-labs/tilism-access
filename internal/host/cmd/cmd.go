@@ -137,8 +137,9 @@ type verb struct {
 
 var verbs = map[string]verb{
 	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
-	"join": {"join --coordinator URL --pin PIN [--code-out FILE]", "Join an owner's account from this server: show a code to type in the owner's Tilism Access app, " +
-		"and keep the account's answer once you confirm its account check. Run by hand or by the installer.", true, confined, join},
+	"join": {"join --coordinator URL --pin PIN [--expect-account CHECK] [--code-out FILE]", "Join an owner's account from this server: show a code to type in the owner's Tilism Access app, " +
+		"and keep the account's answer once its account check matches --expect-account when given, and you confirm it when the join runs on a terminal. " +
+		"A join with no terminal needs --expect-account. Run by hand or by the installer.", true, confined, join},
 	"status": {"status", "Print this server's newest signed applied report, or without root its liveness and version. Run by Tilism Access or by hand.", false, confined, status},
 	"pull":   {"pull", "Ask tlmaccess-syncd to fetch updates now, and wait up to 30 seconds for a run to answer. Run by Tilism Access or by hand.", true, confined, pull},
 	"run":    {"run", "Apply what tlmaccess-syncd delivered, and finish or revert what an earlier run left. Run by the units and cron.", true, confined, run},

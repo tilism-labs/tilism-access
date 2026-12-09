@@ -52,9 +52,6 @@ type storedSource struct {
 	digest bool
 	// lenient leaves a record that does not load out and lists it, where [RevokeFrom] stops on it.
 	lenient bool
-	// roleRules leaves out a record of a role other than the owner that [holdToRole] refuses, for a walk that has no
-	// host's verdict ([RevokeFromAdmitted]).
-	roleRules bool
 	// keepOut gives, in the digest, a record that the set leaves out for being spent or for having no signer of its role,
 	// with [Record.out] set, so that [DigestWithRetirementsOf] judges it as a target on its bytes.
 	keepOut                 bool
@@ -133,8 +130,6 @@ func (ss *storedSource) read(st Stored) (*Record, error) {
 		return nil, nil
 	case !rev.AppliesTo(ss.s.g):
 		return nil, nil
-	case ss.roleRules && !owner && !holdsToRole(ss.s, cand{rev: rev, id: st.ID, keys: st.Signers}):
-		return nil, nil
 	}
 	signers := ss.roles.count(rev.Role, st.Signers)
 	out := false
@@ -186,13 +181,6 @@ func (s scope) countedBy(r *Record, items []item) *Record {
 	return &cp
 }
 
-// holdsToRole reports whether [holdToRole] admits c, for a walk that has no host's verdict. It drops the record that
-// holdToRole builds, which holds c.keys, so a store may still reuse 1 buffer for the signers of every record.
-func holdsToRole(s scope, c cand) bool {
-	_, err := holdToRole(s, c)
-	return err == nil
-}
-
 type roleKeyCounter struct {
 	s    scope
 	sets map[string]map[string]bool
@@ -225,7 +213,7 @@ func countKeys(keys map[string]bool, signers []ssh.PublicKey) int {
 }
 
 // bytes loads the record's bytes and checks them against its ID, the 1 test of whether a stored copy is what it was
-// stored as. A copy that fails it, a refused copy included, is quarantined, and [ReadStored] refuses it.
+// stored as. A copy that fails it, a refused copy included, is quarantined, and [ReadmitStored] refuses it.
 func (st Stored) bytes() ([]byte, error) {
 	raw, err := st.Load()
 	if err == nil && RecordID(raw) != st.ID {
@@ -255,13 +243,6 @@ func RoleKeys(g Grants, role string) []ssh.PublicKey {
 	return keysOfBlobs(set)
 }
 
-// BetterCopy reports whether a copy signed by candidate should replace the held copy, which is when more of its keys
-// are the role's by g, so that a 1-signature copy of a quorum record does not shadow the quorum copy. A tie keeps the
-// held copy.
-func BetterCopy(g Grants, role string, held, candidate []ssh.PublicKey) bool {
-	return newScope(g).better(role, held, candidate)
-}
-
 func readRecord(namespace string, raw []byte) (Revocation, []item, error) {
 	kind, ok := kindOf(namespace)
 	if !ok || !isRevocation(kind) {
@@ -275,20 +256,9 @@ func readRecord(namespace string, raw []byte) (Revocation, []item, error) {
 	return *rev, items, err
 }
 
-// ReadStored admits a record that the host kept again under g; held are the records admitted so far, without this one,
-// and must give the same records each time. A record that does not load or does not hash to its ID wraps
-// [ErrUnloadable], so that apply defers it and does not refuse it.
-func ReadStored(g Grants, st Stored, held iter.Seq2[Stored, error], now time.Time) (Record, error) {
-	out, err := ReadmitStored(g, []Stored{st}, held, now)
-	if err != nil {
-		return Record{}, err
-	}
-	return out[0].Record, out[0].Err
-}
-
-// ReadmitStored is [ReadStored] for a batch of kept records, which it admits together in record-ID order, each counting
-// toward the next. Each [Admission] of the result carries that record's own error, [ErrUnloadable] included; the
-// returned error is for a store that cannot be read.
+// ReadmitStored judges a batch of kept records, which it admits together in record-ID order, each counting toward the
+// next. Each [Admission] of the result carries that record's own error, [ErrUnloadable] included; the returned error is
+// for a store that cannot be read.
 func ReadmitStored(g Grants, sts []Stored, held iter.Seq2[Stored, error], now time.Time) ([]Admission, error) {
 	return admitInputs(g, held, len(sts), func(i int) (cand, error) { return storedCandidate(sts[i]) }, nil, now)
 }
@@ -459,27 +429,11 @@ func RevokeFrom(g Grants, recs iter.Seq2[Stored, error], now time.Time) (Revoked
 	return revoke(src.s, src, now, nil)
 }
 
-// RevokeFromAdmitted is [RevokeFrom] for the coordinator, which has no host verdict: it holds each record of a role other
-// than the owner to the admission checks that [AdmitFrom] runs, except the cap on entries in force. A record that a host
-// refused for its cap therefore revokes here and not on that host, which fails closed.
-func RevokeFromAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Time) (Revoked, error) {
-	src := admittedSource(g, recs)
-	return revoke(src.s, src, now, nil)
-}
-
 // hostSource reads recs by the host's own verdicts ([Stored.Refused]) and not by the role rules of g, and quarantines a
 // record that does not load. [RevokeAround] and [ActiveEntriesKept] both read through it, so that the entries a host
 // lists are the ones its render takes.
 func hostSource(g Grants, recs iter.Seq2[Stored, error]) *storedSource {
 	src := newStoredSource(newScope(g), recs)
 	src.lenient = true
-	return src
-}
-
-// admittedSource reads recs as the coordinator's walk does, holding each record of a role other than the owner to the role
-// rules of g. [RevokeFromAdmitted] and [ActiveEntriesAdmitted] both read through it, so that they judge the same records.
-func admittedSource(g Grants, recs iter.Seq2[Stored, error]) *storedSource {
-	src := newStoredSource(newScope(g), recs)
-	src.roleRules = true
 	return src
 }

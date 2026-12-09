@@ -10,6 +10,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
@@ -34,7 +35,7 @@ func (a Admin) appKeyChecked(ctx context.Context, role, label string, pub ssh.Pu
 	if err != nil {
 		return Key{}, err
 	}
-	return a.checked(ctx, label, cfg, keyFileTypes)
+	return a.checked(ctx, label, cfg, names.OwnerKeyFile)
 }
 
 // pinnedAppKey pins the app's key of role to pub before it signs, so that a callback that answers another key then is refused.
@@ -73,7 +74,7 @@ func (a Admin) PinAppRecoveryKeys(ctx context.Context, dir string, flags machine
 		return AppRecoveryKeys{}, err
 	}
 	if !resumed {
-		k, err := a.checked(ctx, flags.Label, cfg, keyFileTypes)
+		k, err := a.checked(ctx, flags.Label, cfg, names.OwnerKeyFile)
 		if err != nil {
 			return AppRecoveryKeys{}, err
 		}
@@ -189,7 +190,7 @@ func (a Admin) pinJoinKeys(ctx context.Context, flags machine.OwnerKey, admin ss
 // JoinKey is the admin key of k as state.json records it for the device-token form, called label and held as its signer
 // declares. It signs nothing, because the join's own signature is the key's check.
 func (a Admin) JoinKey(ctx context.Context, label string, k JoinKeys, g *gate.Gate) (Key, error) {
-	return a.describe(ctx, label, k.Admin, g, keyFileTypes)
+	return a.describe(ctx, label, k.Admin, g, names.OwnerKeyFile)
 }
 
 // SaveJoinKeys saves the admin key and the read key of the device-token form in the owner state in dir, in 1 write. The

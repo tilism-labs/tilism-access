@@ -79,10 +79,10 @@ var statefulOnly = map[string]string{
 	"Step":        "CheckNext",
 	"Replaced":    "CheckNext",
 	"DuplicateID": "DigestOf",
-	"Unloadable":  "ReadStored, DigestOf and RevokeFrom",
+	"Unloadable":  "DigestOf and RevokeFrom",
 	"RevokedFull": "RevokeAround",
 	"HeldRefused": "AdmitFrom",
-	"IDMismatch":  "AdmitFrom, ReadStored, DigestOf and RevokeFrom",
+	"IDMismatch":  "AdmitFrom, DigestOf and RevokeFrom",
 	// Parse takes its kind from the namespace, so only a caller's own choice of kind reaches this.
 	"Unsupported": "ParseDraft and NewRevocationDraft",
 }

@@ -1,5 +1,6 @@
 // Package sshsigtest builds SSHSIG signatures by hand, and FIDO signatures with software keys, that pkg/sshsig must
-// refuse, for its tests and the generator of testvectors/. Production code never imports it.
+// refuse, for its tests and the generator of testvectors/, and it makes the fixed P-384 keys of any test. Production
+// code never imports it.
 package sshsigtest
 
 import (

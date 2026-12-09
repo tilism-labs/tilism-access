@@ -36,6 +36,19 @@ func seededSigner(t testing.TB, seed byte) ssh.Signer {
 	return s
 }
 
+func seededP384(t testing.TB, seed byte) ssh.Signer {
+	t.Helper()
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), bytes.Repeat([]byte{seed}, 48))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func agentSigner(t testing.TB) ssh.Signer { return seededSigner(t, seedAgent) }
 
 func keyLine(s ssh.Signer, comment string) string {

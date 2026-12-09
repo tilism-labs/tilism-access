@@ -43,7 +43,7 @@ func exampleDeviceInvite(t testing.TB) DeviceInvite {
 func baseDeviceJoin(t testing.TB) DeviceJoin {
 	return DeviceJoin{
 		InviteID: deviceInviteID, Key: keyLine(seededSigner(t, seedDeviceKey), ""), Kind: "software",
-		ReadKey: keyLine(seededSigner(t, seedDeviceRead), ""), SealKey: sealKeyOf(sealScalar(t, seedDeviceSeal)),
+		ReadKey: keyLine(seededP384(t, seedDeviceRead), ""), SealKey: sealKeyOf(sealScalar(t, seedDeviceSeal)),
 		Tenant: baseAsk().Tenant, TS: 1_700_000_100,
 	}
 }
@@ -77,7 +77,7 @@ func verifiedDeviceInvite(t testing.TB, v sigdoc.Verifier, inv DeviceInvite) Ver
 
 func TestTheExampleDeviceInviteAndJoinAreTheBytesOfPairingMd(t *testing.T) {
 	const invite = `{"commits":[{"commit":"90c2adfbeb95823a181c56cca853c088855458265b7d5ca5383e270322cef338","device":"laptop"},{"commit":"827207d7c0e1e9752c9212141dabbe8f38cc2f7359f03f1223df4689392254ae","device":"phone"}],"expires":1700000900,"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","invite_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c","label":"desktop","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000000}`
-	const join = `{"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X","kind":"software","read_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs","seal_key":"BDrasV1mJWvxXNcWA1s/BBRE5RL+0d1k1Lp1WX0g42bxVG0skKg+uroBWVCZ5fP/u9M4THSU3mdZ/dXmXvrpzGc=","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000100}`
+	const join = `{"invite_id":"3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqHX/8es4RRV3rNWv7kBUVlaN18ieCQhjoFV7x69J8X","kind":"software","read_key":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBLAb/Eotf+IJXmYnzFyvmr0VPVtVH+f22mFdqdG/0QHo0ZHoWQLAo06qOhbmZogLcwWfZYxNam5XwJWd6AEJsPprVr1j0dVwGpPRUyLyJnoVUmZBxgzQfJEqbfWKqZPYmw==","seal_key":"BDrasV1mJWvxXNcWA1s/BBRE5RL+0d1k1Lp1WX0g42bxVG0skKg+uroBWVCZ5fP/u9M4THSU3mdZ/dXmXvrpzGc=","tenant":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77","ts":1700000100}`
 	const hash = "b4d83ef6babedd54bd584786f5929e62c4b6db3e691f54eb7271683eb46fd396"
 	if raw := encode(t, exampleDeviceInvite(t)); string(raw) != invite {
 		t.Errorf("the example device invite encodes to %s, want %s", raw, invite)
@@ -125,7 +125,7 @@ func TestDecodeDeviceJoinRefusesAFieldThatBreaksItsGrammarAndTakesNoSealKey(t *t
 		{name: "a key that is no key", edit: func(j *DeviceJoin) { j.Key = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 		{name: "a key with a comment", edit: func(j *DeviceJoin) { j.Key = keyLine(seededSigner(t, seedDeviceKey), "laptop") }, want: bundle.ErrKey},
 		{name: "a key that is not ed25519", edit: func(j *DeviceJoin) { j.Key = ecdsaLine(t) }},
-		{name: "a read_key with a comment", edit: func(j *DeviceJoin) { j.ReadKey = keyLine(seededSigner(t, seedDeviceRead), "laptop") }, want: bundle.ErrKey},
+		{name: "a read_key with a comment", edit: func(j *DeviceJoin) { j.ReadKey = keyLine(seededP384(t, seedDeviceRead), "laptop") }, want: bundle.ErrKey},
 		{name: "a read_key of a type that a read key may not have", edit: func(j *DeviceJoin) { j.ReadKey = longestBareKeyLine(t) }, want: bundle.ErrKey},
 		{name: "a read_key of the other type that it may have", edit: func(j *DeviceJoin) { j.ReadKey = ecdsaLine(t) }},
 		{name: "a seal_key that is no point", edit: func(j *DeviceJoin) { j.SealKey = strings.Repeat("A", 88) }, want: bundle.ErrKey},
@@ -207,10 +207,6 @@ func TestVerifyDeviceJoinNeedsBothSignaturesInTheDeviceNamespaceFromADeviceInvit
 		{
 			name: "a key that is the invite key", edit: func(j *DeviceJoin) { j.Key = keyLine(invite, "") },
 			by: []ssh.Signer{invite, invite}, verified: deviceVerified, want: sshsig.ErrDuplicateSigner,
-		},
-		{
-			name: "a read_key that is the invite key", edit: func(j *DeviceJoin) { j.ReadKey = keyLine(invite, "") },
-			by: []ssh.Signer{invite, device}, verified: deviceVerified, want: bundle.ErrKey,
 		},
 		{name: "a device join for an agent invite", by: []ssh.Signer{invite, device}, verified: agentVerified, want: bundle.ErrScope},
 		{name: "a device join with no invite", by: []ssh.Signer{invite, device}, want: bundle.ErrKey},

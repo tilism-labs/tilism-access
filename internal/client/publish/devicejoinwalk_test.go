@@ -230,7 +230,7 @@ func servedChain(t *testing.T, jw *joinWorld, tenant string, shape ...func(*poli
 	w := &walkWorld{joinWorld: jw}
 	w.read.set(t, helperKeyEnv, helperKeyOther)
 	w.laptop, _ = ed25519Signer(t)
-	_, laptopRead := ed25519Signer(t)
+	_, laptopRead := p384Signer(t)
 	// The walk never fetches version 6, but the signer's follow verifies the anchor as the version after it, so the chain
 	// serves a version 6 with the same keys whose hash is the anchor's previous.
 	sixth := policydoc.Doc{

@@ -90,6 +90,13 @@ func TestCountLoginsCountsTheMostInAnyOneReport(t *testing.T) {
 	}
 }
 
+func TestCountLoginsRefusesAReportOfAnotherHost(t *testing.T) {
+	a := baseLogin()
+	if _, err := CountLogins("s2", [][]byte{loginsOf(t, "s2", 1, a), loginsOf(t, "s3", 2, a)}); !errors.Is(err, bundle.ErrScope) {
+		t.Errorf("got %v, want %v", err, bundle.ErrScope)
+	}
+}
+
 func TestCountLoginsRefusesTwoDifferentReportsWithOneSeq(t *testing.T) {
 	a := baseLogin()
 	b := a
@@ -97,39 +104,5 @@ func TestCountLoginsRefusesTwoDifferentReportsWithOneSeq(t *testing.T) {
 	_, err := CountLogins("s2", [][]byte{loginsOf(t, "s2", 5, a), loginsOf(t, "s2", 5, b)})
 	if !errors.Is(err, ErrSeqReused) {
 		t.Errorf("got %v, want %v", err, ErrSeqReused)
-	}
-}
-
-func TestCountRefusesAReportOfAnotherHost(t *testing.T) {
-	a := baseLogin()
-	claim := encode(t, ClaimReport{Claims: repeat(a, 1), Host: "s3", TS: 1_700_000_100})
-	for _, row := range []struct {
-		name  string
-		count func() (map[string]int, error)
-	}{
-		{"a login report", func() (map[string]int, error) {
-			return CountLogins("s2", [][]byte{loginsOf(t, "s2", 1, a), loginsOf(t, "s3", 2, a)})
-		}},
-		{"a claim report", func() (map[string]int, error) { return CountClaims("s2", [][]byte{claim}) }},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			if _, err := row.count(); !errors.Is(err, bundle.ErrScope) {
-				t.Errorf("got %v, want %v", err, bundle.ErrScope)
-			}
-		})
-	}
-}
-
-func TestCountClaimsCountsTheMostInAnyOneReport(t *testing.T) {
-	a := baseLogin()
-	claims := func(n int) []byte {
-		return encode(t, ClaimReport{Claims: repeat(a, n), Host: "s2", TS: 1_700_000_100})
-	}
-	got, err := CountClaims("s2", [][]byte{claims(1), claims(2), claims(1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := map[string]int{LoginID("s2", a): 2}; !maps.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
 	}
 }

@@ -30,10 +30,9 @@ func encodedList(t testing.TB, kl KeyList) []byte {
 }
 
 func largestKeyList() KeyList {
-	line := func(n int) string {
-		k := keyN(n)
-		return k + " " + strings.Repeat(`\`, names.MaxKeyLine-len(k)-1)
-	}
+	padded := func(k string) string { return k + " " + strings.Repeat(`\`, names.MaxKeyLine-len(k)-1) }
+	line := func(n int) string { return padded(keyN(n)) }
+	readLine := func(n int) string { return padded(p384N(n)) }
 	var admins []AdminKey
 	var reads []ReadKey
 	for i := range 16 {
@@ -43,7 +42,7 @@ func largestKeyList() KeyList {
 			kind = "software"
 		}
 		admins = append(admins, AdminKey{Key: line(i + 1), Label: label, Kind: kind})
-		reads = append(reads, ReadKey{Key: line(i + 17), Device: label, SealKey: sealKeyN(i + 1)})
+		reads = append(reads, ReadKey{Key: readLine(i + 17), Device: label, SealKey: sealKeyN(i + 1)})
 	}
 	return KeyList{AdminKeys: NewList(admins...), Policy: Hash(nil), ReadKeys: NewList(reads...), Tenant: tenantA, Version: canon.MaxSafeInt}
 }
@@ -74,7 +73,10 @@ func TestDecodeKeyListRefusesAListThatBreaksARule(t *testing.T) {
 		{"version 0", func(kl *KeyList) { kl.Version = 0 }, ErrInvalid},
 		{"a policy that is no hash", func(kl *KeyList) { kl.Policy = strings.ToUpper(kl.Policy) }, ErrInvalid},
 		{"no admin keys", func(kl *KeyList) { kl.AdminKeys, kl.ReadKeys = List[AdminKey]{}, List[ReadKey]{} }, ErrInvalid},
-		{"a read key that is an admin key", func(kl *KeyList) { kl.ReadKeys = NewList(ReadKey{Key: keyN(1), Device: "phone"}) }, ErrKey},
+		{"a read key that is an admin key", func(kl *KeyList) {
+			kl.AdminKeys = NewList(AdminKey{Key: p384N(1), Label: "laptop", Kind: "software"}, kl.AdminKeys.At(1), kl.AdminKeys.At(2))
+			kl.ReadKeys = NewList(ReadKey{Key: p384N(1), Device: "phone"})
+		}, ErrKey},
 		{"an admin key of no known kind", func(kl *KeyList) {
 			kl.AdminKeys = NewList(AdminKey{Key: keyN(1), Label: "laptop", Kind: "usb"}, AdminKey{Key: keyN(2), Label: "phone", Kind: "se"})
 		}, ErrInvalid},

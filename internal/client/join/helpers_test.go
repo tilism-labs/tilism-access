@@ -52,6 +52,19 @@ func edSigner(t testing.TB, n byte) ssh.Signer {
 	return s
 }
 
+func readSigner(t testing.TB, n byte) ssh.Signer {
+	t.Helper()
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), bytes.Repeat([]byte{n}, 48))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 var rsaKey = sync.OnceValues(func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) })
 
 func agentKeys(t testing.TB) map[string]ssh.Signer {
@@ -117,7 +130,7 @@ func headOf(t testing.TB, v sigdoc.Verifier, admin ssh.Signer, tenant string) po
 	})
 }
 
-func macReadKey(t testing.TB) ssh.Signer { return edSigner(t, 0x52) }
+func macReadKey(t testing.TB) ssh.Signer { return readSigner(t, 0x52) }
 
 func headWith(t testing.TB, v sigdoc.Verifier, admin ssh.Signer, tenant string, reads ...policydoc.ReadKey) policydoc.Parsed {
 	t.Helper()

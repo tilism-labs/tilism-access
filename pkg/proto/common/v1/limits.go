@@ -15,9 +15,9 @@ const (
 	// MaxProofDocBytes is the largest sync proof, in bytes. It is bundle.MaxSyncProof, which this package does not
 	// import so that the wire package stays free of the verifier.
 	MaxProofDocBytes = 1024
-	// MaxProofSigBytes is the armored ed25519 SSHSIG of a sync proof, in bytes. Only an ed25519 key signs a proof,
-	// whose signature has 1 length.
-	MaxProofSigBytes = 310
+	// MaxProofSigBytes is the longest armored SSHSIG of a sync proof, in bytes: only a P-384 key signs a proof, and its
+	// signature is longest when r and s are both 49-byte mpints.
+	MaxProofSigBytes = 493
 	MaxProofWire     = (MaxProofDocBytes+2)/3*4 + (MaxProofSigBytes+2)/3*4
 	// MaxAudienceBytes is the longest audience, in bytes, and the cap of the FetchRequest audience. It copies
 	// readauth's maxAudience, because this package imports no verifier.
@@ -27,7 +27,7 @@ const (
 	// and claims report. They copy hostreport.MaxAppliedReport, hostreport.MaxLoginReport and
 	// hostreport.MaxClaimReport, which this package does not import so that the wire package stays free of the
 	// verifier.
-	MaxAppliedDocBytes = 19 << 10
+	MaxAppliedDocBytes = 20 << 10
 	MaxLoginsDocBytes  = 448 << 10
 	MaxClaimsDocBytes  = 320 << 10
 

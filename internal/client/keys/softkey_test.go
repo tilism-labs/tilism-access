@@ -11,6 +11,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
@@ -59,7 +60,7 @@ func TestKeyStepAsksAKeyFilePassphraseOnce(t *testing.T) {
 	}
 	t.Setenv("SSH_ASKPASS", program)
 	t.Setenv("SSH_ASKPASS_REQUIRE", "")
-	if _, err := w.admin.checked(t.Context(), "laptop", signer.Config{Kind: signer.KindFile, Path: path}, keyFileTypes); err != nil {
+	if _, err := w.admin.checked(t.Context(), "laptop", signer.Config{Kind: signer.KindFile, Path: path}, names.OwnerKeyFile); err != nil {
 		t.Fatal(err)
 	}
 	log, err := os.ReadFile(asked) //nolint:gosec // G304: a file the test made

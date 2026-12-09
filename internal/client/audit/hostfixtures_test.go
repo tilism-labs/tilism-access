@@ -21,7 +21,7 @@ const (
 
 func reportKeyLine(t testing.TB) string {
 	t.Helper()
-	line, _ := archivetest.Key(t, reportSeed)
+	line, _ := archivetest.ReportKey(t, reportSeed)
 	return line
 }
 

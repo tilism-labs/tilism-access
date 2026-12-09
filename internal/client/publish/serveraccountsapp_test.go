@@ -18,7 +18,7 @@ func listsDeploy(r *hostreport.AppliedReport) {
 
 func keeperGrantOnWeb1(t *testing.T) (edit func(*policydoc.Doc), serve func(w *world)) {
 	t.Helper()
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	edit = func(d *policydoc.Doc) {
 		d.Hosts = entries(t, policydoc.Entry[policydoc.Host]{Name: botServer})
 		d.Roles = entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}})

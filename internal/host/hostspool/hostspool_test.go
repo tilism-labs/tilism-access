@@ -327,7 +327,7 @@ func TestPullGivesTheRecordsCheckTheMarkOfTheLastReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := report.Applied{Host: "s1", Build: build, Records: digest, Mark: reportedMark,
-		FetcherKey: []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519\n")}
+		FetcherKey: []byte("ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIv2Fw8GulN7aoC4EC3wIkL+ijzbltzxZeMf4aqi795Clqe5f2hRYDpd8yCRtBihAjO8PXI2u8gvEdbdFLVul0qd1k67qp0HZNwKZxKbFu6L58AANXMhuYDrLKc9bDV8rA== testvectors-ecdsa-p384\n")}
 	for _, c := range []struct {
 		name   string
 		report bool

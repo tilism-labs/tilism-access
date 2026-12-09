@@ -1,1 +1,0 @@
-refusing to sign the move publish: the move publish is not its head with only this key added as an admin key and 1 read key moved to its label

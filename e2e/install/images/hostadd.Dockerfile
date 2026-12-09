@@ -2,7 +2,7 @@
 # account that uses it without a password, which is how the owner's ssh gets root. The account's .ssh directory is root's, so
 # that the test puts authorized_keys there with the owner's key. The password field is "*" and not "!", because sshd refuses a
 # locked account when it runs without PAM, which the test asks of it. It builds from the tag that lab gives the sysvinit
-# image, which the test builds first, and the sudo version is the one that e2e/images/debian-13.Dockerfile pins from the same
+# image, which the test builds first, and the sudo version is the one that cahost.Dockerfile pins from the same
 # snapshot.
 #
 # sshd logs at VERBOSE, because a journey proves a refusal by the `Failed publickey` line that names the account and the

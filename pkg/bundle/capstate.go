@@ -33,8 +33,7 @@ func (st *strays) retiresBy(k [32]byte) uint8 {
 	return st.named[i].signers
 }
 
-// capState counts the entries in force of the capped roles, for [capRun] and for a [Readmitter] that keeps it between
-// batches. An entry counts as any other does, even when it repeats one in force, so a role costs 1 integer.
+// capState counts the entries in force of the capped roles, for [capRun]. An entry counts as any other does, even when it repeats one in force, so a role costs 1 integer.
 type capState struct {
 	s      scope
 	now    time.Time

@@ -193,7 +193,7 @@ func newRig(t *testing.T) *rig {
 	for name, mode := range map[string]uint32{"inbox": spool.InboxMode, "outbox": spool.OutboxMode, "state": spool.StateMode, "sync": 0o700} {
 		r.mkdir(r.path(name), mode)
 	}
-	r.write(r.path("sync", spool.FetcherKeyName), keyLine(pubKey(t, "sync"))+"\n")
+	r.write(r.path("sync", spool.FetcherKeyName), keyLine(p384Signer("sync").PublicKey())+"\n")
 	r.write(r.hostPub, keyLine(pubKey(t, "sshd"))+"\n")
 	return r
 }

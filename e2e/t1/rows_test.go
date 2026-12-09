@@ -8,32 +8,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/lab"
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
+const rowNames = "debian-11,ubuntu-24.04,upstream"
+
 type traits struct {
-	init lab.Init
-	// refusedID is the os-release ID that the platform refuses to enrol, and "" for a row whose host enrols. Such a row is
-	// built, started and version-checked, and asserted refused.
-	refusedID  string
-	belowFloor bool
-	noPAM      bool
+	noPAM bool
 }
 
 var rowTraits = map[string]traits{
-	"ubuntu-20.04": {belowFloor: true},
-	"upstream":     {noPAM: true},
-	"rocky-10":     {refusedID: "rocky"},
-	"alpine-3.24":  {init: lab.OpenRC, refusedID: "alpine"},
+	"upstream": {noPAM: true},
 }
 
-// rowsEnv names the rows that a run covers, as a comma-separated list of services. Unset or empty, the run covers every
-// row.
+// rowsEnv names the rows that a run covers, as a comma-separated list of services of rowNames. Unset or empty, the run
+// covers every row.
 const rowsEnv = "T1_ROWS"
 
-// selectRows is the rows of the corpus that spec names, in the corpus's order. An empty spec is every row, and a name that is
-// not a row of the corpus is an error, so that a renamed row stops a run instead of leaving it with fewer rows.
+// selectRows is the rows of all that spec names, in their order. An empty spec is every row, and a name that is not a row
+// of all is an error, so that a renamed row stops a run instead of leaving it with fewer rows.
 func selectRows(all []testvectors.Version, spec string) ([]testvectors.Version, error) {
 	if spec == "" {
 		return all, nil
@@ -51,14 +44,26 @@ func selectRows(all []testvectors.Version, spec string) ([]testvectors.Version, 
 	}
 	if len(want) > 0 {
 		unknown := slices.Sorted(maps.Keys(want))
-		return nil, fmt.Errorf("%s names %q, which is not a row of testvectors/README.md", rowsEnv, unknown)
+		var rows []string
+		for _, v := range all {
+			rows = append(rows, v.Service)
+		}
+		return nil, fmt.Errorf("the row names %q are not among the rows %q", unknown, rows)
 	}
 	return out, nil
 }
 
+func t1Rows() ([]testvectors.Version, error) {
+	all, err := testvectors.Versions()
+	if err != nil {
+		return nil, err
+	}
+	return selectRows(all, rowNames)
+}
+
 func rowsToRun(t *testing.T) []testvectors.Version {
 	t.Helper()
-	all, err := testvectors.Versions()
+	all, err := t1Rows()
 	if err != nil {
 		t.Fatal(err)
 	}

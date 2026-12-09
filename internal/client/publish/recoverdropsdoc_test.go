@@ -15,7 +15,7 @@ import (
 
 func TestTheDropsFactsSayEachRuleOfWhatTheDropsTake(t *testing.T) {
 	t.Parallel()
-	mac, phone, rk, macRead, phoneRead := keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t)
+	mac, phone, rk, macRead, phoneRead := keyLineOf(t), keyLineOf(t), keyLineOf(t), p384LineOf(t), p384LineOf(t)
 	glassGone, glassKept, narrowing, delegate, deployBot := keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t), keyLineOf(t)
 	agents := func(pairs ...policydoc.Entry[policydoc.Agent]) policydoc.Entries[policydoc.Agent] {
 		e, err := policydoc.NewEntries(pairs...)
@@ -177,7 +177,7 @@ func atDecoderLimits(t *testing.T) (policydoc.Doc, int) {
 	for i, line := range lines(16) {
 		label := "device-" + string(rune('a'+i))
 		admins = append(admins, policydoc.AdminKey{Key: line, Label: label, Kind: "se"})
-		reads = append(reads, policydoc.ReadKey{Key: keyLineOf(t), Device: label})
+		reads = append(reads, policydoc.ReadKey{Key: p384LineOf(t), Device: label})
 	}
 	var pairs []policydoc.Entry[policydoc.Delegation]
 	for i := range 64 {
@@ -190,7 +190,7 @@ func atDecoderLimits(t *testing.T) (policydoc.Doc, int) {
 	head := policydoc.Doc{
 		AdminKeys: policydoc.NewList(admins...), ReadKeys: policydoc.NewList(reads...), BreakGlass: policydoc.NewList(lines(16)...),
 		RoutineCA: keyLineOf(t), CAHost: policydoc.CAHost{Name: "ca", RelayKey: keyLineOf(t)}, NarrowingKey: keyLineOf(t),
-		SyncKeys: policydoc.NewList(lines(4)...), Delegations: delegations,
+		SyncKeys: policydoc.NewList(p384LineOf(t), p384LineOf(t), p384LineOf(t), p384LineOf(t)), Delegations: delegations,
 	}
 	return head, 16 + 16 + 16 + 1 + 1 + 1 + 4 + 64*16
 }

@@ -1,8 +1,6 @@
 # Build output
 /dist/
 /bin/
-# What decode/bindings.sh and decode/darwin.sh build on a developer's machine, where cargo writes to decode/target.
-/decode/target/
 *.test
 *.out
 

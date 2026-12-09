@@ -50,7 +50,7 @@ func edSigner(n int) ssh.Signer {
 }
 
 var (
-	mac, phone, backup, read = edSigner(1), edSigner(2), edSigner(3), edSigner(4)
+	mac, phone, backup, read = edSigner(1), edSigner(2), edSigner(3), sshsigtest.P384("tlmaccess closure test key 4")
 )
 
 func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }

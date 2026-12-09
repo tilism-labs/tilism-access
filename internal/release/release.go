@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -39,7 +41,8 @@ const (
 )
 
 var (
-	ErrNoReleaseKey = errors.New("release: no release key")
+	ErrNoReleaseKey   = errors.New("release: no release key")
+	ErrReleaseKeyType = errors.New("release: a release key must be " + names.ReleaseKey.Wanted())
 	// ErrRelease is a directory that is not the release its list signs. A bad signature is not this error: it wraps the
 	// verifier's own.
 	ErrRelease = errors.New("release: not the signed release")
@@ -63,7 +66,8 @@ type Release struct {
 }
 
 // Keys parses key text, in authorized_keys form with blank and `#` lines allowed, into the keys a release is checked
-// against. Text with no key is [ErrNoReleaseKey], and a line that is more than a key is refused by [sshsig.ParseKeys].
+// against. Text with no key is [ErrNoReleaseKey], a line that is more than a key is refused by [sshsig.ParseKeys], and a
+// key of a type that is not a release key's ([names.ReleaseKey]) is [ErrReleaseKeyType].
 func Keys(pub string) ([]ssh.PublicKey, error) {
 	var lines []string
 	for line := range strings.SplitSeq(pub, "\n") {
@@ -74,7 +78,16 @@ func Keys(pub string) ([]ssh.PublicKey, error) {
 	if len(lines) == 0 {
 		return nil, ErrNoReleaseKey
 	}
-	return sshsig.ParseKeys(lines)
+	keys, err := sshsig.ParseKeys(lines)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if !names.ReleaseKey.Allows(k) {
+			return nil, fmt.Errorf("%w: it is a %s key", ErrReleaseKeyType, k.Type())
+		}
+	}
+	return keys, nil
 }
 
 // Verify checks that dir is the release for target t that 1 of keys signed, and no byte of SHA256SUMS is read before a

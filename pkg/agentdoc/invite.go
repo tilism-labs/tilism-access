@@ -155,8 +155,8 @@ func (c inviteCore) validate() error {
 	if err != nil {
 		return err
 	}
-	if k.Type() != ssh.KeyAlgoED25519 {
-		return refuse(bundle.ErrKey, "invite_key is %s, and the key of an invite is ssh-ed25519", k.Type())
+	if !names.InviteKey.Allows(k) {
+		return refuse(bundle.ErrKey, "invite_key is %s, and the key of an invite is %s", k.Type(), names.InviteKey.Wanted())
 	}
 	return nil
 }

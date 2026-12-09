@@ -3,7 +3,9 @@ package login
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"net"
@@ -145,11 +147,11 @@ func (w *world) pin(servers map[string]*sshServer) {
 	w.t.Helper()
 	pins := hosts.Hosts{}
 	for name, server := range servers {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			w.t.Fatal(err)
 		}
-		report, err := ssh.NewPublicKey(pub)
+		report, err := ssh.NewPublicKey(&priv.PublicKey)
 		if err != nil {
 			w.t.Fatal(err)
 		}

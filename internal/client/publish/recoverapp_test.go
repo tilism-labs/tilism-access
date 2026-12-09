@@ -51,7 +51,7 @@ func withTheAppsKeys(d *policydoc.Doc) {
 }
 
 func withAnotherMac(t *testing.T) func(*policydoc.Doc) {
-	mac, read := keyLineOf(t), keyLineOf(t)
+	mac, read := keyLineOf(t), p384LineOf(t)
 	return func(d *policydoc.Doc) {
 		withoutTheMac(d)
 		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: mac, Label: "mac", Kind: "software"})...)

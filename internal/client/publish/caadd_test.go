@@ -23,10 +23,10 @@ func caKeysOf(t *testing.T, custody string) hostreport.CAKeys {
 	t.Helper()
 	ca := p256Signer(t).PublicKey()
 	if custody == hostreport.CustodyFile {
-		s, _ := ed25519Signer(t)
+		s, _ := p384Signer(t)
 		ca = s.PublicKey()
 	}
-	relay, _ := ed25519Signer(t)
+	relay, _ := p384Signer(t)
 	return hostreport.CAKeys{Custody: custody, Pub: ca, RelayPub: relay.PublicKey()}
 }
 
@@ -46,7 +46,7 @@ func heldCAKeys(t *testing.T, a *addWorld) hostreport.CAKeys {
 	}
 	k := caKeysOf(t, hostreport.CustodyTPM)
 	switch admin.Type() {
-	case ssh.KeyAlgoED25519:
+	case ssh.KeyAlgoECDSA384:
 		k.RelayPub = admin
 	case ssh.KeyAlgoECDSA256:
 		k.Pub = admin

@@ -46,7 +46,7 @@ func sealsOpenNoKey(keys List[ReadKey], points map[string]string) error {
 }
 
 func p256Point(k ssh.PublicKey) (string, bool) {
-	if k.Type() != ssh.KeyAlgoECDSA256 && k.Type() != ssh.KeyAlgoSKECDSA256 {
+	if !names.SealKeyHolder.Allows(k) {
 		return "", false
 	}
 	c, ok := k.(ssh.CryptoPublicKey)

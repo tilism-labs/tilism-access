@@ -1,1 +1,0 @@
-refusing to sign this record: named record 1 is no record that the retire names: its SHA-256 is no ID of the retire

@@ -216,6 +216,16 @@ func TestWhatApplyRecordsIsWhatTheNextRunReads(t *testing.T) {
 	if err != nil || enrol.Tenant != testTenant || enrol.Server != "s1" || enrol.Threshold != 1 || enrol.Version != 4 || !same {
 		t.Errorf("Enrolment = %+v, %v", enrol, err)
 	}
+	keyed := e.enrolment()
+	keyed.BreakGlass, keyed.RecoveryKeys = []ssh.PublicKey{e.f.pub()}, []ssh.PublicKey{e.a.pub()}
+	e.must(s.SetEnrolment(ctx, keyed))
+	back, err := e.open().Enrolment(ctx)
+	sameKeys := func(a, b []ssh.PublicKey) bool {
+		return slices.EqualFunc(a, b, func(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) })
+	}
+	if err != nil || !sameKeys(back.BreakGlass, keyed.BreakGlass) || !sameKeys(back.RecoveryKeys, keyed.RecoveryKeys) {
+		t.Errorf("an enrolment with break-glass and recovery keys reads back as %+v, %v", back, err)
+	}
 	if n, err := s.ThresholdFloor(ctx); err != nil || n != 1 {
 		t.Errorf("ThresholdFloor = %d, %v; want 1", n, err)
 	}

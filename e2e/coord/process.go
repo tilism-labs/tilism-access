@@ -286,7 +286,7 @@ func startProc(ctx context.Context, r *runner, out *capped.Tail, env, args []str
 	go func() {
 		// A child of serve that outlives it, and that ignored the stop's SIGTERM, would otherwise be left running. Reap
 		// kills the group once serve has exited and before it is collected, so that no unrelated process can have taken
-		// the group's number (TestStopEndsTheWholeProcessGroup, the orphan row).
+		// the group's number.
 		p.err = p.group.Reap()
 		close(p.done)
 	}()

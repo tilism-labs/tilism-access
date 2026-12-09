@@ -7,17 +7,21 @@ import (
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/client/publish"
 )
 
-func TestHostInstallCommandRefusesAnUnknownOSAndADeviceWithNoAccount(t *testing.T) {
+func TestHostInstallCommandRefusesAnUnknownOSADeviceWithNoAccountAndOneWithNoStoredHead(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
+		tenant   string
 		args     []string
 		wantCode int
 		want     string
 	}{
-		{"an OS with no hash tool of the command", []string{"--os", "openbsd"}, ExitUsage, "is for --os linux or --os freebsd"},
-		{"a device with no account", []string{"--json"}, ExitFailed, keys.ErrNoAccount.Error()},
+		{"an OS with no hash tool of the command", "", []string{"--os", "openbsd"}, ExitUsage, "is for --os linux or --os freebsd"},
+		{"a device with no account", "", []string{"--json"}, ExitFailed, keys.ErrNoAccount.Error()},
+		{"an account whose device stored no verified head, which has no check to give", testAccount.Tenant, []string{"--json"}, ExitFailed,
+			publish.ErrNoStoredHead.Error()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -28,7 +32,11 @@ func TestHostInstallCommandRefusesAnUnknownOSAndADeviceWithNoAccount(t *testing.
 				return ""
 			}
 			laptop := keys.Key{Label: "laptop", Pub: publicKeyLine(t), Storage: "device", Kind: "device"}
-			if err := keys.Save(filepath.Join(dir, "tilism", "owner"), keys.State{Keys: []keys.Key{laptop}}); err != nil {
+			state := keys.State{Tenant: tt.tenant, Keys: []keys.Key{laptop}}
+			if tt.tenant != "" {
+				state.CoordinatorURL, state.CoordinatorPin = testAccount.URL, testAccount.Pin
+			}
+			if err := keys.Save(filepath.Join(dir, "tilism", "owner"), state); err != nil {
 				t.Fatal(err)
 			}
 			var out, errOut bytes.Buffer

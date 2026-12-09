@@ -48,8 +48,8 @@ func wantGrants(t *testing.T, server string, edit func(*bundle.Grants)) []byte {
 	g := bundle.Grants{
 		Tenant: s.Tenant, Server: server, Version: 1, Expires: s.Expires,
 		AdminKeys:      bundle.NewList(slices.Sorted(slices.Values([]string{keyN(t, 1), keyN(t, 2)}))...),
-		AdminThreshold: 2, ReadKeys: bundle.NewList(keyN(t, 3)),
-		RoutineCA: keyN(t, 4), RoutineCAOperator: "customer", NarrowingKey: keyN(t, 6), SyncKeys: bundle.NewList(keyN(t, 7)),
+		AdminThreshold: 2, ReadKeys: bundle.NewList(p384N(3)),
+		RoutineCA: keyN(t, 4), RoutineCAOperator: "customer", NarrowingKey: keyN(t, 6), SyncKeys: bundle.NewList(p384N(7)),
 	}
 	edit(&g)
 	_, raw, err := bundle.NewGrantsDraft(g)

@@ -128,7 +128,7 @@ type loginHolder struct {
 func newLoginHolder(t *testing.T) *loginHolder {
 	t.Helper()
 	r := newLoginRig(t, tierSecretService)
-	priv, pub := newReadKeyPair(t)
+	priv, pub := newLoginKeyPair(t)
 	if err := r.start(t.Context(), r.sock, pub, privateKeyFile(t, priv)); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func newLoginHolder(t *testing.T) *loginHolder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other := newReadKeyPair(t)
+	_, other := newLoginKeyPair(t)
 	ca := softSigner(t)
 	return &loginHolder{sock: r.sock, s: s, pub: pub, other: other,
 		cert: certBlob(t, pub, ca, ssh.UserCert), hostCert: certBlob(t, pub, ca, ssh.HostCert),
@@ -273,7 +273,7 @@ func TestLoginHolderSignsOnlyABoundLocalLogin(t *testing.T) {
 		}
 	})
 	t.Run("every other request of the agent protocol", func(t *testing.T) {
-		_, priv := newReadKeyPair(t)
+		_, priv := newLoginKeyPair(t)
 		for _, tc := range []struct {
 			name string
 			do   func(agent.ExtendedAgent) error

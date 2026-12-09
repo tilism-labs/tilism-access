@@ -1,1 +1,0 @@
-refusing to sign the move publish: the key list is refused: it is not the list that the request's policy gives, whose tenant, version, policy hash and keys, in order, a list must have

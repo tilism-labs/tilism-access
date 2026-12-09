@@ -3,7 +3,6 @@ package hostreport
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
@@ -25,15 +25,8 @@ var (
 	longHost = strings.Repeat("a", 31) + "." + strings.Repeat("a", 29) + ".aa"
 )
 
-func hostSigner(t testing.TB, n byte) ssh.Signer {
-	t.Helper()
-	seed := make([]byte, ed25519.SeedSize)
-	seed[0] = n
-	s, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+func hostSigner(n byte) ssh.Signer {
+	return sshsigtest.P384(fmt.Sprint("tlmaccess hostreport test key ", n))
 }
 
 func keyLine(k ssh.PublicKey, comment string) string {
@@ -44,7 +37,7 @@ func quotes(n int) string { return strings.Repeat(`"`, n) }
 
 func baseApplied(t testing.TB) AppliedReport {
 	return AppliedReport{
-		Build: "1.2.3+abc1234", FetcherKey: keyLine(hostSigner(t, 9).PublicKey(), ""), Hash: hash, Host: "s2", Nonce: nonce,
+		Build: "1.2.3+abc1234", FetcherKey: keyLine(hostSigner(9).PublicKey(), ""), Hash: hash, Host: "s2", Nonce: nonce,
 		Records: hash, RecordsCount: 3, TimeMark: 1_700_000_000, TS: 1_700_000_100, Version: 2,
 	}
 }
@@ -81,7 +74,7 @@ func largestPlain() PlainLogin {
 
 func largestApplied(t testing.TB) AppliedReport {
 	r := baseApplied(t)
-	r.FetcherKey = keyLine(hostSigner(t, 9).PublicKey(), " "+strings.Repeat(`\`, (2*MaxRejectedText-len(r.FetcherKey)-1)/2))
+	r.FetcherKey = keyLine(hostSigner(9).PublicKey(), " "+strings.Repeat(`\`, (2*MaxRejectedText-len(r.FetcherKey)-1)/2))
 	r.Build, r.Host = quotes(MaxBuild), longHost
 	r.RecordsCount, r.TimeMark, r.TS, r.Version = canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt, canon.MaxSafeInt
 	r.Caps = bundle.NewList(append(slices.Repeat([]string{quotes(maxTag)}, 15), CapServerAccounts)...)
@@ -91,21 +84,8 @@ func largestApplied(t testing.TB) AppliedReport {
 	r.RoutineAccounts = repeat(strings.Repeat("a", 32), 64)
 	r.ServerAccounts = largestServerAccounts()
 	r.Expired, r.RolledBack, r.RoutineDropped, r.ServerAccountsCut, r.Unconfirmed = true, true, true, true, true
-	r.SetCAKeys(CAKeys{Custody: CustodyTPM, Pub: p256Key(t), RelayPub: hostSigner(t, 10).PublicKey()})
+	r.SetCAKeys(CAKeys{Custody: CustodyFile, Pub: hostSigner(11).PublicKey(), RelayPub: hostSigner(10).PublicKey()})
 	return r
-}
-
-func p256Key(t testing.TB) ssh.PublicKey {
-	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, err := ssh.NewPublicKey(&k.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pub
 }
 
 func largestServerAccounts() bundle.List[string] {
@@ -163,8 +143,8 @@ func TestTheLargestReportOfEachKindFitsItsCap(t *testing.T) {
 		decode func([]byte) error
 		size   int
 	}{
-		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_447},
-		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_423},
+		{"applied", encode(t, largestApplied(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_616},
+		{"applied with login_seq", encode(t, largestAppliedWithLoginSeq(t)), MaxAppliedReport, func(b []byte) error { _, err := DecodeApplied(b); return err }, 19_592},
 		{"logins", encode(t, largestLogins(t)), MaxLoginReport, func(b []byte) error { _, err := DecodeLogins(b); return err }, 452_286},
 		{"claims", encode(t, largestClaims()), MaxClaimReport, func(b []byte) error { _, err := DecodeClaims(b); return err }, 0},
 		{"key document", encode(t, largestKeyDoc(t)), MaxKeyDoc, func(b []byte) error { _, err := DecodeKeyDoc(b); return err }, 0},
@@ -250,7 +230,7 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 		}
 		withCA := func(edit func(*AppliedReport)) func(*AppliedReport) {
 			return func(r *AppliedReport) {
-				r.SetCAKeys(CAKeys{Custody: CustodyTPM, Pub: ec, RelayPub: hostSigner(t, 10).PublicKey()})
+				r.SetCAKeys(CAKeys{Custody: CustodyTPM, Pub: ec, RelayPub: hostSigner(10).PublicKey()})
 				edit(r)
 			}
 		}
@@ -270,12 +250,12 @@ func TestDecodeRefusesAReportThatBreaksARule(t *testing.T) {
 			{name: "a hash without its prefix", edit: func(r *AppliedReport) { r.Hash = r.Nonce }, want: bundle.ErrInvalid},
 			{name: "records in upper case", edit: func(r *AppliedReport) { r.Records = strings.ToUpper(hash) }, want: bundle.ErrInvalid},
 			{name: "a fetcher key that is no key", edit: func(r *AppliedReport) { r.FetcherKey = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
-			{name: "a fetcher key that is not ed25519", edit: func(r *AppliedReport) { r.FetcherKey = keyLine(ec, "") }, want: bundle.ErrKey},
+			{name: "a fetcher key of another type than sync's", edit: func(r *AppliedReport) { r.FetcherKey = keyLine(ec, "") }, want: bundle.ErrKey},
 			{name: "a ca_pub without ca_custody and ca_relay_pub", edit: withCA(func(r *AppliedReport) { r.CACustody, r.CARelayPub = "", "" }), want: bundle.ErrInvalid},
 			{name: "a ca_custody of another value", edit: withCA(func(r *AppliedReport) { r.CACustody = "hsm" }), want: bundle.ErrInvalid},
 			{name: "a file custody with a P-256 ca_pub", edit: withCA(func(r *AppliedReport) { r.CACustody = CustodyFile }), want: bundle.ErrKey},
 			{name: "a ca_pub with a comment", edit: withCA(func(r *AppliedReport) { r.CAPub += " ca" }), want: bundle.ErrKey},
-			{name: "a ca_relay_pub that is not ed25519", edit: withCA(func(r *AppliedReport) { r.CARelayPub = keyLine(ec, "") }), want: bundle.ErrKey},
+			{name: "a ca_relay_pub of another type than a relay key's", edit: withCA(func(r *AppliedReport) { r.CARelayPub = keyLine(ec, "") }), want: bundle.ErrKey},
 			{name: "a file ca_pub that is the ca_relay_pub", edit: withCA(func(r *AppliedReport) { r.CACustody, r.CAPub = CustodyFile, r.CARelayPub }), want: bundle.ErrKey},
 			{name: "a ca_relay_pub that is the fetcher_key", edit: withCA(func(r *AppliedReport) { r.CARelayPub = r.FetcherKey }), want: bundle.ErrKey},
 			{name: "an empty cap", edit: func(r *AppliedReport) { r.Caps = bundle.NewList("") }, want: bundle.ErrInvalid},

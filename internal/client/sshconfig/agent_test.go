@@ -681,20 +681,24 @@ func TestWriteAgentRefusesWhatIsNotAnAgentOrItsKey(t *testing.T) {
 
 func TestAgentSSHTrustsOnlyAHostCertificateOfAnAdminKey(t *testing.T) {
 	rows := []struct {
-		name      string
-		presented func(t *testing.T, plain, rotated, admin, outsider ssh.Signer) ssh.Signer
-		connects  bool
+		name           string
+		presented      func(t *testing.T, plain, rotated, admin, outsider ssh.Signer) ssh.Signer
+		connects       bool
+		revokesRotated bool
 	}{
 		{"a certificate of an admin key for the host", func(t *testing.T, _, rotated, admin, _ ssh.Signer) ssh.Signer {
 			return hostCert(t, admin, rotated, "web1")
-		}, true},
-		{"the host's plain key", func(_ *testing.T, plain, _, _, _ ssh.Signer) ssh.Signer { return plain }, false},
+		}, true, false},
+		{"a certificate of an admin key for a host key that the head revokes", func(t *testing.T, _, rotated, admin, _ ssh.Signer) ssh.Signer {
+			return hostCert(t, admin, rotated, "web1")
+		}, false, true},
+		{"the host's plain key", func(_ *testing.T, plain, _, _, _ ssh.Signer) ssh.Signer { return plain }, false, false},
 		{"a certificate of a key that is not in the head", func(t *testing.T, _, rotated, _, outsider ssh.Signer) ssh.Signer {
 			return hostCert(t, outsider, rotated, "web1")
-		}, false},
+		}, false, false},
 		{"a certificate of an admin key for another host", func(t *testing.T, _, rotated, admin, _ ssh.Signer) ssh.Signer {
 			return hostCert(t, admin, rotated, "web2")
-		}, false},
+		}, false, false},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
@@ -702,6 +706,9 @@ func TestAgentSSHTrustsOnlyAHostCertificateOfAnAdminKey(t *testing.T) {
 			server := newExecServer(t, tc.presented(t, plain, rotated, admin, outsider))
 			a := newAgentFixture(t)
 			a.admin = []policydoc.AdminKey{{Key: lineOf(t, admin.PublicKey()), Label: "laptop", Kind: "software"}}
+			if tc.revokesRotated {
+				a.revoked = []string{lineOf(t, rotated.PublicKey())}
+			}
 			a.host("web1", policydoc.Host{Target: "ops@127.0.0.1", Port: uint64(server.port)}) //nolint:gosec // G115: a port is not negative
 			a.grants = []policydoc.Grant{routine("deploy", "web1", "", 0)}
 			if _, err := a.write(); err != nil {

@@ -1,0 +1,14 @@
+internal/canon
+internal/capped
+internal/names
+internal/rootgroups
+internal/sigdoc
+pkg/agentdoc
+pkg/bundle
+pkg/bundle/tie
+pkg/hostreport
+pkg/policydoc
+pkg/readauth
+pkg/sshsig
+pkg/svc
+pkg/texts

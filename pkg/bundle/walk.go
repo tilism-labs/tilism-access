@@ -243,11 +243,6 @@ func (w *walk) holdsRetire(id string) bool {
 
 func (sl slot) judgesRetires() bool { return sl.flags&(fRetire|fOut) == fRetire }
 
-func (w *walk) retired(id string) bool {
-	sl := w.slotOf(id)
-	return sl != nil && sl.flags&fRetired != 0
-}
-
 type withRecords struct {
 	src  source
 	recs []Record

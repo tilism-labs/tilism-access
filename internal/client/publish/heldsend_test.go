@@ -319,7 +319,7 @@ func newHeldRule(t *testing.T) heldRule {
 func (r heldRule) policy(t *testing.T, version, threshold uint64) policydoc.Doc {
 	t.Helper()
 	line := func(s ssh.Signer) string { return lineOf(s.PublicKey()) }
-	_, readLine := ed25519Signer(t)
+	_, readLine := p384Signer(t)
 	d := policydoc.Doc{
 		Tenant: tenant, Version: version, Expires: 2_000_000_000, AdminThreshold: threshold,
 		AdminKeys: policydoc.NewList(

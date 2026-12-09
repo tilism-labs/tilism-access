@@ -1,0 +1,16 @@
+(* Offline guessing of 1 code. prs0 is 1 code's secret: 1 server run and 1 owner device
+   run use it, beside unboundedly many other servers, codes and device runs. weaksecret
+   asks whether an attacker who has taken part in every run can then test a guess of prs0
+   offline, which is what a 40-bit code must not allow (line 290: "a PAKE transcript gives
+   an offline attacker nothing to test"). With no offline test, each guess needs a run
+   with an honest side, and each side spends a code on 1 run (line 38, 39), so the
+   attacker's guesses are at most the honest runs on that code: 1 at the server and 1 at
+   each device that the owner types the code into. Run with
+   models/run.sh models/proverif/hostjoin_weak.pv hostjoin *)
+
+free prs0: prs_t [private].
+weaksecret prs0.
+
+process
+  (new hk: skey; new rk: skey; out(c, (pk(hk), pk(rk))); ServerRun(hk, rk, true, false, prs0))
+  | (!Server(true, false)) | (!Server(false, false)) | (!Device())

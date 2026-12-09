@@ -14,8 +14,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/citier"
 )
 
-// The rows of the lab's network are not parallel: [lab.Lab.Sweep] in the last one removes every container of the run, so
-// it must not overlap a row that has a container up.
+// The rows of the lab's network are not parallel: [lab.Lab.Sweep] in the last one removes every container of the run, so it must not
+// overlap a row that has a container up.
 const networkService = "alpine-3.24"
 
 func networkImage(t *testing.T) (*lab.Lab, string) {

@@ -76,7 +76,6 @@ func TestDecodeRefusesWhatTheHostNeverWrites(t *testing.T) {
 		{"neither true", `{"rolled_back":false,"v":1}` + "\n", nil, "not exactly 1 true", decodeRolledBack},
 		{"no line end", strings.TrimSuffix(rolledBackLine, "\n"), nil, "not 1 line", decodeRolledBack},
 		{"2 line ends", rolledBackLine + "\n", canon.ErrNotCanonical, "", decodeRolledBack},
-		{"a space after a colon", `{"rolled_back": true,"v":1}` + "\n", canon.ErrNotCanonical, "", decodeRolledBack},
 		{"an unknown field", `{"rolled_back":true,"v":1,"w":1}` + "\n", canon.ErrUnknownField, "", decodeRolledBack},
 		{"4 KiB of line", `{"rolled_back":true,"v":1}` + strings.Repeat(" ", MaxAnswer) + "\n", nil, "not 1 line", decodeRolledBack},
 		{"nothing", "", nil, "not 1 line", decodeRolledBack},

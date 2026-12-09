@@ -37,14 +37,14 @@ func newCertWorld(t *testing.T) *certWorld {
 		t.Fatalf("the first publish: %v", err)
 	}
 	hostSigner, hostLine := ed25519Signer(t)
-	reportSigner, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	w.co.mu.Lock()
 	if w.co.reportKeys == nil {
 		w.co.reportKeys = map[string]ssh.Signer{}
 	}
-	w.co.reportKeys["web1"] = reportSigner
+	w.co.reportKeys["web1"] = report
 	w.co.mu.Unlock()
-	return &certWorld{world: w, host: hostSigner.PublicKey(), hostLine: hostLine, report: reportSigner.PublicKey()}
+	return &certWorld{world: w, host: hostSigner.PublicKey(), hostLine: hostLine, report: report.PublicKey()}
 }
 
 func (c *certWorld) certFor(t *testing.T, ca ssh.Signer, keyID string, principals ...string) string {
@@ -148,22 +148,23 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 	keep := func(g *bundle.Grants) { g.HostCert, g.HostCertKeep = "", true }
 	adminCert := func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web1", "web1") }
 	for _, tc := range []struct {
-		name  string
-		host  string
-		store func(t *testing.T, c *certWorld) hosts.Hosts
-		by    ssh.Signer
-		cert  func(c *certWorld, t *testing.T) string
-		edit  func(*bundle.Grants)
-		after func(t *testing.T, c *certWorld)
-		noDoc bool
-		other bool
+		name    string
+		host    string
+		store   func(t *testing.T, c *certWorld) hosts.Hosts
+		by      ssh.Signer
+		cert    func(c *certWorld, t *testing.T) string
+		edit    func(*bundle.Grants)
+		after   func(t *testing.T, c *certWorld)
+		noDoc   bool
+		revoked bool
+		other   bool
 		// probe is empty for a probe that read the certified key, "nil" for a probe with no key, which PinFromHostCert refuses,
 		// and "none" for a recovery, which has no probe.
 		probe string
 		want  error
 	}{
 		{name: "a host that this device pins already, with another key", want: ErrPinned, store: func(t *testing.T, _ *certWorld) hosts.Hosts {
-			return hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
+			return hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
 		}},
 		{name: "a served document that a key outside the head signed", by: outsider, want: ErrUnfollowed},
 		{name: "a served delegated document that a key outside every delegation signed", want: ErrUnfollowed, after: func(t *testing.T, c *certWorld) {
@@ -180,9 +181,10 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 		{name: "a certificate with web2's key ID and web1's principals", cert: func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web2", "web1") }, want: ErrCertNames},
 		{name: "a host that the head policy lacks", host: "web3", want: ErrNotHeadHost},
 		{name: "a key that web2 holds", want: hosts.ErrHeldByOther, store: func(t *testing.T, c *certWorld) hosts.Hosts {
-			return hosts.Hosts{"web2": {Key: c.hostLine, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
+			return hosts.Hosts{"web2": {Key: c.hostLine, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
 		}},
 		{name: "a host with no key document", noDoc: true, want: enrol.ErrNoKeyDoc},
+		{name: "a certificate of an admin key for a host key that the head revokes", revoked: true, want: ErrHostKeyRevoked},
 		{name: "a certificate of key A when the probe read key B", other: true, want: ErrCertNotProbed},
 		{name: "a probe that read no key", probe: "nil", want: ErrCertNotProbed},
 		// The next 4 rows: the pin needs the host's fresh report, under its key document, that it runs the served document.
@@ -195,13 +197,16 @@ func TestADeviceWithNoPinTakesOnlyACertificateTheHeadVouchesFor(t *testing.T) {
 		{name: "a fresh report of another document than the served one", want: ErrNoHeadReport, after: func(t *testing.T, c *certWorld) {
 			c.co.hostRuns(t, "web1", 0, nil)
 		}},
-		// A recovery pins with no probe, so only step 8 is skipped: another host's names in this host's certificate still refuse.
+		// A recovery pins with no probe, so only step 9 is skipped: another host's names in this host's certificate still refuse.
 		{name: "a certificate with web1's key ID and web2's principals, pinned with no probe", probe: "none",
 			cert: func(c *certWorld, t *testing.T) string { return c.certFor(t, c.phone, "web1", "web2") }, want: ErrCertNames},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := newCertWorld(t)
+			if tc.revoked {
+				c.phonePublishes(t, func(d *policydoc.Doc) { d.RevokedHostKeys = policydoc.NewList(c.hostLine) })
+			}
 			var store hosts.Hosts
 			if tc.store != nil {
 				store = tc.store(t, c)

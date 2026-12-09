@@ -94,7 +94,7 @@ func TestCheckRefusesALoginThatSshdOrTheAccountWouldShutOut(t *testing.T) {
 	const deploy = "deploy:x:1000:1000::/home/deploy:/bin/sh"
 	const sftpOnly = "deploy:x:1000:1000::/home/deploy:/usr/sbin/nologin"
 	const directory = "passwd: files sss\ngroup: files\n"
-	owner := Login{Account: "deploy", Owner: true, KeyTypes: []string{loginCertType}, CATypes: []string{ssh.KeyAlgoSKECDSA256}}
+	owner := Login{Account: "deploy", Owner: true, KeyTypes: loginCertTypes(), CATypes: []string{ssh.KeyAlgoSKECDSA256}}
 	agent := Login{Account: "deploy"}
 	required := Login{Account: "deploy", Owner: true, Required: true}
 	emergency := func(keyType string) Login { return Login{Account: "deploy", Owner: true, KeyTypes: []string{keyType}} }
@@ -348,7 +348,7 @@ func TestLoginsAreTheAccountsWithALineAndMarkTheOwnersWaysIn(t *testing.T) {
 		{"a host with a root account", bundle.Grants{RootAccount: "tlmroot", BreakGlassAccount: "aaraj", BreakGlass: bundle.NewList("ssh-rsa AAAA k"), Accounts: accounts, AdminKeys: adminKeys},
 			[]string{"aaraj", "deploy", "ops", "tlmroot"},
 			[]Login{{Account: "aaraj", Owner: true, Required: true, KeyTypes: []string{ssh.KeyAlgoRSA}}, {Account: "deploy"},
-				{Account: "ops", Owner: true, KeyTypes: []string{loginCertType}, CATypes: []string{ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519}},
+				{Account: "ops", Owner: true, KeyTypes: loginCertTypes(), CATypes: []string{ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoED25519}},
 				{Account: "tlmroot", Owner: true, Required: true}}},
 		{"a host that logs root in directly and has no emergency keys", bundle.Grants{}, []string{"deploy", "root"},
 			[]Login{{Account: "deploy"}, {Account: "root", Owner: true, Required: true}}},

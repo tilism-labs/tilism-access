@@ -42,8 +42,8 @@ func (k keptItem) atTenant(rec bundle.DroppedRecord, v bundle.Verdict) bool {
 // an item that the plan does not carry.
 type itemKeep = func(id string, retire bool, index int) keptItem
 
-// headlinesOf is the [headliner] of every entry of plan, whose headlines lead the description of a change that drops a key that
-// signs records. The words are the decoder's for the same input, so that every device shows the owner the same text.
+// headlinesOf is the [headliner] of every entry of plan that acted under head and lapses, on its verdict's LapsesOn servers less those that keep covers. The
+// words are fixed so that every device shows the owner the same text, and an error is an entry that can't be named, after which nothing is shown.
 func headlinesOf(head policydoc.Doc, naming carryNames, change bundle.CarryChange, plan bundle.Plan, signers map[string][]ssh.PublicKey, keep itemKeep) (*headliner, error) {
 	h := &headliner{signed: newDroppedSigners(head, change, signers), keep: keep, naming: naming, entries: map[bundle.Target]bool{}, servers: map[string]bool{}}
 	h.judged, h.unjudged = planServers(plan)

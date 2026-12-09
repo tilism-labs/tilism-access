@@ -1,0 +1,59 @@
+{
+ "answer": {
+  "decoded": {
+   "description": {
+    "change": "It revokes 1 key, the strongest first: the key SHA256:2yXZ5AJJIdvrFvRFRkWTKOG0lQ+ocDI3xKeveNEGLEg (sk-ssh-ed25519@openssh.com), wherever a host uses it. It needs 1 of 1 admin keys of the stored policy to sign it.",
+    "details": [
+     {
+      "label": "tenant",
+      "value": "0b1f4c9e"
+     },
+     {
+      "label": "scope",
+      "value": "every server of the tenant"
+     },
+     {
+      "label": "written at",
+      "value": "1970-01-01 00:00:00 UTC"
+     },
+     {
+      "label": "signatures needed",
+      "value": "1 of 1 admin keys"
+     },
+     {
+      "label": "add 0",
+      "value": "the key SHA256:2yXZ5AJJIdvrFvRFRkWTKOG0lQ+ocDI3xKeveNEGLEg (sk-ssh-ed25519@openssh.com), wherever a host uses it"
+     }
+    ],
+    "headlines": [
+     "This signs a revocation record, which applies on every server of the tenant."
+    ],
+    "kind": "Revocation",
+    "reason": "send a revocation record of 1 entry"
+   },
+   "to_sign": [
+    {
+     "bytes": "U1NIU0lHAAAAFnRsbWFjY2Vzcy1yZXZva2Utb3duZXIAAAAAAAAABnNoYTUxMgAAAEARd9M/GvwPrstWFw2LyibSMIyQxiGCLC/smDAGo/4pcS6PKT1LvYduOuCCByNYMJpbPxSL2qMuKj4a+OaufFeW",
+     "namespace": "tlmaccess-revoke-owner"
+    }
+   ]
+  }
+ },
+ "request": {
+  "argv": [
+   "sign",
+   "--message-stdin"
+  ],
+  "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519",
+  "now": 0,
+  "op": "decode",
+  "policy": {
+   "document": "eyJhZG1pbl9rZXlzIjpbeyJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJQkczYzlCMDJHS0c1S3dMOTErWG1iUVpYbUQ3T2lkajBDMkk2VU1vaUNxViB0ZXN0dmVjdG9ycy1lZDI1NTE5Iiwia2luZCI6InNvZnR3YXJlIiwibGFiZWwiOiJsYXB0b3AifV0sImFkbWluX3RocmVzaG9sZCI6MSwiZXhwaXJlcyI6MjAwMDAwMDAwMCwiaG9zdHMiOnt9LCJ0ZW5hbnQiOiIwYjFmNGM5ZS03YTNkLTRlNTItOWM4Ni0zZDJhMWYwZTViNzQiLCJ2ZXJzaW9uIjoxfQ==",
+   "hash": "5e427c8fa7eaa281f44669304f22522a17a155bb60dc96ed0d8789acc1db56c1",
+   "version": 1
+  },
+  "role": "admin",
+  "stdin": "AAAAclNTSFNJRwAAABZ0bG1hY2Nlc3MtcmV2b2tlLW93bmVyAAAAAAAAAAZzaGE1MTIAAABAEXfTPxr8D67LVhcNi8om0jCMkMYhgiwv7JgwBqP+KXEujyk9S72HbjrgggcjWDCaWz8Ui9qjLio+GvjmrnxXlnsiYWRkIjpbeyJrZXkiOiJzay1zc2gtZWQyNTUxOUBvcGVuc3NoLmNvbSBBQUFBR25OckxYTnphQzFsWkRJMU5URTVRRzl3Wlc1emMyZ3VZMjl0QUFBQUlBMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwQUFBQUNBMDAwMDAwMDAwMCJ9XSwicm9sZSI6Im93bmVyIiwic2NvcGUiOiJ0ZW5hbnQiLCJ0ZW5hbnQiOiIwYjFmNGM5ZS03YTNkLTRlNTItOWM4Ni0zZDJhMWYwZTViNzQiLCJ0cyI6MH0="
+ },
+ "test": "describe fuzz finding"
+}

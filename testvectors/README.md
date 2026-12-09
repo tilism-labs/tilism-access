@@ -1,8 +1,8 @@
 # testvectors
 
 One corpus of signed inputs, with the verdict every implementation must reach on each and the verdict that
-`ssh-keygen -Y verify` reached on each pinned OpenSSH version. The Go core, the Rust decoder and the Swift app test
-against this copy.
+`ssh-keygen -Y verify` reached on each pinned OpenSSH version. The Go core and the Swift app test against this copy, and these files are the oracle for any later
+implementation.
 
 The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
 cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
@@ -57,6 +57,8 @@ reads or renders them.
   `hostedca/sig/`, beside `hostedca/run.json`. "The hostedca family" below gives its fields.
 - `revocation/manifest.json` is canonical JSON with 1 entry per case, and the files of each case are in
   `revocation/<id>/`. "The revocation family" below gives its fields.
+- `describe/` holds the approval goldens, 1 JSON file per call of the apps' approval helper, which `vectors.go` does not
+  load. "The approval goldens" below gives their fields.
 - `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
@@ -185,15 +187,13 @@ A host's tests run each step through their own verification, admission, digest a
 ## The escapes vectors
 
 The sentences that a client shows are templates of shipped code, so they are `pkg/texts/strings.json` and not part of
-the corpus. The package doc of `pkg/texts` (`doc.go`) gives their slots, the escape rule, the contract of `Fill` and
-`FillList`, and the list join. The corpus keeps the cases that every language runs against its own escape and fill of
-those templates.
+the corpus. The package doc of `pkg/texts` (`doc.go`) gives their slots, the escape rule and the list join. The corpus
+keeps the cases that the approval helper's test runs against its escape and fill of those templates.
 
 `strings/escapes.json` holds an `escapes` list. A case of the escape alone has `input`, the hex of the bytes, and
 `want`, the escaped text. A case of a fill has `id`, a template of `pkg/texts/strings.json`, `values`, which maps each
 slot to the hex of its value, and `want`, the filled text. Hex keeps a byte from hiding behind a JSON escape.
-`Escapes()` decodes the hex and refuses a case of neither form or of both (`ErrEscapeCase`), and Go runs the cases in
-`pkg/texts`' `TestEscapeAndFillPassTheSharedVectors`.
+`cmd/tilism/internal/helper`'s `escapes_test.go` reads them.
 
 ## The signer family
 
@@ -201,17 +201,18 @@ A case of `signer` is a request to a signing helper (`spec/signer.md`): the byte
 besides them, and the verdict that a conforming helper reaches. Every case is built in Go, so there is no `source`, and
 there is no `namespace` and no `openssh`. The signatures in a case are the host certificate of
 `sign-host-certs-refuse-bundle-has-host-cert`, in the cases that carry a dropped key's records, the signatures of
-those records and of the bases, and in the `sign-recovery-publish` and `sign-move-publish` cases, the policy's
-signatures in their chunk of signatures, which in a `sign-move-publish` case follows the chunk of the head. Fixed-seed ed25519 keys make them all, so that a rerun repeats them. The
+those records and of the bases, and in the `sign-recovery-publish` cases, the policy's
+signatures in their chunk of signatures. Fixed-seed ed25519 keys make them all, so that a rerun repeats them. The
 helper's key is `keys/ecdsa-p256.pub`, since an exec key is P-256, and every baseline names it as an admin key, because
-the helper refuses a key that its baseline does not name. A `sign-recovery-publish` or `sign-move-publish` case has no
-baseline, and its policy names the helper's key as an admin key for the same reason. The expected `Description`, `to_sign` and agent keys of an accept are the
-decoder's own fixtures in `decode/`, keyed by case id, and are not part of the corpus.
+the helper refuses a key that its baseline does not name. A `sign-recovery-publish` case has no
+baseline, and its policy names the helper's key as an admin key for the same reason. The expected `Description`, `to_sign` and agent keys of an accept are in the
+approval goldens of `describe/` ("The approval goldens"), which hold the helper's fixed answers, and the Go helper
+must give the same.
 
 An entry has these fields.
 
 - `argv` is the call after `PREFIX`, without `--presence`, 1 token per element: `["sign"]`, `["sign","--message-stdin"]`,
-  `["sign-first-publish"]`, `["sign-recovery-publish"]`, `["sign-move-publish"]`, `["sign-publish"]`,
+  `["sign-first-publish"]`, `["sign-recovery-publish"]`, `["sign-publish"]`,
   `["sign-host-certs"]`, `["sign-record"]` or
   `["forget-first-publish","sha256:<64 hex>"]`.
 - `want` is the helper's verdict, `accept` or `refuse`.
@@ -237,7 +238,7 @@ An entry has these fields.
   signer.md has a helper accept.
 
 A case id is `<call>-<want>-<what>`. `<call>` is `sign`, `sign-message`, `sign-first-publish`,
-`sign-recovery-publish`, `sign-move-publish`, `sign-publish`, `sign-host-certs`, `sign-record` or `forget-first-publish`, and `<what>` is lower-case words
+`sign-recovery-publish`, `sign-publish`, `sign-host-certs`, `sign-record` or `forget-first-publish`, and `<what>` is lower-case words
 joined by `-`. `LoadSigner()` computes the prefix from `argv` and `want` and compares it, so a copied case whose call or
 verdict is stale fails. It does not compare `<what>`.
 
@@ -250,7 +251,7 @@ the parsed document. A field such as the tenant joins in the PR that adds the fi
 is the `bases` file's, which holds each one with its signatures, so a context has no field for it.
 
 `LoadSigner()` holds every case to these rules and decodes each context with no unknown field. What Go makes of each
-case is `internal/signer`'s corpus test, and what the decoder makes of it is the runner in `decode/`.
+case is `internal/signer`'s corpus test.
 
 ## The pairing family
 
@@ -304,8 +305,7 @@ a confirmation), the 12 inputs of "Typed input", the 4 payloads of "Scan payload
 reads of them and the 8 rows of the table of refused payloads, and the 3 proofs of "The role swap". The row that needs a
 seal stays with `pkg/agentdoc`'s seal tests.
 
-This package checks the shape of the manifest only. The Go computations are `pkg/agentdoc`'s corpus test, and the Rust
-ones are the decoder's runner in `decode/`.
+This package checks the shape of the manifest only. The computations are `pkg/agentdoc`'s corpus test.
 
 ## The hostjoin family
 
@@ -477,8 +477,7 @@ Nothing is signed, so there is no `namespace` or `openssh`. An entry has `id`, `
 The coordinator is the one of `spec/readauth.md`'s worked example, which `closure.go` names: the tenant
 `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77`, the coordination service `https://coordinator.example.com:8443` with the pin
 `sha256:` and 32 bytes of 0xAB, and the clock 1,800,000,000. The case `closure-accept-head` is the example of "Example of a
-closure", byte for byte. `pkg/readauth`'s test runs each case through `ParseClosure` and `Closure.Check`, and the
-decoder reads the same cases.
+closure", byte for byte. `pkg/readauth`'s test runs each case through `ParseClosure` and `Closure.Check`.
 
 ## The hostedca family
 
@@ -505,8 +504,7 @@ The hosted CA's key in every case is `ed25519`, and `ed25519-other` is the key t
 refusals that name `UntrustedKey` are a signature by it in either place and the 2 signatures swapped. Each refusal case
 breaks 1 step and passes every other, so its reason is the contract. The readers' tests join the family with the first
 code that checks a binding: pkg/hostedca, the Go reader of a run's binding (hostedca.md, "Where a binding runs"), runs
-every case through its check (access#676). No Rust reader checks a binding, because the apps show the CLI's result and
-never check one themselves.
+every case through its check (access#676). The apps show the CLI's result and never check a binding themselves.
 
 ## The recoverykey family
 
@@ -520,12 +518,13 @@ entry has 2 fields that no other family uses. `passphrase` is the passphrase of 
 `public_key` is the key line without its comment, which a reader must get from a file that it accepts, and it is set
 only on an accept. A refusal carries a `reason`, a short code of this family and not a Go sentinel:
 
+- `Type` is an encrypted file of an `ssh-ed25519` key, which rule 2 of "The private key file" refuses.
 - `Unencrypted` is a file whose cipher is `none`, which rule 3 of "The private key file" refuses.
 
 `TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3`, `TestRecoveryKeyPublicFileIsThePublicKeyOfThePrivateFile` and
-`TestRecoveryKeyRefusalCasesAreUnencrypted` in this package open each file with `x/crypto/ssh` and read the header of
-the `openssh-key-v1` format, so they hold the cases to the spec without a second reader. A reader's own tests join
-the family with the first code that reads the file.
+`TestRecoveryKeyRefusalCasesBreakOnlyTheRuleOfTheirReason` in this package open each file with `x/crypto/ssh` and read
+the header of the `openssh-key-v1` format, so they hold the cases to the spec without a second reader. A reader's own
+tests join the family with the first code that reads the file.
 
 ## OpenSSH versions
 
@@ -570,26 +569,23 @@ Left out, with the reason:
   from the release key `7168B983815A5EEF59A4ADFD2A3F414E736060BA`, which `openssh.com/portable.html` publishes. A new
   release is a new pin, checked the same way.
 
-## Findings from the differential fuzz
+## The approval goldens
 
-`make difffuzz` runs each night. Go's fuzzer mutates the policy, grants and revocation
-documents of this corpus, and each input goes to the Go parser (`ParseDraft`) and to the Rust decoder
-(`decode/crates/tlmaccess-decode-diff`). The run fails when the 2 differ in accepting or refusing an input, and when they
-differ in the reason on a corpus document, which breaks 1 rule. The reason of a mutated document is not compared, because
-a document that breaks several rules gets no fixed reason (`spec/canonical-form.md`, "Refusals"). It covers only the
-documents that both sides read in full: the sync proof and the narrowing and delegated records have no Rust reader.
+`describe/` holds what the apps' approval helper answers: 1 file for each call of the helper,
+grouped by the call's op (`decode`, `follow`, `follow_on`, `device_token`, `join_head` and `join_confirm`) and named by
+the first 16 hexadecimal digits of the SHA-256 of its request. A file holds the `request`, the `second` checks of a
+signature that the call asked the app for with the verdict each got, the `answer`, and the `test` that made the call.
+Every answer is fixed in its file unless a `spec` field says otherwise. The files whose `test` is `describe fuzz finding` are inputs
+that a differential fuzz found, with the answer that the spec gives.
 
-A finding becomes a corpus case in 3 steps, and the fuzz adds none itself.
+`cmd/tilism/internal/helper`'s golden test runs each request through the Go helper and replays the second checks. An
+accept must match in full, where `false`, an empty value and an absent one are the same. A refusal must match up to its
+first `: `, which is the part that `spec/signer.md`'s "Answers" table fixes, because the reason after it is each
+implementation's own words.
 
-1. Whoever reads the red run files an issue with the input, both verdicts and the kind. The run's log ends
-   with each failing input as the file that Go wrote (`go test fuzz v1`, then the bytes), and above it the `go:` and `rust:`
-   lines of the verdict that each side gave.
-2. The spec's owner decides from the spec which side is wrong, or whether the spec is silent. A finding is arbitrary bytes,
-   and a corpus case is written by the Go encoder and signed by the generator, so the spec's owner writes an encoder case that
-   reproduces the disagreement, signed in the namespace of the kind, and adds its id to the family's list in `vectest`.
-   The case records the verdict the spec gives and the reason it names. A finding that needs a format fix or a decoder fix
-   is filed to that side's owner, and the case waits for it.
-3. The case joins the seeds of the next night's run, because the fuzz seeds each target with every document of its kind.
+When the helper and a golden disagree, the spec decides, not the decoder. A golden that the spec contradicts is
+rewritten to the answer that the spec gives, with a `spec` field that cites the rule, so the file says why it differs
+from what the decoder answered. A change to what an approval shows changes the goldens it touches in the same change.
 
 ## Regenerating
 

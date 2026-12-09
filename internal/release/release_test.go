@@ -1,7 +1,9 @@
 package release
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,7 +42,7 @@ type fixture struct {
 
 func newSigner(t *testing.T) ssh.Signer {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +269,28 @@ func TestVerifyAcceptsAFreeBSDReleaseWithNoCA(t *testing.T) {
 	}
 }
 
-func TestKeysRefusesTextWithNoKey(t *testing.T) {
-	if _, err := Keys("# a comment\n\n   \n"); !errors.Is(err, ErrNoReleaseKey) {
-		t.Errorf("Keys(comments only) error = %v, want ErrNoReleaseKey", err)
+func TestKeysTakesOnlyTextOfReleaseKeys(t *testing.T) {
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, err := ssh.NewSignerFromKey(edPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(s ssh.Signer) string { return string(ssh.MarshalAuthorizedKey(s.PublicKey())) }
+	for _, tc := range []struct {
+		name, pub string
+		want      error
+	}{
+		{"a P-384 key after a comment", "# the release key\n" + line(newSigner(t)), nil},
+		{"comments only", "# a comment\n\n   \n", ErrNoReleaseKey},
+		{"a P-384 key beside an ssh-ed25519 key", line(newSigner(t)) + line(ed), ErrReleaseKeyType},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Keys(tc.pub); !errors.Is(err, tc.want) || (err == nil) != (tc.want == nil) {
+				t.Errorf("Keys = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

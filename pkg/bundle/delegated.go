@@ -62,20 +62,6 @@ func delegationOf(owner map[string]string, signers []ssh.PublicKey) (id string, 
 	return id, uint64(len(seen)), nil
 }
 
-// SigningDelegation returns the ID of the 1 delegation of applied whose keys signed next, a delegated grants document. An
-// owner document, a key of no delegation, keys of 2 delegations, or fewer distinct keys than the quorum is [ErrInvalid].
-// The time is not read, so a lapsed delegation is still named, which is [CheckNext]'s to refuse.
-func SigningDelegation(applied Current, next Parsed) (string, error) {
-	was, err := applied.appliedGrants()
-	if err != nil {
-		return "", err
-	}
-	if next.Kind() != KindGrantsDelegated {
-		return "", refuse(ErrInvalid, "%v is not a delegated document, and no delegation signs it", next.Kind())
-	}
-	return signingDelegation(was, next.Keys())
-}
-
 // checkLive refuses a delegation that has lapsed by now, which is apply's time high-water mark and not the host's wall
 // clock, so that turning the clock back does not revive a lapsed delegation.
 func checkLive(id string, d Delegation, now time.Time) error {

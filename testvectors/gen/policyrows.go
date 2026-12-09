@@ -30,10 +30,10 @@ func basePolicy(m *docMaterial) policydoc.Doc {
 			policydoc.AdminKey{Key: seedKey(3), Label: "backup-1", Kind: "sk"},
 		),
 		AdminThreshold: 2,
-		ReadKeys:       policydoc.NewList(policydoc.ReadKey{Key: m.key("ed25519-other"), Device: "phone"}),
+		ReadKeys:       policydoc.NewList(policydoc.ReadKey{Key: seedP384Key(1), Device: "phone"}),
 
 		RoutineCA: seedKey(5), RoutineCAOperator: names.OperatorCustomer, CAHost: policydoc.CAHost{Name: "ca.example.test", RelayKey: seedKey(6)},
-		NarrowingKey: m.key("ecdsa-p521"), SyncKeys: policydoc.NewList(seedKey(8)), RoutineSyncHours: 24, BreakGlass: policydoc.NewList(seedKey(9)),
+		NarrowingKey: m.key("ecdsa-p521"), SyncKeys: policydoc.NewList(seedP384Key(8)), RoutineSyncHours: 24, BreakGlass: policydoc.NewList(seedKey(9)),
 
 		Hosts: ents(
 			canon.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{
@@ -189,7 +189,7 @@ func policyFamily() docFamily {
 			{id: "policy-refuse-missing-field", signer: "ed25519", ns: ns, reason: "MissingField", build: mutate(base, withoutTenant(tenantID))},
 			{id: "policy-refuse-wrong-type", signer: "ed25519", ns: ns, reason: "FieldType", build: mutate(base, versionAsText)},
 			{id: "policy-refuse-over-a-cap", signer: "ed25519", ns: ns, reason: "Limit", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
-				d.SyncKeys = policydoc.NewList(seedKey(31), seedKey(32), seedKey(33), seedKey(34), seedKey(35))
+				d.SyncKeys = policydoc.NewList(seedP384Key(31), seedP384Key(32), seedP384Key(33), seedP384Key(34), seedP384Key(35))
 				return nil
 			})},
 

@@ -28,7 +28,7 @@ func (c *Checker) Grants(ctx context.Context, raw []byte, sigs [][]byte, now tim
 		return GrantsVerdict{}, fmt.Errorf("verify: threshold floor: %w", err)
 	}
 	if !have {
-		return c.first(ctx, raw, sigs, floor)
+		return c.first(ctx, raw, sigs, floor, now)
 	}
 	return c.next(ctx, applied, raw, sigs, floor, now)
 }
@@ -39,18 +39,19 @@ func Floored(threshold, floor, adminKeys int) int {
 	return max(threshold, min(floor, adminKeys))
 }
 
-// The anchor's threshold is raised to the floor too, since a host that enrols again after a revert must not take a
-// lower quorum than it ran. A document that replaced.json lists is [bundle.ErrReplaced], so sync does not bring a
-// withdrawn first document back on every run.
-func (c *Checker) first(ctx context.Context, raw []byte, sigs [][]byte, floor int) (GrantsVerdict, error) {
+// first refuses a first document that is expired at now, apply's time high-water mark, and raises the anchor's quorum
+// to the floor, since a host that enrols again after a revert must not take a lower quorum than it ran. A document that
+// replaced.json lists is [bundle.ErrReplaced], so sync does not bring a withdrawn first document back on every run.
+func (c *Checker) first(ctx context.Context, raw []byte, sigs [][]byte, floor int, now time.Time) (GrantsVerdict, error) {
 	enrol, err := c.state.Enrolment(ctx)
 	if err != nil {
 		return GrantsVerdict{}, fmt.Errorf("verify: enrolment: %w", err)
 	}
-	anchor, err := bundle.NewAnchor(enrol.Tenant, enrol.Server, enrol.AdminKeys, Floored(enrol.Threshold, floor, len(enrol.AdminKeys)), enrol.Version)
+	anchor, err := bundle.NewAnchor(enrol.Tenant, enrol.Server, enrol.AdminKeys, enrol.Threshold, enrol.BreakGlass, enrol.RecoveryKeys, enrol.Version)
 	if err != nil {
 		return GrantsVerdict{}, fmt.Errorf("verify: the enrolment cannot anchor a first document: %w", err)
 	}
+	anchor = anchor.WithQuorum(Floored(enrol.Threshold, floor, len(enrol.AdminKeys)))
 	doc, err := c.parse(ctx, raw, sigs, []sigdoc.Candidate{{Namespace: bundle.NamespaceGrants, Keys: enrol.AdminKeys}})
 	if err != nil || doc.Outcome != Accepted {
 		return doc, err
@@ -62,10 +63,10 @@ func (c *Checker) first(ctx context.Context, raw []byte, sigs [][]byte, floor in
 	if slices.Contains(replaced, doc.Doc.Hash()) {
 		return failed(fmt.Errorf("%w: the host withdrew it as a first document that the login probe refused", bundle.ErrReplaced))
 	}
-	err = bundle.CheckFirst(anchor, doc.Doc)
+	err = bundle.CheckFirst(anchor, doc.Doc, now)
 	if errors.Is(err, bundle.ErrStale) {
 		// There is no applied document for the version to be at or below, so this is a coordinator's attempt to enrol the host
-		// at an older document, which is refused and not dropped.
+		// at an older or expired document, which is refused and not dropped.
 		return GrantsVerdict{Verdict: Verdict{Refused, err}}, nil
 	}
 	return withDoc(doc.Doc, bundle.Step{}, err)

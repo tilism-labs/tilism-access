@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 var ErrNoCommand = errors.New("enrol: a session runs a command, and was given none")
@@ -35,8 +36,8 @@ func OpenSession(p ProbeConfig, target string, key ssh.PublicKey) (*Session, err
 	if err := checkTarget(target); err != nil {
 		return nil, err
 	}
-	if key == nil || key.Type() != ssh.KeyAlgoED25519 {
-		return nil, fmt.Errorf("%w: a session is pinned to 1 ssh-ed25519 key", hosts.ErrNotEd25519)
+	if !names.HostKey.Allows(key) {
+		return nil, fmt.Errorf("%w: a session is pinned to 1 %s key", hosts.ErrNotEd25519, names.HostKey.Wanted())
 	}
 	if err := p.checkPort(); err != nil {
 		return nil, err

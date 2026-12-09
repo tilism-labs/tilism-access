@@ -125,9 +125,10 @@ func HashCheckFor(goos string) (HashCheck, error) {
 }
 
 // InstallCommand is the command that the owner pastes on a server to install f and join the account on the coordinator at
-// url with pin. It downloads f into a directory of mktemp -d, which only the installing user can write, and runs it under
-// sudo only once check has found f's SHA-256.
-func InstallCommand(f release.File, check HashCheck, url, pin string) string {
+// url with pin, taking an answer only from the account whose check is account. It downloads f into a directory of mktemp
+// -d, which only the installing user can write, and runs it under sudo only once check has found f's SHA-256.
+func InstallCommand(f release.File, check HashCheck, url, pin, account string) string {
 	return `d=$(mktemp -d) && curl -fsSLo "$d/install" ` + InstallerBase + "/" + f.Name + " && " + check(f.SHA256) +
-		` && sudo sh "$d/install" --coordinator ` + canon.ShellQuoted(url) + " --pin " + canon.ShellQuoted(pin)
+		` && sudo sh "$d/install" --coordinator ` + canon.ShellQuoted(url) + " --pin " + canon.ShellQuoted(pin) +
+		" --expect-account " + canon.ShellQuoted(account)
 }

@@ -35,18 +35,19 @@ func (s joinShot) close() error {
 }
 
 // prepareJoinShot is the parent's part of a confined join. A join with neither a terminal nor --code-out is
-// [errJoinNoTerminal], and one with both is [errJoinCodeOutOnTerminal], before anything runs. The caller closes the shot.
+// [errJoinNoTerminal], one without a terminal or --expect-account is [errJoinNoExpect], and one with both a terminal and
+// --code-out is [errJoinCodeOutOnTerminal], before anything runs. The caller closes the shot.
 func prepareJoinShot(e Env, args []string) (joinShot, error) {
 	o, err := parseJoinFlags(args)
 	if err != nil {
 		return joinShot{}, err
 	}
 	term, onTerminal := e.Join.TTY()
-	switch {
-	case onTerminal && o.codeOut != "":
+	if onTerminal && o.codeOut != "" {
 		return joinShot{}, errors.Join(errJoinCodeOutOnTerminal, term.Close())
-	case !onTerminal && o.codeOut == "":
-		return joinShot{}, errJoinNoTerminal
+	}
+	if err := o.readers(onTerminal); err != nil {
+		return joinShot{}, err
 	}
 	var shot joinShot
 	if onTerminal {

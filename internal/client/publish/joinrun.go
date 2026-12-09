@@ -232,8 +232,7 @@ func (o *joinOwner) Follow(ctx context.Context) (hostjoin.Head, error) {
 	if err != nil {
 		return hostjoin.Head{}, err
 	}
-	threshold := int(h.Doc.AdminThreshold) //nolint:gosec // G115: a followed head's threshold is at most 15
-	check, err := agentdoc.AccountCheck(h.Doc.Tenant, threshold, policydoc.NamespaceKeys(h.Doc))
+	check, err := hostjoin.AccountCheck(h.Doc)
 	if err != nil {
 		return hostjoin.Head{}, err
 	}

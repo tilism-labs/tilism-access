@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -56,6 +57,11 @@ func newKey(t testing.TB, name string) keyPair {
 	return keyPair{signer, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))}
 }
 
+func newP384Key(name string) keyPair {
+	s := sshsigtest.P384("tlmaccess verify test key " + name)
+	return keyPair{s, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))}
+}
+
 type fixture struct {
 	t                   testing.TB
 	verifier            *sshsig.OpenSSHVerifier
@@ -68,8 +74,8 @@ func newFixture(t testing.TB) fixture {
 	t.Helper()
 	return fixture{
 		t: t, verifier: newVerifier(t),
-		a: newKey(t, "a"), b: newKey(t, "b"), f: newKey(t, "f"), s: newKey(t, "s"), n: newKey(t, "n"), r: newKey(t, "r"), h: newKey(t, "h"),
-		rk1: newKey(t, "rk1"), rk2: newKey(t, "rk2"), ag: newKey(t, "ag"),
+		a: newKey(t, "a"), b: newKey(t, "b"), f: newKey(t, "f"), s: newP384Key("s"), n: newKey(t, "n"), r: newKey(t, "r"), h: newKey(t, "h"),
+		rk1: newP384Key("rk1"), rk2: newP384Key("rk2"), ag: newKey(t, "ag"),
 	}
 }
 
@@ -257,6 +263,8 @@ func (x fixture) grantsOf(edit func(*bundle.Grants)) bundle.Parsed {
 	g.Agents = mustEntries(x.t, bundle.Entry[bundle.Agent]{Name: agentName, Value: bundle.Agent{Keys: bundle.NewList(x.ag.line)}})
 	g.Roles = mustEntries(x.t, bundle.Entry[bundle.AccessRole]{Name: "ops", Value: bundle.AccessRole{
 		Account: "deploy2", Groups: bundle.NewList("docker")}})
+	g.Accounts = mustEntries(x.t, bundle.Entry[bundle.Account]{Name: "deploy2", Value: bundle.Account{
+		RoutinePrincipals: bundle.NewList("deploy2@s1")}})
 	g.Delegations = mustEntries(x.t, bundle.Entry[bundle.Delegation]{Name: hostDelegation, Value: bundle.Delegation{
 		Keys: bundle.NewList(x.h.line), Quorum: 1, Expires: 1_950_000_000,
 		Scope: bundle.DelegationScope{Hosts: bundle.NewList("s1"), Kinds: bundle.NewList("cert"), Accounts: bundle.NewList("deploy")},

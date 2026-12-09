@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,8 @@ func good(t *testing.T) Anchor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Anchor{Tenant: testTenant, Server: "web1", AdminKeys: []ssh.PublicKey{key(t, "a"), key(t, "b")}, Threshold: 2, Version: 7, Coordinator: coord}
+	return Anchor{Tenant: testTenant, Server: "web1", AdminKeys: []ssh.PublicKey{key(t, "a"), key(t, "b")}, Threshold: 2,
+		BreakGlass: []ssh.PublicKey{key(t, "c")}, RecoveryKeys: []ssh.PublicKey{key(t, "a")}, Version: 7, Coordinator: coord}
 }
 
 func rootAtLeast(t *testing.T, size int) (string, string) {
@@ -96,6 +98,9 @@ func TestAnAnchorReadsBackAsItWasWritten(t *testing.T) {
 		got.Coordinator.URL() != a.Coordinator.URL() || got.Coordinator.Pin() != a.Coordinator.Pin() {
 		t.Errorf("decoded %+v, want %+v", got, a)
 	}
+	if !slices.Equal(wireSet(got.BreakGlass), wireSet(a.BreakGlass)) || !slices.Equal(wireSet(got.RecoveryKeys), wireSet(a.RecoveryKeys)) {
+		t.Errorf("decoded break-glass keys %d and recovery keys %d, want the %d and %d written", len(got.BreakGlass), len(got.RecoveryKeys), len(a.BreakGlass), len(a.RecoveryKeys))
+	}
 }
 
 func TestDecodeRefusesAnAnchorThatCannotEnrolAHost(t *testing.T) {
@@ -115,6 +120,12 @@ func TestDecodeRefusesAnAnchorThatCannotEnrolAHost(t *testing.T) {
 		{"a threshold above the admin keys", func(s string) string { return strings.Replace(s, `"threshold":2`, `"threshold":3`, 1) }},
 		{"an admin key that does not parse", func(s string) string {
 			return strings.Replace(strings.Replace(s, "ssh-ed25519 AAAA", "ssh-ed25519 !AAA", 1), `"threshold":2`, `"threshold":1`, 1)
+		}},
+		{"an admin key line with a comment", func(s string) string {
+			return strings.Replace(s, `"],"break_glass":`, ` laptop"],"break_glass":`, 1)
+		}},
+		{"a break-glass key that does not parse", func(s string) string {
+			return strings.Replace(s, `"break_glass":["ssh-ed25519 AAAA`, `"break_glass":["ssh-ed25519 !AAA`, 1)
 		}},
 		{"a coordinator that is not https", func(s string) string {
 			return strings.Replace(s, "https://coordinator.example.com", "http://coordinator.example.com", 1)

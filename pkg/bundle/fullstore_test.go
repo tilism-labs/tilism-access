@@ -273,7 +273,7 @@ func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 		name string
 		full bool
 	}{{"rooms-in-force", false}, {"full", true}} {
-		for _, walk := range []string{"digest", "admit", "batch", "readmit"} {
+		for _, walk := range []string{"digest", "admit", "batch"} {
 			b.Run(mix.name+"/"+walk, func(b *testing.B) {
 				limit := int64(48)
 				if v, err := strconv.ParseInt(os.Getenv("TLMACCESS_BENCH_LIMIT_MIB"), 10, 64); err == nil {
@@ -346,29 +346,6 @@ func BenchmarkFullStoreBesideTwoGrantsDocuments(b *testing.B) {
 					if out, err = admitBatch(s, newAdmitSource(s, disk.stream(b, sample)), nil, in, hostNow); err == nil && len(out) != len(in) {
 						b.Fatalf("%d verdicts for %d candidates", len(out), len(in))
 					}
-				case "readmit":
-					rd := NewReadmitter(*applied, disk.stream(b, sample), hostNow)
-					for batch := range 2 {
-						sts := make([]Stored, 16)
-						for i := range sts {
-							rev := Revocation{Tenant: applied.Tenant, Role: "narrowing", Scope: "server:" + applied.Server, TS: uint64(batch*16 + i + 1),
-								Add: NewList(Target{CA: applied.RoutineCA, Serial: 1<<40 + uint64(batch*16+i), NotAfter: 2_000_000_000})}
-							raw, encErr := canon.Encode(&rev)
-							if encErr != nil {
-								b.Fatal(encErr)
-							}
-							sts[i] = Stored{ID: RecordID(raw), Namespace: NamespaceRevokeNarrowing, Signers: store.narrowing, Load: func() ([]byte, error) { return raw, nil }}
-						}
-						var out []Admission
-						if out, err = rd.Readmit(sts); err == nil && len(out) != len(sts) {
-							b.Fatalf("%d verdicts for %d candidates", len(out), len(sts))
-						}
-						if err != nil {
-							break
-						}
-					}
-					peakLive = max(peakLive, live())
-					runtime.KeepAlive(rd)
 				}
 				elapsed := time.Since(start)
 				close(stop)

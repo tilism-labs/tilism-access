@@ -100,8 +100,8 @@ func (d HandleDoc) validate() error {
 	if err != nil {
 		return canon.At("key", err)
 	}
-	if key.Type() != ssh.KeyAlgoSKECDSA256 {
-		return refuseAt("key", ErrKey, "is a %s key, and a handle is for a %s key", quote(key.Type()), ssh.KeyAlgoSKECDSA256)
+	if !names.HandleKey.Allows(key) {
+		return refuseAt("key", ErrKey, "is a %s key, and a handle is for a %s key", quote(key.Type()), names.HandleKey.Wanted())
 	}
 	if err := checkHandle(d.Handle, key); err != nil {
 		return canon.At("handle", err)

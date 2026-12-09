@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"errors"
 	"reflect"
 	"runtime"
 	"strings"
@@ -198,7 +197,7 @@ func TestDelegateCheckLeavesEveryFieldButTheAccountsAndTheChainsToTheOwner(t *te
 		AdminKeys: NewList(testKey(21)), AdminThreshold: 1, RecoveryKeys: NewList(testKey(21)), ReadKeys: NewList(testKey(22)),
 		Agents:    ents(Entry[Agent]{Name: "x", Value: Agent{Keys: NewList(testKey(23))}}),
 		RoutineCA: testKey(24), RoutineCAOperator: names.OperatorCustomer, NarrowingKey: testKey(25),
-		SyncKeys: NewList(testKey(26)), RoutineSyncHours: 5,
+		SyncKeys: NewList(testSyncKey(26)), RoutineSyncHours: 5,
 		Delegations: ents(Entry[Delegation]{Name: "zz", Value: Delegation{Keys: NewList(testKey(28)), Quorum: 1, Expires: 5, Scope: DelegationScope{Hosts: NewList("s9"), Kinds: NewList("cert")}}}),
 		Accounts:    ents(Entry[Account]{Name: "zz", Value: Account{}}),
 		Roles:       ents(Entry[AccessRole]{Name: "zz", Value: AccessRole{Account: "zz"}}),
@@ -236,6 +235,7 @@ func delegatedPair(t *testing.T, nextNamespace string, trusted []int, signers ..
 	}
 	g.Accounts = put(g.Accounts, "deploy", Account{Bounded: mustAccount(&g, "deploy").Bounded})
 	g.Version++
+	g.Previous = applied.Head().Hash
 	keys := func(seeds []int) []ssh.Signer {
 		var out []ssh.Signer
 		for _, n := range seeds {
@@ -256,34 +256,6 @@ func delegatedPair(t *testing.T, nextNamespace string, trusted []int, signers ..
 		t.Fatalf("Parse of the next document: %v", err)
 	}
 	return applied, next
-}
-
-func TestSigningDelegationNamesTheDelegationFromTheKeysThatSigned(t *testing.T) {
-	for _, row := range []struct {
-		name      string
-		namespace string
-		trusted   []int
-		signers   []int
-		want      string
-		via       string
-	}{
-		{"the quorum of ci", NamespaceGrantsDelegated, []int{8, 9}, []int{8, 9}, "ci", ""},
-		{"1 key of a quorum of 2", NamespaceGrantsDelegated, []int{8, 9}, []int{8}, "", "its quorum is 2"},
-		{"a key of ci and a key of certs", NamespaceGrantsDelegated, []int{8, 30}, []int{8, 30}, "", "2 delegations"},
-		{"a key that is no delegate's, beside a key of ci", NamespaceGrantsDelegated, []int{8, 9, 77}, []int{8, 77}, "", "no key of any delegation"},
-		{"an owner document, signed by keys that are ci's", NamespaceGrants, []int{8, 9}, []int{8, 9}, "", "no delegation signs it"},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			applied, next := delegatedPair(t, row.namespace, row.trusted, row.signers...)
-			id, err := SigningDelegation(applied.Current(), next)
-			switch {
-			case row.want != "" && (err != nil || id != row.want):
-				t.Errorf("SigningDelegation = %q, %v; want %q", id, err, row.want)
-			case row.want == "" && (!errors.Is(err, ErrInvalid) || id != "" || !strings.Contains(err.Error(), row.via)):
-				t.Errorf("SigningDelegation = %q, %v; want ErrInvalid with %q", id, err, row.via)
-			}
-		})
-	}
 }
 
 func TestDelegateCheckStaysWithinItsShareOfTheMemoryApplyHasToSpare(t *testing.T) {

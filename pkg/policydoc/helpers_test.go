@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -31,6 +33,14 @@ func signerN(n int) ssh.Signer {
 
 func keyN(n int) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signerN(n).PublicKey())))
+}
+
+func p384N(n int) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(p384SignerN(n).PublicKey())))
+}
+
+func p384SignerN(n int) ssh.Signer {
+	return sshsigtest.P384(fmt.Sprint("tlmaccess policydoc test p384 key ", n))
 }
 
 func sealKeyN(n int) string {
@@ -70,10 +80,10 @@ func baseDoc() Doc {
 			AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"},
 		),
 		AdminThreshold: 2,
-		ReadKeys:       NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: sealKeyN(1)}),
+		ReadKeys:       NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: sealKeyN(1)}),
 
 		RoutineCA: keyN(5), RoutineCAOperator: names.OperatorCustomer, CAHost: CAHost{Name: "ca.example.test", RelayKey: keyN(6)},
-		NarrowingKey: keyN(7), SyncKeys: NewList(keyN(8)), RoutineSyncHours: 24, BreakGlass: NewList(keyN(9)),
+		NarrowingKey: keyN(7), SyncKeys: NewList(p384N(8)), RoutineSyncHours: 24, BreakGlass: NewList(keyN(9)),
 
 		Hosts: ents(
 			Entry[Host]{Name: "s1", Value: Host{

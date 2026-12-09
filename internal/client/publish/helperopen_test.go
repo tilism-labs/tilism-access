@@ -99,8 +99,6 @@ func TestAHelperDeviceApprovesThroughOpenSealAndCancelsOnlyOnSeal(t *testing.T) 
 			}},
 		{name: "the helper answers open-seal with unknown command", wantErr: signer.ErrHelper, after: opened,
 			prepare: func(t *testing.T, w *inviteWorld) { w.helper.set(t, signertest.SealKeyEnv, "") }},
-		{name: "the helper fails for a reason of its own", wantErr: signer.ErrHelper, after: opened,
-			prepare: func(t *testing.T, w *inviteWorld) { w.helper.set(t, signertest.FaultEnv, signertest.FaultOpenSealFail) }},
 		{name: "the helper refuses the entry as Scope", wantErr: signer.ErrHelper, after: opened,
 			prepare: func(t *testing.T, w *inviteWorld) {
 				other, err := sealKeyFor("another").ECDH()

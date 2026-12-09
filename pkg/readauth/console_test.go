@@ -21,11 +21,11 @@ const (
 	exampleSite       = "https://console.example.com"
 	exampleConsoleDoc = `{"aud":"` + exampleAudience + `","chal":"` + exampleChallenge + `","exp":1800000300,"iat":1800000000,"key":"` +
 		exampleFingerprint + `","path":"/servers","site":"` + exampleSite + `"}`
-	exampleConsoleSum = "4e6bb8d8cf535775ad27587489e037dae487df4652c009a8bd8855fdfd5f1e00"
+	exampleConsoleSum = "f26743b6e0e95063ed8bd616be27bba534d85bf64f4fd362d5e5c9fe3431c31e"
 	exampleConsoleB64 = "eyJhdWQiOiIwYjljN2EwZS01ZDQxLTRjMWUtOWEzYi0yZjZkOGUxYzRhNzcgaHR0cHM6Ly9jb29yZGluYXRvci5leGFtcGxlLmNvbTo4NDQzIHNo" +
 		"YTI1NjphYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwiY2hhbCI6IkFBRUNBd1FG" +
-		"QmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJleHAiOjE4MDAwMDAzMDAsImlhdCI6MTgwMDAwMDAwMCwia2V5IjoiU0hBMjU2Ois3" +
-		"TXAzMmVyNGx5ZG9OaUFwTmpqYllRSzBQQTZxK3laRVloeEFEd0JOM00iLCJwYXRoIjoiL3NlcnZlcnMiLCJzaXRlIjoiaHR0cHM6Ly9jb25zb2xlLmV4" +
+		"QmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJleHAiOjE4MDAwMDAzMDAsImlhdCI6MTgwMDAwMDAwMCwia2V5IjoiU0hBMjU2Ojln" +
+		"SXpzdzdyb1JkTmI4aUxGcTdTNEozWUxGTmJIaGY3S3k1RDh2K3JISVkiLCJwYXRoIjoiL3NlcnZlcnMiLCJzaXRlIjoiaHR0cHM6Ly9jb25zb2xlLmV4" +
 		"YW1wbGUuY29tIn0"
 )
 

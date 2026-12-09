@@ -91,6 +91,10 @@ func TestTheOpenVectorOpensOnEachRecipient(t *testing.T) {
 		if err != nil || !bytes.Equal(nonce, row.want) {
 			t.Errorf("%s: got %x and %v, want the nonce %x", row.device, nonce, err, row.want)
 		}
+		own, err := OpenOwnEntry([]byte(openVector), sealScalar(t, byte(2+i)), VerifiedInvite{doc: exampleInvite(t)}.core().InviteKey)
+		if err != nil || !bytes.Equal(own, row.want) {
+			t.Errorf("%s: OpenOwnEntry got %x and %v, want the nonce %x", row.device, own, err, row.want)
+		}
 	}
 }
 

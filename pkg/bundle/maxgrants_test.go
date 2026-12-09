@@ -55,7 +55,7 @@ func maxGrantsOfKeys(t testing.TB, spread bool, percent, pad int, newKey func(n 
 		for range caps[path] {
 			if path == ".sync_keys" {
 				next++
-				out = append(out, testKey(next)+comment)
+				out = append(out, testSyncKey(next)+comment)
 				continue
 			}
 			out = append(out, key())

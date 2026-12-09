@@ -626,9 +626,9 @@ func scopesOf[K comparable](m map[K]*keptScopes, k K) *keptScopes {
 	return m[k]
 }
 
-// targetKeep is c.keep as the headlines read it, decided per target over every listed record. An item is kept only when the
-// records that c.keep packs sign its target again on every server of its verdict's CarryOn, because a headline answers for a
-// target and c.keep for a copy.
+// targetKeep is c.keep decided per target: an item is kept when the packed records sign its target again on every server of its
+// verdict's CarryOn, whichever listed copy is signed. The headlines read this and not c.keep, because c.keep answers for a copy
+// and a headline for a target.
 func (c *carry) targetKeep() (itemKeep, error) {
 	revocations, err := bundle.PackCarry(c.change.Tenant, c.plan, c.keep, 1, func(string) bool { return false })
 	if err != nil {

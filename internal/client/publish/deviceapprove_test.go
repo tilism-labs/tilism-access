@@ -56,7 +56,7 @@ func (w *inviteWorld) holdDeviceInvite(t *testing.T, head policydoc.Parsed, read
 	}
 	deviceKey, deviceLine := ed25519Signer(t)
 	if read == "" {
-		_, read = ed25519Signer(t)
+		_, read = p384Signer(t)
 	}
 	sign := func(by ssh.Signer, namespace string, doc []byte) []byte {
 		sig, err := sshsig.Sign(by, namespace, doc)

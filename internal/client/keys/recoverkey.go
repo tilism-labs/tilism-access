@@ -38,7 +38,7 @@ func (a Admin) RecoveryKey(ctx context.Context, file string) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	k, err := a.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: file}, recoverykey.Types())
+	k, err := a.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: file}, names.RecoveryKeyFile)
 	if err != nil {
 		return Key{}, err
 	}
@@ -195,7 +195,7 @@ func (a Admin) AppRecoveryKey(ctx context.Context, file string, found RecoveryFi
 	asking.load = func(ctx context.Context, c signer.Config, _ signer.Ask) (*gate.Gate, error) {
 		return a.askRecoveryPassphrase(ctx, path, appRecoveryPrompt, func(ask signer.Ask) (*gate.Gate, error) { return a.load(ctx, c, ask) })
 	}
-	k, err := asking.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: path}, recoverykey.Types())
+	k, err := asking.checked(ctx, recoveringLabel, signer.Config{Kind: found.Kind, Path: path}, names.RecoveryKeyFile)
 	if err != nil {
 		return Key{}, appRecoveryOpenRefusal(path, err)
 	}

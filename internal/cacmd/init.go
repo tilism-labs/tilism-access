@@ -114,7 +114,7 @@ func openKeys(ctx context.Context, f KeyFiles, opts Options, create bool) (Keys,
 	if closeKey != nil {
 		defer func() { _ = closeKey() }()
 	}
-	relayKey, err := cakey.LoadFile(f.RelayKeyFile, uid)
+	relayKey, err := cakey.LoadFile(f.RelayKeyFile, uid, names.RelayKey)
 	if create && errors.Is(err, fs.ErrNotExist) {
 		relayKey, err = cakey.CreateFile(f.RelayKeyFile)
 	}

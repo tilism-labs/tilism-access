@@ -54,23 +54,6 @@ func CountLogins(host string, payloads [][]byte) (map[string]int, error) {
 	return counts, nil
 }
 
-// CountClaims is [CountLogins] for claim reports, which have no seq. A report is known by its bytes, and a report that
-// comes twice raises no count, because a count is the most in any 1 report.
-func CountClaims(host string, payloads [][]byte) (map[string]int, error) {
-	counts := make(map[string]int)
-	for _, p := range payloads {
-		r, err := DecodeClaims(p)
-		if err != nil {
-			return nil, err
-		}
-		if err := ownedBy(host, r.Host); err != nil {
-			return nil, err
-		}
-		raise(counts, host, r.Claims)
-	}
-	return counts, nil
-}
-
 // ownedBy refuses a report whose host is not the host whose key the caller verified it under, because a count that
 // trusted the payload's host would let 1 host's key count logins for another.
 func ownedBy(host, reported string) error {

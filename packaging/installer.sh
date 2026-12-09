@@ -10,7 +10,7 @@
 # another platform, every file that the target needs, and each file's hash. It fetches only the names that the verified
 # list holds, into a root-owned directory of mktemp -d, so the directory holds no entry that the list does not name. Then
 # it writes its own key as release.pub, runs the release's install.sh, and runs `tlmaccess-apply join`, passing
-# `--coordinator URL --pin PIN` through when it was given them.
+# `--coordinator URL --pin PIN` and `--expect-account CHECK` through when it was given them.
 set -eu
 
 # The caller's environment is not ours to trust, as in install.sh, so the script starts itself once more under env -i.
@@ -59,12 +59,15 @@ trap 'exit 1' HUP INT TERM
 # clip TEXT prints TEXT with its unprintable bytes dropped and at most 120 bytes, for a refusal that quotes the server.
 clip() { printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-120; }
 
-# check_args refuses any arguments but none, or `--coordinator URL --pin PIN` in that order. The values are join's to judge.
+# check_args refuses any arguments but none, or `--coordinator URL --pin PIN` and optionally `--expect-account CHECK`, in
+# that order. The values are join's to judge, and so is whether a join with no terminal has its account check.
 check_args() {
+	_usage="it takes no arguments, or --coordinator URL --pin PIN [--expect-account CHECK]"
 	case $# in
 	0) ;;
-	4) [ "$1" = --coordinator ] && [ "$3" = --pin ] || die "it takes no arguments, or --coordinator URL --pin PIN" ;;
-	*) die "it takes no arguments, or --coordinator URL --pin PIN" ;;
+	4) [ "$1" = --coordinator ] && [ "$3" = --pin ] || die "$_usage" ;;
+	6) [ "$1" = --coordinator ] && [ "$3" = --pin ] && [ "$5" = --expect-account ] || die "$_usage" ;;
+	*) die "$_usage" ;;
 	esac
 }
 

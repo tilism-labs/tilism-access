@@ -3,7 +3,9 @@ package keystest
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/pem"
 	"errors"
 	"io/fs"
@@ -60,9 +62,18 @@ func ServeLoginHolder(t testing.TB, started *int) func(context.Context, string, 
 	}
 }
 
+func NewReadKey(t testing.TB) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 // PlaceReadKey seals key into the sealed read key file of the owner state directory dir, under a fake store, and sets
 // a.Stores to that store. It returns the store's name, which the test's state.json records as its read_key_store.
-func PlaceReadKey(t testing.TB, a *keys.Admin, dir string, key ed25519.PrivateKey) string {
+func PlaceReadKey(t testing.TB, a *keys.Admin, dir string, key *ecdsa.PrivateKey) string {
 	t.Helper()
 	block, err := ssh.MarshalPrivateKey(key, "")
 	if err != nil {

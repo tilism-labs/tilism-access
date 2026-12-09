@@ -1,0 +1,12 @@
+(* Host join on the file-only path, which has no step 6, when someone else saw the code
+   (line 294). Run with
+   models/run.sh models/proverif/hostjoin_leak_file.pv hostjoin *)
+
+(* No server installs another account's anchor. Expected: false. With no terminal
+   check, the code is the server's only check of the answer, so whoever knows the code
+   can enrol the server under their own anchor (line 294: "the stranger's answer leaves
+   a pending join under the stranger's anchor"). *)
+query hp: bitstring; event(InstallForeign(hp)).
+
+process
+  (!Server(false, true))

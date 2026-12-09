@@ -320,7 +320,7 @@ func TestARecordThatFailsAfterTheFollowOnLeavesThePairForTheRerun(t *testing.T) 
 	w := newCarryWorldDropping(t, true, "lost")
 	w.ownerRecordsBy(t, w.lost, 1)
 	_, hostKey := ed25519Signer(t)
-	if err := hosts.Save(w.paths.Owner, hosts.Hosts{"web1": {Key: hostKey, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}); err != nil {
+	if err := hosts.Save(w.paths.Owner, hosts.Hosts{"web1": {Key: hostKey, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	w.helper.set(t, signertest.FaultEnv, signertest.FaultNoRecord)

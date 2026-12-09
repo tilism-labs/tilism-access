@@ -2,7 +2,7 @@ package bundle
 
 import (
 	"errors"
-	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,30 +185,35 @@ func (dssType) Type() string { return "ssh-dss" }
 
 func TestNewAnchorRefusesAnAnchorThatCouldNotHaveBeenEnrolled(t *testing.T) {
 	twin := twinOf(pub(1))
+	seventeen := pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 	for _, row := range []struct {
-		name      string
-		tenant    string
-		server    string
-		keys      []ssh.PublicKey
-		threshold int
-		want      error
+		name                 string
+		tenant               string
+		server               string
+		keys                 []ssh.PublicKey
+		threshold            int
+		want                 error
+		breakGlass, recovery []ssh.PublicKey
 	}{
-		{"2 keys and a threshold of 2", tenantA, "s2", pubs(1, 2), 2, nil},
-		{"a tenant that is a host name", "a1.example.test", "s2", pubs(1, 2), 2, ErrName},
-		{"a server that is no host name", tenantA, "S 2", pubs(1, 2), 2, ErrName},
-		{"15 keys and a threshold of 15", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), 15, nil},
-		{"no key", tenantA, "s2", nil, 1, ErrInvalid},
-		{"a nil key", tenantA, "s2", []ssh.PublicKey{pub(1), nil}, 1, ErrKey},
-		{"a threshold of 0", tenantA, "s2", pubs(1, 2), 0, ErrInvalid},
-		{"a threshold above the number of keys", tenantA, "s2", pubs(1, 2), 3, ErrInvalid},
-		{"a threshold of 16", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), 16, ErrInvalid},
-		{"a key and its FIDO twin", tenantA, "s2", append(pubs(2), pub(1), twin), 2, ErrKey},
-		{"a key of type ssh-dss", tenantA, "s2", []ssh.PublicKey{pub(1), dssType{pub(2)}}, 1, ErrKey},
-		{"a certificate", tenantA, "s2", []ssh.PublicKey{pub(1), &ssh.Certificate{Key: pub(2)}}, 1, ErrKey},
-		{"17 keys, over the 16 that an anchor may hold", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17), 2, ErrLimit},
+		{"2 keys and a threshold of 2", tenantA, "s2", pubs(1, 2), 2, nil, nil, nil},
+		{"a tenant that is a host name", "a1.example.test", "s2", pubs(1, 2), 2, ErrName, nil, nil},
+		{"a server that is no host name", tenantA, "S 2", pubs(1, 2), 2, ErrName, nil, nil},
+		{"15 keys and a threshold of 15", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), 15, nil, nil, nil},
+		{"no key", tenantA, "s2", nil, 1, ErrInvalid, nil, nil},
+		{"a nil key", tenantA, "s2", []ssh.PublicKey{pub(1), nil}, 1, ErrKey, nil, nil},
+		{"a threshold of 0", tenantA, "s2", pubs(1, 2), 0, ErrInvalid, nil, nil},
+		{"a threshold above the number of keys", tenantA, "s2", pubs(1, 2), 3, ErrInvalid, nil, nil},
+		{"a threshold of 16", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), 16, ErrInvalid, nil, nil},
+		{"a key and its FIDO twin", tenantA, "s2", append(pubs(2), pub(1), twin), 2, ErrKey, nil, nil},
+		{"a key of type ssh-dss", tenantA, "s2", []ssh.PublicKey{pub(1), dssType{pub(2)}}, 1, ErrKey, nil, nil},
+		{"a certificate", tenantA, "s2", []ssh.PublicKey{pub(1), &ssh.Certificate{Key: pub(2)}}, 1, ErrKey, nil, nil},
+		{"17 keys, over the 16 that an anchor may hold", tenantA, "s2", seventeen, 2, ErrLimit, nil, nil},
+		{"16 break-glass keys and 4 recovery keys", tenantA, "s2", pubs(1, 2), 2, nil, seventeen[1:], pubs(1, 2, 3, 4)},
+		{"17 break-glass keys, over the 16 that a document may hold", tenantA, "s2", pubs(1, 2), 2, ErrLimit, seventeen, nil},
+		{"5 recovery keys, over the 4 that a document may hold", tenantA, "s2", pubs(1, 2), 2, ErrLimit, nil, pubs(1, 2, 3, 4, 5)},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if _, err := NewAnchor(row.tenant, row.server, row.keys, row.threshold, 0); !errors.Is(err, row.want) {
+			if _, err := NewAnchor(row.tenant, row.server, row.keys, row.threshold, row.breakGlass, row.recovery, 0); !errors.Is(err, row.want) {
 				t.Errorf("NewAnchor = %v; want %v", err, row.want)
 			}
 		})
@@ -216,16 +221,29 @@ func TestNewAnchorRefusesAnAnchorThatCouldNotHaveBeenEnrolled(t *testing.T) {
 }
 
 func TestCheckFirstHoldsTheFirstDocumentToTheAnchor(t *testing.T) {
-	anchor, err := NewAnchor(tenantA, "s2", pubs(1, 2), 2, 2)
+	anchor, err := NewAnchor(tenantA, "s2", pubs(1, 2), 2, pubs(10), nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Unix(1_900_000_000, 0)
 	other := baseGrants()
 	other.Tenant = tenantB
 	elsewhere := baseGrants()
 	onServer("s3")(&elsewhere)
 	old := baseGrants()
 	old.Version = 1
+	reworded := baseGrants()
+	reworded.AdminKeys = NewList(testKey(2)+" laptop", testKey(1)+" phone")
+	moreAdmins := baseGrants()
+	moreAdmins.AdminKeys = NewList(testKey(1), testKey(2), testKey(11))
+	lowerThreshold := baseGrants()
+	lowerThreshold.AdminThreshold = 1
+	otherBreakGlass := baseGrants()
+	otherBreakGlass.BreakGlass = NewList(testKey(12))
+	withRecovery := baseGrants()
+	withRecovery.RecoveryKeys = NewList(testKey(1))
+	expired := baseGrants()
+	expired.Expires = now.Unix()
 	for _, row := range []struct {
 		name      string
 		anchor    Anchor
@@ -239,12 +257,18 @@ func TestCheckFirstHoldsTheFirstDocumentToTheAnchor(t *testing.T) {
 		{"a delegated document", anchor, NamespaceGrantsDelegated, baseGrants(), []int{8, 9}, ErrInvalid},
 		{"a document for another tenant", anchor, NamespaceGrants, other, []int{1, 2}, ErrScope},
 		{"a document for another server", anchor, NamespaceGrants, elsewhere, []int{1, 2}, ErrScope},
+		{"the anchor's admin keys in another order and with other comments", anchor, NamespaceGrants, reworded, []int{1, 2}, nil},
+		{"a document with an admin key that the anchor does not hold", anchor, NamespaceGrants, moreAdmins, []int{1, 2}, ErrScope},
+		{"a document with another admin_threshold than the anchor", anchor, NamespaceGrants, lowerThreshold, []int{1, 2}, ErrScope},
+		{"a document with other break-glass keys than the anchor", anchor, NamespaceGrants, otherBreakGlass, []int{1, 2}, ErrScope},
+		{"a document with a recovery key that the anchor does not hold", anchor, NamespaceGrants, withRecovery, []int{1, 2}, ErrScope},
 		{"a document below the head that the anchor enrolled at", anchor, NamespaceGrants, old, []int{1, 2}, ErrStale},
-		{"a document below the head that the anchor enrolled at and 1 of 2 admin signers", anchor, NamespaceGrants, old, []int{1}, ErrStale},
+		{"a document that expired at the host's time mark", anchor, NamespaceGrants, expired, []int{1, 2}, ErrStale},
+		{"an expired document and 1 of 2 admin signers", anchor, NamespaceGrants, expired, []int{1}, ErrStale},
 		{"an anchor that NewAnchor did not make", Anchor{}, NamespaceGrants, baseGrants(), []int{1, 2}, ErrInvalid},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if err := CheckFirst(row.anchor, signedGrants(t, row.namespace, row.doc, row.signers...)); !errors.Is(err, row.want) {
+			if err := CheckFirst(row.anchor, signedGrants(t, row.namespace, row.doc, row.signers...), now); !errors.Is(err, row.want) {
 				t.Errorf("CheckFirst = %v; want %v", err, row.want)
 			}
 		})
@@ -262,20 +286,26 @@ func TestCheckNextRunsTheDelegatesCheckForADelegatedDocument(t *testing.T) {
 	lookalike := delegatedApplied()
 	lookalike.Previous = "sha256:" + zeros(63) + "1"
 	otherDoc := signedGrants(t, NamespaceGrants, lookalike, 1, 2)
+	acrossApplied, acrossNext := delegatedPair(t, NamespaceGrantsDelegated, []int{8, 30}, 8, 30)
+	strayApplied, strayNext := delegatedPair(t, NamespaceGrantsDelegated, []int{8, 9, 77}, 8, 77)
 	for _, row := range []struct {
 		name    string
 		applied Current
 		next    Parsed
 		want    error
+		via     string
 	}{
-		{"a delegated document that the delegation's quorum signed", appliedDoc.Current(), byQuorum, nil},
-		{"a delegated document that 1 key of a quorum of 2 signed", appliedDoc.Current(), byOne, ErrInvalid},
-		{"a delegated document, with no applied document to compare", Current{Head: head}, byQuorum, ErrInvalid},
-		{"a delegated document, with an applied document that is not the head", Current{Head: head, Doc: &otherDoc}, byQuorum, ErrInvalid},
+		{"a delegated document that the delegation's quorum signed", appliedDoc.Current(), byQuorum, nil, ""},
+		{"a delegated document that 1 key of a quorum of 2 signed", appliedDoc.Current(), byOne, ErrInvalid, "its quorum is 2"},
+		{"a delegated document, with no applied document to compare", Current{Head: head}, byQuorum, ErrInvalid, ""},
+		{"a delegated document, with an applied document that is not the head", Current{Head: head, Doc: &otherDoc}, byQuorum, ErrInvalid, ""},
+		{"a delegated document signed by keys of 2 delegations", acrossApplied.Current(), acrossNext, ErrInvalid, "2 delegations"},
+		{"a delegated document signed by a key of no delegation", strayApplied.Current(), strayNext, ErrInvalid, "no key of any delegation"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if _, err := CheckNext(row.applied, row.next, nil, delegatedNow); !errors.Is(err, row.want) {
-				t.Errorf("CheckNext = %v; want %v", err, row.want)
+			_, err := CheckNext(row.applied, row.next, nil, delegatedNow)
+			if !errors.Is(err, row.want) || (row.via != "" && (err == nil || !strings.Contains(err.Error(), row.via))) {
+				t.Errorf("CheckNext = %v; want %v with %q", err, row.want, row.via)
 			}
 		})
 	}
@@ -291,9 +321,6 @@ func TestCheckNextRunsTheDelegatesCheckForADelegatedDocument(t *testing.T) {
 
 func TestAHandBuiltCurrentWithNoGrantsDocumentIsRefusedNotPanickedOn(t *testing.T) {
 	appliedDoc := signedGrants(t, NamespaceGrants, delegatedApplied(), 1, 2)
-	g := delegatedApplied()
-	g.Version, g.Previous = 3, appliedDoc.Head().Hash
-	next := signedGrants(t, NamespaceGrantsDelegated, g, 8, 9)
 	ver, _ := verify(t, NamespaceRevokeOwner, revocationBytes(t, baseRevocation(KindRevokeOwner)))
 	r, err := Parse(ver)
 	if err != nil {
@@ -308,7 +335,6 @@ func TestAHandBuiltCurrentWithNoGrantsDocumentIsRefusedNotPanickedOn(t *testing.
 		call func() error
 	}{
 		{"CheckStep with an owner document as next", func() error { _, err := CheckStep(held, ownerNext, nil); return err }},
-		{"SigningDelegation with a delegated document as next", func() error { _, err := SigningDelegation(held, next); return err }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if err := row.call(); !errors.Is(err, ErrInvalid) {
@@ -344,48 +370,6 @@ func TestCheckStepIsCheckNextWithoutTheTimeBounds(t *testing.T) {
 				t.Errorf("CheckStep = %v; want none", errStep)
 			case !row.stepOK && (errStep == nil || errStep.Error() != errNext.Error()):
 				t.Errorf("CheckStep = %v; want CheckNext's refusal %v", errStep, errNext)
-			}
-		})
-	}
-}
-
-func TestSettleRetriesDeferredDocumentsUntilAPassAppliesNothing(t *testing.T) {
-	type doc struct{ name, after string }
-	chain := func(n int) []doc {
-		var out []doc
-		for i := n; i >= 1; i-- {
-			after := ""
-			if i > 1 {
-				after = "d" + strconv.Itoa(i-1)
-			}
-			out = append(out, doc{"d" + strconv.Itoa(i), after})
-		}
-		return out
-	}
-	for _, row := range []struct {
-		name                       string
-		pending                    []doc
-		applied, deferred, refused int
-	}{
-		{"a document that comes before the one it needs", []doc{{"v44", "v43"}, {"v43", ""}}, 2, 0, 0},
-		{"a chain in reverse, which a pass applies 1 link of", chain(MaxPasses + 4), MaxPasses, 4, 0},
-		{"a document that waits for one that never comes", []doc{{"v44", "v43"}, {"x", ""}}, 1, 1, 0},
-		{"a refused document, which later ones do not wait for", []doc{{"bad", ""}, {"v1", ""}}, 1, 0, 1},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			done := map[string]bool{}
-			a, d, r := Settle(row.pending, func(p doc) Outcome {
-				switch {
-				case p.name == "bad":
-					return Refused
-				case p.after != "" && !done[p.after]:
-					return Deferred
-				}
-				done[p.name] = true
-				return Applied
-			})
-			if len(a) != row.applied || len(d) != row.deferred || len(r) != row.refused {
-				t.Errorf("applied %d, deferred %d, refused %d; want %d, %d, %d", len(a), len(d), len(r), row.applied, row.deferred, row.refused)
 			}
 		})
 	}

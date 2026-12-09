@@ -78,7 +78,7 @@ func (h Hosts) Decide(name string, seen Seen, ask Ask) (Pin, error) {
 		return "", err
 	}
 	at := quote(name)
-	if seen.Key == nil || seen.Key.Type() != ssh.KeyAlgoED25519 {
+	if !names.HostKey.Allows(seen.Key) {
 		return "", fmt.Errorf("%w: host %s", ErrNotEd25519, at)
 	}
 	fingerprint := ssh.FingerprintSHA256(seen.Key)
@@ -155,6 +155,6 @@ func firstUse(at, fingerprint string, ask Ask) (Pin, error) {
 // PinsKey reports whether h's pinned key is key, by wire form. A record whose key does not parse pins nothing, which fails
 // closed.
 func (h Host) PinsKey(key ssh.PublicKey) bool {
-	identity, err := ed25519Identity(h.Key)
+	identity, err := identityOf(h.Key, names.HostKey)
 	return err == nil && identity == string(key.Marshal())
 }

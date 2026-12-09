@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
@@ -67,6 +68,11 @@ func seedKey(n int) string {
 		panic(err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " k" + strconv.Itoa(n)
+}
+
+func seedP384Key(n int) string {
+	s := sshsigtest.P384("tlmaccess testvectors p384 key " + strconv.Itoa(n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey()))) + " p" + strconv.Itoa(n)
 }
 
 func (m *docMaterial) cert(host bool) (string, error) {

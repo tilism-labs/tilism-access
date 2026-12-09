@@ -1,2 +1,3 @@
-# The release key is pinned here at release prep (tilism/access#27). Until then this file holds no key.
+# The release key is pinned here at release prep (tilism/access#27). It is an ecdsa-sha2-nistp384 key, the only type that
+# release.Keys takes (ErrReleaseKeyType). Until then this file holds no key.
 # release.Keys refuses a file with no key (ErrNoReleaseKey), so verify-release and host add accept no release.

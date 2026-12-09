@@ -51,7 +51,7 @@ const (
 // ErrFetcherKey is the refusal to build an applied report because sync's key is not one that the report's format
 // accepts. It wraps the format's refusal, and the caller says why in a danger line, since no applied report can carry
 // the words.
-var ErrFetcherKey = errors.New("report: sync's key.pub is not an ed25519 public key line")
+var ErrFetcherKey = errors.New("report: sync's key.pub is not a public key line of the host sync key's type")
 
 // Rejected is the newest grants document that verification refused. A Version of 0 is one that the format's rejected
 // cannot name, which BuildApplied sends as the report's first notice.

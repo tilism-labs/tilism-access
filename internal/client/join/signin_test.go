@@ -97,7 +97,7 @@ func TestASecondAnswerEndsTheRun(t *testing.T) {
 
 func TestASigninRecordThatDiffersFromItsRequestIsRefused(t *testing.T) {
 	device := newDeviceOf(t)
-	keys := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: edSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
+	keys := DeviceKeys{Key: device.admin.PublicKey(), ReadKey: readSigner(t, 7).PublicKey(), Kind: "software", SealKey: device.sealKey}
 	head := "sha256:" + strings.Repeat("ab", 32)
 	for _, row := range []struct {
 		name    string

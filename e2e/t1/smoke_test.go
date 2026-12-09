@@ -21,10 +21,6 @@ func TestT1TheOwnersAdminCertificateLogsInAfterTheFirstDocument(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if h.traits.refusedID != "" {
-				h.requireEnrolRefused(anchor)
-				return
-			}
 			h.putSyncKey()
 			h.enrol(anchor)
 			now := time.Now()
@@ -33,10 +29,6 @@ func TestT1TheOwnersAdminCertificateLogsInAfterTheFirstDocument(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.send(doc)
-			if h.traits.belowFloor {
-				h.requireRunRefusedBelowFloor()
-				return
-			}
 			h.requireApplied(doc.Hash)
 			h.requireDenialInForce()
 

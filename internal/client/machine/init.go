@@ -15,6 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 )
 
 // ErrUsage marks a refusal that exits 2, because the command line or the answer was wrong and not the machine.
@@ -943,7 +944,7 @@ func jsonRefusal(fl initFlags) error {
 
 // MaxToken is the most that init reads as a token, far above the longest one, so that a file that is not a token is
 // refused for its size and never read whole.
-const MaxToken = 1 << 10
+const MaxToken = agentdoc.MaxToken
 
 // tokenMode is the 1 mode of asked that a token belongs to, or "" when init was given none. An agent's token and a
 // server's outrank the account token, because `init owner agent --token-file F` carries the agent's join token.

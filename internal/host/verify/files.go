@@ -24,7 +24,7 @@ const maxReplaced = 1 << 16
 var (
 	appliedLimits   = canon.Limits{MaxBytes: 8 << 20, MaxDepth: 3, MaxKey: 16, MaxString: 6 << 20, MaxEntries: sshsig.MaxSignatures, MaxValues: 64, MaxHeld: 16 << 20}
 	recordLimits    = canon.Limits{MaxBytes: 192 << 10, MaxDepth: 3, MaxKey: 16, MaxString: 128 << 10, MaxEntries: sshsig.MaxSignatures, MaxValues: 64, MaxHeld: 2 << 20}
-	enrolmentLimits = canon.Limits{MaxBytes: 256 << 10, MaxDepth: 2, MaxKey: 16, MaxString: bundle.MaxString, MaxEntries: sshsig.MaxSignatures, MaxValues: 32, MaxHeld: 1 << 20}
+	enrolmentLimits = canon.Limits{MaxBytes: 256 << 10, MaxDepth: 2, MaxKey: 16, MaxString: bundle.MaxString, MaxEntries: sshsig.MaxSignatures, MaxValues: 48, MaxHeld: 1 << 20}
 	floorLimits     = canon.Limits{MaxBytes: 64, MaxDepth: 1, MaxKey: 16, MaxString: 8, MaxEntries: 1, MaxValues: 2, MaxHeld: 1 << 10}
 	replacedLimits  = canon.Limits{MaxBytes: 8 << 20, MaxDepth: 2, MaxKey: 16, MaxString: 80, MaxEntries: maxReplaced, MaxValues: maxReplaced + 2, MaxHeld: 16 << 20}
 )
@@ -228,11 +228,13 @@ func DecodeApplying(ctx context.Context, v sigdoc.Verifier, b []byte) (Applying,
 }
 
 type enrolmentFile struct {
-	AdminKeys []string `bundle:"admin_keys"`
-	Server    string   `bundle:"server"`
-	Tenant    string   `bundle:"tenant"`
-	Threshold uint64   `bundle:"threshold"`
-	Version   uint64   `bundle:"version,decimal"`
+	AdminKeys    []string `bundle:"admin_keys"`
+	BreakGlass   []string `bundle:"break_glass,omitempty"`
+	RecoveryKeys []string `bundle:"recovery_keys,omitempty"`
+	Server       string   `bundle:"server"`
+	Tenant       string   `bundle:"tenant"`
+	Threshold    uint64   `bundle:"threshold"`
+	Version      uint64   `bundle:"version,decimal"`
 }
 
 // EncodeEnrolment is the bytes of state/enrolment.json. Whether the enrolment can anchor a document is [bundle.NewAnchor]'s
@@ -241,10 +243,8 @@ func EncodeEnrolment(e Enrolment) ([]byte, error) {
 	if e.Threshold < 0 { // backs up validate, which would see a negative threshold as the huge number that it wraps to
 		return nil, fmt.Errorf("verify: an enrolment threshold of %d is not a threshold", e.Threshold)
 	}
-	f := enrolmentFile{Server: e.Server, Tenant: e.Tenant, Threshold: uint64(e.Threshold), Version: e.Version}
-	for _, k := range e.AdminKeys {
-		f.AdminKeys = append(f.AdminKeys, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))))
-	}
+	f := enrolmentFile{Server: e.Server, Tenant: e.Tenant, Threshold: uint64(e.Threshold), Version: e.Version,
+		AdminKeys: authorizedLines(e.AdminKeys), BreakGlass: authorizedLines(e.BreakGlass), RecoveryKeys: authorizedLines(e.RecoveryKeys)}
 	if err := f.validate(); err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}
@@ -264,14 +264,37 @@ func DecodeEnrolment(b []byte) (Enrolment, error) {
 		return Enrolment{}, err
 	}
 	e := Enrolment{Tenant: f.Tenant, Server: f.Server, Threshold: int(f.Threshold), Version: f.Version} //nolint:gosec // G115: the check above holds it to 16
-	for _, line := range f.AdminKeys {
-		k, err := names.KeyLine(line)
-		if err != nil {
-			return Enrolment{}, fmt.Errorf("admin key: %w", err)
-		}
-		e.AdminKeys = append(e.AdminKeys, k)
+	if e.AdminKeys, err = lineKeys("admin key", f.AdminKeys); err != nil {
+		return Enrolment{}, err
+	}
+	if e.BreakGlass, err = lineKeys("break-glass key", f.BreakGlass); err != nil {
+		return Enrolment{}, err
+	}
+	if e.RecoveryKeys, err = lineKeys("recovery key", f.RecoveryKeys); err != nil {
+		return Enrolment{}, err
 	}
 	return e, nil
+}
+
+// authorizedLines gives nil for no keys, so that an empty list is left out of the canonical form.
+func authorizedLines(keys []ssh.PublicKey) []string {
+	var out []string
+	for _, k := range keys {
+		out = append(out, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))))
+	}
+	return out
+}
+
+func lineKeys(what string, lines []string) ([]ssh.PublicKey, error) {
+	var out []ssh.PublicKey
+	for _, line := range lines {
+		k, err := names.KeyLine(line)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		out = append(out, k)
+	}
+	return out, nil
 }
 
 type floorFile struct {

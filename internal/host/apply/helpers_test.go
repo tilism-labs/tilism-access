@@ -34,6 +34,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -74,6 +75,8 @@ func signer(t testing.TB, name string) ssh.Signer {
 	}
 	return s
 }
+
+func p384Signer(name string) ssh.Signer { return sshsigtest.P384("tlmaccess apply test key " + name) }
 
 func line(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
 
@@ -423,6 +426,24 @@ func (r *rig) enrol() {
 		keys[i] = a.PublicKey()
 	}
 	must(r.t, r.store().SetEnrolment(r.t.Context(), verify.Enrolment{Tenant: tenant, Server: server, AdminKeys: keys, Threshold: 1}))
+}
+
+func (r *rig) enrolFor(first verify.Signed) {
+	r.t.Helper()
+	d, err := bundle.ParseDraft(bundle.KindGrants, first.Raw)
+	must(r.t, err)
+	g, _ := d.DraftGrants()
+	keys := func(lines bundle.List[string]) []ssh.PublicKey {
+		var out []ssh.PublicKey
+		for _, l := range lines.All() {
+			k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(l))
+			must(r.t, err)
+			out = append(out, k)
+		}
+		return out
+	}
+	must(r.t, r.store().SetEnrolment(r.t.Context(), verify.Enrolment{Tenant: tenant, Server: server, AdminKeys: keys(g.AdminKeys),
+		Threshold: int(g.AdminThreshold), BreakGlass: keys(g.BreakGlass), RecoveryKeys: keys(g.RecoveryKeys)})) //nolint:gosec // G115: at most 15
 }
 
 func (r *rig) failMarkWrites() {

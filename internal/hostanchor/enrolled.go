@@ -16,7 +16,7 @@ const EnrolledVersion = 2
 
 // MaxEnrolled is the most bytes an enrol answer may have, with room to spare over the largest legal one. A client reads
 // no more than this from a host, whatever it prints.
-const MaxEnrolled = 4 << 10
+const MaxEnrolled = 5 << 10
 
 const (
 	MaxIssuer       = 1024
@@ -43,9 +43,8 @@ const (
 // clips it.
 var ErrEnrolled = errors.New("hostanchor: not an enrol answer")
 
-// Enrolled is what `tlmaccess-apply enroll` answers, the 1 declaration that the host encodes and the client decodes.
-// HostPub and ReportPub differ, DelegatePub is nil for a host with no TPM, and only a host with a DelegatePub has an
-// EKIssuer.
+// Enrolled is what `tlmaccess-apply enroll` answers, the 1 declaration that the host encodes and the client decodes. HostPub and ReportPub
+// differ, DelegatePub is nil for a host with no TPM, and only a host with a DelegatePub has an EKIssuer.
 type Enrolled struct {
 	HostPub, ReportPub, DelegatePub ssh.PublicKey
 	CA                              hostreport.CAKeys
@@ -104,11 +103,11 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 	if f.V != EnrolledVersion {
 		return Enrolled{}, fmt.Errorf("format version %d, and this client reads %d", f.V, EnrolledVersion)
 	}
-	hostPub, err := keyOfType("host_pub", f.HostPub, ssh.KeyAlgoED25519)
+	hostPub, err := keyOfRole("host_pub", f.HostPub, names.HostKey)
 	if err != nil {
 		return Enrolled{}, err
 	}
-	reportPub, err := keyOfType("report_pub", f.ReportPub, ssh.KeyAlgoED25519)
+	reportPub, err := keyOfRole("report_pub", f.ReportPub, names.ReportKey)
 	if err != nil {
 		return Enrolled{}, err
 	}
@@ -118,7 +117,7 @@ func (f enrolledFile) enrolled() (Enrolled, error) {
 	e := Enrolled{HostPub: hostPub, ReportPub: reportPub, EKIssuer: f.EKIssuer, RootLogin: RootLogin(f.RootLogin),
 		RootLoginWhy: f.RootLoginWhy, InstallUser: f.InstallUser, KRLListing: f.KRLListing}
 	if f.DelegatePub != "" {
-		if e.DelegatePub, err = keyOfType("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
+		if e.DelegatePub, err = keyOfRole("delegate_pub", f.DelegatePub, names.DelegateKey); err != nil {
 			return Enrolled{}, err
 		}
 	}
@@ -163,13 +162,13 @@ func checkRootLogin(how RootLogin, why string) error {
 	return nil
 }
 
-func keyOfType(field, line, algo string) (ssh.PublicKey, error) {
+func keyOfRole(field, line string, role names.KeyRole) (ssh.PublicKey, error) {
 	k, err := names.KeyLine(line)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", field, err)
 	}
-	if k.Type() != algo {
-		return nil, fmt.Errorf("%s is a %s key, and it must be %s", field, canon.Quote([]byte(k.Type())), algo)
+	if !role.Allows(k) {
+		return nil, fmt.Errorf("%s is a %s key, and it must be %s", field, canon.Quote([]byte(k.Type())), role.Wanted())
 	}
 	return k, nil
 }
@@ -197,3 +196,12 @@ func EncodeEnrolled(e Enrolled) ([]byte, error) {
 }
 
 func keyLine(k ssh.PublicKey) string { return hostreport.BareLine(k) }
+
+// keyLines is each of keys as [keyLine] writes it, nil for none, so that an empty list is left out of the canonical form.
+func keyLines(keys []ssh.PublicKey) []string {
+	var out []string
+	for _, k := range keys {
+		out = append(out, keyLine(k))
+	}
+	return out
+}

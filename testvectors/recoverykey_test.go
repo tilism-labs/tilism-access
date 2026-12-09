@@ -6,10 +6,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"slices"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 type keyHeader struct {
@@ -86,37 +87,67 @@ func publicKeyOf(t *testing.T, id string, priv any) ssh.PublicKey {
 	return signer.PublicKey()
 }
 
+func typeBreach(t *testing.T, c Case) string {
+	t.Helper()
+	var (
+		priv any
+		err  error
+	)
+	if c.Passphrase == "" {
+		priv, err = ssh.ParseRawPrivateKey(c.File("key"))
+	} else {
+		priv, err = ssh.ParseRawPrivateKeyWithPassphrase(c.File("key"), []byte(c.Passphrase))
+	}
+	if err != nil {
+		t.Fatalf("the file does not open with the passphrase of the manifest: %v", err)
+	}
+	if typ := publicKeyOf(t, c.ID, priv).Type(); !names.RecoveryKeyFile.AllowsType(typ) {
+		return fmt.Sprintf("key type %s, want %s", typ, names.RecoveryKeyFile.Wanted())
+	}
+	return ""
+}
+
+func sealHeader(t *testing.T, c Case) (keyHeader, string) {
+	t.Helper()
+	h, err := readHeader(c.File("key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.cipher != "aes256-ctr" || h.kdf != "bcrypt" || h.saltLen != 16 || h.rounds < 16 || h.rounds > 1000 {
+		return h, fmt.Sprintf("cipher %q, kdf %q, salt of %d bytes, %d rounds, want aes256-ctr, bcrypt, 16 bytes and 16 to 1,000 rounds", h.cipher, h.kdf, h.saltLen, h.rounds)
+	}
+	return h, ""
+}
+
 func TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3(t *testing.T) {
 	for _, c := range recoveryCases(t, Accept) {
 		t.Run(c.ID, func(t *testing.T) {
-			raw := c.File("key")
-			priv, err := ssh.ParseRawPrivateKeyWithPassphrase(raw, []byte(c.Passphrase))
-			if err != nil {
-				t.Fatalf("the passphrase of the manifest does not open the file: %v", err)
+			if breach := typeBreach(t, c); breach != "" {
+				t.Error(breach)
 			}
-			if typ := publicKeyOf(t, c.ID, priv).Type(); !slices.Contains([]string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256}, typ) {
-				t.Errorf("key type %s, want ssh-ed25519 or ecdsa-sha2-nistp256", typ)
-			}
-			h, err := readHeader(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if h.cipher != "aes256-ctr" || h.kdf != "bcrypt" || h.saltLen != 16 || h.rounds < 16 || h.rounds > 1000 {
-				t.Errorf("cipher %q, kdf %q, salt of %d bytes, %d rounds, want aes256-ctr, bcrypt, 16 bytes and 16 to 1,000 rounds", h.cipher, h.kdf, h.saltLen, h.rounds)
+			if _, breach := sealHeader(t, c); breach != "" {
+				t.Error(breach)
 			}
 		})
 	}
 }
 
-func TestRecoveryKeyRefusalCasesAreUnencrypted(t *testing.T) {
+func TestRecoveryKeyRefusalCasesBreakOnlyTheRuleOfTheirReason(t *testing.T) {
 	for _, c := range recoveryCases(t, Refuse) {
 		t.Run(c.ID, func(t *testing.T) {
-			h, err := readHeader(c.File("key"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if h.cipher != "none" {
-				t.Errorf("cipher %q, want none", h.cipher)
+			typ := typeBreach(t, c)
+			h, seal := sealHeader(t, c)
+			switch c.Reason {
+			case "Type":
+				if typ == "" || seal != "" {
+					t.Errorf("type %q and seal %q, want a breach of the type alone", typ, seal)
+				}
+			case "Unencrypted":
+				if typ != "" || h.cipher != "none" {
+					t.Errorf("type %q and cipher %q, want an allowed type in a file with the cipher none", typ, h.cipher)
+				}
+			default:
+				t.Errorf("the reason %q is not one of README.md's", c.Reason)
 			}
 		})
 	}

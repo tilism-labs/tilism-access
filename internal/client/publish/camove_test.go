@@ -90,7 +90,7 @@ func caMove(t *testing.T) CAMove {
 func serversPublished(t *testing.T) *world {
 	t.Helper()
 	w := publishedWorld(t)
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	if _, err := w.publishFile(t, serversFile); err != nil {
 		t.Fatalf("publishing the servers: %v", err)
@@ -128,7 +128,7 @@ func caHeadDoc(t *testing.T, was CAMove) policydoc.Doc {
 	t.Helper()
 	_, macKey := ed25519Signer(t)
 	_, phoneKey := ed25519Signer(t)
-	_, readKey := ed25519Signer(t)
+	_, readKey := p384Signer(t)
 	return policydoc.Doc{
 		Tenant: tenant, Version: 2, Previous: "sha256:" + strings.Repeat("a", 64), Expires: 2_000_000_000,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: macKey, Label: "mac", Kind: "software"},
@@ -137,7 +137,7 @@ func caHeadDoc(t *testing.T, was CAMove) policydoc.Doc {
 		RoutineCA:         keyLine(was.CA),
 		RoutineCAOperator: names.OperatorCustomer,
 		CAHost:            policydoc.CAHost{Name: was.Name, RelayKey: keyLine(was.Relay)},
-		SyncKeys:          policydoc.NewList(keyLineOf(t)),
+		SyncKeys:          policydoc.NewList(p384LineOf(t)),
 		RoutineSyncHours:  24,
 		Hosts:             entries(t, policydoc.Entry[policydoc.Host]{Name: was.Name, Value: policydoc.Host{Target: "root@" + was.Name}}),
 	}
@@ -172,7 +172,7 @@ func TestOnlyCADiffersRefusesWhatTheMoveWouldSignBesidesTheCA(t *testing.T) {
 		}},
 		{name: "a key require 2", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.AdminThreshold = 2 }},
 		{name: "a coordinator that offers a new narrowing key", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.NarrowingKey = keyLineOf(t) }},
-		{name: "a coordinator that rotated its sync keys", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.SyncKeys = policydoc.NewList(keyLineOf(t)) }},
+		{name: "a coordinator that rotated its sync keys", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) { d.SyncKeys = policydoc.NewList(p384LineOf(t)) }},
 		{name: "a move that also changes the sync hours", wantErr: ErrCAMoveDiffers, edit: func(d *policydoc.Doc) {
 			*d = withCA(*d, moved)
 			d.RoutineSyncHours = 12

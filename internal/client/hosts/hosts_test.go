@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 )
 
 func line(t *testing.T, pub any) string {
@@ -31,6 +32,11 @@ func line(t *testing.T, pub any) string {
 func ed25519Line(t *testing.T, n byte) string {
 	t.Helper()
 	return line(t, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{n}, ed25519.SeedSize)).Public())
+}
+
+func p384Line(n byte) string {
+	s := sshsigtest.P384(fmt.Sprint("tlmaccess hosts test key ", n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
 }
 
 func ecdsaLine(t *testing.T) string {
@@ -60,7 +66,7 @@ func entry(name, key, pin, reportKey, extra string) string {
 }
 
 func TestLoadRefuses(t *testing.T) {
-	a, ra, b, rb := ed25519Line(t, 1), ed25519Line(t, 11), ed25519Line(t, 2), ed25519Line(t, 12)
+	a, ra, b, rb := ed25519Line(t, 1), p384Line(11), ed25519Line(t, 2), p384Line(12)
 	d := ecdsaLine(t)
 	delegate := func(line string) string { return fmt.Sprintf(`"delegate_key":%q,`, line) }
 	rows := []struct {
@@ -73,12 +79,11 @@ func TestLoadRefuses(t *testing.T) {
 		{"a pin that is not 1 of the 5", fileOf(entry("web", a, "trusted", ra, "")), "not known-hosts"},
 		{"a host name with an upper-case letter", fileOf(entry("Web", a, "known-hosts", ra, "")), "host name"},
 		{"a key that is not ssh-ed25519", fileOf(entry("web", ecdsaLine(t), "known-hosts", ra, "")), "key: it is a"},
-		{"a report_key that is not ssh-ed25519", fileOf(entry("web", a, "known-hosts", ecdsaLine(t), "")), "report_key: it is a"},
+		{"a report_key of another type than a report key's", fileOf(entry("web", a, "known-hosts", ecdsaLine(t), "")), "report_key: it is a"},
 		{"a host_cert on a first-use pin", fileOf(entry("web", a, "first-use", ra, `"host_cert":"c",`)), "does not vouch"},
 		// The clone's line differs by a comment, so a compare of the lines and not of the keys would let it through.
 		{"a key that another host holds", fileOf(entry("db", a, "known-hosts", ra, ""), entry("web", a+" clone", "fingerprint", rb, "")), "same key"},
 		{"a report_key that another host holds", fileOf(entry("db", a, "known-hosts", ra, ""), entry("web", b, "fingerprint", ra+" clone", "")), "same key"},
-		{"a report_key equal to the host's own key", fileOf(entry("db", a, "known-hosts", a, "")), "same key as its key"},
 		{"a first-use record with no report_key", fileOf(entry("db", a, "first-use", "", "")), "no report_key"},
 		{"a fingerprint record with no report_key and no key_doc to hold its floor", fileOf(entry("db", a, "fingerprint", "", "")), "no key_doc"},
 		{"a delegate_key that is an ed25519 key", fileOf(entry("web", a, "known-hosts", ra, delegate(ed25519Line(t, 21)))), "delegate_key: it is a"},
@@ -104,7 +109,7 @@ func TestLoadOfMissingFileHoldsNoHosts(t *testing.T) {
 }
 
 func TestSaveWritesCanonicalJSONAt0600ThatLoadReadsBack(t *testing.T) {
-	a, ra, b, rb, c, rc := ed25519Line(t, 1), ed25519Line(t, 11), ed25519Line(t, 2), ed25519Line(t, 12), ed25519Line(t, 3), ed25519Line(t, 13)
+	a, ra, b, rb, c, rc := ed25519Line(t, 1), p384Line(11), ed25519Line(t, 2), p384Line(12), ed25519Line(t, 3), p384Line(13)
 	d, e := ecdsaLine(t), ed25519Line(t, 4)
 	h := Hosts{
 		"web": {Key: a, ReportKey: ra, Pin: PinKnownHosts, EnrolledAt: 7, KeyDoc: &KeptKeyDoc{Doc: "doc", Sig: "sig", Floor: 9}, HostCert: "cert", DelegateKey: d},

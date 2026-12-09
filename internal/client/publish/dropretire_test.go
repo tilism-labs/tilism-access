@@ -77,7 +77,7 @@ func newDropWorld(t *testing.T) *dropWorld {
 func newDropWorldAt1(t *testing.T) *dropWorld {
 	t.Helper()
 	dw := &dropWorld{revokeWorld: newRevokeWorld(t), otherTenant: "9f1d3c5e-7a2b-4c6d-8e0f-123456789abc"}
-	dw.k, dw.kLine = ed25519Signer(t)
+	dw.k, dw.kLine = p384Signer(t)
 	dw.d1a, dw.d1aLine = ed25519Signer(t)
 	_, dw.d1bLine = ed25519Signer(t)
 	dw.d2a, dw.d2aLine = ed25519Signer(t)

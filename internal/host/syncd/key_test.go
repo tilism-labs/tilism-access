@@ -29,8 +29,11 @@ func pemOf(t *testing.T, key any) []byte {
 
 // Sync keeps the key it has because apply's report binds it, and refuses a key of another type rather than replace it.
 func TestSyncKeepsItsKeyAndMakesKeyPubFromIt(t *testing.T) {
+	kept, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	seed := sha256.Sum256([]byte("syncd test key"))
-	kept := ed25519.NewKeyFromSeed(seed[:])
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -39,13 +42,14 @@ func TestSyncKeepsItsKeyAndMakesKeyPubFromIt(t *testing.T) {
 		name   string
 		key    []byte
 		pub    string
-		want   ed25519.PrivateKey
+		want   *ecdsa.PrivateKey
 		reused bool
 		err    error
 	}{
 		{"a key and a key.pub of another key", pemOf(t, kept), testKeyLine + "\n", kept, true, nil},
 		{"no key yet", nil, "", nil, false, nil},
-		{"an ECDSA key", pemOf(t, ec), "", nil, false, ErrKey},
+		{"a P-256 key", pemOf(t, ec), "", nil, false, ErrKey},
+		{"an ed25519 key", pemOf(t, ed25519.NewKeyFromSeed(seed[:])), "", nil, false, ErrKey},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

@@ -31,18 +31,6 @@ var signerCorpusIDs = []string{
 	"sign-message-accept-host-role-removal-widens",
 	"sign-message-accept-policy-next",
 	"sign-message-refuse-held-tenant-version-1",
-	"sign-move-publish-accept-old-key-signs",
-	"sign-move-publish-refuse-admin-threshold-2",
-	"sign-move-publish-refuse-head-not-previous",
-	"sign-move-publish-refuse-head-not-version-below",
-	"sign-move-publish-refuse-head-other-tenant",
-	"sign-move-publish-refuse-helper-key-in-head",
-	"sign-move-publish-refuse-helper-key-not-admin",
-	"sign-move-publish-refuse-helper-key-recovery",
-	"sign-move-publish-refuse-key-list-not-the-policys",
-	"sign-move-publish-refuse-policy-not-head-plus-helper-key",
-	"sign-move-publish-refuse-signer-not-old",
-	"sign-move-publish-refuse-version-1",
 	"sign-publish-accept-bundle-host-key",
 	"sign-publish-accept-carry-agents-pair-after-entry-pair",
 	"sign-publish-accept-carry-headline-dropped-carried-entry",
@@ -108,23 +96,6 @@ var signerCorpusIDs = []string{
 const reasonCarry = "Carry"
 
 var errCarryOrder = errors.New("the dropped keys' records are in an order that Publish never frames")
-
-// moveCorpusIDs are the cases of sign-move-publish, which this package does not call yet. A case that is not listed here is
-// run, so a new move case fails until it is listed or implemented.
-var moveCorpusIDs = []string{
-	"sign-move-publish-accept-old-key-signs",
-	"sign-move-publish-refuse-admin-threshold-2",
-	"sign-move-publish-refuse-head-not-previous",
-	"sign-move-publish-refuse-head-not-version-below",
-	"sign-move-publish-refuse-head-other-tenant",
-	"sign-move-publish-refuse-helper-key-in-head",
-	"sign-move-publish-refuse-helper-key-not-admin",
-	"sign-move-publish-refuse-helper-key-recovery",
-	"sign-move-publish-refuse-key-list-not-the-policys",
-	"sign-move-publish-refuse-policy-not-head-plus-helper-key",
-	"sign-move-publish-refuse-signer-not-old",
-	"sign-move-publish-refuse-version-1",
-}
 
 var corpusReasons = map[string]error{"Shape": ErrShape, "PlainSSHSIG": ErrPlainSSHSIG}
 
@@ -334,9 +305,6 @@ func TestTheSignerCorpusHoldsGoToTheVerdictOfEachCase(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.ID, func(t *testing.T) {
-			if slices.Contains(moveCorpusIDs, c.ID) {
-				t.Skip("sign-move-publish is not called here yet, which the CLI half of access#1128 builds and which retires this skip")
-			}
 			if baseline := c.File("baseline"); baseline != nil {
 				holdBaseline(t, baseline)
 			}

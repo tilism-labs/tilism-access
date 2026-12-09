@@ -78,12 +78,17 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 			a := newAddWorld(t)
 			a.admin.Terminal = false
 			if tc.policy != "" {
-				a.writePolicy(t, addPolicy+"break_glass: ["+emergencyKey(t)+"]\n")
+				// The head holds the break-glass key before the join, because a join that adds one is ErrAdminChange.
+				breakGlass := "break_glass: [" + emergencyKey(t) + "]\n"
+				if _, err := a.publishFile(t, "hosts: {}\n"+breakGlass); err != nil {
+					t.Fatalf("publishing the break-glass key: %v\n%s", err, a.out)
+				}
+				a.writePolicy(t, addPolicy+breakGlass)
 			}
 			var replaced string
 			if tc.oldRecord {
 				oldKey, _ := ed25519Signer(t)
-				a.saveStore(t, hosts.Hosts{"web1": {Key: lineOf(oldKey.PublicKey()), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
+				a.saveStore(t, hosts.Hosts{"web1": {Key: lineOf(oldKey.PublicKey()), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
 				replaced = "This replaces this device's old record of web1, which pinned " + ssh.FingerprintSHA256(oldKey.PublicKey()) + "."
 			}
 			j := a.joinOf(t)

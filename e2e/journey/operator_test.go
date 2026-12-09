@@ -1,10 +1,8 @@
 package journey
 
 import (
-	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,52 +13,16 @@ const (
 	testURL    = "https://10.1.2.1:8443"
 	testPin    = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testTenant = "6f1c2a9e-0b7d-4c53-9a41-2d8e5f7a1b30"
+
+	// parseSeed is the invite secret of parseToken, which no error may hold.
+	parseSeed = "0101010101010101010101010101010101010101010101010101010101010101"
 )
 
-type fakeCoordinator struct {
-	out  string
-	args []string
-}
-
-func (f *fakeCoordinator) URL() string     { return testURL }
-func (f *fakeCoordinator) Pin() string     { return testPin }
-func (f *fakeCoordinator) KEKFile() string { return "/work/kek" }
-func (f *fakeCoordinator) Command(_ context.Context, args ...string) ([]byte, error) {
-	f.args = args
-	return []byte(f.out), nil
-}
-
-func TestCreateTenantReturnsAnAccountThatTilismReads(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		out     string
-		keys    []string
-		wantErr bool
-	}{
-		{"a tenant", "created tenant " + testTenant + "\n", []string{"ssh-ed25519 AAAA one", "ssh-ed25519 BBBB two"}, false},
-		{"output that is not the tenant's id line", "ok\n", []string{"ssh-ed25519 AAAA one"}, true},
-		{"an id that is not a UUID", "created tenant not-a-uuid\n", []string{"ssh-ed25519 AAAA one"}, true},
-		{"no anchor key", "created tenant " + testTenant + "\n", nil, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := &fakeCoordinator{out: c.out}
-			acct, err := CreateTenant(t.Context(), f, "acme", c.keys...)
-			if (err != nil) != c.wantErr {
-				t.Fatalf("CreateTenant returned %v, want error %v", err, c.wantErr)
-			}
-			if c.wantErr {
-				return
-			}
-			if want := (keys.Account{Tenant: testTenant, URL: testURL, Pin: testPin}); acct != want {
-				t.Errorf("account = %+v, want %+v", acct, want)
-			}
-			want := []string{"tenant", "create", "--kek", "/work/kek", "--name", "acme", "--anchor-key", c.keys[0], "--anchor-key", c.keys[1]}
-			if !slices.Equal(f.args, want) {
-				t.Errorf("Command got %q, want %q", f.args, want)
-			}
-		})
-	}
-}
+var parseToken = strings.Join([]string{
+	"tlmaccess-join-v2", "build-agent", testTenant, testURL, testPin, "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+	"c1c1d219cf90f047584e73d64972ac013fa66d395950607ecc22efabe065bdfa", parseSeed, "3",
+	"sha256:abababababababababababababababababababababababababababababababab",
+}, " ")
 
 func TestWriteTokenWritesThe3WordsOnceAndForOwnerOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "account.token")

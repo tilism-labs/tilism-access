@@ -16,7 +16,7 @@ func TestHoldAgentKeyStartsNoHolderForAFileItMayNotUse(t *testing.T) {
 		{
 			name: "a key file of another key than the record's", wantErr: "not the key that the agent's record names",
 			setup: func(t *testing.T, r *loginRig, path string) {
-				priv, _ := newReadKeyPair(t)
+				priv, _ := newLoginKeyPair(t)
 				writeFile(t, path, string(sealedKeyFile(t, r.store, priv)))
 			},
 		},
@@ -26,7 +26,7 @@ func TestHoldAgentKeyStartsNoHolderForAFileItMayNotUse(t *testing.T) {
 			r := newLoginRig(t, tierSecretService)
 			path := r.path("agent-key.sealed")
 			tc.setup(t, r, path)
-			_, recorded := newReadKeyPair(t)
+			_, recorded := newLoginKeyPair(t)
 			before := r.files(t)
 
 			got, err := r.admin.HoldAgentKey(t.Context(), r.sock, path, r.store, recorded, true)

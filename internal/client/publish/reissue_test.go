@@ -55,12 +55,12 @@ func reissueWorld(t *testing.T) *world {
 	if err := w.publish(t); err != nil {
 		t.Fatalf("the first publish: %v", err)
 	}
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	store := hosts.Hosts{}
 	for host, pin := range map[string]hosts.Pin{"web": hosts.PinKnownHosts, "db": hosts.PinFirstUse, "old": hosts.PinKnownHosts} {
 		signer, line := ed25519Signer(t)
-		store[host] = hosts.Host{Key: line, ReportKey: keyLineOf(t), Pin: pin, EnrolledAt: 1}
+		store[host] = hosts.Host{Key: line, ReportKey: p384LineOf(t), Pin: pin, EnrolledAt: 1}
 		if host == "old" {
 			old := store[host]
 			old.HostCert = hostCertLine(t, signer.PublicKey())
@@ -79,10 +79,10 @@ func reissueWorld(t *testing.T) *world {
 
 func TestALaterPublishReissuesOnlyCertificatesItCanCheck(t *testing.T) {
 	t.Parallel()
-	certifiesReportKey := func(store hosts.Hosts, doc policydoc.Doc, now time.Time) (map[string]*ssh.Certificate, error) {
+	certifiesAnotherKey := func(store hosts.Hosts, doc policydoc.Doc, now time.Time) (map[string]*ssh.Certificate, error) {
 		swapped := maps.Clone(store)
 		web := swapped["web"]
-		web.Key, web.ReportKey = web.ReportKey, web.Key
+		_, web.Key = ed25519Signer(t)
 		swapped["web"] = web
 		return hosts.BuildCerts(swapped, doc, now)
 	}
@@ -96,7 +96,7 @@ func TestALaterPublishReissuesOnlyCertificatesItCanCheck(t *testing.T) {
 		asked   []string
 		clamped bool
 	}{
-		{"a certificate of another key than the pinned one is refused", DefaultLife, "", certifiesReportKey, "certifies another key", []string{"sign-host-certs"}, false},
+		{"a certificate of another key than the pinned one is refused", DefaultLife, "", certifiesAnotherKey, "certifies another key", []string{"sign-host-certs"}, false},
 		{"a failed sign-host-certs ends the publish", DefaultLife, signertest.FaultFail, nil, "signing the host certificates", []string{"sign-host-certs"}, false},
 		{"a failed sign-publish with no certificate to reissue ends the publish", DefaultLife, signertest.FaultFail, noCerts, "signing this policy", []string{"sign-publish"}, false},
 		{"a certificate ends with the policy", DefaultLife, "", nil, "", []string{"sign-host-certs", "sign-publish"}, false},

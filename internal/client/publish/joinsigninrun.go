@@ -25,15 +25,9 @@ const (
 	signinStopShowCode      = "show-code"
 )
 
-// signinConfirmDiffers is its own `input_result` word, not the `scan_result` or `code_result` one, because the app says
-// another thing than for a role-swap code that differs.
-const signinConfirmDiffers = "confirm-differs"
-
 var (
 	errSigninNotStored    = errors.New("the coordination service holds no join request of this device's, so nothing was revealed. Start the sign-in again")
 	errSigninOtherRequest = errors.New("the coordination service served another join request under this device's request ID, which only a service that lies does, so nothing was revealed")
-	errConfirmDiffers     = errors.New("that is not the confirmation code that your other device shows. Check it on that device and enter it again")
-	errConfirmTypo        = errors.New("that is not a confirmation code. Check it on your other device and enter it again")
 	errSigninSwapDiffers  = errors.New("the code in the QR code that was scanned is not the code that this device shows, so no proof was sent. Reject this request on the other device and sign in again")
 )
 
@@ -172,62 +166,45 @@ func (r *signinRun) revealOnce(ctx context.Context, served *ownerv1.StoredJoinRe
 }
 
 // input sends the camera's bytes with 8 fields to the role swap ([signinRun.swap]) and every other input to the confirmation,
-// which the signer reads when it can ([signinRun.confirm]). The run's own reading of the owner's typed line or scan is the
-// judge only for a signer that reads none.
+// which only the signer reads ([signinRun.confirm]). The run never judges a typed line, because a code that the owner typed
+// into `tilism` is one that the coordinator can compute.
 func (r signinRun) input(ctx context.Context, revealed bool) error {
 	view, err := r.rec.View()
 	if err != nil {
 		return err
 	}
-	conf, err := view.ConfirmReader(r.rec.End())
-	if err != nil {
-		return err
-	}
-	defer conf.Forget()
 	f := r.in.SigninJoin
-	now := r.p.Admin.Now()
-	var judged error
 	switch {
 	case f.ScanStdin || f.ScanFile != "":
 		scan, err := localstate.ReadOwnerInput(r.p.Admin.In, f.ScanStdin, f.ScanFile, "the scan", "nothing was taken", join.ReadScanInput)
 		if err != nil {
 			return err
 		}
-		judged = conf.MatchScan(scan, now)
-		var refused *agentdoc.PayloadError
-		if errors.As(judged, &refused) && refused.ForOtherReader {
-			return r.swap(ctx, view, scan)
-		}
-	case f.CodeStdin || f.CodeFile != "":
-		typed, err := localstate.ReadOwnerInput(r.p.Admin.In, f.CodeStdin, f.CodeFile, "the code that was typed", "nothing was taken", localstate.ReadCodeInput)
+		swap, err := r.isSwapScan(view, scan)
 		if err != nil {
 			return err
 		}
-		judged = conf.Match(typed, now)
+		if swap {
+			return r.swap(ctx, view, scan)
+		}
+	case f.CodeStdin || f.CodeFile != "":
+		if _, err := localstate.ReadOwnerInput(r.p.Admin.In, f.CodeStdin, f.CodeFile, "the code that was typed", "nothing was taken", localstate.ReadCodeInput); err != nil {
+			return err
+		}
 	case revealed:
 		return r.showCode(view, "", "", nil)
-	default:
-		judged = errNoOwnerInput
 	}
-	return r.confirm(ctx, view, judged)
+	return r.confirm(ctx, view)
 }
 
-func (r signinRun) confirmed(ctx context.Context, view join.SigninView, err error) error {
-	var refused *agentdoc.PayloadError
-	switch {
-	case err == nil:
-		return r.matched(ctx)
-	case errors.Is(err, join.ErrSigninEnded):
-		return r.end(join.SigninEndRunEnded, nil)
-	case errors.As(err, &refused):
-		reason, line := payloadReason(refused)
-		return r.showCode(view, scanPayloadRefused, reason, line)
-	case errors.Is(err, agentdoc.ErrTypo):
-		return r.showCode(view, DeviceCodeTypo, "", errConfirmTypo)
-	case errors.Is(err, join.ErrConfirmDiffers):
-		return r.showCode(view, signinConfirmDiffers, "", errConfirmDiffers)
+func (r signinRun) isSwapScan(view join.SigninView, scan []byte) (bool, error) {
+	conf, err := view.ConfirmReader(r.rec.End())
+	if err != nil {
+		return false, err
 	}
-	return err
+	defer conf.Forget()
+	var refused *agentdoc.PayloadError
+	return errors.As(conf.MatchScan(scan, r.p.Admin.Now()), &refused) && refused.ForOtherReader, nil
 }
 
 // swap sends the proof with ProveJoinRequest only when the code in the approver's payload is this device's own. The secret is

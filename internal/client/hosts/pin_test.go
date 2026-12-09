@@ -19,7 +19,7 @@ func pub(t *testing.T, line string) ssh.PublicKey {
 
 func pinned(t *testing.T, name string, n byte, pin Pin) Hosts {
 	t.Helper()
-	return Hosts{name: {Key: ed25519Line(t, n), ReportKey: ed25519Line(t, n+100), Pin: pin}}
+	return Hosts{name: {Key: ed25519Line(t, n), ReportKey: p384Line(n + 100), Pin: pin}}
 }
 
 func answer(typed string, err error) Ask { return func() (string, error) { return typed, err } }
@@ -41,9 +41,9 @@ func TestDecideRefusesAKeyItMustNotTrust(t *testing.T) {
 		{"a key that another host holds, though the fingerprint is right", pinned(t, "db", 1, PinKnownHosts), Seen{Key: keyA, KnownHosts: KnownHostsAuthenticated, Fingerprint: ssh.FingerprintSHA256(keyA)}, answer("", nil), ErrHeldByOther},
 		{"a key that another host holds, though a join's code bound it", pinned(t, "db", 1, PinCode), Seen{Key: keyA, Code: true}, nil, ErrHeldByOther},
 		{"a store whose duplicate key hides the host that holds this one", Hosts{
-			"a": {Key: ed25519Line(t, 1), ReportKey: ed25519Line(t, 101), Pin: PinKnownHosts},
-			"b": {Key: ed25519Line(t, 1), ReportKey: ed25519Line(t, 102), Pin: PinKnownHosts},
-			"z": {Key: ed25519Line(t, 3), ReportKey: ed25519Line(t, 103), Pin: PinKnownHosts},
+			"a": {Key: ed25519Line(t, 1), ReportKey: p384Line(101), Pin: PinKnownHosts},
+			"b": {Key: ed25519Line(t, 1), ReportKey: p384Line(102), Pin: PinKnownHosts},
+			"z": {Key: ed25519Line(t, 3), ReportKey: p384Line(103), Pin: PinKnownHosts},
 		}, Seen{Key: pub(t, ed25519Line(t, 3)), KnownHosts: KnownHostsAuthenticated}, answer("", nil), ErrInvalid},
 		{"nothing vouches and nobody can be asked", nil, Seen{Key: keyA, KnownHosts: KnownHostsAbsent}, nil, ErrNoTerminal},
 		{"a terminal that fails", nil, Seen{Key: keyA, KnownHosts: KnownHostsAbsent}, answer("", errAsk), errAsk},

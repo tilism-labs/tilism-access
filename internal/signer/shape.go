@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/bundletie"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/bundle/tie"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -131,7 +131,7 @@ func checkHostKey(doc policydoc.Doc, k Document, seen map[string]bool) error {
 	if err != nil {
 		return fmt.Errorf("%w: a host key document: %w", ErrShape, err)
 	}
-	if err := bundletie.CheckOfPolicy(doc, "a host key document", kd.Tenant, kd.Host); err != nil {
+	if err := tie.CheckOfPolicy(doc, "a host key document", kd.Tenant, kd.Host); err != nil {
 		return err
 	}
 	return claimServer(seen, "host key document", kd.Host)
@@ -147,6 +147,6 @@ func claimServer(seen map[string]bool, kind, server string) error {
 	return nil
 }
 
-// CheckBundleTie holds the grants document g to be the policy's. The rule is [bundletie.Check], which the host links without this
+// CheckBundleTie holds the grants document g to be the policy's. The rule is [tie.Check], which the host links without this
 // package, and the error is [ErrShape].
-func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error { return bundletie.Check(doc, g) }
+func CheckBundleTie(doc policydoc.Doc, g bundle.Grants) error { return tie.Check(doc, g) }

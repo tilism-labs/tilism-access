@@ -115,7 +115,9 @@ func newDelegatedWith(t *testing.T, admins []ssh.Signer, command func(keys int) 
 	r.anchored(policydoc.Anchor{Keys: lines, Threshold: int(d.head.AdminThreshold), Version: firstPolicy, Hash: policydoc.Hash(raw)}) //nolint:gosec // a threshold of at most 15
 	must(t, r.store().SetAccounts(t.Context(), accounts.Record{Created: []string{deploy}}))
 	r.accts.have[deploy] = true
-	_, _, err = r.apply(Options{}, r.doc(1, "", d.tied))
+	first := r.doc(1, "", d.tied)
+	r.enrolFor(first)
+	_, _, err = r.apply(Options{}, first)
 	must(t, err)
 	d.b.putPolicy(firstPolicy, signed)
 	d.b.putMarker(firstPolicy)
@@ -525,7 +527,7 @@ func TestTheSignerJournalsARequestThroughAFaultAfterItsSignature(t *testing.T) {
 
 func TestTheSignerReadsEachRunFactFromTheHost(t *testing.T) {
 	withSync := func(d *policydoc.Doc) {
-		d.SyncKeys, d.RoutineSyncHours = policydoc.NewList(line(signer(t, "sync").PublicKey())), 24
+		d.SyncKeys, d.RoutineSyncHours = policydoc.NewList(line(p384Signer("sync").PublicKey())), 24
 	}
 	for _, c := range []struct {
 		name string

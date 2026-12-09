@@ -50,7 +50,7 @@ func (f *coordinatorFake) reportsUnderAnotherKey(t *testing.T, host string) {
 		t.Fatal(err)
 	}
 	f.hostKeys = map[string]*commonv1.Signed{host: doc}
-	f.reportKeys[host], _ = ed25519Signer(t)
+	f.reportKeys[host], _ = p384Signer(t)
 }
 
 func (w *world) lists(recs ...*commonv1.Entry) {

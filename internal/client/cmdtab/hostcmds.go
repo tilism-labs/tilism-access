@@ -43,9 +43,10 @@ func hostSetupRootHandler(ctx context.Context, c *Call) error {
 }
 
 // hostInstallCommandHandler is `tilism host install-command [--json] [--os OS]`. The command holds only the installer
-// that this build pins and this device's account, so it reads state.json without a lock. A device with no account and
-// a build that pins no installer exit 1 and print nothing on stdout.
-func hostInstallCommandHandler(_ context.Context, c *Call) error {
+// that this build pins, this device's coordinator and the account check of the last verified head, so it reads them
+// without a lock or the network. A device with no account or no usable stored head, and a build that pins no installer,
+// exit 1 and print nothing on stdout.
+func hostInstallCommandHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
 		return &ExitError{ExitUsage, errors.New("host install-command takes no arguments. Run tilism help host install-command for its form")}
 	}
@@ -57,18 +58,23 @@ func hostInstallCommandHandler(_ context.Context, c *Call) error {
 	if err != nil {
 		return &ExitError{ExitUsage, err}
 	}
-	_, state, err := c.adminFor().Owner()
+	admin := c.adminFor()
+	paths, state, err := admin.Owner()
 	if err != nil {
 		return err
 	}
 	if state.Tenant == "" {
 		return keys.ErrNoAccount
 	}
+	account, err := publish.Publisher{Admin: admin}.StoredAccountCheck(ctx, paths)
+	if err != nil {
+		return err
+	}
 	installer, err := packaging.PinnedInstaller()
 	if err != nil {
 		return err
 	}
-	command := packaging.InstallCommand(installer, check, state.CoordinatorURL, state.CoordinatorPin)
+	command := packaging.InstallCommand(installer, check, state.CoordinatorURL, state.CoordinatorPin, account)
 	if c.Has("json") {
 		return jsondoc.Write(c.Stdout, struct {
 			V       int    `json:"v"`

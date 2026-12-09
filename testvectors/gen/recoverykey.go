@@ -29,9 +29,10 @@ type recoveryRow struct {
 }
 
 var recoveryRows = []recoveryRow{
-	{id: "recoverykey-accept-ed25519", keyArgs: []string{"-t", "ed25519"}, passphrase: recoveryPassphrase},
+	{id: "recoverykey-accept-p384", keyArgs: []string{"-t", "ecdsa", "-b", "384"}, passphrase: recoveryPassphrase},
 	{id: "recoverykey-accept-p256", keyArgs: []string{"-t", "ecdsa", "-b", "256"}, passphrase: recoveryPassphrase},
-	{id: "recoverykey-refuse-unencrypted", keyArgs: []string{"-t", "ed25519"}, reason: "Unencrypted"},
+	{id: "recoverykey-refuse-ed25519", keyArgs: []string{"-t", "ed25519"}, passphrase: recoveryPassphrase, reason: "Type"},
+	{id: "recoverykey-refuse-unencrypted", keyArgs: []string{"-t", "ecdsa", "-b", "384"}, reason: "Unencrypted"},
 }
 
 // recoverykey makes each key with ssh-keygen and a random salt, so a case keeps the files that it was made with.

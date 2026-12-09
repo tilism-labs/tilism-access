@@ -4,7 +4,9 @@
 package archivetest
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"maps"
 	"slices"
 	"strings"
@@ -36,7 +38,17 @@ const farFuture = 4_102_444_800
 // so no signer leaves the gate.
 func Sign(tb testing.TB, n byte, namespace string, payload []byte) []byte {
 	tb.Helper()
-	sig, err := sshsig.Sign(signer(tb, n), namespace, payload)
+	return signWith(tb, signer(tb, n), namespace, payload)
+}
+
+func ReportSign(tb testing.TB, n byte, namespace string, payload []byte) []byte {
+	tb.Helper()
+	return signWith(tb, reportSigner(tb, n), namespace, payload)
+}
+
+func signWith(tb testing.TB, s ssh.Signer, namespace string, payload []byte) []byte {
+	tb.Helper()
+	sig, err := sshsig.Sign(s, namespace, payload)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -46,6 +58,11 @@ func Sign(tb testing.TB, n byte, namespace string, payload []byte) []byte {
 func PublicKey(tb testing.TB, n byte) ssh.PublicKey {
 	tb.Helper()
 	return signer(tb, n).PublicKey()
+}
+
+func ReportPublicKey(tb testing.TB, n byte) ssh.PublicKey {
+	tb.Helper()
+	return reportSigner(tb, n).PublicKey()
 }
 
 func signer(tb testing.TB, n byte) ssh.Signer {
@@ -59,9 +76,32 @@ func signer(tb testing.TB, n byte) ssh.Signer {
 	return s
 }
 
+func reportSigner(tb testing.TB, n byte) ssh.Signer {
+	tb.Helper()
+	scalar := make([]byte, 48)
+	scalar[0], scalar[1], scalar[47] = n, 'r', 1
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(k)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return s
+}
+
 func Key(tb testing.TB, n byte) (line, fingerprint string) {
 	tb.Helper()
-	pub := PublicKey(tb, n)
+	return lineOf(PublicKey(tb, n))
+}
+
+func ReportKey(tb testing.TB, n byte) (line, fingerprint string) {
+	tb.Helper()
+	return lineOf(ReportPublicKey(tb, n))
+}
+
+func lineOf(pub ssh.PublicKey) (line, fingerprint string) {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), ssh.FingerprintSHA256(pub)
 }
 

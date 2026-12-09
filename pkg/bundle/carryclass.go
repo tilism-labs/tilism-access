@@ -4,9 +4,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
-// A scope reads of an entry only its kind, its CA's blob and secret, its key's secret, its principal and that principal's account,
-// its ID, and whether a serial lacks `not_after`, so a run judges 1 entry of each class of entries that differ only in values no
-// scope holds.
+// A scope reads each value of an entry only by asking whether a set of its document holds it, so 2 entries that differ only in
+// values that none of a run's scopes holds get the same answer. The run therefore judges 1 entry of each such class in place of
+// every entry.
 
 // classUniverse is every value of an entry that some scope of a run holds in a set that it reads an entry by, by kind of
 // value.

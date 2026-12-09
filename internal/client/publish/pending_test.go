@@ -33,7 +33,7 @@ func (f *coordinatorFake) ListJoinRequests(context.Context, *ownerv1.ListJoinReq
 func (w *inviteWorld) signedJoinRequest(t *testing.T, head policydoc.Parsed, edit func(*agentdoc.JoinRequest), signedBy ssh.Signer) (*ownerv1.StoredJoinRequest, agentdoc.JoinRequest) {
 	t.Helper()
 	key, keyLine := ed25519Signer(t)
-	_, readLine := ed25519Signer(t)
+	_, readLine := p384Signer(t)
 	r := agentdoc.JoinRequest{
 		Commit: strings.Repeat("ab", 32), Head: head.Hash(), Key: keyLine, Kind: "software", Label: "phone", ReadKey: readLine,
 		RequestID: strings.Repeat("2f", 16), SealKey: sealKeyNamed(t, "joiner"), Tenant: tenant,

@@ -20,6 +20,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 )
 
 const (
@@ -38,6 +39,11 @@ func testKey(n int) string {
 		panic(err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " k" + strconv.Itoa(n)
+}
+
+func testSyncKey(n int) string {
+	s := sshsigtest.P384("tlmaccess bundle test sync key " + strconv.Itoa(n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey()))) + " s" + strconv.Itoa(n)
 }
 
 func testECDSAKey() string {
@@ -118,7 +124,7 @@ func baseGrants() Grants {
 		Agents:       ents(Entry[Agent]{Name: "agent-m", Value: Agent{Keys: NewList(testKey(4))}}),
 		RoutineCA:    testKey(5),
 		NarrowingKey: testKey(6),
-		SyncKeys:     NewList(testKey(7)), RoutineSyncHours: 24,
+		SyncKeys:     NewList(testSyncKey(7)), RoutineSyncHours: 24,
 		Delegations: ents(Entry[Delegation]{Name: "ci", Value: Delegation{
 			Keys: NewList(testKey(8), testKey(9)), Quorum: 2, Expires: 4_000_000_000,
 			Scope: DelegationScope{
@@ -267,7 +273,7 @@ func TestParseRefusesAGrantsDocumentThatBreaksARule(t *testing.T) {
 		{"a recovery key named twice", func(g *Grants) { g.RecoveryKeys = NewList(testKey(1), testKey(1)) }, ErrKey, "repeats an earlier recovery key"},
 		{"a comma in the comment of a key", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+" a,b", testKey(2)) }, ErrKey, "or a comma"},
 		{"an admin key line over 1 KiB", func(g *Grants) { g.AdminKeys = NewList(testKey(1)+strings.Repeat("c", 1100), testKey(2)) }, ErrKey, "over the"},
-		{"a sync key that is not ed25519", func(g *Grants) { g.SyncKeys = NewList(testECDSAKey()) }, ErrKey, "ed25519"},
+		{"a sync key of another type", func(g *Grants) { g.SyncKeys = NewList(testECDSAKey()) }, ErrKey, "sync key is"},
 		{"an admin key that is also a read key", func(g *Grants) { g.ReadKeys = NewList(testKey(1)) }, ErrKey, "read_keys[0]"},
 		{"an admin key that is also an agent's key", func(g *Grants) {
 			g.Agents = ents(Entry[Agent]{Name: "agent-m", Value: Agent{Keys: NewList(testKey(1))}})
@@ -554,7 +560,7 @@ func TestSudoCommandsAreLiteralAbsolutePaths(t *testing.T) {
 		c := "/usr/bin/x a" + string([]byte{byte(b)}) + "b"
 		printableByte := b >= 0x20 && b <= 0x7e
 		want := printableByte && !strings.ContainsRune(refused, rune(b))
-		if got := validCommand(c); got != want {
+		if got := ValidCommand(c); got != want {
 			t.Errorf("byte %#02x in %q: accepted = %v, want %v", b, c, got, want)
 		}
 	}
@@ -576,7 +582,7 @@ func TestSudoCommandsAreLiteralAbsolutePaths(t *testing.T) {
 		{"a non-ASCII character", "/usr/bin/id é", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			if got := validCommand(row.in); got != row.ok {
+			if got := ValidCommand(row.in); got != row.ok {
 				t.Errorf("%q: got %v, want %v", row.in, got, row.ok)
 			}
 		})

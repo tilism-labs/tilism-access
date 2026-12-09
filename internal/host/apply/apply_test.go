@@ -95,7 +95,7 @@ func TestAPublishWidensUnlessEveryLineWasLiveAndNoRevocationLifted(t *testing.T)
 		return inWith(agent, nil, add, accounts...)
 	}
 	in := func(revoke ssh.PublicKey, accounts ...string) render.Input { return inFor(bot, revoke, accounts...) }
-	ca := signer(t, "delegation").PublicKey()
+	ca := p384Signer("delegation").PublicKey()
 	delegated := func(g *bundle.Grants) {
 		d, err := bundle.NewEntries(bundle.Entry[bundle.Delegation]{Name: "dev", Value: bundle.Delegation{Keys: bundle.NewList(line(ca)), Quorum: 1,
 			Expires: nowUnix + 86400, Scope: bundle.DelegationScope{Hosts: bundle.NewList(server), Kinds: bundle.NewList("cert")}}})
@@ -475,8 +475,9 @@ func TestAWideningInARunThatCouldNotSetItsRecordAsideHoldsOffTheNarrowingAfterIt
 
 func TestAHostCertificateIsServedOnlyWhenItChecks(t *testing.T) {
 	r := newRig(t)
-	r.enrol()
 	other := signer(t, "other admin")
+	r.admins = []ssh.Signer{r.admin, other}
+	r.enrol()
 	stranger := signer(t, "stranger")
 	type certKey struct{ by, of ssh.Signer }
 	certs := map[certKey]string{}
@@ -537,8 +538,9 @@ func TestAHostCertificateIsServedOnlyWhenItChecks(t *testing.T) {
 
 func TestHealWhenTheLiveLinkIsBrokenServesNoHostCertificateAndSaysWhy(t *testing.T) {
 	r := newRig(t)
-	r.enrol()
 	other := signer(t, "other admin")
+	r.admins = []ssh.Signer{r.admin, other}
+	r.enrol()
 	c := &ssh.Certificate{Key: r.hostKey.PublicKey(), CertType: ssh.HostCert, ValidPrincipals: []string{"s1.example.test"},
 		ValidAfter: nowUnix - 60, ValidBefore: nowUnix + 86400}
 	must(t, c.SignCert(rand.Reader, other))

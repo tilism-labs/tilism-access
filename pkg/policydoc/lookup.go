@@ -252,6 +252,21 @@ func (d Doc) HoldsSecret(key ssh.PublicKey) bool {
 	return slices.ContainsFunc(keyFieldLines(d), func(line string) bool { return secretID(line) == id })
 }
 
+// RevokesHostKey reports whether key is one of the `revoked_host_keys` of d, which no device trusts for any server, compared
+// by wire form. It is the 1 test of that question, so that no site restates it.
+func (d Doc) RevokesHostKey(key ssh.PublicKey) bool {
+	if key == nil {
+		return false
+	}
+	want := string(key.Marshal())
+	for _, line := range d.RevokedHostKeys.All() {
+		if encodingOf(line) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // HoldsBreakGlass reports whether the `break_glass` of d holds a key with the secret of key, as [Doc.HoldsSecret] compares
 // keys. A key in another field is held by [Doc.HoldsSecret] and not by this, which tells a caller that it has another role
 // and so can't be added.
@@ -376,16 +391,16 @@ func (d Doc) ReachesRoot(host, account string) bool {
 // role holds a group that reaches root.
 func (d Doc) RootReaching(host string) map[string]string {
 	h, _ := d.Hosts.Get(host)
-	return d.walkRoot(h, append(documentSeeds(h), d.groupSeeds(h)...))
+	return d.WalkRoot(h, append(DocumentSeeds(h), d.groupSeeds(h)...))
 }
 
 // rootReachingAnywhere returns the accounts that reach root on any host of the document or in the global roles, from the
 // document alone. It leaves out the root-group seeds of [Doc.RootReaching], because a reader never reads that list, so a
 // change to it never refuses a signed document.
 func (d Doc) rootReachingAnywhere() map[string]string {
-	all := d.walkRoot(Host{}, nil)
+	all := d.WalkRoot(Host{}, nil)
 	for h := range d.Hosts.All() {
-		for account, why := range d.walkRoot(h.Value, documentSeeds(h.Value)) {
+		for account, why := range d.WalkRoot(h.Value, DocumentSeeds(h.Value)) {
 			if _, done := all[account]; !done {
 				all[account] = why
 			}
@@ -394,7 +409,7 @@ func (d Doc) rootReachingAnywhere() map[string]string {
 	return all
 }
 
-func documentSeeds(h Host) []names.Seed {
+func DocumentSeeds(h Host) []names.Seed {
 	var seeds []names.Seed
 	if h.RootAccount != "" {
 		seeds = append(seeds, names.Seed{Account: h.RootAccount, Reason: "it is the root account"})
@@ -415,7 +430,7 @@ func (d Doc) groupSeeds(h Host) []names.Seed {
 	return rootgroups.Seeds(rootgroups.Unknown, pairs)
 }
 
-func (d Doc) walkRoot(h Host, seeds []names.Seed) map[string]string {
+func (d Doc) WalkRoot(h Host, seeds []names.Seed) map[string]string {
 	var roles []names.Role
 	for r := range d.RolesOn(h) {
 		walked := names.Role{Name: r.Name, Account: r.Value.Account, Sudo: r.Value.Sudo.Len() > 0}

@@ -6,11 +6,11 @@ The requirement words and the references to the corpus are used as `README.md` s
 
 ## The private key file
 
-The file is an OpenSSH private key in the `openssh-key-v1` format that OpenSSH's `PROTOCOL.key` describes, as `ssh-keygen` writes it, in its PEM armour with the label `OPENSSH PRIVATE KEY`. A reader MUST refuse a file unless every rule below holds. [vector: recoverykey/recoverykey-accept-ed25519] [vector: recoverykey/recoverykey-accept-p256]
+The file is an OpenSSH private key in the `openssh-key-v1` format that OpenSSH's `PROTOCOL.key` describes, as `ssh-keygen` writes it, in its PEM armour with the label `OPENSSH PRIVATE KEY`. A reader MUST refuse a file unless every rule below holds. [vector: recoverykey/recoverykey-accept-p384] [vector: recoverykey/recoverykey-accept-p256]
 
 1. It holds exactly 1 key.
-2. The key is `ssh-ed25519` or `ecdsa-sha2-nistp256`. A software recovery key is never a FIDO key or an RSA key, and a phone writes `ecdsa-sha2-nistp256`, the only type that its signer protocol carries (`signer.md`).
-3. It is encrypted. [vector: recoverykey/recoverykey-refuse-unencrypted] The cipher is `aes256-ctr` and the KDF is `bcrypt`, with a salt of 16 bytes and from 16 to 1,000 rounds. The cap on rounds bounds the work that a file can make a reader do before it asks for anything. A writer MUST use at least 16 rounds, which is OpenSSH's default, and the owner's tool writes 100, as `ssh-keygen -a 100` does. (no vector: a rule of the writer, whose tests are to cover it)
+2. The key is `ecdsa-sha2-nistp384` or `ecdsa-sha2-nistp256`. The owner's tool writes `ecdsa-sha2-nistp384`, and a phone writes `ecdsa-sha2-nistp256`, the only type that its signer protocol carries (`signer.md`). A software recovery key is never a FIDO key, an Ed25519 key or an RSA key. [vector: recoverykey/recoverykey-accept-p384] [vector: recoverykey/recoverykey-accept-p256] [vector: recoverykey/recoverykey-refuse-ed25519]
+3. It is encrypted. [vector: recoverykey/recoverykey-refuse-unencrypted] The cipher is `aes256-ctr` and the KDF is `bcrypt`, with a salt of 16 bytes and from 16 to 1,000 rounds. The cap on rounds bounds the work that a file can make a reader do before it asks for anything. A writer MUST use at least 16 rounds, which is OpenSSH's default, and the owner's tool writes 100, as `ssh-keygen -a 100` does, both when it runs `ssh-keygen` on a terminal and when it seals the phone's key itself. (no vector: a rule of the writer, which `internal/client/recoverykey`'s tests cover)
 4. Its 2 check integers are equal once the private section is decrypted, which is how a reader tells a wrong passphrase from a good one, and the private section's padding is the bytes 1, 2, 3 and so on, as `PROTOCOL.key` says.
 5. The public key in the file's header is the public key of the private section.
 
@@ -18,7 +18,7 @@ A reader asks the owner for the passphrase only after rules 1 to 3 hold, and it 
 
 ## The public file
 
-The public file is named as the private key file with `.pub` added. It holds 1 key line of `bundle.md`'s "Key lines", with a comment that is the key's label, and a line ending. Its key MUST be, by wire form, the public key of the private key file. [vector: recoverykey/recoverykey-accept-ed25519] A reader MUST refuse the pair otherwise, before it uses either. (no vector: ssh-keygen never writes a mismatched pair, and the reader's tests are to cover it)
+The public file is named as the private key file with `.pub` added. It holds 1 key line of `bundle.md`'s "Key lines", with a comment that is the key's label, and a line ending. Its key MUST be, by wire form, the public key of the private key file. [vector: recoverykey/recoverykey-accept-p384] A reader MUST refuse the pair otherwise, before it uses either. (no vector: ssh-keygen never writes a mismatched pair, and the reader's tests are to cover it)
 
 ## What the owner's tool hands the writer
 

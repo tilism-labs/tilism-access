@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/tilism-labs/tilism-access/e2e/lab"
 )
 
 func TestFetchRefusesACachedImageWhoseHashDiffers(t *testing.T) {
@@ -66,26 +64,5 @@ func TestFetchRefusesADownloadWhoseHashDiffers(t *testing.T) {
 				t.Errorf("Fetch = %q, %v and the file is present: %t; want error %v and a file only for the pinned hash", path, err, statErr == nil, c.wantErr)
 			}
 		})
-	}
-}
-
-func TestCloseOfAGuestWithNoContainerRemovesItsDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "guest-1")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Guest{dir: dir}).Close(t.Context()); err != nil {
-		t.Errorf("Close = %v, want nil", err)
-	}
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the guest's directory is still there: %v", err)
-	}
-}
-
-func TestRemoteLineQuotesEveryWordForTheGuestsShell(t *testing.T) {
-	got := remoteLine(lab.Cmd{User: "tilism-access", Argv: []string{"tee", "it's $(touch x) a b"}})
-	want := `cd / && 'sudo' '-n' '-u' 'tilism-access' '--' 'tee' 'it'\''s $(touch x) a b'`
-	if got != want {
-		t.Errorf("remoteLine = %s, want %s", got, want)
 	}
 }

@@ -49,7 +49,7 @@ type Doc struct {
 	RoutineCAOperator string `bundle:"routine_ca_operator,omitempty"`
 	CAHost            CAHost `bundle:"ca_host,omitempty"`
 	NarrowingKey      string `bundle:"narrowing_key,omitempty"`
-	// SyncKeys are the coordinator's keys for the sync proof, ed25519 only. RoutineSyncHours is how long a host keeps
+	// SyncKeys are the coordinator's keys for the sync proof, ecdsa-sha2-nistp384 only. RoutineSyncHours is how long a host keeps
 	// routine access without a verified sync, from 1 hour to a year, and absent for never.
 	SyncKeys         List[string] `bundle:"sync_keys,omitempty,max=4"`
 	RoutineSyncHours uint64       `bundle:"routine_sync_hours,omitempty"`
@@ -75,7 +75,7 @@ type AdminKey struct {
 	Kind  string `bundle:"kind"`
 }
 
-// ReadKey is a device's read key, an ed25519 or ECDSA P-256 key, and each device has at most 1. SealKey is the device's
+// ReadKey is a device's read key, an ECDSA P-384 or P-256 key, and each device has at most 1. SealKey is the device's
 // P-256 key that an invite's seal holds the device's reveal nonce E under, absent for a device that opens no seal.
 type ReadKey struct {
 	Key     string `bundle:"key"`

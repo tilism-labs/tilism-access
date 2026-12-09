@@ -1,1 +1,0 @@
-refusing to sign this publish as a pair: the dropped keys' records are refused: a record pair at an admin_threshold above 1

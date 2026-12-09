@@ -23,14 +23,15 @@ import (
 const testTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
 
 type fixture struct {
-	t      *testing.T
-	state  string
-	exe    string
-	hosts  map[string]policydoc.Host
-	pins   hosts.Hosts
-	admin  []policydoc.AdminKey
-	grants []policydoc.Grant
-	hops   string
+	t       *testing.T
+	state   string
+	exe     string
+	hosts   map[string]policydoc.Host
+	pins    hosts.Hosts
+	admin   []policydoc.AdminKey
+	grants  []policydoc.Grant
+	hops    string
+	revoked []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -148,7 +149,7 @@ func (f *fixture) head() policydoc.Doc {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return policydoc.Doc{Tenant: testTenant, Version: 1, AdminKeys: policydoc.NewList(f.admin...), AdminThreshold: 1, Hosts: entries, Grants: policydoc.NewList(f.grants...)}
+	return policydoc.Doc{Tenant: testTenant, Version: 1, AdminKeys: policydoc.NewList(f.admin...), AdminThreshold: 1, Hosts: entries, Grants: policydoc.NewList(f.grants...), RevokedHostKeys: policydoc.NewList(f.revoked...)}
 }
 
 func (f *fixture) write() ([]Skipped, error) {

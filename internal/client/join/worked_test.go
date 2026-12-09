@@ -51,7 +51,7 @@ func TestTheWorkedInviteGivesTheSameCodeOnBothSides(t *testing.T) {
 		return k
 	}
 	readKey := func(device string, seed, scalar byte) policydoc.ReadKey {
-		return policydoc.ReadKey{Key: keyLine(edSigner(t, seed).PublicKey()), Device: device, SealKey: base64.StdEncoding.EncodeToString(sealKey(scalar).PublicKey().Bytes())}
+		return policydoc.ReadKey{Key: keyLine(readSigner(t, seed).PublicKey()), Device: device, SealKey: base64.StdEncoding.EncodeToString(sealKey(scalar).PublicKey().Bytes())}
 	}
 	head := policydoc.Doc{Tenant: tenantID, Version: 7, ReadKeys: policydoc.NewList(readKey("laptop", 0x61, 2), readKey("phone", 0x62, 3))}
 	nonce, err := agentdoc.OpenInvite(verified, head, "laptop", sealKey(2), []byte(openVectorSeal))

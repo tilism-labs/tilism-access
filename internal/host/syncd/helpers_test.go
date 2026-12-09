@@ -4,8 +4,7 @@ package syncd
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
@@ -31,6 +29,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
 	"github.com/tilism-labs/tilism-access/internal/host/spool"
 	spoolwire "github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
 	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
@@ -225,14 +224,7 @@ func (f *fixture) drain() spool.Result {
 	return r
 }
 
-var testKeyLine = func() string {
-	seed := sha256.Sum256([]byte("syncd test fetcher key"))
-	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(seed[:]).Public())
-	if err != nil {
-		panic(err)
-	}
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
-}()
+var testKeyLine = keyLine(sshsigtest.P384("syncd test key"))
 
 type coordinator struct {
 	hostsyncv1connect.UnimplementedHostSyncServiceHandler
@@ -242,7 +234,7 @@ type coordinator struct {
 	fetches     []*hostsyncv1.FetchRequest
 	starts      []time.Time
 	posts       []string
-	keys        []ed25519.PublicKey
+	keys        []*ecdsa.PublicKey
 	tenants     []string
 	fetch       func(ctx context.Context, req *hostsyncv1.FetchRequest) (*hostsyncv1.FetchResponse, error)
 	post        func(what string) error

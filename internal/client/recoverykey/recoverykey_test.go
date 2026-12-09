@@ -3,6 +3,7 @@ package recoverykey
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
@@ -16,6 +17,7 @@ import (
 )
 
 var reasonErrors = map[string]error{
+	"Type":        ErrType,
 	"Unencrypted": ErrUnencrypted,
 }
 
@@ -64,11 +66,11 @@ func acceptCase(t *testing.T) testvectors.Case {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		if c.ID == "recoverykey-accept-ed25519" {
+		if c.ID == "recoverykey-accept-p256" {
 			return c
 		}
 	}
-	t.Fatal("the recoverykey family has no case recoverykey-accept-ed25519")
+	t.Fatal("the recoverykey family has no case recoverykey-accept-p256")
 	return testvectors.Case{}
 }
 
@@ -94,11 +96,11 @@ func rewritten(t *testing.T, raw []byte, edit func(h *header, k *keySection, opt
 
 func TestCheckRefusals(t *testing.T) {
 	c := acceptCase(t)
-	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p384Key, err := ssh.NewPublicKey(&p384.PublicKey)
+	edKey, err := ssh.NewPublicKey(edPub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +123,7 @@ func TestCheckRefusals(t *testing.T) {
 		{"an openssh-key-v1 key under another PEM label", relabelled, c.File("pub"), ErrFormat},
 		{"text before the PEM block", append([]byte("a note\n"), c.File("key")...), c.File("pub"), ErrFormat},
 		{"a file of 2 keys", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.NumKeys = 2 }), c.File("pub"), ErrKeyCount},
-		{"a P-384 key", rewritten(t, c.File("key"), func(_ *header, k *keySection, _ *bcryptOptions) { k.PubKey = p384Key.Marshal() }), ssh.MarshalAuthorizedKey(p384Key), ErrType},
+		{"an ssh-ed25519 key", rewritten(t, c.File("key"), func(_ *header, k *keySection, _ *bcryptOptions) { k.PubKey = edKey.Marshal() }), ssh.MarshalAuthorizedKey(edKey), ErrType},
 		{"a cipher other than aes256-ctr", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.CipherName = "aes256-cbc" }), c.File("pub"), ErrCipher},
 		{"a KDF other than bcrypt", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.KdfName = "scrypt" }), c.File("pub"), ErrCipher},
 		{"15 rounds of bcrypt", rewritten(t, c.File("key"), func(_ *header, _ *keySection, o *bcryptOptions) { o.Rounds = minRounds - 1 }), c.File("pub"), ErrKDFOptions},

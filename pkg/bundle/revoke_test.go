@@ -128,33 +128,6 @@ func TestSpentIsTrueOnlyWhenEveryEntryExpiresMoreThan7DaysBeforeTheMark(t *testi
 	}
 }
 
-func TestRetirableListsTheRecordsWithNothingLeftInForceThatTheOwnerMayRetire(t *testing.T) {
-	const past, long = 1_000_000_000, 2_000_000_000
-	g := revGrants()
-	expired := mustAdmit(t, g, nil, record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: past}), 6)
-	expired2 := mustAdmit(t, g, nil, record("narrowing", Target{CA: testKey(5), Serial: 2, NotAfter: past}), 6)
-	live := mustAdmit(t, g, nil, record("narrowing", Target{CA: testKey(5), Serial: 3, NotAfter: long}), 6)
-	elsewhere := expired
-	elsewhere.rev.Scope = "server:s3"
-	for _, row := range []struct {
-		name string
-		recs []Record
-		want []string
-	}{
-		{"a record whose entries are long past their expiry", []Record{expired}, []string{expired.ID()}},
-		{"2 such records, in order of their IDs", []Record{expired2, expired}, slices.Sorted(slices.Values([]string{expired.ID(), expired2.ID()}))},
-		{"a record with an entry in force", []Record{live}, nil},
-		{"a record that the owner retired", []Record{expired, retireOf(t, 1, expired.ID())}, nil},
-		{"a record for another server", []Record{elsewhere}, nil},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			if got := Retirable(g, row.recs, hostNow); !slices.Equal(got, row.want) {
-				t.Errorf("Retirable = %v; want %v", got, row.want)
-			}
-		})
-	}
-}
-
 func TestRevokeStopsCountingAnEntry7DaysAfterItsNotAfter(t *testing.T) {
 	const notAfter = 1_000_000_000
 	g := revGrants()

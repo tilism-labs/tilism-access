@@ -2,7 +2,8 @@ package gate
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -49,11 +50,11 @@ func policyWithHosts(t *testing.T, hosts ...string) (policy, keyList []byte) {
 
 func hostKeyDoc(t *testing.T, host string) []byte {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := ssh.NewPublicKey(pub)
+	k, err := ssh.NewPublicKey(&priv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

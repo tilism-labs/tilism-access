@@ -22,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
@@ -262,8 +263,8 @@ func TestOwnerSetupSavesKeysOnlyAfterTheySigned(t *testing.T) {
 				t.Errorf("the first handle was made under %q, want %q", w.passphrases["laptop"], tc.madeUnder)
 			}
 			readKey := filepath.Join(w.paths.Owner, SealedReadKeyFile)
-			if fi, err := os.Stat(readKey); err != nil || fi.Mode().Perm() != 0o600 || !strings.HasPrefix(s.ReadKey, "ssh-ed25519 ") || s.ReadKeyStore != w.stores.Name() {
-				t.Errorf("read key %q sealed by %q in %s (%v): want an ed25519 line from a 0600 file, and the store that sealed it", s.ReadKey, s.ReadKeyStore, readKey, err)
+			if fi, err := os.Stat(readKey); err != nil || fi.Mode().Perm() != 0o600 || !strings.HasPrefix(s.ReadKey, names.ReadKeyFile.Types()[0]+" ") || s.ReadKeyStore != w.stores.Name() {
+				t.Errorf("read key %q sealed by %q in %s (%v): want a line of a read key file's type from a 0600 file, and the store that sealed it", s.ReadKey, s.ReadKeyStore, readKey, err)
 			}
 		})
 	}

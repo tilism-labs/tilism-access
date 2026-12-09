@@ -1,11 +1,11 @@
 // Package dial builds the TLS client with which the CLI and tlmaccess-syncd reach a [svc.Service]. A connection is TLS
-// 1.3 only, accepts only the certificates the Service's pin names and fails closed, and offers a [WithClientKey] key
-// only after the pin has passed.
+// 1.3 only with the SecP384r1MLKEM1024 key exchange, accepts only the certificates the Service's pin names and fails
+// closed, and offers a [WithClientKey] key only after the pin has passed.
 package dial
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -20,7 +20,10 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -39,7 +42,7 @@ var (
 	ErrExpired = errors.New("dial: service certificate is outside its validity period")
 	// ErrOrigin is a request from [Client] to anything but the service's own https origin.
 	ErrOrigin = errors.New("dial: request is not for the service")
-	// ErrClientKey is a client key that is not a full ed25519 private key.
+	// ErrClientKey is a client key that is not a whole private key of [names.FetcherKey], a host sync key.
 	ErrClientKey = errors.New("dial: bad client key")
 )
 
@@ -57,16 +60,23 @@ const (
 
 type Option func(*options)
 
-type options struct{ clientKey ed25519.PrivateKey }
+type options struct{ clientKey *ecdsa.PrivateKey }
 
 // WithClientKey presents a self-signed client certificate of key when the service asks for one. A rotated key takes
 // effect on the next handshake, because the certificate is made then and never stored.
-func WithClientKey(key ed25519.PrivateKey) Option { return func(o *options) { o.clientKey = key } }
+func WithClientKey(key *ecdsa.PrivateKey) Option { return func(o *options) { o.clientKey = key } }
 
 // TLSConfig is the one way to get a configuration for s. It returns a new config each call and never one that accepts
 // an unpinned certificate.
 func TLSConfig(s *svc.Service, opts ...Option) (*tls.Config, error) {
 	return tlsConfig(s, nil, opts...)
+}
+
+// KeyExchanges are the TLS 1.3 groups the coordinator's servers accept: the 3 hybrids of a classical curve with ML-KEM
+// that Go implements and no classical group alone, so recorded traffic stays private against a later quantum computer.
+// It returns a new slice on each call, because a [tls.Config] holds the slice it is given.
+func KeyExchanges() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 }
 
 // tlsConfig calls onRoot, when not nil, with the root a CA pin from a token verified, from VerifyConnection, before the
@@ -81,9 +91,10 @@ func tlsConfig(s *svc.Service, onRoot func(*x509.Certificate), opts ...Option) (
 		opt(&o)
 	}
 	cfg := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		MaxVersion: tls.VersionTLS13,
-		ServerName: s.ServerName(),
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+		ServerName:       s.ServerName(),
 		// Connect streams need h2. A long-poll fallback runs on http/1.1.
 		NextProtos: []string{"h2", "http/1.1"},
 	}
@@ -288,7 +299,7 @@ func HandshakeRoot(ctx context.Context, s *svc.Service) (VerifiedRoot, error) {
 // ClientCertificate is the self-signed certificate of key that a sync daemon presents, valid for 24 hours from 10
 // minutes before at, for client authentication only. It has only a fixed common name, because the service reads the key
 // and nothing else.
-func ClientCertificate(key ed25519.PrivateKey, at time.Time) (tls.Certificate, error) {
+func ClientCertificate(key *ecdsa.PrivateKey, at time.Time) (tls.Certificate, error) {
 	if err := checkKey(key); err != nil {
 		return tls.Certificate{}, err
 	}
@@ -311,11 +322,22 @@ func ClientCertificate(key ed25519.PrivateKey, at time.Time) (tls.Certificate, e
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
-// checkKey refuses a key of the wrong length and one whose public half is not the one its seed makes, which would give
-// a certificate that names a key the holder cannot sign for.
-func checkKey(key ed25519.PrivateKey) error {
-	if len(key) != ed25519.PrivateKeySize || !key.Equal(ed25519.NewKeyFromSeed(key.Seed())) {
-		return fmt.Errorf("%w: want a whole ed25519 private key", ErrClientKey)
+// checkKey refuses a key that is not of [names.FetcherKey] and one whose public half is not the one its scalar makes,
+// which would give a certificate that names a key the holder cannot sign for.
+func checkKey(key *ecdsa.PrivateKey) error {
+	if key == nil {
+		return fmt.Errorf("%w: no key", ErrClientKey)
+	}
+	if pub, err := ssh.NewPublicKey(&key.PublicKey); err != nil || !names.FetcherKey.Allows(pub) {
+		return fmt.Errorf("%w: want a whole private key of %s", ErrClientKey, names.FetcherKey.Wanted())
+	}
+	priv, err := key.ECDH()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrClientKey, err)
+	}
+	pub, err := key.PublicKey.ECDH()
+	if err != nil || !priv.PublicKey().Equal(pub) {
+		return fmt.Errorf("%w: its public half is not the one its private half makes", ErrClientKey)
 	}
 	return nil
 }

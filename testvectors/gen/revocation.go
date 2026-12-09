@@ -24,7 +24,7 @@ import (
 
 const (
 	revAdmin      = "ed25519"
-	revSync       = "ed25519-other"
+	revSync       = "ecdsa-p384"
 	revNarrowing1 = "rsa-2048"
 	revNarrowing2 = "ed25519-other"
 )

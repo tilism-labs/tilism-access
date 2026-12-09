@@ -1,0 +1,1 @@
+{"request":{"op":"follow","stdin":""},"answer":{"follow":{"moved":false,"answer":"policy none"}},"test":"with_no_baseline_an_empty_request_answers_none_and_any_other_is_refused"}

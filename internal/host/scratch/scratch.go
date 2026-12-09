@@ -56,55 +56,6 @@ func remove(parent, name, dir string) error {
 	return nil
 }
 
-// Fallback is Dir under the platform's run directory (/run/tilism on Linux), root 0700, for checks that need no
-// unprivileged reader when the state tree cannot be trusted. It is created on first use and checked like the state
-// tree.
-func Fallback(runDir, pattern string) (string, error) {
-	if badRunDir(runDir) {
-		return "", fmt.Errorf("scratch: no run directory")
-	}
-	return makeIn(filepath.Dir(runDir), filepath.Base(runDir), 0o700, pattern)
-}
-
-// badRunDir is whether runDir cannot name a directory to make under its parent. Fallback chmods and sweeps it, so an
-// unclean path (as "/run/tilism/..") or "/" must not get that far.
-func badRunDir(runDir string) bool {
-	return rootowned.Unclean(runDir) != "" || runDir == "/"
-}
-
-// Usable is whether Dir would make a directory, judged without creating anything: nil, or why not.
-func Usable(stateDir string) error { return usableIn(stateDir, "scratch") }
-
-func FallbackUsable(runDir string) error {
-	if badRunDir(runDir) {
-		return fmt.Errorf("scratch: no run directory")
-	}
-	return usableIn(filepath.Dir(runDir), filepath.Base(runDir))
-}
-
-func usableIn(parent, name string) error {
-	if parent == "" {
-		return fmt.Errorf("scratch: no state directory")
-	}
-	if why := rootowned.Problem(parent); why != "" {
-		return fmt.Errorf("scratch: %s", why)
-	}
-	root := filepath.Join(parent, name)
-	fi, err := os.Lstat(root)
-	switch {
-	case os.IsNotExist(err):
-		return nil
-	case err != nil:
-		return fmt.Errorf("scratch: %w", err)
-	case !fi.IsDir():
-		return fmt.Errorf("scratch: %s is not a plain directory", root)
-	}
-	if why := rootowned.Problem(root); why != "" {
-		return fmt.Errorf("scratch: %s", why)
-	}
-	return nil
-}
-
 // makeIn makes <parent>/<name> (perm) after checking parent's whole chain, then a fresh 0700 directory inside it.
 func makeIn(parent, name string, perm os.FileMode, pattern string) (string, error) {
 	// Nothing is created or changed until the tree is known to be root's alone: a writable one could hold a planted

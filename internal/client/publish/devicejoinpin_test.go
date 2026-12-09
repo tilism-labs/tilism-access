@@ -51,7 +51,7 @@ func (w *walkWorld) withHosts(t *testing.T, head policydoc.Doc, names ...string)
 		pairs = append(pairs, policydoc.Entry[policydoc.Host]{Name: name})
 	}
 	head.Hosts = entries(t, pairs...)
-	head.NarrowingKey, head.SyncKeys = keyLineOf(t), policydoc.NewList(keyLineOf(t))
+	head.NarrowingKey, head.SyncKeys = keyLineOf(t), policydoc.NewList(p384LineOf(t))
 	return head
 }
 
@@ -86,7 +86,7 @@ func (w *walkWorld) serveHost(t *testing.T, head policydoc.Doc, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	keyDoc, err := hostcert.NewKeyDoc(head.Tenant, name, report.PublicKey(), now)
 	if err != nil {
 		t.Fatal(err)

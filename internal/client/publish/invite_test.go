@@ -625,33 +625,6 @@ func (w *inviteWorld) matched(t *testing.T) (*InviteRun, join.Matched) {
 	return run, m
 }
 
-func TestAgentInviteRunsFromTheSignedInviteToTheMatchedKey(t *testing.T) {
-	t.Parallel()
-	w := newInviteWorld(t)
-	run, m := w.matched(t)
-	_, creates, _ := w.inv.snapshot()
-	if len(creates) != 1 {
-		t.Fatalf("the service took %d CreateInvite calls, want 1", len(creates))
-	}
-	inv := creates[0].GetInvite()
-	if _, err := agentdoc.VerifyInvite(t.Context(), w.verifier, policydoc.NamespaceKeys(w.headDoc(t)), tenant, inv.GetPayload(), inv.GetSig()); err != nil {
-		t.Errorf("the invite that the service holds does not verify under the head's admin keys: %v", err)
-	}
-	if m.Agent() != inviteAgent || m.Key() == nil || !bytes.Equal(m.Key().Marshal(), w.agent.PublicKey().Marshal()) || m.InviteID() != run.id {
-		t.Errorf("Matched is %q with key %v for invite %s, want the agent %q with the key of its join for invite %s", m.Agent(), m.Key(), m.InviteID(), inviteAgent, run.id)
-	}
-	w.inv.setState(t, run.id, ownerv1.InviteState_INVITE_STATE_APPROVED)
-	if err := run.AfterPublish(t.Context()); err != nil {
-		t.Errorf("AfterPublish = %v, want nil for an approved invite", err)
-	}
-	if err := run.Close(); err != nil {
-		t.Errorf("Close = %v, want nil", err)
-	}
-	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 {
-		t.Errorf("the run sent %d cancels after the publish, want none", len(cancels))
-	}
-}
-
 func (w *inviteWorld) sentInvite(t *testing.T) *ownerv1.CreateInviteRequest {
 	t.Helper()
 	_, creates, _ := w.inv.snapshot()

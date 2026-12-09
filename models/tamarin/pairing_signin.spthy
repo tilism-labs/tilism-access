@@ -1,0 +1,217 @@
+theory PairingSignin
+begin
+
+/* device-signin of spec/pairing.md (lines 256-317). Line numbers cite spec/pairing.md at
+   access 93bca1522b59abb58d2cefe228d92b0485e9bcc9. 1 way of crossing per run of Tamarin,
+   picked by a flag:
+     -D=TYPED  the typed or scanned code, with the typed or scanned confirmation (line 81-82)
+     -D=SWAP   the role swap with its HMAC proof (line 83, 123-137)
+     -D=QR     the QR variant: the new device's QR code
+               carries SHA-256(wire(key)) and its head hash, and the approver's QR code,
+               shown after the approval, carries the key's fingerprint, its head hash and
+               the run, in place of the confirmation code
+   and -D=NOCOMMIT takes the commitment out: the request commits to nothing and the
+   approver checks nothing at the reveal.
+
+   The 40-bit code. A symbolic hash never collides, so a plain model would make an
+   8-character code as strong as SHA-256 and prove nothing about commit-then-reveal. The
+   equations below give the attacker free second preimages instead: whoever knows every
+   other input of a code can pick the value of 1 slot so that the code equals any target
+   z that it knows. That is the offline grind at about 2^40 work, which is cheap, so the
+   model makes it free. What stays outside the model is the online chance that a value
+   fixed in advance happens to match, 2^-40 per well-formed input (line 476). A lemma
+   that holds here therefore says that the attacker never gets to grind, and that its
+   only way left is that chance, at most 3 inputs per approver run (line 321).
+
+   Each grind constructor takes the target and every other input of its code, so no term
+   grinds 2 slots of 1 code at once (that would be a cyclic term) and the rules have no
+   critical pairs. Every right-hand side is a variable of its left-hand side, so the
+   theory is subterm-convergent, as Tamarin requires.
+
+   The code's inputs that are constants in this flow (label, flow, tenant, the empty
+   device) are left out of sas and csas, because both sides fill them alike. The run id
+   is not grindable here: the attacker fixes its run id in the same signed request as
+   its key and N, so it adds no choice that the key slot does not give.
+
+   SHA-256 (the commitment, the fingerprint), HMAC (the role-swap proof) and SSHSIG are
+   perfect. The owner's eyes and hands are linear facts: a value that a screen shows
+   reaches the 1 run that the owner carries it into, and the attacker gets a copy of a
+   code, because a code is not a secret (line 326). The owner may carry a code into any
+   run on any approver, the attacker's runs included. */
+
+builtins: signing
+
+functions:
+  commit/4, fp/1, swap/6,
+  sas/5, gKey/5, gCn/5, gAn/5, gHead/5,
+  csas/5, gcE/5, gcHead/5
+
+equations:
+  /* code = first 5 bytes of SHA-256(label, flow, tenant, run_id, device,
+     wire(joiner_key), commit_nonce, answer_nonce, head), line 49. The answer_nonce
+     slot has no equation: Tamarin does not terminate with one, because a ground E can
+     target the code of another run whose E is ground in turn. Joiner_Reveal_Grind gives
+     the attacker the same power by a rule instead. */
+  sas(r, pk(gKey(z, r, n, e, h)), n, e, h) = z,
+  sas(r, k, gCn(z, r, k, e, h), e, h) = z,
+  sas(r, k, n, e, gHead(z, r, k, n, e)) = z,
+  /* confirm = first 5 bytes of SHA-256(label, tenant, run_id, wire(joiner_key), N, E,
+     head), line 61. On the new device's side the attacker may serve E and the head. */
+  csas(r, k, n, gcE(z, r, k, n, h), h) = z,
+  csas(r, k, n, e, gcHead(z, r, k, n, e)) = z
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @ #i ==> x = y"
+
+restriction Once:
+  "All #i #j. Once() @ #i & Once() @ #j ==> #i = #j"
+
+/* The owner's account: 1 tenant, its verified head 'hOwner', its admin key. */
+rule Owner:
+    [ Fr(~sk) ] --[ Once() ]-> [ !Owner(~sk), Out(pk(~sk)) ]
+
+/* Step 1 (line 297). The head comes from RedeemJoinCode, which the coordinator answers
+   (line 258), so it is the attacker's input. N, the key and the run id are drawn after it. */
+#ifdef NOCOMMIT
+rule Joiner_Request:
+    let req = <'none', hR, pk(~skJ), ~rid> in
+    [ In(hR), Fr(~skJ), Fr(~n), Fr(~rid) ]
+  --[ Drew(~skJ, ~n, ~rid, hR) ]->
+    [ J1(~skJ, ~n, ~rid, hR), Out(<req, sign(<'join-request', req>, ~skJ)>) ]
+#else
+rule Joiner_Request:
+    let req = <commit(~rid, ~n, pk(~skJ), hR), hR, pk(~skJ), ~rid> in
+    [ In(hR), Fr(~skJ), Fr(~n), Fr(~rid) ]
+  --[ Drew(~skJ, ~n, ~rid, hR) ]->
+    [ J1(~skJ, ~n, ~rid, hR), Out(<req, sign(<'join-request', req>, ~skJ)>) ]
+#endif
+
+/* Steps 2-4 (line 298-300): the first answer, the 1 reveal of N, the code. */
+#ifdef QR
+rule Joiner_Reveal:
+    [ J1(skJ, n, rid, hR), In(e) ]
+  --[ JoinerShows(pk(skJ), rid, hR), Revealed(n, e) ]->
+    [ J2(skJ, n, rid, hR, e, 'none'), Out(n), JoinerScreen(<'qr', fp(pk(skJ)), hR>) ]
+#else
+rule Joiner_Reveal:
+    [ J1(skJ, n, rid, hR), In(e) ]
+  --[ JoinerShows(pk(skJ), rid, hR), Revealed(n, e) ]->
+    [ J2(skJ, n, rid, hR, e, sas(rid, pk(skJ), n, e, hR)), Out(n),
+      Out(sas(rid, pk(skJ), n, e, hR)), JoinerScreen(sas(rid, pk(skJ), n, e, hR)) ]
+
+/* The grind of the E that the coordinator serves the new device: an attacker that knows
+   every other input of the device's code, N included, when it serves E, picks E so that
+   the device shows any code z that it knows. gAn is then a plain constructor, which the
+   confirmation code reads as any other E. */
+rule Joiner_Reveal_Grind:
+    let e = gAn(z, rid, pk(skJ), n, hR) in
+    [ J1(skJ, n, rid, hR), In(<'grind', z, n>) ]
+  --[ JoinerShows(pk(skJ), rid, hR), Revealed(n, e) ]->
+    [ J2(skJ, n, rid, hR, e, z), Out(n), Out(z), JoinerScreen(z) ]
+#endif
+
+#ifdef SWAP
+/* The role swap on the new device (line 125): it reads the approver's QR code, and sends
+   the proof only when the code in it is its own. */
+rule Joiner_Swap:
+    [ J2(skJ, n, rid, hR, e, code), QrSwap(code, s) ]
+  -->
+    [ J3(skJ, n, rid, hR, e), Out(swap(s, rid, pk(skJ), n, e, hR)) ]
+
+rule Joiner_Confirm:
+    [ J3(skJ, n, rid, hR, e), ApproverScreen(csas(rid, pk(skJ), n, e, hR)) ]
+  --[ JoinerTakesHead(pk(skJ), rid, hR) ]->
+    [ ]
+#endif
+
+#ifdef TYPED
+/* Steps 5 and 7 (line 301, 303): the head becomes the new device's only on the
+   confirmation, typed or scanned. */
+rule Joiner_Confirm:
+    [ J2(skJ, n, rid, hR, e, code), ApproverScreen(csas(rid, pk(skJ), n, e, hR)) ]
+  --[ JoinerTakesHead(pk(skJ), rid, hR) ]->
+    [ ]
+#endif
+
+#ifdef QR
+rule Joiner_Confirm:
+    [ J2(skJ, n, rid, hR, e, code), ApproverScreen(<'qr-confirm', fp(pk(skJ)), hR, rid>) ]
+  --[ JoinerTakesHead(pk(skJ), rid, hR) ]->
+    [ ]
+#endif
+
+/* Approver steps 1-6 (line 309-314): verify the request's signature by its own key, check
+   its head against its own verified head, draw E and answer. */
+rule Approver_Answer:
+    let req = <cm, 'hOwner', k, rid> in
+    [ In(<req, sig>), Fr(~e) ]
+  --[ Eq(verify(sig, <'join-request', req>, k), true) ]->
+    [ A1(cm, k, rid, ~e), Out(~e) ]
+
+/* Step 7 (line 315): N meets the request's commit. */
+#ifdef NOCOMMIT
+rule Approver_Reveal:
+    [ A1(cm, k, rid, e), In(nr) ] --> [ A2(k, rid, nr, e) ]
+#else
+rule Approver_Reveal:
+    [ A1(commit(rid, nr, k, 'hOwner'), k, rid, e), In(nr) ] --> [ A2(k, rid, nr, e) ]
+#endif
+
+#ifdef SWAP
+rule Approver_ShowSwap:
+    [ A2(k, rid, nr, e), Fr(~s) ]
+  -->
+    [ A3(k, rid, nr, e, ~s), QrSwap(sas(rid, k, nr, e, 'hOwner'), ~s) ]
+
+/* The first stored proof, judged once (line 135-136). */
+rule Approver_Approve:
+    [ A3(k, rid, nr, e, s), In(swap(s, rid, k, nr, e, 'hOwner')), !Owner(sk) ]
+  --[ Approve(k, rid, 'hOwner') ]->
+    [ Out(sign(<'publish', k, 'hOwner'>, sk)),
+      Out(csas(rid, k, nr, e, 'hOwner')),
+      ApproverScreen(csas(rid, k, nr, e, 'hOwner')) ]
+#endif
+
+#ifdef TYPED
+/* Step 8 and 9 (line 316-317): 1 input from the owner, which matches. */
+rule Approver_Approve:
+    [ A2(k, rid, nr, e), JoinerScreen(sas(rid, k, nr, e, 'hOwner')), !Owner(sk) ]
+  --[ Approve(k, rid, 'hOwner') ]->
+    [ Out(sign(<'publish', k, 'hOwner'>, sk)),
+      Out(csas(rid, k, nr, e, 'hOwner')),
+      ApproverScreen(csas(rid, k, nr, e, 'hOwner')) ]
+#endif
+
+#ifdef QR
+rule Approver_Approve:
+    [ A2(k, rid, nr, e), JoinerScreen(<'qr', fp(k), 'hOwner'>), !Owner(sk) ]
+  --[ Approve(k, rid, 'hOwner') ]->
+    [ Out(sign(<'publish', k, 'hOwner'>, sk)),
+      Out(<'qr-confirm', fp(k), 'hOwner', rid>),
+      ApproverScreen(<'qr-confirm', fp(k), 'hOwner', rid>) ]
+#endif
+
+/* N stays hidden until the new device reveals it, which it does only after it took its
+   1 answer (line 298-299, 476: "the real device's N stays hidden until the real device
+   has taken its 1 E"). The other lemmas reuse it, which stops Tamarin from chasing a
+   grind of E that would need N first. */
+lemma n_hidden_until_reveal [reuse, use_induction]:
+  "All skJ n rid hR #i #k. Drew(skJ, n, rid, hR) @ #i & K(n) @ #k ==>
+     Ex e #r. Revealed(n, e) @ #r & #r < #k"
+
+/* The honest run completes, so the lemmas below are not vacuous. */
+lemma executable:
+  exists-trace
+  "Ex k r #i #j. Approve(k, r, 'hOwner') @ #i & JoinerTakesHead(k, r, 'hOwner') @ #j"
+
+/* The approver adds only the key of a new device whose code the owner carried, for the
+   run and the head that the new device used (line 323, 476). */
+lemma approver_adds_only_joiner_key:
+  "All k r h #i. Approve(k, r, h) @ #i ==> Ex #j. JoinerShows(k, r, h) @ #j & #j < #i"
+
+/* The new device takes as its first baseline only a head at which an approver approved
+   its key in its own run (line 58, 303, 478). */
+lemma joiner_takes_only_approver_head:
+  "All k r h #i. JoinerTakesHead(k, r, h) @ #i ==> Ex #j. Approve(k, r, h) @ #j & #j < #i"
+
+end

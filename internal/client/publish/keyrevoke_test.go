@@ -34,7 +34,7 @@ type keyWorld struct {
 
 func newKeyWorld(t *testing.T, lostFirst bool, edit ...func(*policydoc.Doc)) *keyWorld {
 	t.Helper()
-	phoneRead := keyLineOf(t)
+	phoneRead := p384LineOf(t)
 	rw := newRevokeWorld(t, append([]func(*policydoc.Doc){func(d *policydoc.Doc) {
 		relabel := map[string]string{"mac": "backup-1", "backup-1": "laptop"}
 		admin := adminKeys(*d)
@@ -715,7 +715,7 @@ func TestKeyRevokeSaysWhichRecoveryKeyOnlyTheLostKeysVersionAddedStays(t *testin
 
 func TestKeyRevokeDropsTheAdminAndReadKeysThatOnlyTheLostKeyAdded(t *testing.T) {
 	t.Parallel()
-	tablet, tabletRead := keyLineOf(t), keyLineOf(t)
+	tablet, tabletRead := keyLineOf(t), p384LineOf(t)
 	addTablet := func(d *policydoc.Doc) {
 		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: tablet, Label: "tablet", Kind: "software"})...)
 		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: tabletRead, Device: "tablet"})...)

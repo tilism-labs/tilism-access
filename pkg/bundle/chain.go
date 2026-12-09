@@ -78,26 +78,42 @@ func keysOf(lines List[string]) []ssh.PublicKey {
 	return keys
 }
 
-// Anchor is the enrolment anchor that a host verifies its first fetched head against: the tenant, server, admin keys and
-// threshold it was enrolled with, and the head version that the first document may not be below. The zero Anchor holds no
-// key and no threshold, so [CheckFirst] refuses everything against it.
+// Anchor is the enrolment anchor that a host verifies its first fetched head against. The first document must name its
+// admin keys, threshold, break-glass keys and recovery keys, so that a coordinator cannot enrol a host at an older
+// document that names keys the owner has since removed.
 type Anchor struct {
-	tenant, server string
-	keys           []ssh.PublicKey
-	threshold      int
-	floor          uint64
+	tenant, server       string
+	keys                 []ssh.PublicKey
+	threshold            int
+	breakGlass, recovery []ssh.PublicKey
+	floor                uint64
+	// quorum is how many of keys must sign the first document: threshold, or more after [Anchor.WithQuorum].
+	quorum int
 }
 
-// NewAnchor refuses an anchor that could not have been enrolled: a tenant that is no tenant ID, a server that is no server name, or admin keys and a threshold that
-// [CheckSigners] refuses. floor is the version of the head that the host enrolled at, and 0 for no floor.
-func NewAnchor(tenant, server string, adminKeys []ssh.PublicKey, threshold int, floor uint64) (Anchor, error) {
+// NewAnchor refuses an anchor that could not have been enrolled: a tenant that is no tenant ID, a server that is no server
+// name, admin keys and a threshold that [CheckSigners] refuses, or more break-glass or recovery keys than a grants
+// document holds, which is an [ErrLimit]. floor is the version of the head that the host enrolled at, and 0 for no floor.
+func NewAnchor(tenant, server string, adminKeys []ssh.PublicKey, threshold int, breakGlass, recovery []ssh.PublicKey, floor uint64) (Anchor, error) {
 	if !names.ValidTenant(tenant) || !ValidServer(server) {
 		return Anchor{}, refuse(ErrName, "tenant %s or server %s", quote([]byte(tenant)), quote([]byte(server)))
 	}
 	if err := CheckSigners(adminKeys, threshold); err != nil {
 		return Anchor{}, err
 	}
-	return Anchor{tenant: tenant, server: server, keys: slices.Clone(adminKeys), threshold: threshold, floor: floor}, nil
+	if len(breakGlass) > MaxBreakGlass || len(recovery) > MaxRecoveryKeys {
+		return Anchor{}, refuse(ErrLimit, "%d break-glass keys and %d recovery keys, and an anchor holds at most %d and %d", len(breakGlass), len(recovery), MaxBreakGlass, MaxRecoveryKeys)
+	}
+	return Anchor{tenant: tenant, server: server, keys: slices.Clone(adminKeys), threshold: threshold, breakGlass: slices.Clone(breakGlass),
+		recovery: slices.Clone(recovery), floor: floor, quorum: threshold}, nil
+}
+
+// WithQuorum is a with the number of its admin keys' signatures that the first document needs raised to quorum, for a host
+// that keeps a threshold floor from documents it applied before it enrolled again. The admin_threshold that the first
+// document must name stays the anchor's threshold, and a quorum below it changes nothing.
+func (a Anchor) WithQuorum(quorum int) Anchor {
+	a.quorum = max(a.quorum, quorum)
+	return a
 }
 
 // CheckSigners refuses keys and a threshold that no quorum could be made of. More than [MaxAdminKeys] keys are an
@@ -204,11 +220,10 @@ func encodings(keys []ssh.PublicKey) []string {
 	return slices.Compact(out)
 }
 
-// CheckFirst holds the first grants document that a host applies to the anchor, and its version may not be below the
-// anchor's, so that a coordinator cannot enrol a host at an older document that the quorum once signed. The admin quorum
-// is the last refusal, so that [ErrQuorum] means every other rule passed, and the coordinator stores a document with that
-// error as a candidate.
-func CheckFirst(a Anchor, next Parsed) error {
+// CheckFirst holds the first grants document that a host applies to the anchor: other keys or threshold are an [ErrScope],
+// and a version below the anchor's or an expired document is an [ErrStale]. The admin quorum is the last refusal, so that
+// [ErrQuorum] means every other rule passed, and the coordinator stores a document with that error as a candidate.
+func CheckFirst(a Anchor, next Parsed, now time.Time) error {
 	if next.Kind() != KindGrants {
 		return refuse(ErrInvalid, "the first document is %v, and only an owner's can be", next.Kind())
 	}
@@ -218,10 +233,18 @@ func CheckFirst(a Anchor, next Parsed) error {
 		return refuse(ErrInvalid, "the anchor holds no admin key or threshold, and was not made by NewAnchor")
 	case g.Tenant != a.tenant || g.Server != a.server:
 		return refuse(ErrScope, "the document is for server %s of tenant %s", quote([]byte(g.Server)), quote([]byte(g.Tenant)))
+	case g.AdminThreshold != uint64(a.threshold) || !slices.Equal(encodings(keysOf(g.AdminKeys)), encodings(a.keys)):
+		return refuse(ErrScope, "the document names other admin keys or another admin_threshold than the anchor")
+	case !slices.Equal(encodings(keysOf(g.BreakGlass)), encodings(a.breakGlass)):
+		return refuse(ErrScope, "the document names other break-glass keys than the anchor")
+	case !slices.Equal(encodings(keysOf(g.RecoveryKeys)), encodings(a.recovery)):
+		return refuse(ErrScope, "the document names other recovery keys than the anchor")
 	case g.Version < a.floor:
 		return refuse(ErrStale, "version %d, and the anchor was made at %d", g.Version, a.floor)
+	case g.Expires <= now.Unix():
+		return refuse(ErrStale, "it expired at %d, at or before the host's time mark %d", g.Expires, now.Unix())
 	}
-	return AdminQuorum(next.Keys(), a.keys, a.threshold)
+	return AdminQuorum(next.Keys(), a.keys, a.quorum)
 }
 
 // Step is what a grants document that passed [CheckNext], or [CheckStep], asks apply to do besides apply it.

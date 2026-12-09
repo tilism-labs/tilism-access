@@ -32,8 +32,8 @@ const maxPlatformWord = 32
 // quotes the server's text only through [canon.Quote].
 var ErrOffer = errors.New("hostanchor: not an offer of a server join")
 
-// Offer is what a server says of itself in message 1 of a join, once it has passed every rule of its fields. It is the
-// server's own word: only a Ta that verifies shows that the server holding the code sent it.
+// Offer is what a server says of itself in message 1 of a join, once it has passed every rule of its fields. It is the server's own word: only a Ta that verifies shows that
+// the server holding the code sent it.
 type Offer struct {
 	Addrs                           []string
 	Arch, OS, Build                 string
@@ -87,17 +87,17 @@ func (f offerFile) offer() (Offer, error) {
 	o := Offer{Addrs: f.Addrs, Arch: f.Arch, OS: f.OS, Build: f.Build, EKIssuer: f.EKIssuer, Hostname: f.Hostname,
 		InstallUser: f.InstallUser, KRLListing: f.KRLListing, RootLogin: RootLogin(f.RootLogin), RootLoginWhy: f.RootLoginWhy}
 	var err error
-	if o.HostPub, err = hostreport.BareKey("host_pub", f.HostPub, ssh.KeyAlgoED25519); err != nil {
+	if o.HostPub, err = hostreport.BareKey("host_pub", f.HostPub, names.HostKey); err != nil {
 		return Offer{}, err
 	}
-	if o.ReportPub, err = hostreport.BareKey("report_pub", f.ReportPub, ssh.KeyAlgoED25519); err != nil {
+	if o.ReportPub, err = hostreport.BareKey("report_pub", f.ReportPub, names.ReportKey); err != nil {
 		return Offer{}, err
 	}
 	if string(o.HostPub.Marshal()) == string(o.ReportPub.Marshal()) {
 		return Offer{}, canon.Refuse(bundle.ErrKey, "report_pub is the host_pub")
 	}
 	if f.DelegatePub != "" {
-		if o.DelegatePub, err = hostreport.BareKey("delegate_pub", f.DelegatePub, ssh.KeyAlgoECDSA256); err != nil {
+		if o.DelegatePub, err = hostreport.BareKey("delegate_pub", f.DelegatePub, names.DelegateKey); err != nil {
 			return Offer{}, err
 		}
 	}

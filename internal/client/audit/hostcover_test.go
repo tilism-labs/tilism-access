@@ -512,6 +512,6 @@ func TestCoverageWalksTheReportsThatTheHostNamed(t *testing.T) {
 
 func strangerKeyLine(t testing.TB) string {
 	t.Helper()
-	line, _ := archivetest.Key(t, strangerSeed)
+	line, _ := archivetest.ReportKey(t, strangerSeed)
 	return line
 }

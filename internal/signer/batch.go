@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/bundletie"
+	"github.com/tilism-labs/tilism-access/pkg/bundle/tie"
 )
 
 // A batch is signed only by the signer that [Load] returned for an exec key, and a wrapper around the signer hides it.
@@ -24,7 +24,7 @@ import (
 var (
 	// ErrShape is a batch whose documents are not what its operation signs, such as a document in the wrong namespace, a
 	// key list that is not the policy's, or a bundle not tied to the policy ([CheckBundleTie]). The helper was not run.
-	ErrShape = bundletie.ErrShape
+	ErrShape = tie.ErrShape
 	// ErrBatchUnsupported is a batch that cannot go in 1 request, and nothing was signed or shown, so the caller may sign
 	// each document on its own. It is never the answer to a request that a helper declined.
 	ErrBatchUnsupported = errors.New("signer: the signer does not sign this batch in 1 request")

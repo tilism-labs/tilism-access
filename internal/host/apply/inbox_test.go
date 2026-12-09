@@ -306,7 +306,7 @@ func TestRevokeOnARolledBackHostRendersOnlyALiveDocumentThatTheStateKeeps(t *tes
 func TestAnAgentRecordRefusedWithScopeIsAdmittedUnderTheFirstDocumentWhoseAgentHoldsTheKey(t *testing.T) {
 	r := newRig(t)
 	r.enrol()
-	read := signer(t, "read")
+	read := p384Signer("read")
 	agentKey := signer(t, "agent laptop").PublicKey()
 	withRead := func(g *bundle.Grants) { g.ReadKeys = bundle.NewList(line(read.PublicKey())) }
 	first := r.doc(1, "", withRead, "ops")

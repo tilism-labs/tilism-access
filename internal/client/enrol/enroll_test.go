@@ -35,7 +35,7 @@ func answerOf(host, report ssh.PublicKey) string {
 }
 
 func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
-	report := enroltest.NewSigner(t).PublicKey()
+	report := enroltest.NewReportSigner(t).PublicKey()
 	delegate := enroltest.NewECDSASigner(t)
 	tests := []struct {
 		name         string
@@ -73,9 +73,8 @@ func TestEnrollTakesOnlyAnAnswerItKnows(t *testing.T) {
 			},
 			wantDelegate: delegate.PublicKey(),
 		},
-		{name: "a report key that is the host key", answer: func(pin ssh.PublicKey) string { return answerOf(pin, pin) }, wantErr: hostanchor.ErrEnrolled},
 		{
-			name:    "a report key that is not ed25519",
+			name:    "a report key that is P-256",
 			answer:  func(pin ssh.PublicKey) string { return answerOf(pin, enroltest.NewECDSASigner(t).PublicKey()) },
 			wantErr: hostanchor.ErrEnrolled,
 		},
@@ -130,7 +129,7 @@ func TestEnrollRefusesASessionThatHoldsNoPin(t *testing.T) {
 func TestEnrollSendsTheAnchorOfTheFollowedHead(t *testing.T) {
 	r := newRig(t, false)
 	pin := r.host.HostKey.PublicKey()
-	r.host.AnswerEnroll(answerOf(pin, enroltest.NewSigner(t).PublicKey()), 0)
+	r.host.AnswerEnroll(answerOf(pin, enroltest.NewReportSigner(t).PublicKey()), 0)
 	s, err := OpenSession(r.probeConfig(), testTarget, pin)
 	if err != nil {
 		t.Fatal(err)

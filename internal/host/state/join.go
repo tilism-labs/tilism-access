@@ -102,7 +102,8 @@ var ErrJoinExpired = errors.New("state: the pending join has expired, so no gran
 // EnrolmentOf is what state/enrolment.json records of a: the part that verifies the first document. Enrol and a pending join
 // both make their enrolment here, so that a joined host verifies its first document as an enrolled one does.
 func EnrolmentOf(a hostanchor.Anchor) verify.Enrolment {
-	return verify.Enrolment{Tenant: a.Tenant, Server: a.Server, AdminKeys: a.AdminKeys, Threshold: a.Threshold, Version: a.Version}
+	return verify.Enrolment{Tenant: a.Tenant, Server: a.Server, AdminKeys: a.AdminKeys, Threshold: a.Threshold,
+		BreakGlass: a.BreakGlass, RecoveryKeys: a.RecoveryKeys, Version: a.Version}
 }
 
 func (p PendingJoin) Expired(now time.Time) bool { return !now.Before(p.Expires) }

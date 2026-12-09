@@ -1,1 +1,0 @@
-refusing to sign this publish as a pair: the policy is not newer than the version 1 that this machine holds, and a publish is the next version after it

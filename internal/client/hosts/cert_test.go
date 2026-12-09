@@ -43,7 +43,7 @@ func storeOf(t *testing.T, pins map[string]Pin) Hosts {
 	t.Helper()
 	h := Hosts{}
 	for i, name := range slices.Sorted(maps.Keys(pins)) {
-		h[name] = Host{Key: ed25519Line(t, byte(i+1)), ReportKey: ed25519Line(t, byte(i+101)), Pin: pins[name], EnrolledAt: 1}
+		h[name] = Host{Key: ed25519Line(t, byte(i+1)), ReportKey: p384Line(byte(i + 101)), Pin: pins[name], EnrolledAt: 1}
 	}
 	if err := h.validate(); err != nil {
 		t.Fatal(err)

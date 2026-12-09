@@ -9,6 +9,17 @@ import (
 	"testing"
 )
 
+func countedSeq(recs []Stored, ranges *int) iter.Seq2[Stored, error] {
+	return func(yield func(Stored, error) bool) {
+		*ranges++
+		for _, r := range recs {
+			if !yield(r, nil) {
+				return
+			}
+		}
+	}
+}
+
 type retireFixtures struct {
 	owner                                   Stored
 	byKey1, byKey2                          Stored

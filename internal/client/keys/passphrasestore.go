@@ -12,6 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tilism-access/internal/names"
 )
 
 func readKeyNotice(getenv func(string) string, goos string) string {
@@ -167,7 +168,7 @@ func (p *passphraseStore) Open(ctx context.Context, sealed []byte) ([]byte, erro
 		clear(key)
 		return nil, err
 	}
-	if p.agent || s.PublicKey().Type() != ssh.KeyAlgoED25519 {
+	if p.agent || !names.ReadKeyFile.Allows(s.PublicKey()) {
 		return key, nil
 	}
 	if err := p.a.ensureHolder(ctx, p.dir, key, s.PublicKey()); err != nil {

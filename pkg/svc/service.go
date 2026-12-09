@@ -1,7 +1,7 @@
 package svc
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/names"
 )
@@ -205,15 +207,19 @@ func validHost(h string) bool {
 	return !names.NumericLabel(labels[len(labels)-1])
 }
 
-// ClientKey is the ed25519 key of a certificate a host's sync daemon presented. It checks only the key type, since the
-// handshake proved the peer holds the key and the caller compares it, and a nil certificate is [ErrClientKey].
-func ClientKey(c *x509.Certificate) (ed25519.PublicKey, error) {
+// ClientKey is the ECDSA key of [names.FetcherKey] in a certificate a host's sync daemon presented. It checks only the
+// key type, since the handshake proved the peer holds the key and the caller compares it, and a nil certificate is
+// [ErrClientKey].
+func ClientKey(c *x509.Certificate) (*ecdsa.PublicKey, error) {
 	if c == nil {
 		return nil, fmt.Errorf("%w: no certificate", ErrClientKey)
 	}
-	k, ok := c.PublicKey.(ed25519.PublicKey)
-	if !ok || len(k) != ed25519.PublicKeySize {
+	k, ok := c.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrClientKey, c.PublicKeyAlgorithm)
+	}
+	if pub, err := ssh.NewPublicKey(k); err != nil || !names.FetcherKey.Allows(pub) {
+		return nil, fmt.Errorf("%w: an ECDSA key on %s", ErrClientKey, k.Curve.Params().Name)
 	}
 	return k, nil
 }

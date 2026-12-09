@@ -140,7 +140,7 @@ func sealKeyOf(k *ecdh.PublicKey) string { return base64.StdEncoding.EncodeToStr
 // pkg/policydoc's unexported p256Point, and only a setup, which has no head, rests on this copy alone.
 func pointOf(k ssh.PublicKey) (string, bool) {
 	c, ok := k.(ssh.CryptoPublicKey)
-	if !ok || (k.Type() != ssh.KeyAlgoECDSA256 && k.Type() != ssh.KeyAlgoSKECDSA256) {
+	if !ok || !names.SealKeyHolder.Allows(k) {
 		return "", false
 	}
 	ec, ok := c.CryptoPublicKey().(*ecdsa.PublicKey)

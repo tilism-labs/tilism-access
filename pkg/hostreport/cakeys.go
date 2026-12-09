@@ -37,8 +37,8 @@ func IsCAKind(kind string) bool {
 }
 
 // CAKeys is the routine CA key pair that a server holds, carried in ca_pub, ca_relay_pub and ca_custody. The zero CAKeys
-// holds no pair; otherwise Custody is [CustodyTPM] with an ecdsa-sha2-nistp256 Pub or [CustodyFile] with an ssh-ed25519 Pub,
-// and RelayPub is ssh-ed25519.
+// holds no pair; otherwise Custody is [CustodyTPM] with an ecdsa-sha2-nistp256 Pub or [CustodyFile] with an
+// ecdsa-sha2-nistp384 Pub, and RelayPub is ecdsa-sha2-nistp384.
 type CAKeys struct {
 	Custody       string
 	Pub, RelayPub ssh.PublicKey
@@ -54,36 +54,37 @@ func (k CAKeys) Lines() (custody, pub, relayPub string) {
 	return k.Custody, BareLine(k.Pub), BareLine(k.RelayPub)
 }
 
-// caKeyType is the type of the routine CA key under custody: P-256 for a TPM, Ed25519 for a file key, and "" for a value that
-// is no custody.
-func caKeyType(custody string) string {
+// caKeyRole is the role of the routine CA key under custody, which differs between a TPM's key and a file's key, and false
+// for a value that is no custody.
+func caKeyRole(custody string) (names.KeyRole, bool) {
 	switch custody {
 	case CustodyTPM:
-		return ssh.KeyAlgoECDSA256
+		return names.TPMCAKey, true
 	case CustodyFile:
-		return ssh.KeyAlgoED25519
+		return names.FileCAKey, true
 	}
-	return ""
+	return names.KeyRole{}, false
 }
 
 // ParseCAKeys holds the 3 fields of a routine CA pair to their rules, and all 3 absent is the zero CAKeys. A custody outside
 // its 2 values, or a field without the other 2, is [bundle.ErrInvalid]. A pub or relayPub that is not exactly 1 key of its
 // type in its one spelling, has a comment, or is the other or any of others is [bundle.ErrKey].
 func ParseCAKeys(custody, pub, relayPub string, others ...ssh.PublicKey) (CAKeys, error) {
+	caRole, known := caKeyRole(custody)
 	switch present := btoi(custody != "") + btoi(pub != "") + btoi(relayPub != ""); {
 	case present == 0:
 		return CAKeys{}, nil
 	case present != 3:
 		return CAKeys{}, invalid("ca_custody, ca_pub and ca_relay_pub are given together or not at all")
-	case caKeyType(custody) == "":
+	case !known:
 		return CAKeys{}, invalid("ca_custody %s is not %s or %s", quote(custody), CustodyTPM, CustodyFile)
 	}
 	k := CAKeys{Custody: custody}
 	var err error
-	if k.Pub, err = BareKey("ca_pub", pub, caKeyType(custody)); err != nil {
+	if k.Pub, err = BareKey("ca_pub", pub, caRole); err != nil {
 		return CAKeys{}, err
 	}
-	if k.RelayPub, err = BareKey("ca_relay_pub", relayPub, ssh.KeyAlgoED25519); err != nil {
+	if k.RelayPub, err = BareKey("ca_relay_pub", relayPub, names.RelayKey); err != nil {
 		return CAKeys{}, err
 	}
 	if sameKey(k.Pub, k.RelayPub) {
@@ -99,14 +100,14 @@ func ParseCAKeys(custody, pub, relayPub string, others ...ssh.PublicKey) (CAKeys
 
 func sameKey(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }
 
-// BareKey is the 1 key of the type algo that field holds, as a key line with no comment. A refusal wraps [bundle.ErrKey].
-func BareKey(field, line, algo string) (ssh.PublicKey, error) {
+// BareKey is the 1 key of a type of role that field holds, as a key line with no comment. A refusal wraps [bundle.ErrKey].
+func BareKey(field, line string, role names.KeyRole) (ssh.PublicKey, error) {
 	k, err := names.KeyLine(line)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("%s: %w", field, err)
-	case k.Type() != algo:
-		return nil, refuse(bundle.ErrKey, "%s is a %s key, and it must be %s", field, quote(k.Type()), algo)
+	case !role.Allows(k):
+		return nil, refuse(bundle.ErrKey, "%s is a %s key, and it must be %s", field, quote(k.Type()), role.Wanted())
 	case BareLine(k) != line:
 		return nil, refuse(bundle.ErrKey, "%s has a comment", field)
 	}

@@ -1,7 +1,8 @@
 package keys
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"path/filepath"
@@ -21,7 +22,7 @@ import (
 )
 
 func TestTheReadKeySignsInItsFourNamespacesAndNoOther(t *testing.T) {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestTheReadKeySignsInItsFourNamespacesAndNoOther(t *testing.T) {
 }
 
 func TestOpenReadKeyOpensOnlyThroughTheRecordedStore(t *testing.T) {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

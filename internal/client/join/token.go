@@ -3,20 +3,14 @@ package join
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
-	"strconv"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 )
 
 const tokenWord = "tlmaccess-join-v2" //nolint:gosec // G101: the name of the token's format, which holds no credential
@@ -24,8 +18,6 @@ const tokenWord = "tlmaccess-join-v2" //nolint:gosec // G101: the name of the to
 // tokenFamily is what every version of the join token starts with, so that a token of another version is refused by
 // name and not as junk.
 const tokenFamily = "tlmaccess-join-"
-
-const tokenWords = 10
 
 // ErrMalformedToken is text that is not a join token. Its message repeats nothing of the text, because the text may hold the
 // invite secret.
@@ -79,63 +71,21 @@ func (s *secret) forget() {
 type Token struct{ tokenBody }
 
 // DecodeToken reads text as the 10 words of a `tlmaccess-join-v2` token, split at any white space, and refuses text over
-// [machine.MaxToken] bytes before it is split. Any other first word that starts with "tlmaccess-join-", a v1 token's
+// [agentdoc.MaxToken] bytes before it is split. Any other first word that starts with "tlmaccess-join-", a v1 token's
 // included, is [ErrTokenVersion], and any other text, a word not in its encoder's spelling included, is
 // [ErrMalformedToken]. No refusal repeats a word of the text, since it may hold the secret.
 func DecodeToken(text string) (Token, error) {
-	f, err := joinToken.split(text)
+	b, err := readTokenBody(joinToken, text)
 	if err != nil {
 		return Token{}, err
 	}
-	b, ok := readTokenBody(f)
-	if !ok {
-		return Token{}, ErrMalformedToken
-	}
-	t := Token{tokenBody: b}
-	if err := joinToken.spelled(f, t.Encode, t.Forget); err != nil {
-		return Token{}, err
-	}
-	return t, nil
+	return Token{tokenBody: b}, nil
 }
 
-type tokenKind struct {
-	word, family string
-	words        int
-	malformed    error
-	otherVersion error
-}
+var joinToken = agentdoc.TokenKind{Word: tokenWord, Family: tokenFamily, Malformed: ErrMalformedToken, OtherVersion: ErrTokenVersion}
 
-var joinToken = tokenKind{word: tokenWord, family: tokenFamily, words: tokenWords, malformed: ErrMalformedToken, otherVersion: ErrTokenVersion}
-
-// split refuses text over [machine.MaxToken] bytes before it splits it at runs of Unicode white space. A first word of
-// another version is k.otherVersion, and text of another count of words or another first word is k.malformed.
-func (k tokenKind) split(text string) ([]string, error) {
-	if len(text) > machine.MaxToken {
-		return nil, fmt.Errorf("%w (it is over %d bytes)", k.malformed, machine.MaxToken)
-	}
-	f := strings.Fields(text)
-	if len(f) > 0 && f[0] != k.word && strings.HasPrefix(f[0], k.family) {
-		return nil, k.otherVersion
-	}
-	if len(f) != k.words || f[0] != k.word {
-		return nil, k.malformed
-	}
-	return f, nil
-}
-
-// spelled refuses a token that does not encode back to f, such as one with an upper-case secret or a URL with a trailing
-// slash, so that a token has 1 spelling. A refused token is forgotten, so that its secret is cleared.
-func (k tokenKind) spelled(f []string, encode func() (string, error), forget func()) error {
-	enc, err := encode()
-	if err != nil || !slices.Equal(strings.Fields(enc), f) {
-		forget()
-		return k.malformed
-	}
-	return nil
-}
-
-// tokenBody is what the join token and the device token both carry, and it is the only reader and writer of the 9 words
-// after the first, so that the 2 can't drift in a word's rule.
+// tokenBody is what the join token and the device token both carry. [agentdoc.TokenKind.Read] is its only reader and
+// [agentdoc.TokenWords.Text] its only writer, so that the 2 can't drift in a word's rule.
 type tokenBody struct {
 	name       string // AGENT or LABEL, which the machine shows and nothing trusts
 	acct       keys.Account
@@ -146,24 +96,18 @@ type tokenBody struct {
 	hash       string
 }
 
-// readTokenBody reports false for a word that is no part of a token, and holds the secret only on success.
-func readTokenBody(f []string) (tokenBody, bool) {
-	acct, err := keys.AccountOf(f[2], f[3], f[4])
+// readTokenBody reads text as a token of kind k. It holds the secret only on success.
+func readTokenBody(k agentdoc.TokenKind, text string) (tokenBody, error) {
+	var seed [ed25519.SeedSize]byte
+	defer clear(seed[:])
+	w, err := k.Read(text, &seed)
 	if err != nil {
-		return tokenBody{}, false
+		return tokenBody{}, err
 	}
-	version, ok := versionWord(f[8])
-	if !ok || !names.ValidAccount(f[1]) || !names.ValidHex16(f[5]) || !names.ValidHex32(f[6]) || !names.ValidPreviousHash(f[9]) {
-		return tokenBody{}, false
-	}
-	b := tokenBody{name: f[1], acct: acct, inviteID: f[5], version: version, hash: f[9]}
-	if _, err := hex.Decode(b.inviteHash[:], []byte(f[6])); err != nil {
-		return tokenBody{}, false
-	}
-	if b.secret, ok = secretWord(f[7]); !ok {
-		return tokenBody{}, false
-	}
-	return b, true
+	return tokenBody{
+		name: w.Name, acct: keys.Account{Tenant: w.Tenant, URL: w.URL, Pin: w.Pin}, inviteID: w.InviteID,
+		inviteHash: w.InviteHash, secret: newSecret(seed[:]), version: w.Version, hash: w.Hash,
+	}, nil
 }
 
 // encode is the text of a token that opens with word. It fails with [ErrForgotten] once the secret is cleared.
@@ -172,25 +116,10 @@ func (b tokenBody) encode(word string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.Join([]string{
-		word, b.name, b.acct.Tenant, b.acct.URL, b.acct.Pin, b.inviteID, hex.EncodeToString(b.inviteHash[:]),
-		hex.EncodeToString(seed), strconv.FormatUint(b.version, 10), b.hash,
-	}, " "), nil
-}
-
-// versionWord reads VERSION, the version of a policy head: a decimal integer from 1 to 2^53-1.
-func versionWord(w string) (uint64, bool) {
-	version, err := strconv.ParseUint(w, 10, 64)
-	return version, err == nil && version != 0 && version <= canon.MaxSafeInt
-}
-
-func secretWord(w string) (*secret, bool) {
-	seed, err := hex.DecodeString(w)
-	defer clear(seed)
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, false
-	}
-	return newSecret(seed), true
+	return agentdoc.TokenWords{
+		Name: b.name, Tenant: b.acct.Tenant, URL: b.acct.URL, Pin: b.acct.Pin, InviteID: b.inviteID,
+		InviteHash: b.inviteHash, Version: b.version, Hash: b.hash,
+	}.Text(word, seed), nil
 }
 
 // Encode is the text of the token. It fails with [ErrForgotten] once the secret is cleared.

@@ -2,7 +2,8 @@ package testrelease_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestBuiltReleaseVerifiesUnderItsOwnKey(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

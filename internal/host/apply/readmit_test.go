@@ -161,7 +161,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 		{"a readmission that refuses a record for its signatures, then a document that gives the role its signer back", func(t *testing.T, x *readmission) {
 			first := x.begin(x.withRead)
 			x.refuse(1, bundle.ErrScope)
-			rotated := signer(t, "read 2")
+			rotated := p384Signer("read 2")
 			second := x.doc(2, hash(first), withAgent(t, func(g *bundle.Grants) { g.ReadKeys = bundle.NewList(line(rotated.PublicKey())) }, x.agentKey), "ops")
 			third := x.doc(3, hash(second), x.withAgent(), "ops")
 			b := newInbox(t)
@@ -527,7 +527,7 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			x := &readmission{rig: newRig(t), read: signer(t, "read"), agentKey: signer(t, "agent laptop").PublicKey()}
+			x := &readmission{rig: newRig(t), read: p384Signer("read"), agentKey: signer(t, "agent laptop").PublicKey()}
 			x.enrol()
 			c.run(t, x)
 		})

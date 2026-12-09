@@ -16,6 +16,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -32,6 +33,7 @@ func Largest(tb testing.TB, adminKeys []string) policydoc.Doc {
 	}
 	key := 0
 	nextKey := func() string { key++; return keyN(tb, key) }
+	nextP384 := func() string { key++; return p384Key(key) }
 	keys := func(path string) policydoc.List[string] {
 		out := make([]string, caps[path])
 		for i := range out {
@@ -54,11 +56,15 @@ func Largest(tb testing.TB, adminKeys []string) policydoc.Doc {
 	d.AdminKeys, d.AdminThreshold = policydoc.NewList(admins...), uint64(min(maxThreshold, len(adminKeys)))
 	reads := make([]policydoc.ReadKey, caps[".read_keys"])
 	for i := range reads {
-		reads[i] = policydoc.ReadKey{Key: nextKey(), Device: fmt.Sprintf("k%02d", i)}
+		reads[i] = policydoc.ReadKey{Key: nextP384(), Device: fmt.Sprintf("k%02d", i)}
 	}
 	d.ReadKeys = policydoc.NewList(reads...)
 	d.RoutineCA, d.NarrowingKey, d.CAHost.RelayKey = nextKey(), nextKey(), nextKey()
-	d.SyncKeys, d.BreakGlass, d.RevokedHostKeys = keys(".sync_keys"), keys(".break_glass"), keys(".revoked_host_keys")
+	syncs := make([]string, caps[".sync_keys"])
+	for i := range syncs {
+		syncs[i] = nextP384()
+	}
+	d.SyncKeys, d.BreakGlass, d.RevokedHostKeys = policydoc.NewList(syncs...), keys(".break_glass"), keys(".revoked_host_keys")
 
 	tags := make([]string, caps[".hosts[].tags"])
 	for i := range tags {
@@ -167,6 +173,11 @@ func seededKey(tb testing.TB, label string, n int) string {
 		tb.Fatalf("NewPublicKey: %v", err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+}
+
+func p384Key(n int) string {
+	s := sshsigtest.P384(fmt.Sprint("tlmaccess policydoctest key ", n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
 }
 
 func addr(n int) string {

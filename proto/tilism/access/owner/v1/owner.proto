@@ -552,9 +552,9 @@ message ListHostsResponse {
 message GetCoordinatorKeysRequest {}
 
 message GetCoordinatorKeysResponse {
-  // sync_keys are the current sync keys, at most 4, each an ssh-ed25519 key line.
+  // sync_keys are the current sync keys, at most 4, each an ecdsa-sha2-nistp384 key line.
   repeated string sync_keys = 1;
-  // next_sync_key is the key that the coordinator will sign with after the current ones, an ssh-ed25519 key line.
+  // next_sync_key is the key that the coordinator will sign with after the current ones, an ecdsa-sha2-nistp384 key line.
   optional string next_sync_key = 2;
   // narrowing_key is the key line of the narrowing key. It is absent when the coordinator has none.
   optional string narrowing_key = 3;

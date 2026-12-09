@@ -101,6 +101,9 @@ type Enrolment struct {
 	Tenant, Server string
 	AdminKeys      []ssh.PublicKey
 	Threshold      int
+	// BreakGlass and RecoveryKeys are the keys of the head that the host enrolled at, which the first document names,
+	// as [bundle.CheckFirst] holds it to.
+	BreakGlass, RecoveryKeys []ssh.PublicKey
 	// Version is the version of the head that the host enrolled at, which the first document may not be below. It is
 	// 0 for no floor.
 	Version uint64

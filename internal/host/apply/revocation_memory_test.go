@@ -446,7 +446,7 @@ func fullRooms(t *testing.T, f fill, largest bool) (*rig, verify.Signed) {
 	r.answerProbes()
 	r.forgetCommands()
 	r.enrol()
-	narrowing, read := signer(t, "narrowing"), signer(t, "read")
+	narrowing, read := signer(t, "narrowing"), p384Signer("read")
 	var delegates []ssh.PublicKey
 	var entries []bundle.Entry[bundle.Delegation]
 	for i := range bundle.MaxDelegations {
@@ -465,6 +465,7 @@ func fullRooms(t *testing.T, f fill, largest bool) (*rig, verify.Signed) {
 		}
 	}
 	doc := r.doc(1, "", grants, "ops")
+	r.enrolFor(doc)
 	_, _, err = r.apply(Options{}, doc)
 	must(t, err)
 

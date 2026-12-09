@@ -3,7 +3,8 @@
 package cmd
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
 	"github.com/tilism-labs/tilism-access/internal/host/report"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
@@ -28,7 +30,7 @@ const maxKeyFile = 4 << 10
 
 // errReportKey is a report key file that is there and cannot be used. It is never replaced by a new key, since the
 // coordinator verifies reports under the one that the owner enrolled.
-var errReportKey = errors.New("the report key is not an unencrypted OpenSSH ed25519 private key that only root can replace")
+var errReportKey = errors.New("the report key is not an unencrypted OpenSSH private key of its type that only root can replace")
 
 // loadReportKey reads the report key from etc, a directory that only root can replace. A key that is not there is
 // fs.ErrNotExist.
@@ -57,11 +59,14 @@ func loadReportKey(etc string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errReportKey, err)
 	}
-	key, ok := raw.(*ed25519.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("%w: it is a %T", errReportKey, raw)
+	s, err := ssh.NewSignerFromKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errReportKey, err)
 	}
-	return ssh.NewSignerFromKey(*key)
+	if !names.ReportKey.Allows(s.PublicKey()) {
+		return nil, fmt.Errorf("%w: it is a %s key, not %s", errReportKey, s.PublicKey().Type(), names.ReportKey.Wanted())
+	}
+	return s, nil
 }
 
 // reportKey is the report key, made at 0600 in etc when there is none. etc is made at 0755 when it is not there, since
@@ -74,7 +79,7 @@ func reportKey(etc string, run Runner) (ssh.Signer, error) {
 	if err := run.Mkdir(etc, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("make %s: %w", etc, err)
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

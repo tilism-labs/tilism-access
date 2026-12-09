@@ -1,0 +1,18 @@
+{
+ "answer": {
+  "refusal": "refusing to sign: a tlmaccess-signup message is malformed: the audience is not a service URL and a pin"
+ },
+ "request": {
+  "argv": [
+   "sign",
+   "--message-stdin"
+  ],
+  "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519",
+  "now": 1999999999,
+  "op": "decode",
+  "role": "admin",
+  "stdin": "AAAAbFNTSFNJRwAAABB0bG1hY2Nlc3Mtc2lnbnVwAAAAAAAAAAZzaGE1MTIAAABALcQdTFOIQz+IaKKAR8PK3wwYryBx8fVOtEA8vVJrlIya6aTmZtAGWP7t7nfPu2ErN1hCUXuSCV98mYkf5RFWZ3siYWRtaW5fa2V5cyI6WyJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJQkczYzlCMDJHS0c1S3dMOTErWG1iUVpYbUQ3T2lkajBDMkk2VU1vaUNxViB0ZXN0dmVjdG9ycy1lZDI1NTE5Iiwic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSU9kOWtNdVJubXlRYjF4WngrNW9JbTU4ZCtvUXJ0STVrSGdNK1V5L3ZrTFAgdGVzdHZlY3RvcnMtZWQyNTUxOS1vdGhlciJdLCJhdWQiOiJodHRwczovL2Nvb3JkaW5hdG9yLmV4YW1wbGUuQGNvbTo4NDQzIHNoYTI1NjphYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIiwiY29kZV9oYXNoIjoic2hhMjU2OjJkNmQxNmVjYjMyODUyNTEwM2ZjZmQ5OGUwMzJhZTI1MTIzMzdiMmU1YzIwOGE2MDMzODBiYWI4NjQzZmRkMjkiLCJyZWFkX2tleXMiOlsiZWNkc2Etc2hhMi1uaXN0cDI1NiBBQUFBRTJWalpITmhMWE5vWVRJdGJtbHpkSEF5TlRZQUFBQUlibWx6ZEhBeU5UWUFBQUJCQk8wVTFxSzREUjVBVThiS0tmbFdycE1Nc2JidC8xSXZTOCtXZXdIV3dKZ1NoTGVBbjZwS2NWcjIxOTMrRDZqVXBjVjlHSUtBZ3BNZmFEZVJta0tEaWxzPSB0ZXN0dmVjdG9ycy1lY2RzYS1wMjU2Il0sInJlY292ZXJ5X2tleXMiOlsic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSU9kOWtNdVJubXlRYjF4WngrNW9JbTU4ZCtvUXJ0STVrSGdNK1V5L3ZrTFAgdGVzdHZlY3RvcnMtZWQyNTUxOS1vdGhlciJdLCJ0aHJlc2hvbGQiOjF9"
+ },
+ "spec": "spec/readauth.md, \"The audience\": every signer writes the URL in the 1 spelling of an origin, and spec/signin.md uses that spelling for the sign-in documents, so the helper refuses a URL that is not it, which could show the owner another host.",
+ "test": "describe fuzz finding"
+}

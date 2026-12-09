@@ -418,7 +418,7 @@ func TestRecoverAsksWhichDeviceIsLostAndNeverGuesses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRecovery(t, func(d *policydoc.Doc) {
-				d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: keyLineOf(t), Device: "mac"})...)
+				d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: p384LineOf(t), Device: "mac"})...)
 			})
 			asked := candidates(r.head(t))
 			if len(asked) != 2 {
@@ -539,10 +539,10 @@ func lostChoiceHead(t *testing.T, devices []string, stale bool) (policydoc.Doc, 
 	admins, reads := []policydoc.AdminKey{backup}, []policydoc.ReadKey{}
 	for _, label := range devices {
 		admins = append(admins, policydoc.AdminKey{Key: newKeyLine(t), Label: label, Kind: "software"})
-		reads = append(reads, policydoc.ReadKey{Key: keyLineOf(t), Device: label})
+		reads = append(reads, policydoc.ReadKey{Key: p384LineOf(t), Device: label})
 	}
 	if stale {
-		reads = append(reads, policydoc.ReadKey{Key: keyLineOf(t), Device: backup.Label})
+		reads = append(reads, policydoc.ReadKey{Key: p384LineOf(t), Device: backup.Label})
 	}
 	return policydoc.Doc{AdminKeys: policydoc.NewList(admins...), ReadKeys: policydoc.NewList(reads...)}, backup
 }
@@ -550,7 +550,7 @@ func lostChoiceHead(t *testing.T, devices []string, stale bool) (policydoc.Doc, 
 func recoveredWithTheMacLeft(t *testing.T) (*recoveryWorld, string) {
 	t.Helper()
 	r := newRecovery(t, func(d *policydoc.Doc) {
-		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: keyLineOf(t), Device: "mac"})...)
+		d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), policydoc.ReadKey{Key: p384LineOf(t), Device: "mac"})...)
 	})
 	phone := adminKeyLine(t, r.head(t), "phone")
 	var first []string
@@ -862,7 +862,7 @@ type hostRecovery struct {
 func newHostRecovery(t *testing.T, hostNames ...string) *hostRecovery {
 	t.Helper()
 	tablet, tabletLine := ed25519Signer(t)
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	var pairs []policydoc.Entry[policydoc.Host]
 	for _, name := range hostNames {
 		pairs = append(pairs, policydoc.Entry[policydoc.Host]{Name: name})
@@ -916,7 +916,7 @@ func (h *hostRecovery) serve(t *testing.T, name string, certBy, docBy ssh.Signer
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	keyDoc, err := hostcert.NewKeyDoc(tenant, name, report.PublicKey(), now)
 	if err != nil {
 		t.Fatal(err)

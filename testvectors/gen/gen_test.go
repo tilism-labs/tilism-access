@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -133,8 +134,10 @@ func (f *fakeRunner) keygen(work, keyType, bits, passphrase, comment string) (re
 		_, priv, err = ed25519.GenerateKey(rand.Reader)
 	case keyType == "ecdsa" && bits == "256":
 		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case keyType == "ecdsa" && bits == "384":
+		priv, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	default:
-		return result{}, errors.New("the fake ssh-keygen makes only ed25519 and ecdsa 256 keys")
+		return result{}, errors.New("the fake ssh-keygen makes only ed25519, ecdsa 256 and ecdsa 384 keys")
 	}
 	if err != nil {
 		return result{}, err
@@ -307,6 +310,11 @@ func TestGenerateOnlyAddsWhatIsMissingAndFillsNewVersions(t *testing.T) {
 	otherTree := tree(t, other)
 	for _, family := range []string{signerFamily, testvectors.RevocationFamily} {
 		one, two := familyTree(first, root, family), familyTree(otherTree, other, family)
+		if family == testvectors.RevocationFamily {
+			bySync := func(p, _ string) bool { return strings.HasSuffix(p, "-by-"+revSync+".sig") }
+			maps.DeleteFunc(one, bySync)
+			maps.DeleteFunc(two, bySync)
+		}
 		if len(one) == 0 || !mapsEqual(one, two) {
 			t.Errorf("2 fresh roots hold the %s family differently: %d files and %d files", family, len(one), len(two))
 		}

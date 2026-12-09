@@ -1,9 +1,14 @@
 package state
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
@@ -14,7 +19,16 @@ func TestTheCARecordReadsBackAndRefusesAFaultThatNoReportCanCarry(t *testing.T) 
 	if _, ok, err := e.store.CAKeys(ctx); err != nil || ok {
 		t.Fatalf("CAKeys on a host with none = ok %v, %v; want false and no error", ok, err)
 	}
-	want := CAKeys{Pair: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: newKey(t, "ca").pub(), RelayPub: newKey(t, "relay").pub()},
+	var pair [2]ssh.PublicKey
+	for i := range pair {
+		k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair[i], err = ssh.NewPublicKey(&k.PublicKey)
+		e.must(err)
+	}
+	want := CAKeys{Pair: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: pair[0], RelayPub: pair[1]},
 		Fault: hostreport.Refusal{Kind: hostreport.KindCAStart, Text: "the start failed"}, Retry: 1_900_000_000, Tries: 2,
 		Started: "sha256:" + strings.Repeat("ab", 32)}
 	e.must(e.store.SetCAKeys(ctx, want))

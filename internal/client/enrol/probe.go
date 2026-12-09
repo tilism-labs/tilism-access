@@ -238,7 +238,7 @@ func hostKey(out []byte) (ssh.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", hosts.ErrNotEd25519, err)
 	}
-	if key.Type() != ssh.KeyAlgoED25519 {
+	if !names.HostKey.Allows(key) {
 		return nil, fmt.Errorf("%w: the host printed a %s key", hosts.ErrNotEd25519, canon.Quote([]byte(key.Type())))
 	}
 	return key, nil
@@ -247,7 +247,7 @@ func hostKey(out []byte) (ssh.PublicKey, error) {
 // pinnedOptions are the options of a session whose only source of host keys is file. KnownHostsCommand=none is there because ssh
 // takes a match from any source, so a command in the owner's config could vouch for a host that is not the pin.
 func pinnedOptions(file, strict string) []string {
-	return []string{"-o", "StrictHostKeyChecking=" + strict, "-o", "HostKeyAlgorithms=" + ssh.KeyAlgoED25519,
+	return []string{"-o", "StrictHostKeyChecking=" + strict, "-o", "HostKeyAlgorithms=" + strings.Join(names.HostKey.Types(), ","),
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "UserKnownHostsFile=" + file, "-o", "KnownHostsCommand=none",
 		"-o", "CheckHostIP=no", "-o", "HashKnownHosts=no"}
 }
@@ -341,7 +341,7 @@ func savedKey(raw []byte) (ssh.PublicKey, error) {
 			return nil, fmt.Errorf("%w: %w", hosts.ErrNotEd25519, err)
 		}
 		switch {
-		case k.Type() != ssh.KeyAlgoED25519:
+		case !names.HostKey.Allows(k):
 			return nil, fmt.Errorf("%w: ssh saved a %s key", hosts.ErrNotEd25519, canon.Quote([]byte(k.Type())))
 		case key != nil && !bytes.Equal(k.Marshal(), key.Marshal()):
 			return nil, fmt.Errorf("%w: ssh saved 2 different keys", hosts.ErrNotEd25519)

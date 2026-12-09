@@ -26,6 +26,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/hostcert"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -40,6 +41,11 @@ func keyLine(t testing.TB, n int) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+}
+
+func p384Line(n int) string {
+	s := sshsigtest.P384(fmt.Sprint("tlmaccess signer batch test key ", n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
 }
 
 func document(ns string, msg []byte) Document {
@@ -138,7 +144,7 @@ func withCarry(p Publish) Publish {
 
 func hostKeyFor(t testing.TB, tenant, host string) Document {
 	t.Helper()
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keyLine(t, 2)))
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(p384Line(2)))
 	if err != nil {
 		t.Fatal(err)
 	}

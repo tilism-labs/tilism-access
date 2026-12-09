@@ -1,7 +1,8 @@
 package approver
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
@@ -13,13 +14,13 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 )
 
-// GenerateKey makes the delegate's ed25519 key at path and returns its public key line for a delegation. It never replaces a
-// file that exists or follows a link at path, so running it twice cannot lose a key that signs for a delegation.
+// GenerateKey makes the delegate's ECDSA P-384 key at path and returns its public key line for a delegation. It never
+// replaces a file that exists or follows a link at path, so running it twice cannot lose a key that signs for a delegation.
 func GenerateKey(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("approver: the key file %q is not an absolute path", path)
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return "", fmt.Errorf("approver: %w", err)
 	}

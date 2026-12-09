@@ -105,7 +105,7 @@ func TestRecoveryKeyTakesOnlyAnEncryptedFileThatSignsForItsPublicFile(t *testing
 			writeFile(t, file+".pub", keyLine(w.soft.PublicKey())+"\n")
 		}, "does not hold the key of the private key file", 0},
 		{"a key file that opens to another key than its header and its public file name", func(t *testing.T, _ *world, file string) {
-			c := corpusCase(t, "recoverykey-accept-ed25519")
+			c := corpusCase(t, "recoverykey-accept-p256")
 			writeFile(t, file, string(c.File("key")))
 			writeFile(t, file+".pub", string(c.File("pub")))
 		}, "holds another key", 1},

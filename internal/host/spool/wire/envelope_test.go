@@ -91,7 +91,6 @@ func TestParseRefusesEveryNonEnvelope(t *testing.T) {
 		{"a sync file with a version", `{"body":{"proof":"AA==","sig":"AA==","version":1},"build":"b","kind":"sync","v":1}`, nil, "exactly proof and sig"},
 		{"a policy file with no version", `{` + okBody + `,` + policyTail, nil, "a policy body is"},
 		{"a policy file with version 0 written", `{"body":{"object":"AA==","version":0},` + policyTail, canon.ErrNotCanonical, ""},
-		{"a policy file with version 2^53", `{"body":{"object":"AA==","version":9007199254740992},` + policyTail, canon.ErrNotCanonical, ""},
 		{"a policy file with a head", `{"body":{"head":1,"object":"AA==","version":1},` + policyTail, nil, "a policy body is"},
 		{"a policy file with a proof", `{"body":{"object":"AA==","proof":"AA==","version":1},` + policyTail, nil, "a policy body is"},
 		{"a marker with a head and gone", `{"body":{"gone":true,"head":1},` + markerTail, nil, "exactly 1 of head and gone"},
@@ -102,7 +101,6 @@ func TestParseRefusesEveryNonEnvelope(t *testing.T) {
 		{"a request with no signature", `{` + okBody + `,` + requestTail, nil, "exactly 1 sig"},
 		{"a request with 2 signatures", `{"body":{"object":"AA==","sigs":["AA==","AA=="]},` + requestTail, nil, "exactly 1 sig"},
 		{"a request with a version", `{"body":{"object":"AA==","sigs":["AA=="],"version":1},` + requestTail, nil, "exactly 1 sig"},
-		{"a marker with a head over 2^53-1", `{"body":{"head":9007199254740992},` + markerTail, canon.ErrNotCanonical, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.raw))

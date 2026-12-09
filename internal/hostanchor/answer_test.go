@@ -1,13 +1,18 @@
 package hostanchor
 
 import (
+	"crypto/rsa"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -64,19 +69,42 @@ func TestAnAnswerCarriesTheAnchorAndThePolicyAnchorAndReadsBack(t *testing.T) {
 	}
 }
 
+// wideBare is a bare RSA key line of names.MaxKeyLine bytes, whose modulus i makes distinct. The modulus has no known
+// factors, which is fine because only its public half is read.
+func wideBare(t *testing.T, i int) string {
+	t.Helper()
+	n := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 739*8), big.NewInt(int64(2*i+1)))
+	k, err := ssh.NewPublicKey(&rsa.PublicKey{N: n, E: 65537})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := keyLine(k); len(line) == names.MaxKeyLine {
+		return line
+	}
+	t.Fatalf("the bare line is %d bytes, want %d", len(keyLine(k)), names.MaxKeyLine)
+	return ""
+}
+
 func TestTheLargestLegalAnswerReads(t *testing.T) {
 	f := answerFields(t, goodAnswer(t))
-	var keys, labels []string
+	var bare, commented, wideAdmin, breakGlass, recovery, labels []string
 	for i := range bundle.MaxAdminKeys {
-		keys = append(keys, wide(t, fmt.Sprintf("admin %d", i), `\`))
+		bare = append(bare, keyLine(key(t, fmt.Sprintf("admin %d", i))))
+		commented = append(commented, wide(t, fmt.Sprintf("admin %d", i), `\`))
+		wideAdmin = append(wideAdmin, wideBare(t, i))
+		breakGlass = append(breakGlass, wideBare(t, bundle.MaxAdminKeys+i))
 		labels = append(labels, fmt.Sprintf("%s%02d", strings.Repeat("a", 30), i))
+	}
+	for i := range bundle.MaxRecoveryKeys {
+		recovery = append(recovery, wideBare(t, 2*bundle.MaxAdminKeys+i))
 	}
 	root, pin := rootAtLeast(t, MaxCA-180)
 	server := strings.Repeat("a", 62) + ".a"
-	f.Anchor.AdminKeys, f.Anchor.Threshold, f.Anchor.Version = keys, bundle.MaxThreshold, 1<<53-1
+	f.Anchor.AdminKeys, f.Anchor.BreakGlass, f.Anchor.RecoveryKeys = bare, breakGlass, recovery
+	f.Anchor.Threshold, f.Anchor.Version = bundle.MaxThreshold, 1<<53-1
 	f.Anchor.CoordinatorCA, f.Anchor.CoordinatorPin, f.Anchor.Server, f.Server = root, pin, server, server
 	f.Labels = labels
-	f.Policy = policyFile{AdminKeys: keys, Hash: policyHash, Threshold: bundle.MaxThreshold, Version: 1<<53 - 1}
+	f.Policy = policyFile{AdminKeys: commented, Hash: policyHash, Threshold: bundle.MaxThreshold, Version: 1<<53 - 1}
 	if n, err := canon.WrittenLen(root); err != nil || n > MaxCA || n <= MaxCA-100 {
 		t.Fatalf("the root is %d bytes as written, %v, want %d to %d", n, err, MaxCA-99, MaxCA)
 	}
@@ -84,12 +112,25 @@ func TestTheLargestLegalAnswerReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) >= 76_000 {
-		t.Errorf("the largest answer is %d bytes, and hostjoin.md says under 76,000", len(raw))
+	if len(raw) >= 64_000 {
+		t.Errorf("the largest answer is %d bytes, and hostjoin.md says under 64,000", len(raw))
 	}
 	if _, err := DecodeAnswer(raw); err != nil {
 		t.Errorf("DecodeAnswer of the largest legal answer: %v", err)
 	}
+	anchor := f.Anchor
+	anchor.AdminKeys = wideAdmin
+	rawAnchor, err := canon.Encode(&anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rawAnchor) >= 47_000 {
+		t.Errorf("the largest anchor is %d bytes, and this test says under 47,000", len(rawAnchor))
+	}
+	if _, err := Decode(rawAnchor); err != nil {
+		t.Errorf("Decode of the largest legal anchor: %v", err)
+	}
+	t.Logf("the largest answer is %d bytes and the largest anchor %d", len(raw), len(rawAnchor))
 }
 
 func TestDecodeAnswerRefusesEachRuleWithItsReason(t *testing.T) {

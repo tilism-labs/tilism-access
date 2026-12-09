@@ -205,31 +205,30 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			d.Agents = put(d.Agents, "agent-n", Agent{Key: lineOf(fidoTwinOf(t, signerN(1).PublicKey()))})
 		}), ErrKey, "1 role"},
 		{"a delegate's key that is an admin key", with(delegationWith(func(x *Delegation) { x.Keys = NewList(keyN(1), keyN(13)) })), ErrKey, "1 role"},
-		{"a read key that is neither ed25519 nor P-256", with(func(d *Doc) {
-			line, _ := otherKey(t, elliptic.P384())
-			d.ReadKeys = NewList(ReadKey{Key: line, Device: "phone"})
-		}), ErrKey, "read_keys[0]"},
+		{"a read key that is neither P-384 nor P-256", with(func(d *Doc) {
+			d.ReadKeys = NewList(ReadKey{Key: keyN(14), Device: "phone"})
+		}), ErrKey, "a read key is ecdsa-sha2-nistp384 or ecdsa-sha2-nistp256"},
 		{"a seal key that is the point of its own P-256 read key", with(func(d *Doc) {
 			line, point := otherKey(t, elliptic.P256())
 			d.ReadKeys = NewList(ReadKey{Key: line, Device: "phone", SealKey: point})
 		}), ErrKey, "read_keys[0].seal_key"},
 		{"a seal key that is the point of a FIDO P-256 admin key", with(func(d *Doc) {
 			d.AdminKeys = NewList(AdminKey{Key: lineOf(skKeyN(3)), Label: "laptop", Kind: "sk"})
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "laptop", SealKey: base64.StdEncoding.EncodeToString(skPoint(3))})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "laptop", SealKey: base64.StdEncoding.EncodeToString(skPoint(3))})
 		}), ErrKey, "read_keys[0].seal_key"},
 		{"a seal key that is the all-zero point, which is off the curve", with(func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: pointKey(4)})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: pointKey(4)})
 		}), ErrKey, "read_keys[0].seal_key"},
 		{"a seal key that is the point at infinity, P-256's 1 point of low order", with(func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: pointKey(0)})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: pointKey(0)})
 		}), ErrKey, "read_keys[0].seal_key"},
 		{"2 read keys with 1 seal key", with(func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: sealKeyN(1)}, ReadKey{Key: keyN(14), Device: "laptop", SealKey: sealKeyN(1)})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: sealKeyN(1)}, ReadKey{Key: p384N(14), Device: "laptop", SealKey: sealKeyN(1)})
 		}), ErrKey, "read_keys[1].seal_key"},
-		{"a sync key that is not ed25519", with(func(d *Doc) {
+		{"a sync key that is not P-384", with(func(d *Doc) {
 			line, _ := otherKey(t, elliptic.P256())
 			d.SyncKeys = NewList(line)
-		}), ErrKey, "sync_keys[0]"},
+		}), ErrKey, "a sync key is ecdsa-sha2-nistp384"},
 
 		{"a threshold over the number of admin keys", with(func(d *Doc) { d.AdminThreshold = 4 }), ErrInvalid, "admin_threshold"},
 		{"a threshold over 15", with(func(d *Doc) { d.AdminKeys, d.AdminThreshold = manyAdmins(16), 16; d.ReadKeys = List[ReadKey]{} }),
@@ -247,10 +246,10 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			d.AdminThreshold, d.ReadKeys = 1, List[ReadKey]{}
 		}), ErrInvalid, "kind"},
 		{"a read key for a device that is no admin label", with(func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "tablet"})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "tablet"})
 		}), ErrInvalid, "label of no admin key"},
 		{"2 read keys for 1 device", with(func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone"}, ReadKey{Key: keyN(14), Device: "phone"})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone"}, ReadKey{Key: p384N(14), Device: "phone"})
 		}), ErrInvalid, "another read key"},
 
 		{"a routine_ca_operator that is not customer", with(func(d *Doc) { d.RoutineCAOperator = "vendor" }), ErrInvalid, "routine_ca_operator"},

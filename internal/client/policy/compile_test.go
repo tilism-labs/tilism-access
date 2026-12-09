@@ -18,6 +18,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -29,6 +30,11 @@ func keyN(t *testing.T, n int) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+}
+
+func p384N(n int) string {
+	s := sshsigtest.P384(fmt.Sprint("tlmaccess policy test key ", n))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
 }
 
 func p256Line(t *testing.T) string {
@@ -81,12 +87,12 @@ func headSources(t *testing.T) Sources {
 			policydoc.AdminKey{Key: keyN(t, 2), Label: "phone", Kind: "software"},
 		),
 		AdminThreshold:    2,
-		ReadKeys:          policydoc.NewList(policydoc.ReadKey{Key: keyN(t, 3), Device: "phone"}),
+		ReadKeys:          policydoc.NewList(policydoc.ReadKey{Key: p384N(3), Device: "phone"}),
 		RoutineCA:         keyN(t, 4),
 		RoutineCAOperator: names.OperatorCustomer,
 		CAHost:            policydoc.CAHost{Name: "ca.example.test", RelayKey: keyN(t, 5)},
 		NarrowingKey:      keyN(t, 6),
-		SyncKeys:          policydoc.NewList(keyN(t, 7)),
+		SyncKeys:          policydoc.NewList(p384N(7)),
 		Services:          policydoc.Services{CoordinatorURL: "https://coord.example.test", CoordinatorPin: "sha256:" + strings.Repeat("0a", 32)},
 	}
 }

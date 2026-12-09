@@ -68,27 +68,32 @@ func refused(id string, argv []string, stdin, baseline []byte, reason, answer st
 // signerKit keeps the first error and returns an empty document after it, so that a row reads as the document it makes and
 // the error is read once.
 type signerKit struct {
-	err          error
-	admins       []string
-	read         string
-	helper, host ssh.PublicKey
+	err                  error
+	admins               []string
+	read                 string
+	helper, host, report ssh.PublicKey
 }
 
+// newSignerKit reads the keys that the family uses. The read key and the report key are seeded P-384 keys, since keys/
+// holds 1 P-384 key and that is an admin key here, and a key has 1 role.
 func (g *gen) newSignerKit() (*signerKit, error) {
 	lines := map[string]string{}
-	for _, name := range []string{"ecdsa-p256", "ecdsa-p384", "ed25519-other", "ed25519"} {
+	for _, name := range []string{"ecdsa-p256", "ecdsa-p384", "ed25519"} {
 		_, pub, err := g.readKey(name)
 		if err != nil {
 			return nil, err
 		}
 		lines[name] = strings.TrimSpace(string(pub))
 	}
-	k := &signerKit{admins: []string{lines["ecdsa-p256"], lines["ecdsa-p384"]}, read: lines["ed25519-other"]}
+	k := &signerKit{admins: []string{lines["ecdsa-p256"], lines["ecdsa-p384"]}, read: seedP384Key(1)}
 	var err error
 	if k.helper, _, _, _, err = ssh.ParseAuthorizedKey([]byte(lines["ecdsa-p256"])); err != nil {
 		return nil, err
 	}
 	if k.host, _, _, _, err = ssh.ParseAuthorizedKey([]byte(lines["ed25519"])); err != nil {
+		return nil, err
+	}
+	if k.report, _, _, _, err = ssh.ParseAuthorizedKey([]byte(seedP384Key(2))); err != nil {
 		return nil, err
 	}
 	return k, nil
@@ -166,7 +171,7 @@ func (k *signerKit) bundle(g bundle.Grants) signer.Document {
 }
 
 func (k *signerKit) hostKey(tenant string) signer.Document {
-	raw, err := hostcert.NewKeyDoc(tenant, signerServer, k.host, time.Unix(signerNow, 0))
+	raw, err := hostcert.NewKeyDoc(tenant, signerServer, k.report, time.Unix(signerNow, 0))
 	k.keep(err)
 	return document(hostreport.NamespaceHostKey, raw)
 }
@@ -287,7 +292,6 @@ func (g *gen) signerRows() ([]signerRow, error) {
 	carry := newCarryKit(k)
 	rows = append(rows, carry.carryRows()...)
 	rows = append(rows, carry.recoveryRows()...)
-	rows = append(rows, carry.moveRows()...)
 	rows = append(rows, carry.recordRows()...)
 	return rows, k.err
 }

@@ -25,8 +25,8 @@ func TestOwnerConfigOpensASessionOnlyForAServerThatHasABlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	pins := hosts.Hosts{
-		"web1": {Key: key, ReportKey: enroltest.Line(enroltest.NewSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1},
-		"web2": {Key: enroltest.Line(enroltest.NewSigner(t).PublicKey()), ReportKey: enroltest.Line(enroltest.NewSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1},
+		"web1": {Key: key, ReportKey: enroltest.Line(enroltest.NewReportSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1},
+		"web2": {Key: enroltest.Line(enroltest.NewSigner(t).PublicKey()), ReportKey: enroltest.Line(enroltest.NewReportSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1},
 	}
 	config, err := WriteOwnerConfig(sshconfig.Input{State: filepath.Join(dir, "s"), Exe: exe, Head: policydoc.Doc{Hosts: entries}, Hosts: pins})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestOwnerSessionsDialTheTargetsUser(t *testing.T) {
 				t.Fatal(err)
 			}
 			pins := hosts.Hosts{"web1": {Key: enroltest.Line(enroltest.NewSigner(t).PublicKey()),
-				ReportKey: enroltest.Line(enroltest.NewSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
+				ReportKey: enroltest.Line(enroltest.NewReportSigner(t).PublicKey()), Pin: hosts.PinKnownHosts, EnrolledAt: 1}}
 			head := policydoc.Doc{Hosts: entries, Grants: policydoc.NewList(tc.grants...)}
 			config, err := WriteOwnerConfig(sshconfig.Input{State: filepath.Join(dir, "s"), Exe: exe, Head: head, Hosts: pins})
 			if err != nil {

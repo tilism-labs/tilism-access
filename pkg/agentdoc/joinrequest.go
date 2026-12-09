@@ -35,7 +35,7 @@ type JoinRequest struct {
 	// Kind is how the new device says that it holds Key, 1 of [policydoc.AdminKinds] other than [policydoc.KindRecovery].
 	Kind  string `bundle:"kind"`
 	Label string `bundle:"label"`
-	// ReadKey is the key line of the new device's read key, ssh-ed25519 or ecdsa-sha2-nistp256 with no comment.
+	// ReadKey is the key line of the new device's read key, of [names.ReadKey], with no comment.
 	ReadKey string `bundle:"read_key"`
 	// RequestID is the 16 random bytes that name the run, as 32 lower-case hex digits.
 	RequestID string `bundle:"request_id"`

@@ -59,7 +59,7 @@ func servedRead(t *testing.T, head ssh.Signer, kept *hosts.KeptKeyDoc, keyDoc, r
 }
 
 func TestReadLatestReturnsOnlyAReportThatVerifiesAndSaysWhetherItIsFresh(t *testing.T) {
-	admin, reportKey := signerOf(t, 1), signerOf(t, 9)
+	admin, reportKey := signerOf(t, 1), reportSignerOf(9)
 	keyDoc, keyDocSig := signedBy(t, admin, tenant, host, base+100)
 	served := &commonv1.Signed{Payload: keyDoc, Sig: keyDocSig}
 	unvouched, unvouchedSig := signedBy(t, signerOf(t, 2), tenant, host, base+100)
@@ -70,7 +70,7 @@ func TestReadLatestReturnsOnlyAReportThatVerifiesAndSaysWhetherItIsFresh(t *test
 		cause  error
 	}{
 		{name: "a report signed by another key than the key document's", keyDoc: served, cause: sshsig.ErrUntrustedKey,
-			report: func(t *testing.T) *commonv1.Signed { return reportBy(t, signerOf(t, 10), host, now) }},
+			report: func(t *testing.T) *commonv1.Signed { return reportBy(t, reportSignerOf(10), host, now) }},
 		{name: "a key document that no admin key of the head signed", keyDoc: &commonv1.Signed{Payload: unvouched, Sig: unvouchedSig}, cause: ErrKeyDocUnverified,
 			report: func(t *testing.T) *commonv1.Signed { return reportBy(t, reportKey, host, now) }},
 		{name: "a report whose bytes are not the ones that were signed", keyDoc: served,
@@ -97,7 +97,7 @@ func TestReadLatestReturnsOnlyAReportThatVerifiesAndSaysWhetherItIsFresh(t *test
 }
 
 func TestReadAppliedRefusesWhatIsNotAFreshVerifiedReport(t *testing.T) {
-	admin, reportKey := signerOf(t, 1), signerOf(t, 9)
+	admin, reportKey := signerOf(t, 1), reportSignerOf(9)
 	keyDoc, keyDocSig := signedBy(t, admin, tenant, host, base+100)
 	served := &commonv1.Signed{Payload: keyDoc, Sig: keyDocSig}
 	for _, tc := range []struct {
@@ -114,7 +114,7 @@ func TestReadAppliedRefusesWhatIsNotAFreshVerifiedReport(t *testing.T) {
 		{name: "the service holds no key document, so there is no report key", noKeyDoc: true, kept: keptBy(t, admin, base+100), cause: ErrNoKeyDoc},
 		{name: "the service holds no report", noReport: true, cause: ErrNoReport},
 		{name: "the report call fails as unavailable", down: true, cause: ErrCallFailed},
-		{name: "a report signed by another key than the key document's", signer: signerOf(t, 10), cause: sshsig.ErrUntrustedKey},
+		{name: "a report signed by another key than the key document's", signer: reportSignerOf(10), cause: sshsig.ErrUntrustedKey},
 		{name: "a report of another host that the key document's key signed", host: "web2.example.test", cause: ErrReportHost},
 		{name: "a report 1 s older than the bound", age: MaxReportAge + time.Second},
 		{name: "a report 1 s further ahead than the clock window", age: -hostreport.ClockWindow - time.Second},

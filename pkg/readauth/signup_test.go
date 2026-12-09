@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -60,7 +61,7 @@ func validSignUp(t *testing.T) signUp {
 	return signUp{
 		aud: aud, codeHash: hash,
 		admin:     []string{lineOf(signerN(t, 1), "device"), lineOf(signerN(t, 2), "backup")},
-		read:      []string{lineOf(signerN(t, 3), "read")},
+		read:      []string{lineOf(sshsigtest.P384("tlmaccess readauth test key 3"), "read")},
 		recovery:  []string{lineOf(signerN(t, 2), "backup")},
 		threshold: 1,
 	}

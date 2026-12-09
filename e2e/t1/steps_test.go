@@ -3,8 +3,10 @@ package t1
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"fmt"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -12,33 +14,21 @@ import (
 	"github.com/tilism-labs/tilism-access/e2e/drive"
 	"github.com/tilism-labs/tilism-access/e2e/fixture"
 	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
 )
-
-func (h *host) requireEnrolRefused(anchor []byte) {
-	h.t.Helper()
-	res := h.apply(anchor, "enroll")
-	stderr := string(res.Stderr)
-	if res.Exit == 0 || !strings.Contains(stderr, platform.ErrInvalid.Error()) || !strings.Contains(stderr, fmt.Sprintf("id=%q", h.traits.refusedID)) {
-		h.fatalf("enroll exited %d, want the platform's refusal of id %q (%v):\nstdout %s\nstderr %s", res.Exit, h.traits.refusedID, platform.ErrInvalid, res.Stdout, stderr)
-	}
-}
-
-func (h *host) requireRunRefusedBelowFloor() {
-	h.t.Helper()
-	res := h.apply(nil, "run")
-	if res.Exit == 0 || len(res.Stdout) != 0 || !strings.Contains(string(res.Stderr), generation.ErrNoKRLListing.Error()) {
-		h.fatalf("run exited %d, want the refusal of a host whose OpenSSH can't list a key revocation list (%v):\nstdout %s\nstderr %s",
-			res.Exit, generation.ErrNoKRLListing, res.Stdout, res.Stderr)
-	}
-}
 
 // putSyncKey writes sync/key.pub as the sync account, because enroll writes the first applied report only once that key
 // exists.
 func (h *host) putSyncKey() {
 	h.t.Helper()
-	h.must(drive.AsSync(fixture.Line(signer(h.t).PublicKey()), "tee", drive.SpoolDir+"/sync/key.pub"))
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(&key.PublicKey)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.must(drive.AsSync(fixture.Line(pub), "tee", drive.SpoolDir+"/sync/key.pub"))
 }
 
 func (h *host) step(f func(context.Context, drive.Host) error) {

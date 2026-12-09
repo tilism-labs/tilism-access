@@ -39,6 +39,12 @@ linters:
           deny:
             - pkg: github.com/tilism-labs/tilism-access/internal/testtier
               desc: it sorts tests into CI tiers, and only a test may import it
+        helperentry:
+          files:
+            - "!**/cmd/tilism/archive.go"
+          deny:
+            - pkg: github.com/tilism-labs/tilism-access/cmd/tilism/internal/helper
+              desc: only TilismHelper in archive.go calls the apps' approval helper
     nolintlint:
       require-explanation: true
       require-specific: true

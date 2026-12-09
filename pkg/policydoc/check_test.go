@@ -1,7 +1,6 @@
 package policydoc
 
 import (
-	"crypto/elliptic"
 	"errors"
 	"reflect"
 	"slices"
@@ -30,7 +29,7 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 			d.AdminKeys, d.ReadKeys = NewList(items(d.AdminKeys)[:2]...), List[ReadKey]{}
 		}, 2},
 		{"a read key is added", func(d *Doc) {
-			d.ReadKeys = NewList(append(items(d.ReadKeys), ReadKey{Key: keyN(31), Device: "laptop"})...)
+			d.ReadKeys = NewList(append(items(d.ReadKeys), ReadKey{Key: p384N(31), Device: "laptop"})...)
 		}, 2},
 		{"an admin key is replaced by text that is no key, which Parse refuses and a draft may hold", func(d *Doc) {
 			d.AdminKeys = NewList(append([]AdminKey{{Key: "not a key", Label: "laptop", Kind: "se"}}, items(d.AdminKeys)[1:]...)...)
@@ -45,9 +44,9 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 		{"an admin key changes kind", func(d *Doc) {
 			d.AdminKeys = NewList(append([]AdminKey{{Key: keyN(1), Label: "laptop", Kind: "recovery"}}, items(d.AdminKeys)[1:]...)...)
 		}, 2},
-		{"a read key moves to another device", func(d *Doc) { d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "laptop"}) }, 2},
+		{"a read key moves to another device", func(d *Doc) { d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "laptop"}) }, 2},
 		{"a read key's seal key is replaced", func(d *Doc) {
-			d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: sealKeyN(2)})
+			d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: sealKeyN(2)})
 		}, 2},
 		{"a break-glass key is replaced", func(d *Doc) { d.BreakGlass = NewList(keyN(34)) }, 2},
 		{"an owner grant is retargeted", func(d *Doc) {
@@ -467,8 +466,9 @@ func TestSignedByCountsAKeyAndItsFIDOTwinOnce(t *testing.T) {
 }
 
 func TestCheckAnchorReadKeysRefuses(t *testing.T) {
-	p384, _ := otherKey(t, elliptic.P384())
 	anchor := Anchor{Keys: keyLines(1, 3), Threshold: 2}
+	withRead := Anchor{Keys: []string{keyN(1), keyN(2), p384N(11)}, Threshold: 2}
+	reads := []string{p384N(10), p384N(11), p384N(12), p384N(13), p384N(14)}
 	for _, row := range []struct {
 		name   string
 		anchor Anchor
@@ -476,15 +476,15 @@ func TestCheckAnchorReadKeysRefuses(t *testing.T) {
 		want   error
 	}{
 		{"no read keys", anchor, nil, nil},
-		{"4 read keys, an ed25519 and 3 ecdsa-sha2-nistp256", anchor, []string{keyN(10), lineOf(twinKeyN(1)), lineOf(twinKeyN(2)), lineOf(twinKeyN(3))}, nil},
-		{"5 read keys", anchor, append(keyLines(10, 13), keyN(14)), ErrLimit},
+		{"4 read keys, an ecdsa-sha2-nistp384 and 3 ecdsa-sha2-nistp256", anchor, []string{p384N(10), lineOf(twinKeyN(1)), lineOf(twinKeyN(2)), lineOf(twinKeyN(3))}, nil},
+		{"5 read keys", anchor, reads, ErrLimit},
 		{"a line that is no key", anchor, []string{"not a key"}, ErrKey},
-		{"an ecdsa-sha2-nistp384 key", anchor, []string{p384}, ErrKey},
+		{"an ssh-ed25519 key", anchor, []string{keyN(10)}, ErrKey},
 		{"a FIDO sk-ssh-ed25519 key", anchor, []string{lineOf(fidoTwinOf(t, signerN(10).PublicKey()))}, ErrKey},
 		{"a FIDO sk-ecdsa key", anchor, []string{lineOf(skKeyN(1))}, ErrKey},
-		{"2 lines that are 1 secret under 2 comments", anchor, []string{keyN(10), keyN(10) + " other"}, ErrKey},
-		{"a read key that is an admin key of the anchor", anchor, []string{keyN(10), keyN(2)}, ErrKey},
-		{"an anchor that CheckAnchor refuses", Anchor{Keys: keyLines(1, 3)}, []string{keyN(10)}, ErrQuorum},
+		{"2 lines that are 1 secret under 2 comments", anchor, []string{p384N(10), p384N(10) + " other"}, ErrKey},
+		{"a read key that is an admin key of the anchor", withRead, []string{p384N(10), p384N(11)}, ErrKey},
+		{"an anchor that CheckAnchor refuses", Anchor{Keys: keyLines(1, 3)}, []string{p384N(10)}, ErrQuorum},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			err := CheckAnchorReadKeys(row.anchor, row.lines)

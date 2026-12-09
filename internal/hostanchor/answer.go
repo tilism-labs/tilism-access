@@ -17,11 +17,11 @@ import (
 const AnswerVersion = 1
 
 // MaxAnswer is the most bytes an answer may have, which [DecodeAnswer] refuses before it reads a field. The largest legal
-// answer is under 76,000 bytes.
+// answer is under 64,000 bytes, because every key line of its anchor is bare.
 const MaxAnswer = 80 << 10
 
 var answerLimits = canon.Limits{MaxBytes: MaxAnswer, MaxDepth: 3, MaxKey: 16, MaxString: MaxCA, MaxEntries: bundle.MaxAdminKeys,
-	MaxValues: 68, MaxHeld: 256 << 10}
+	MaxValues: 90, MaxHeld: 256 << 10}
 
 // ErrAnswer is an answer of a server join that a server must not take, and that the owner's device must therefore not send.
 // It wraps the reason that the answer breaks, such as [bundle.ErrLimit] for a cap, [ErrAnchor] for an anchor that differs

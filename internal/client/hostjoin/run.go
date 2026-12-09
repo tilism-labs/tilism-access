@@ -34,8 +34,9 @@ var (
 	ErrUsed         = errors.New("hostjoin: another account answered that code")
 	ErrClaimedTwice = errors.New("hostjoin: this account claimed that code twice")
 	ErrTooManyJoins = errors.New("hostjoin: this account has too many joins waiting")
-	// ErrHostKey is an offer whose host key or report key this device holds for another server.
-	ErrHostKey = errors.New("hostjoin: the server's key is one that this device holds for another server")
+	// ErrHostKey is an offer whose host key or report key this device holds for another server, or whose host key the head
+	// revokes.
+	ErrHostKey = errors.New("hostjoin: this device can't trust the server's key for it")
 	// ErrTaken is a name, and ErrAddrTaken an address, that a host of the head holds.
 	ErrTaken     = errors.New("hostjoin: a server of this account has that name")
 	ErrAddrTaken = errors.New("hostjoin: a server of this account has that address")
@@ -151,7 +152,7 @@ func (r Run) Peek(ctx context.Context, typed []byte) (Peeked, error) {
 	if err != nil {
 		return Peeked{}, err
 	}
-	offer, err := checkOffer(head.Hosts, "", m1.Offer)
+	offer, err := checkOffer(head, "", m1.Offer)
 	if err != nil {
 		return Peeked{}, err
 	}
@@ -207,7 +208,7 @@ func (r Run) Answer(ctx context.Context, typed []byte, name string, addrs []stri
 	if err != nil {
 		return Joined{}, err
 	}
-	if _, err := checkOffer(head.Hosts, name, m1.Offer); err != nil {
+	if _, err := checkOffer(head, name, m1.Offer); err != nil {
 		return Joined{}, err
 	}
 	answer, anchor, err := r.answerFor(ctx, head, name, addrs)
@@ -379,12 +380,19 @@ func (r Run) follow(ctx context.Context) (Head, string, error) {
 	if err != nil {
 		return Head{}, "", err
 	}
-	threshold := int(head.Doc.AdminThreshold) //nolint:gosec // G115: a followed head's threshold is at most 15
-	check, err := agentdoc.AccountCheck(head.Doc.Tenant, threshold, policydoc.NamespaceKeys(head.Doc))
+	check, err := AccountCheck(head.Doc)
 	if err != nil {
 		return Head{}, "", err
 	}
 	return head, check, nil
+}
+
+// AccountCheck is the account check of head, a policy that this device verified: its tenant, admin keys and
+// admin_threshold. The owner's device shows it at a join and the install command gives it to the server as
+// --expect-account, so that the 2 are 1 value.
+func AccountCheck(head policydoc.Doc) (string, error) {
+	threshold := int(head.AdminThreshold) //nolint:gosec // G115: a verified head's threshold is at most 15
+	return agentdoc.AccountCheck(head.Tenant, threshold, policydoc.NamespaceKeys(head))
 }
 
 // claim claims handle and returns its message 1 when the service claimed the record for this account. It does not check
@@ -446,15 +454,20 @@ func (r Run) claimToAnswer(ctx context.Context, rec Record) (keptClaim, error) {
 	return m1, nil
 }
 
-func checkOffer(store hosts.Hosts, name string, raw []byte) (hostanchor.Offer, error) {
+// checkOffer checks the offer's form, that no host but name holds its host key or report key in head's hosts.json, and that
+// head does not revoke the host key, because the join pins that key and the publish certifies it.
+func checkOffer(head Head, name string, raw []byte) (hostanchor.Offer, error) {
 	offer, err := hostanchor.DecodeOffer(raw)
 	if err != nil {
 		return hostanchor.Offer{}, err
 	}
 	for _, key := range []ssh.PublicKey{offer.HostPub, offer.ReportPub} {
-		if err := store.CheckNotHeld(name, key); err != nil {
+		if err := head.Hosts.CheckNotHeld(name, key); err != nil {
 			return hostanchor.Offer{}, fmt.Errorf("%w: %w", ErrHostKey, err)
 		}
+	}
+	if head.Doc.RevokesHostKey(offer.HostPub) {
+		return hostanchor.Offer{}, fmt.Errorf("%w: your policy revokes its host key", ErrHostKey)
 	}
 	return offer, nil
 }

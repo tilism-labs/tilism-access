@@ -49,7 +49,7 @@ func newAddWorld(t *testing.T, opts ...worldOption) *addWorld {
 	w := enrolWorld(t, opts...)
 	w.writePolicy(t, addPolicy)
 	host := enroltest.NewServer(t, false)
-	report, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	w.co.mu.Lock()
 	w.co.reportKeys = map[string]ssh.Signer{"web1": report}
 	w.co.mu.Unlock()
@@ -182,8 +182,13 @@ func TestHostAddCases(t *testing.T) {
 		{name: "a server whose sshd lets only Tilism Access's root account in, under break-glass keys, enrolled by the user of its target",
 			pin: hosts.PinKnownHosts, want: "web1: {target: " + addTarget + ", root_account: tlmaccess-root}", rootAccount: "tlmaccess-root",
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				// The head holds the break-glass key before the add, because an add that adds one is ErrAdminChange.
+				breakGlass := "break_glass: [" + emergencyKey(t) + "]\n"
+				if _, err := a.publishFile(t, "hosts: {}\n"+breakGlass); err != nil {
+					t.Fatalf("publishing the break-glass key: %v\n%s", err, a.out)
+				}
 				a.vouch(t)
-				a.writePolicy(t, addPolicy+"break_glass: ["+emergencyKey(t)+"]\n")
+				a.writePolicy(t, addPolicy+breakGlass)
 				a.answerEnrolled(hostanchor.Enrolled{HostPub: a.host.HostKey.PublicKey(), RootLogin: hostanchor.RootAccount, InstallUser: "deploy", KRLListing: true})
 			}},
 		{name: "a server that policy.yaml names with its target, and no --target", pin: hosts.PinKnownHosts, want: addTarget,
@@ -223,7 +228,7 @@ func TestHostAddCases(t *testing.T) {
 			}},
 		{name: "a changed key that a --fingerprint accepts, over a record with a key document", pin: hosts.PinFingerprint, want: addTarget,
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
-				a.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1}}})
+				a.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1}}})
 				h.Fingerprint = a.fingerprint()
 			}},
 		{name: "a --service that the host reaches the coordinator at, which the anchor carries with this device's pin", pin: hosts.PinKnownHosts, want: addTarget,
@@ -254,7 +259,7 @@ func TestHostAddCases(t *testing.T) {
 		{name: "a record with the key that the host presents and a head that lacks the host, which is enrolled again with the record kept", pin: hosts.PinKnownHosts, want: addTarget,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
-				a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
+				a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
 			}},
 	}
 	for _, tc := range tests {
@@ -368,6 +373,11 @@ func TestHostAddRefusesWhatItMustNotTrust(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				a.admin.Terminal = false
+			}},
+		{name: "a host key that the published policy revokes, though known_hosts vouches for it", wantErr: ErrHostKeyRevoked,
+			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
+				a.vouch(t)
+				a.phonePublishes(t, func(d *policydoc.Doc) { d.RevokedHostKeys = policydoc.NewList(a.hostKeyLine()) })
 			}},
 		{name: "another command's lock before the host is touched", wantErr: localstate.ErrBusy,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {

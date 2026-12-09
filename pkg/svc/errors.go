@@ -19,6 +19,6 @@ var (
 	ErrRootInvalid = errors.New("svc: bad root certificate")
 	// ErrRootMismatch is a root whose hash is not the one the pin names, or a root given with a leaf pin.
 	ErrRootMismatch = errors.New("svc: root certificate does not match the pin")
-	// ErrClientKey is a certificate whose key is not an ed25519 public key.
-	ErrClientKey = errors.New("svc: client key is not ed25519")
+	// ErrClientKey is a certificate whose key is not a public key of [names.FetcherKey], a host sync key.
+	ErrClientKey = errors.New("svc: client key is not of the host sync key's type")
 )

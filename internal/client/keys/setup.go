@@ -307,7 +307,7 @@ func (a Admin) saveAppKey(ctx context.Context, dir string, flags machine.OwnerKe
 	if err != nil {
 		return State{}, Key{}, err
 	}
-	k, err := a.checked(ctx, flags.Label, cfg, keyFileTypes)
+	k, err := a.checked(ctx, flags.Label, cfg, names.OwnerKeyFile)
 	if err != nil {
 		return State{}, Key{}, err
 	}
@@ -517,7 +517,7 @@ func (a Admin) newJoinKeys(ctx context.Context, in *bufio.Reader, helper *JoinHe
 	if g, err = a.load(ctx, cfg, nil); err != nil {
 		return JoinKeys{}, nil, 0, fmt.Errorf("the admin key's signer: %w", err)
 	}
-	key, err := a.checkedBy(ctx, g, label, cfg, keyFileTypes)
+	key, err := a.checkedBy(ctx, g, label, cfg, names.OwnerKeyFile)
 	if err != nil {
 		return JoinKeys{}, nil, 0, err
 	}
@@ -578,7 +578,7 @@ func (a Admin) newKey(ctx context.Context, in *bufio.Reader, dir, label, kind st
 	if err != nil {
 		return Key{}, err
 	}
-	return a.checked(ctx, label, cfg, keyFileTypes)
+	return a.checked(ctx, label, cfg, names.OwnerKeyFile)
 }
 
 func (a Admin) newKeyConfig(ctx context.Context, in *bufio.Reader, dir, label, kind string) (signer.Config, error) {
@@ -595,19 +595,17 @@ func (a Admin) newKeyConfig(ctx context.Context, in *bufio.Reader, dir, label, k
 	return a.execHelper(in)
 }
 
-var keyFileTypes = []string{ssh.KeyAlgoED25519}
-
 // checked loads the signer once and gives that gate to both steps, so that a key file asks for its passphrase once.
-func (a Admin) checked(ctx context.Context, label string, cfg signer.Config, fileTypes []string) (Key, error) {
+func (a Admin) checked(ctx context.Context, label string, cfg signer.Config, fileRole names.KeyRole) (Key, error) {
 	g, err := a.load(ctx, cfg, nil)
 	if err != nil {
 		return Key{}, err
 	}
-	return a.checkedBy(ctx, g, label, cfg, fileTypes)
+	return a.checkedBy(ctx, g, label, cfg, fileRole)
 }
 
-func (a Admin) checkedBy(ctx context.Context, g *gate.Gate, label string, cfg signer.Config, fileTypes []string) (Key, error) {
-	k, err := a.describe(ctx, label, cfg, g, fileTypes)
+func (a Admin) checkedBy(ctx context.Context, g *gate.Gate, label string, cfg signer.Config, fileRole names.KeyRole) (Key, error) {
+	k, err := a.describe(ctx, label, cfg, g, fileRole)
 	if err != nil {
 		return Key{}, err
 	}
@@ -779,14 +777,14 @@ func (a Admin) execConfig(line string) (signer.Config, error) {
 
 // describe pins an exec helper to the key that g holds, and [signer.Storage] runs the helper's `pub` once more and refuses a
 // key other than the pinned one.
-func (a Admin) describe(ctx context.Context, label string, cfg signer.Config, g *gate.Gate, fileTypes []string) (Key, error) {
+func (a Admin) describe(ctx context.Context, label string, cfg signer.Config, g *gate.Gate, fileRole names.KeyRole) (Key, error) {
 	var err error
 	pub := g.PublicKey()
 	switch {
-	case cfg.Kind == signer.KindSK && pub.Type() != ssh.KeyAlgoSKECDSA256:
-		return Key{}, fmt.Errorf("the key handle %s holds a %s key, and an owner key here is %s. Move the handle away, or give this key another name, and run %s again", cfg.Path, pub.Type(), ssh.KeyAlgoSKECDSA256, a.command)
-	case cfg.Kind == signer.KindFile && !slices.Contains(fileTypes, pub.Type()):
-		return Key{}, fmt.Errorf("the key file %s holds a %s key, and a key file here is %s. Move the file away, or give this key another name, and run %s again", cfg.Path, pub.Type(), strings.Join(fileTypes, " or "), a.command)
+	case cfg.Kind == signer.KindSK && !names.OwnerSecurityKey.Allows(pub):
+		return Key{}, fmt.Errorf("the key handle %s holds a %s key, and an owner key here is %s. Move the handle away, or give this key another name, and run %s again", cfg.Path, pub.Type(), names.OwnerSecurityKey.Wanted(), a.command)
+	case cfg.Kind == signer.KindFile && !fileRole.Allows(pub):
+		return Key{}, fmt.Errorf("the key file %s holds a %s key, and a key file here is %s. Move the file away, or give this key another name, and run %s again", cfg.Path, pub.Type(), fileRole.Wanted(), a.command)
 	case cfg.Kind == signer.KindExec:
 		if cfg.Pub, err = signer.Pin(pub); err != nil {
 			return Key{}, err

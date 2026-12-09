@@ -1,0 +1,18 @@
+{
+ "answer": {
+  "refusal": "refusing to sign: a tlmaccess-call message is malformed: the audience is not a tenant, a service URL and a pin"
+ },
+ "request": {
+  "argv": [
+   "sign",
+   "--message-stdin"
+  ],
+  "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519",
+  "now": 1700000000,
+  "op": "decode",
+  "role": "admin",
+  "stdin": "AAAAalNTSFNJRwAAAA50bG1hY2Nlc3MtY2FsbAAAAAAAAAAGc2hhNTEyAAAAQCo2+8NBze7aFcLoECvXw2Z8r5zbWz2T00OdLd/kUwWlqMa5hugNVBsyFP+HgPkoWyPDCVAF31el3EtUVCbMOMl7ImF1ZCI6ImZlZGNiYTk4LTc2NTQtMzIxMC1mZWRjLWJhOTg3NjU0MzIxMCBodHRwczovL2Nvb3JkLmV4YW1wbGUuYHJnOjg0NDMgc2hhMjU2OmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWIiLCJib2R5Ijoic2hhMjU2OmNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2QiLCJleHAiOjE3MDAwMDAzMDAsImlhdCI6MTcwMDAwMDAwMCwia2V5IjoiU0hBMjU2OjlUVkFHQVY4cE12ZlNQNkdSbDduTDFDaUUvQ0Z6QVFtcjNyM2FNUDVOMVEiLCJwcm9jIjoiL3RpbGlzbS5hY2Nlc3Mub3duZXIudjEuT3duZXJTZXJ2aWNlL0xpc3RSZWNvcmRzIn0="
+ },
+ "spec": "spec/readauth.md, \"The audience\": every signer writes the URL in the 1 spelling of an origin, and spec/signin.md uses that spelling for the sign-in documents, so the helper refuses a URL that is not it, which could show the owner another host.",
+ "test": "describe fuzz finding"
+}

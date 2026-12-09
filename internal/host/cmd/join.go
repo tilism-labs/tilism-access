@@ -50,7 +50,11 @@ const (
 )
 
 var (
-	errJoinNoTerminal   = errors.New("nobody could read this join's code: run it from a terminal, or with --code-out FILE")
+	errJoinNoTerminal = errors.New("nobody could read this join's code: run it from a terminal, or with --code-out FILE")
+	// errJoinNoExpect is a join with no terminal and no account check, whose answer nobody would confirm: anyone who saw the
+	// code could join the server to their own account.
+	errJoinNoExpect     = errors.New("a join with no terminal needs the owner's account check, so that only the owner's account can join: add --expect-account XXXX-XXXX-XXXX-XXXX, which tilism host install-command prints")
+	errJoinExpectForm   = errors.New("--expect-account takes the account check as the owner's Tilism Access app shows it, 4 groups of 4 characters joined by hyphens, such as 9K3K-9CYS-05KH-GE7Z")
 	errJoinCoordinator  = errors.New("a join needs the coordinator to register with: --coordinator URL --pin PIN")
 	errJoinEnrolled     = errors.New("this server is enrolled and keeps its enrolment; reinstall it to move it to another account")
 	errJoinApplied      = errors.New("this server has applied a grants document and keeps its enrolment; reinstall it to move it to another account")
@@ -66,33 +70,49 @@ var (
 )
 
 // joinOptions are join's flags. codeStdout and selfAddrs are the confining parent's to give its child ([prepareJoinShot]),
-// which cannot list the offer's addrs.
+// which cannot list the offer's addrs, and expect is --expect-account, which [parseJoinFlags] has held to
+// [agentdoc.IsAccountCheck].
 type joinOptions struct {
-	codeOut, coordURL, pin string
-	codeStdout             bool
-	selfAddrs              []string
+	codeOut, coordURL, pin, expect string
+	codeStdout                     bool
+	selfAddrs                      []string
 }
 
-// parseJoinFlags reads join's flags, and is [errUsage] for any other argument. Both the confining parent and join read them
-// here, so that the 2 cannot disagree on what a join was asked.
+// parseJoinFlags reads join's flags, and is [errUsage] for any other argument and [errJoinExpectForm] for an
+// --expect-account that is no account check. Both the confining parent and join read them here, so that the 2 cannot
+// disagree on what a join was asked.
 func parseJoinFlags(args []string) (joinOptions, error) {
 	var o joinOptions
 	set := flag.NewFlagSet("join", flag.ContinueOnError)
 	set.StringVar(&o.codeOut, "code-out", "", "also write the code to this file, which only root may read")
 	set.StringVar(&o.coordURL, "coordinator", "", "the coordinator to register with")
 	set.StringVar(&o.pin, "pin", "", "the coordinator's pin")
+	expectGiven := false
+	set.Func("expect-account", "the owner's account check, which the answer's must be", func(check string) error {
+		o.expect, expectGiven = check, true
+		return nil
+	})
 	set.BoolVar(&o.codeStdout, "code-stdout", false, "write each code to standard output, for the confining parent's --code-out")
 	set.Func("self-addr", "1 of the offer's addrs, from the confining parent", func(a string) error {
 		o.selfAddrs = append(o.selfAddrs, a)
 		return nil
 	})
-	return o, flags(set, args)
+	if err := flags(set, args); err != nil {
+		return o, err
+	}
+	if expectGiven && !agentdoc.IsAccountCheck(o.expect) { // an empty value too, which would read as no check
+		return o, errJoinExpectForm
+	}
+	return o, nil
 }
 
 func (o joinOptions) args() []string {
 	args := []string{"--coordinator", o.coordURL, "--pin", o.pin}
 	if o.codeOut != "" {
 		args = append(args, "--code-out", o.codeOut)
+	}
+	if o.expect != "" {
+		args = append(args, "--expect-account", o.expect)
 	}
 	if o.codeStdout {
 		args = append(args, "--code-stdout")
@@ -101,6 +121,22 @@ func (o joinOptions) args() []string {
 		args = append(args, "--self-addr", a)
 	}
 	return args
+}
+
+// readers is whether someone can read this join's code and confirm its answer. Without a terminal the code goes to a
+// file and root's account check is the only confirmation, so a join with neither is [errJoinNoTerminal] and one with no
+// check is [errJoinNoExpect]. The confining parent and join both ask it, so that the 2 cannot disagree on which joins
+// may start.
+func (o joinOptions) readers(onTerminal bool) error {
+	switch {
+	case onTerminal:
+		return nil
+	case o.codeOut == "" && !o.codeStdout:
+		return errJoinNoTerminal
+	case o.expect == "":
+		return errJoinNoExpect
+	}
+	return nil
 }
 
 // Terminal is the controlling terminal of a join. It is never standard input or output, which may be redirected.
@@ -151,8 +187,8 @@ func join(ctx context.Context, e Env, args []string) (err error) {
 		return err
 	}
 	term, ok := e.Join.Terminal()
-	if !ok && o.codeOut == "" && !o.codeStdout {
-		return errJoinNoTerminal
+	if err := o.readers(ok); err != nil {
+		return err
 	}
 	if ok {
 		defer func() { _ = term.Close() }()
@@ -184,7 +220,7 @@ func join(ctx context.Context, e Env, args []string) (err error) {
 		return err
 	}
 	defer sp.Close()
-	j := &joiner{e: e, sp: sp, term: term, codes: codes, coord: coord, offer: offer}
+	j := &joiner{e: e, sp: sp, term: term, codes: codes, coord: coord, offer: offer, expect: o.expect}
 	for range maxCodes {
 		kept, err := j.code(ctx)
 		switch {
@@ -307,13 +343,14 @@ func refuseApplied(ctx context.Context, store *state.Store) error {
 }
 
 type joiner struct {
-	e     Env
-	sp    *spool.Spool
-	term  Terminal
-	codes codeSink
-	coord *svc.Service
-	offer []byte
-	sid   []byte
+	e      Env
+	sp     *spool.Spool
+	term   Terminal
+	codes  codeSink
+	coord  *svc.Service
+	offer  []byte
+	expect string
+	sid    []byte
 }
 
 // code shows 1 code and takes its answer. It returns the pending join that it kept, nil when the code ended without one and
@@ -579,16 +616,19 @@ func (j *joiner) sameCoordinator(a hostanchor.Answer) *joinRefusal {
 	return nil
 }
 
-// confirm shows the account on a terminal and asks root once whether the owner's device shows the same account check,
-// until the question closes ([joiner.watchEnd]). Only [isYes] is a yes, and a terminal that closes or fails, or a later
-// join, ends the join.
+// confirm first holds the answer's account check to --expect-account, byte for byte, before anything is asked, and refuses
+// a mismatch as [refusalDeclined]. On a terminal it then asks root once whether the owner's device shows the same account
+// check, and only [isYes] is a yes. A terminal that closes or fails, or a later join, ends the join.
 func (j *joiner) confirm(ctx context.Context, a hostanchor.Answer, sid []byte, ends time.Time) *joinRefusal {
-	if j.term == nil {
-		return nil
-	}
 	check, err := agentdoc.AccountCheck(a.Tenant, a.Anchor.Threshold, a.Anchor.AdminKeys)
 	if err != nil {
 		return refused(refusalAnchor, err)
+	}
+	if j.expect != "" && check != j.expect {
+		return refused(refusalDeclined, fmt.Errorf("the answer is from the account with the account check %s, and --expect-account gave %s", check, j.expect))
+	}
+	if j.term == nil {
+		return nil
 	}
 	ask, stop := context.WithCancelCause(ctx)
 	defer stop(nil)

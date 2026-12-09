@@ -130,15 +130,9 @@ func (c *checker) header() error {
 	return nil
 }
 
-var readKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256}
-
-// fidoTypes are the FIDO types of a key line, which sshd never holds as a host key. A revoked host key may be of any other
-// type that [names.KeyLine] accepts, so a type that key lines gain is a revoked host key's too.
-var fidoTypes = []string{ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256}
-
-// keys refuses a key that sits in 2 places, since 1 key in 2 roles would let its holder act in both, and a key and its
-// FIDO twin on the same point are 1 key ([sshsig.SecretID]). A read key is never a FIDO key, because it signs with no
-// touch, and a revoked host key is never also a key that signs.
+// keys refuses a key that sits in 2 places, since 1 key in 2 roles would let its holder act in both, and a key and its FIDO
+// twin on the same point are 1 key ([sshsig.SecretID]). A read key is never a FIDO key, because it signs with no touch, and
+// a revoked host key is never also a key that signs.
 func (c *checker) keys() error {
 	d := c.d
 	seen := map[string]string{}
@@ -158,20 +152,20 @@ func (c *checker) keys() error {
 		}
 		return k, nil
 	}
-	ofType := func(role string, types ...string) func(at, line string) (ssh.PublicKey, error) {
+	ofRole := func(noun string, role names.KeyRole) func(at, line string) (ssh.PublicKey, error) {
 		return func(at, line string) (ssh.PublicKey, error) {
 			k, err := add(at, line)
-			if err == nil && !slices.Contains(types, k.Type()) {
-				return nil, refuseAt(at, ErrKey, "is %s, and %s", k.Type(), role)
+			if err == nil && !role.Allows(k) {
+				return nil, refuseAt(at, ErrKey, "is %s, and a %s is %s", k.Type(), noun, role.Wanted())
 			}
 			return k, err
 		}
 	}
-	readKey := ofType("a read key is ed25519 or ecdsa-sha2-nistp256", readKeyTypes...)
-	syncKey := ofType("a sync key is ed25519", ssh.KeyAlgoED25519)
+	readKey := ofRole("read key", names.ReadKey)
+	syncKey := ofRole("sync key", names.SyncKey)
 	hostKey := func(at, line string) (ssh.PublicKey, error) {
 		k, err := add(at, line)
-		if err == nil && slices.Contains(fidoTypes, k.Type()) {
+		if err == nil && names.FIDOKey.Allows(k) {
 			return nil, refuseAt(at, ErrKey, "is %s, and a revoked host key is not a FIDO key", k.Type())
 		}
 		return k, err
@@ -405,10 +399,10 @@ func ValidAddr(s string) bool {
 	return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == s
 }
 
-// validFrom is the grammar of the addresses an agent's certificates are limited to: 1 to 200 bytes of comma-separated
+// ValidFrom is the grammar of the addresses an agent's certificates are limited to: 1 to 200 bytes of comma-separated
 // addresses and prefixes, each in its one spelling, so a prefix has its host bits clear and a single host is a bare
 // address.
-func validFrom(s string) bool {
+func ValidFrom(s string) bool {
 	if s == "" || len(s) > 200 {
 		return false
 	}
@@ -553,7 +547,7 @@ func (c *checker) agents() error {
 		if !ValidAgentName(a.Name) {
 			return refuseAt(at, ErrName, "an agent name is an account name that is not %q, %q or %q", OwnerWho, OwnerLoginKeyID, names.TilismRootAccount)
 		}
-		if a.Value.From != "" && !validFrom(a.Value.From) {
+		if a.Value.From != "" && !ValidFrom(a.Value.From) {
 			return refuseAt(canon.PathField(at, "from"), ErrName, "%s", quote(a.Value.From))
 		}
 	}

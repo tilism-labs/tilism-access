@@ -1,0 +1,23 @@
+# Tamarin 1.12.0 and Maude 3.5.1, each from its project's GitHub release, pinned by
+# SHA-256. Ubuntu's maude package is 3.2, which Tamarin 1.12 refuses. Build with
+#   docker build -f models/Dockerfile.tamarin -t tlmaccess-tamarin models
+# and run a model with models/run-tamarin.sh.
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip libgmp10 \
+    && rm -rf /var/lib/apt/lists/*
+ARG TAMARIN_URL=https://github.com/tamarin-prover/tamarin-prover/releases/download/1.12.0/tamarin-prover-1.12.0-linux64-ubuntu.tar.gz
+ARG TAMARIN_SHA256=201be06f469e47cff554df6ca93db8366fc2c69d70c61fcbd1370a1074b469c6
+ARG MAUDE_URL=https://github.com/maude-lang/Maude/releases/download/Maude3.5.1/Maude-3.5.1-linux-x86_64.zip
+ARG MAUDE_SHA256=72ed1ca87e3b3d0dfc6ee1436baf154bf04c45ff97d521bec040c5e8dfc8f92c
+RUN curl -sSL -o /tmp/tamarin.tar.gz "$TAMARIN_URL" \
+    && echo "$TAMARIN_SHA256  /tmp/tamarin.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/tamarin.tar.gz -C /usr/local/bin tamarin-prover \
+    && curl -sSL -o /tmp/maude.zip "$MAUDE_URL" \
+    && echo "$MAUDE_SHA256  /tmp/maude.zip" | sha256sum -c - \
+    && mkdir -p /opt/maude && unzip -q /tmp/maude.zip -d /opt/maude \
+    && chmod +x /opt/maude/maude \
+    && rm /tmp/tamarin.tar.gz /tmp/maude.zip
+ENV MAUDE_LIB=/opt/maude PATH=/opt/maude:$PATH
+RUN useradd -m prover
+USER prover
+WORKDIR /m

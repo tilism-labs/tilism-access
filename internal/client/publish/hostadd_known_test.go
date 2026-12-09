@@ -144,7 +144,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			first: hosts.PinKnownHosts, wantErr: ErrOtherReportKey, advises: removeThenAdd, noKeyDoc: true, untouched: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.editRecord(t, func(r *hosts.Host) { r.KeyDoc = nil })
-				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.phone, -time.Hour)
+				a.serveKeyDocFor(t, enroltest.NewReportSigner(t).PublicKey(), a.phone, -time.Hour)
 			},
 			pin: hosts.PinKnownHosts, cert: true},
 		{name: "a record with no key document, and no document at the service, which is sent again as 1 signed alone", first: hosts.PinKnownHosts,
@@ -180,7 +180,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)
 				store := a.hostStore(t)
-				store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+				store["db1"] = hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 				a.saveStore(t, store)
 				a.co.keyHost(t, "db1")
 				if _, err := a.publishFile(t, "hosts:\n  web1: {target: "+addTarget+"}\n  db1: {}\nroutine_sync_hours: 24\n"); err != nil {
@@ -256,7 +256,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				if err := a.keepsKeyDocBeside(kept); err != nil {
 					t.Fatal(err)
 				}
-				a.serveKeyDocFor(t, enroltest.NewSigner(t).PublicKey(), a.droppedKey(t), time.Hour)
+				a.serveKeyDocFor(t, enroltest.NewReportSigner(t).PublicKey(), a.droppedKey(t), time.Hour)
 				a.asDevice2(t)
 				h.Fingerprint = a.fingerprint()
 			},
@@ -455,7 +455,7 @@ func TestTheAddAgainAdviceNamesATargetThatHostAddTakes(t *testing.T) {
 func TestSignKeyDocAloneNeedsAPublishedBaseline(t *testing.T) {
 	t.Parallel()
 	admin := p256Signer(t)
-	report, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	doc, err := hostcert.NewKeyDoc(tenant, "web1", report.PublicKey(), time.Now())
 	if err != nil {
 		t.Fatal(err)

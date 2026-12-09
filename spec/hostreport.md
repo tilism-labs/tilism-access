@@ -26,7 +26,7 @@ Each report is a JSON object with at most the sizes in this table. The caps hold
 
 | Report | Bytes | Largest legal report | Elements |
 |---|---|---|---|
-| applied-state | 19,456 | 19,447 | at most 16 caps, 8 refusals, 16 refused plain keys, 64 routine accounts and 64 server accounts |
+| applied-state | 20,480 | 19,616 | at most 16 caps, 8 refusals, 16 refused plain keys, 64 routine accounts and 64 server accounts |
 | login | 458,752 | 452,286 | at most 500 logins, 500 plain logins, 500 accounts of `static_keys` and 500 fingerprints in all of them |
 | claim | 327,680 | 319,135 | at most 500 claims |
 
@@ -34,7 +34,7 @@ The keys are at most 32 bytes and the strings at most 1,600 bytes as written, wh
 
 The largest legal report of each kind has every text at its cap, written with every character escaped, and every number at 2^53-1. The comment of the `fetcher_key` is backslashes, which a key line allows and which are written as 2 bytes each, up to the 1,600 bytes of a string. The payload cap of the `Signed` message of each call is the byte cap above, and a report in its largest size, as base64 with the largest signature, fits the default message cap of 1,048,576 bytes (proto.md).
 
-The largest applied-state report holds `server_accounts` with `server_accounts_cut`, and so holds the cap `server-accounts` in place of 1 of its 16 longest caps, and it has no `login_seq`. That field needs the cap `login-proof`, which takes the place of another of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 19,423 bytes, which is 24 less than the largest. Both hold the routine CA's 3 fields with `ca_custody` `tpm`, whose `ca_pub` is the longer key, and those add 289 bytes, so the largest report without them is 19,158 bytes and the cap leaves 9 bytes.
+The largest applied-state report holds `server_accounts` with `server_accounts_cut`, and so holds the cap `server-accounts` in place of 1 of its 16 longest caps, and it has no `login_seq`. That field needs the cap `login-proof`, which takes the place of another of the 16 longest caps and is 53 bytes shorter, so a report with the field is at most 19,592 bytes, which is 24 less than the largest. Both hold the routine CA's 3 fields with `ca_custody` `file`, whose `ca_pub` is the longer key, and those add 458 bytes, so the largest report without them is 19,158 bytes and the cap leaves 864 bytes.
 
 A batch is 1 read of the login log, with any text that the read passes over unread, such as text cut from the log and text before the point where a reader that lost its place starts again, and a run of apply makes 1 or more reads. A loss is text of the batch that may hold a login and that no report carries. A read that fails before it reaches the end of the log is no loss, because the next run reads that text, and text that may hold a login and that the reader passes over and reads past is a loss.
 
@@ -52,11 +52,11 @@ Every key is written in the order of the table, which is ascending, as canonical
 |---|---|---|---|---|
 | `build` | string | required | 1 to 128 printable ASCII characters | The build ID of apply, which is an upgrade-skew guard and not an authentication. |
 | `ca_custody` | string | optional | `tpm` or `file`, and given with `ca_pub` and `ca_relay_pub` | How the host holds the private half of `ca_pub`, with the meaning of the offer's field of the same name (hostjoin.md, "The offer"). |
-| `ca_pub` | string | optional | the offer's `ca_pub` rule: exactly 1 key with no comment, `ecdsa-sha2-nistp256` for `tpm` and `ssh-ed25519` for `file` | The routine CA key that the host holds ("The host's routine CA"). Absent means the host holds none. Every report of a host that holds a pair has it, so that the owner's tool can name the host as the routine CA from its latest report. |
-| `ca_relay_pub` | string | optional | exactly 1 `ssh-ed25519` key with no comment | The relay key of the host's routine CA, given with `ca_pub`. |
+| `ca_pub` | string | optional | the offer's `ca_pub` rule: exactly 1 key with no comment, `ecdsa-sha2-nistp256` for `tpm` and `ecdsa-sha2-nistp384` for `file` | The routine CA key that the host holds ("The host's routine CA"). Absent means the host holds none. Every report of a host that holds a pair has it, so that the owner's tool can name the host as the routine CA from its latest report. |
+| `ca_relay_pub` | string | optional | exactly 1 `ecdsa-sha2-nistp384` key with no comment | The relay key of the host's routine CA, given with `ca_pub`. |
 | `caps` | array of strings | optional | at most 16, each 1 to 32 printable ASCII characters | What the host can do, such as `routine-accounts`. Absent means none. |
 | `expired` | boolean | optional | `true` | The live generation is the one that a host swaps in at expiry (bundle.md, "Expiry"), without the routine and delegated CA lines. From v0.2 a host MUST set it in a report exactly when its live generation, as read when it writes the report, is that one for the document that the report names, and MUST read that generation, `hash` and `version` together, so that the flag never belongs to another document. (no vector: the corpus holds no report) A report that names no document never has it. A v0.1 host never sets it, although it drops those lines at expiry, so a reader MUST take a report without it as one that does not say whether the document has expired. (no vector: the corpus holds no report) |
-| `fetcher_key` | string | required | an `ssh-ed25519` key line | The public key of the host's sync process, which the coordinator binds to the host. |
+| `fetcher_key` | string | required | an `ecdsa-sha2-nistp384` key line | The public key of the host's sync process, which the coordinator binds to the host. |
 | `hash` | string | optional | a hash, and given with `version` | The hash of the grants document that the host has applied, as bundle.md gives it for `previous`. Absent means the host has applied none. |
 | `host` | string | required | server name (bundle.md), at most 64 bytes | The server that the report is for. |
 | `login_seq` | unsigned integer | optional | an integer from 1 to 2^53-1, and given with the cap `login-proof` | The `seq` of the latest login report that the host has written. Absent means it has written none. |
@@ -68,7 +68,7 @@ Every key is written in the order of the table, which is ascending, as canonical
 | `rejected` | object | optional | a rejection object | The newest grants document that the host refused to apply, or applied and then reverted (by its login probe, a lockout check or the dead-man), with that document's version. Absent means none. A coordinator reads it to move a server's head on a reverted host (proto.md, `PublishGrants`), so a host that names a document here while `rolled_back` is set MUST also list it, and every other document that the same revert undid, as replaced and never apply them again, whatever the refusal was, even one it would otherwise retry, such as a lockout or `sshd -t` refusal. (no vector: the corpus holds no report) Only a document that passed every check of `bundle.md`, "What a host verifies, in order", "Version, chain and hash" and "Delegated documents", is named here, kept or listed as replaced. A document that fails one of those checks is reported only as a notice of kind `rejected`, because 1 key or the coordinator alone can make such a document, and listing it would let them fill the host's record of replaced documents. While `rolled_back` is set, the host MUST write `rejected` in every report, naming the newest document that it reverted, or refused after it passed those checks, since the revert, so that any fresh report carries it and a reader never mistakes a dropped field for a host that judged nothing. (no vector: the corpus holds no report) |
 | `rolled_back` | boolean | optional | `true` | The host's applied state is older than what its last report named: an older `version`, or no `hash` after a report that had one. The host writes it in every report until a grants document applies, so that a reader can tell a rolled-back host from one that the coordinator withholds a document from, or one that never applied. |
 | `routine_accounts` | array of strings | optional | at most 64, each an account name | The accounts that the live generation writes a routine CA line for. For a host whose `caps` hold `routine-accounts`, absent means none, and for another host it means unknown. |
-| `routine_dropped` | boolean | optional | `true` | The host has dropped the routine CA line because it no longer counts as synced (syncproof.md, "When a host counts as synced"). A v0.1 host never sets it, because it does not drop (syncproof.md, "What a host checks"). |
+| `routine_dropped` | boolean | optional | `true` | No host sets it, because a host keeps its routine CA line until the document's `expires` whether or not it counts as synced (syncproof.md, "When a host counts as synced"). A reader accepts it, so that a report that holds it is not `UnknownField`, and a device that reads it as `true` shows it as a look. |
 | `server_accounts` | array of strings | optional | at most 64, each an account name, in ascending byte order and each once, and given with the cap `server-accounts` | The accounts of the server's user database that the host service did not create, other than `root`, by the names that are account names. For a host whose `caps` hold `server-accounts`, absent means none, and for another host it means unknown. A host with the cap MUST list every account that its render takes as one that the host service did not create. It MUST write the 64 lowest in ascending byte order and set `server_accounts_cut` when it has more, and MUST set it too when its name service has a source that it can't list, such as a directory that does not enumerate its accounts. (no vector: the corpus holds no report) The owner's tool reads it before it compiles a routine grant (bundle.md, "Rules the format leaves to other tools"). |
 | `server_accounts_cut` | boolean | optional | `true`, and given with the cap `server-accounts` | The server may have more such accounts than `server_accounts` holds. |
 | `time_mark` | unsigned integer | required | an integer from 0 to 2^53-1 | The host's high-water mark of the time it has seen, in Unix seconds. The coordinator judges which records are spent by it (revocation.md). |
@@ -141,7 +141,7 @@ The decoder holds each field to its grammar, reads nothing of the coordinator's 
 - A `nonce` that is not 64 lower-case hexadecimal digits, or a `hash`, a `records` or a `rejected.hash` that is not a hash, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
 - A `hash` without a `version`, or a `version` without a `hash`, MUST be refused with `Invalid`. (no vector: the corpus holds no report)
 - A `login_seq` without the cap `login-proof` MUST be refused with `Invalid`. (no vector: the corpus holds no report)
-- A `fetcher_key` that is not exactly 1 public key in the spelling of bundle.md's section on key lines MUST be refused with `Key`, and so MUST one that is not an `ssh-ed25519` key, because sync's key is that type. (no vector: the corpus holds no report)
+- A `fetcher_key` that is not exactly 1 public key in the spelling of bundle.md's section on key lines MUST be refused with `Key`, and so MUST one that is not an `ecdsa-sha2-nistp384` key, because sync's key is that type. (no vector: the corpus holds no report)
 - A `build`, a cap, a refusal or a rejection text that is empty where it needs text, over its length, or not printable ASCII, MUST be refused with `Invalid`, because a control character in a text would reach a log or a console. (no vector: the corpus holds no report)
 - A `routine_accounts` or `server_accounts` entry that is not an account name MUST be refused with `Name`. (no vector: the corpus holds no report)
 - A `ca_pub` or `ca_relay_pub` that is not exactly 1 key of the type that its row gives in its one spelling, that has a comment, or that is the other or the `fetcher_key`, compared by its `wire()` encoding, MUST be refused with `Key`. (no vector: the corpus holds no report)
@@ -180,10 +180,10 @@ The owner's tool names an enrolled host as the routine CA from the keys of its r
 
 ### Example
 
-This is the report of a host `s2` that runs the grants document of version 2 and holds no records. Its records digest is that of no records, the SHA-256 of 8 zero bytes (revocation.md). Its sync key is the corpus key `ed25519`.
+This is the report of a host `s2` that runs the grants document of version 2 and holds no records. Its records digest is that of no records, the SHA-256 of 8 zero bytes (revocation.md). Its sync key is the corpus key `ecdsa-p384`.
 
 ```json
-{"build":"1.4.0+3f2a9c1","caps":["routine-accounts"],"fetcher_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","host":"s2","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","records":"sha256:af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc","records_count":0,"routine_accounts":["deploy"],"time_mark":1700000050,"ts":1700000100,"version":2}
+{"build":"1.4.0+3f2a9c1","caps":["routine-accounts"],"fetcher_key":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIv2Fw8GulN7aoC4EC3wIkL+ijzbltzxZeMf4aqi795Clqe5f2hRYDpd8yCRtBihAjO8PXI2u8gvEdbdFLVul0qd1k67qp0HZNwKZxKbFu6L58AANXMhuYDrLKc9bDV8rA== testvectors-ecdsa-p384","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","host":"s2","nonce":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","records":"sha256:af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc","records_count":0,"routine_accounts":["deploy"],"time_mark":1700000050,"ts":1700000100,"version":2}
 ```
 
 ## The login report
@@ -330,10 +330,10 @@ The coordinator and the owner's tool apply the rules above on `ts` in the same w
 
 ### Example
 
-This is the document for the host `s2` of the corpus's tenant, whose report key is the corpus key `ed25519`.
+This is the document for the host `s2` of the corpus's tenant, whose report key is the corpus key `ecdsa-p384`.
 
 ```json
-{"host":"s2","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","tenant":"0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74","ts":1700000000}
+{"host":"s2","key":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIv2Fw8GulN7aoC4EC3wIkL+ijzbltzxZeMf4aqi795Clqe5f2hRYDpd8yCRtBihAjO8PXI2u8gvEdbdFLVul0qd1k67qp0HZNwKZxKbFu6L58AANXMhuYDrLKc9bDV8rA== testvectors-ecdsa-p384","tenant":"0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74","ts":1700000000}
 ```
 
 ## What the coordinator checks
@@ -365,7 +365,7 @@ The names are those of the refusals of the other documents. `NotNewer` is the ho
 | `FieldType` | A field has the wrong JSON type. [vector: bundle/grants-refuse-wrong-type] |
 | `Limit` | The report or the host key document is over a cap, or a list is longer than its limit. (no vector: the corpus holds no report) |
 | `Name` | A `host`, a `tenant`, a `user` or an account is not in the grammar of its name. (no vector: the corpus holds no report) |
-| `Key` | The `fetcher_key` is not exactly 1 `ssh-ed25519` public key in its one spelling, the `ca_pub` or `ca_relay_pub` is not exactly 1 key of its type with no comment or is another key of the report, or, to the owner's tool that takes a host's routine CA keys from it, is a key that the stored head holds, or the `key` of a host key document is not exactly 1 public key in its one spelling. (no vector: the corpus holds no report) |
+| `Key` | The `fetcher_key` is not exactly 1 `ecdsa-sha2-nistp384` public key in its one spelling, the `ca_pub` or `ca_relay_pub` is not exactly 1 key of its type with no comment or is another key of the report, or, to the owner's tool that takes a host's routine CA keys from it, is a key that the stored head holds, or the `key` of a host key document is not exactly 1 public key in its one spelling. (no vector: the corpus holds no report) |
 | `Invalid` | A hash, the nonce or a fingerprint is not in its spelling, a text is not printable ASCII within its length, or a number breaks the rule of its row, such as a `ts` of a host key document more than 10 minutes past the coordinator's clock. (no vector: the corpus holds no report) |
 | `NotNewer` | The `ts` of a host key document is not greater than that of the one held. Unlike `Stale` of a grants document, a coordinator answers it with a refusal and does not drop it silently, and a retried copy of the held document is no refusal. (no vector: needs coordinator state) |
 | `SeqReused` | A reader that counts logins holds 2 different login reports of 1 host with 1 `seq`. (no vector: a rule over several reports, which a corpus case does not hold) |

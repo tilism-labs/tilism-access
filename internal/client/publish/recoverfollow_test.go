@@ -393,7 +393,7 @@ type followRun struct {
 
 func newFollowRun(t *testing.T, setup func(a *appRecovery)) *followRun {
 	t.Helper()
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	f := &followRun{a: newAppRecovery(t, withoutTheMac, withTheAgent(t, "bot"), withAServer(t, narrowing, sync))}
 	if setup != nil {
 		setup(f.a)
@@ -512,7 +512,7 @@ func (f *deviceFront) device() deviceSigner {
 
 func TestAGrantsUploadThatFailsAfterTheRecoveryPublishLandedStopsBeforeTheClose(t *testing.T) {
 	t.Parallel()
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	a, _ := publishRecovery(t, withAServer(t, narrowing, sync))
 	co := a.old.co
 	co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})

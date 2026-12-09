@@ -1,6 +1,6 @@
-// Package hostanchor is the enrolment anchor that `tilism host add` writes to the standard input of `sudo -n
-// tlmaccess-apply enroll`: who signs the server's first grants document, and where its sync process finds the
-// coordinator.
+// Package hostanchor is the enrolment anchor that `tilism host add` writes to the standard input of `sudo -n tlmaccess-apply enroll`:
+// who signs the server's first grants document, and where its sync process finds the coordinator. Its 1 rule of its own is that a
+// key line has no comment.
 package hostanchor
 
 import (
@@ -18,7 +18,8 @@ import (
 
 const FormatVersion = 1
 
-// MaxSize is the most bytes an anchor may have: 16 key lines and a root certificate in PEM, with room to spare.
+// MaxSize is the most bytes an anchor may have: 36 bare key lines of at most [names.MaxKeyLine] bytes, which have no comment
+// and so nothing that JSON escapes, and a root certificate in PEM, with room to spare.
 const MaxSize = 64 << 10
 
 // MaxCA is the most bytes of coordinator_ca as written, which is tighter than the 16 KiB of the anchor's other strings,
@@ -26,16 +27,17 @@ const MaxSize = 64 << 10
 const MaxCA = 8 << 10
 
 var limits = canon.Limits{MaxBytes: MaxSize, MaxDepth: 2, MaxKey: 16, MaxString: 16 << 10, MaxEntries: bundle.MaxAdminKeys,
-	MaxValues: 32, MaxHeld: 256 << 10}
+	MaxValues: 48, MaxHeld: 256 << 10}
 
 // ErrAnchor is an anchor that cannot enrol a host. Its text names the field and never quotes a key.
 var ErrAnchor = errors.New("hostanchor: not an enrolment anchor")
 
 // Anchor is a decoded enrolment anchor. Every field has passed the check of the package that owns its rule.
 type Anchor struct {
-	Tenant, Server string
-	AdminKeys      []ssh.PublicKey
-	Threshold      int
+	Tenant, Server           string
+	AdminKeys                []ssh.PublicKey
+	Threshold                int
+	BreakGlass, RecoveryKeys []ssh.PublicKey
 	// Version is the lowest version that the first grants document may have, 0 for none.
 	Version     uint64
 	Coordinator *svc.Service
@@ -46,9 +48,11 @@ type Anchor struct {
 
 type file struct {
 	AdminKeys      []string `bundle:"admin_keys"`
+	BreakGlass     []string `bundle:"break_glass,omitempty"`
 	CoordinatorCA  string   `bundle:"coordinator_ca,omitempty"`
 	CoordinatorPin string   `bundle:"coordinator_pin"`
 	CoordinatorURL string   `bundle:"coordinator_url"`
+	RecoveryKeys   []string `bundle:"recovery_keys,omitempty"`
 	Server         string   `bundle:"server"`
 	Tenant         string   `bundle:"tenant"`
 	Threshold      uint64   `bundle:"threshold"`
@@ -57,7 +61,7 @@ type file struct {
 }
 
 // Decode reads an anchor and refuses, with [ErrAnchor], one that is not canonical, is of another format version, names a
-// tenant that is not a lower-case UUID, holds a key line that does not parse, has admin keys and a threshold that
+// tenant that is not a lower-case UUID, holds a key line that does not parse or has a comment, has keys and a threshold that
 // [bundle.NewAnchor] refuses, or describes a coordinator that [svc.New] refuses.
 func Decode(b []byte) (Anchor, error) {
 	var f file
@@ -87,14 +91,25 @@ func (f file) anchor() (Anchor, error) {
 		return Anchor{}, fmt.Errorf("coordinator_ca is %d bytes as written, over the %d that an anchor may carry", caSize, MaxCA)
 	}
 	a := Anchor{Tenant: f.Tenant, Server: f.Server, Threshold: int(f.Threshold), Version: f.Version, CoordinatorCA: f.CoordinatorCA}
-	for i, line := range f.AdminKeys {
-		k, err := names.KeyLine(line)
-		if err != nil {
-			return Anchor{}, fmt.Errorf("admin key %d: %w", i, err)
+	for _, l := range []struct {
+		name  string
+		lines []string
+		keys  *[]ssh.PublicKey
+	}{{"admin key", f.AdminKeys, &a.AdminKeys}, {"break-glass key", f.BreakGlass, &a.BreakGlass}, {"recovery key", f.RecoveryKeys, &a.RecoveryKeys}} {
+		for i, line := range l.lines {
+			k, err := names.KeyLine(line)
+			if err != nil {
+				return Anchor{}, fmt.Errorf("%s %d: %w", l.name, i, err)
+			}
+			// A bare line keeps the largest anchor inside MaxSize and inside the answer of a join, where a comment that
+			// JSON escapes could double each of the 36 lines. KeyLine allows 1 spelling, so only a comment can differ.
+			if line != keyLine(k) {
+				return Anchor{}, fmt.Errorf("%s %d: %w", l.name, i, canon.Refuse(names.ErrKey, "the key line has a comment, and a key line of an anchor has none"))
+			}
+			*l.keys = append(*l.keys, k)
 		}
-		a.AdminKeys = append(a.AdminKeys, k)
 	}
-	if _, err := bundle.NewAnchor(a.Tenant, a.Server, a.AdminKeys, a.Threshold, a.Version); err != nil {
+	if _, err := bundle.NewAnchor(a.Tenant, a.Server, a.AdminKeys, a.Threshold, a.BreakGlass, a.RecoveryKeys, a.Version); err != nil {
 		return Anchor{}, err
 	}
 	coord, err := svc.New(f.CoordinatorURL, f.CoordinatorPin, f.CoordinatorCA, "")
@@ -114,9 +129,7 @@ func fileOf(a Anchor) (file, error) {
 	}
 	f := file{CoordinatorCA: a.CoordinatorCA, CoordinatorPin: a.Coordinator.Pin().String(), CoordinatorURL: a.Coordinator.URL(),
 		Server: a.Server, Tenant: a.Tenant, Threshold: uint64(a.Threshold), V: FormatVersion, Version: a.Version}
-	for _, k := range a.AdminKeys {
-		f.AdminKeys = append(f.AdminKeys, keyLine(k))
-	}
+	f.AdminKeys, f.BreakGlass, f.RecoveryKeys = keyLines(a.AdminKeys), keyLines(a.BreakGlass), keyLines(a.RecoveryKeys)
 	return f, nil
 }
 

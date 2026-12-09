@@ -9,6 +9,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
@@ -17,11 +18,11 @@ import (
 var ErrKeyDoc = errors.New("hostcert: host key document refused")
 
 // NewKeyDoc builds the canonical host key document of host in tenant that the owner signs in [hostreport.NamespaceHostKey],
-// naming reportKey and never sshd's host key. reportKey must be an ssh-ed25519 key, and the bytes are returned only when
+// naming reportKey and never sshd's host key. reportKey must be of [names.ReportKey], and the bytes are returned only when
 // [hostreport.DecodeKeyDoc] reads them back as built.
 func NewKeyDoc(tenant, host string, reportKey ssh.PublicKey, now time.Time) ([]byte, error) {
-	if reportKey == nil || reportKey.Type() != ssh.KeyAlgoED25519 {
-		return nil, fmt.Errorf("%w: the report key must be an ssh-ed25519 key", ErrKeyDoc)
+	if !names.ReportKey.Allows(reportKey) {
+		return nil, fmt.Errorf("%w: the report key must be an %s key", ErrKeyDoc, names.ReportKey.Wanted())
 	}
 	doc := hostreport.KeyDoc{
 		Host:   host,

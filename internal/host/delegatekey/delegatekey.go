@@ -96,8 +96,8 @@ func (s Set) validate() error {
 		switch {
 		case err != nil:
 			return fmt.Errorf("pub: %w", err)
-		case pub.Type() != ssh.KeyAlgoECDSA256:
-			return fmt.Errorf("a pub of type %s, which is not %s", canon.Quote([]byte(pub.Type())), ssh.KeyAlgoECDSA256)
+		case !names.DelegateKey.Allows(pub):
+			return fmt.Errorf("a pub of type %s, which is not %s", canon.Quote([]byte(pub.Type())), names.DelegateKey.Wanted())
 		case seen[k.Pub]:
 			return errors.New("2 entries hold the same key")
 		case k.Made < 0:

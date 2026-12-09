@@ -3,7 +3,6 @@ package keys
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -202,7 +202,7 @@ func TestOpenReadKeySignsOnlyWithTheRecordedReadKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestOpenReadKeySignsOnlyWithTheRecordedReadKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorded := keyLine(pub)
-	_, other, err := ed25519.GenerateKey(rand.Reader)
+	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestOpenReadKeySignsOnlyWithTheRecordedReadKey(t *testing.T) {
 }
 
 func TestTheReadKeyThatIsFoundIsKeptOnlyIfItIsWhatWeWouldHaveMade(t *testing.T) {
-	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	goodKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,33 +295,33 @@ func TestTheReadKeyThatIsFoundIsKeptOnlyIfItIsWhatWeWouldHaveMade(t *testing.T) 
 	}{
 		{"a link to a good key", func(t *testing.T, path string, store *secretstoretest.Fake) {
 			target := path + ".target"
-			writeFile(t, target, string(sealedKeyFile(t, store, edKey)))
+			writeFile(t, target, string(sealedKeyFile(t, store, goodKey)))
 			if err := os.Symlink(target, path); err != nil {
 				t.Fatal(err)
 			}
 		}, os.Geteuid(), 0, "a link there is refused"},
 		{"a good key that others can read", func(t *testing.T, path string, store *secretstoretest.Fake) {
-			writeFile(t, path, string(sealedKeyFile(t, store, edKey)))
+			writeFile(t, path, string(sealedKeyFile(t, store, goodKey)))
 			if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // G302: the mode the refusal is about
 				t.Fatal(err)
 			}
 		}, os.Geteuid(), 0, "has mode 0644"},
 		{"a good key that another user owns", func(t *testing.T, path string, store *secretstoretest.Fake) {
-			writeFile(t, path, string(sealedKeyFile(t, store, edKey)))
+			writeFile(t, path, string(sealedKeyFile(t, store, goodKey)))
 		}, os.Geteuid() + 1, 0, "is owned by uid"},
 		{"a FIFO", func(t *testing.T, path string, _ *secretstoretest.Fake) {
 			if err := syscall.Mkfifo(path, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}, os.Geteuid(), 0, "is not a regular file"},
-		{"a key that is not ed25519", func(t *testing.T, path string, store *secretstoretest.Fake) {
+		{"a key of another type than the read key file's", func(t *testing.T, path string, store *secretstoretest.Fake) {
 			writeFile(t, path, string(sealedKeyFile(t, store, ecKey)))
-		}, os.Geteuid(), 1, "not ed25519"},
+		}, os.Geteuid(), 1, "not " + names.ReadKeyFile.Wanted()},
 		{"a plain key where the sealed one goes", func(t *testing.T, path string, _ *secretstoretest.Fake) {
-			writeFile(t, path, string(privateKeyFile(t, edKey)))
+			writeFile(t, path, string(privateKeyFile(t, goodKey)))
 		}, os.Geteuid(), 0, "is a plain key that no store sealed"},
 		{"a read key in a plain file, with no sealed file", func(t *testing.T, path string, _ *secretstoretest.Fake) {
-			writeFile(t, filepath.Join(filepath.Dir(path), legacyReadKeyFile), string(privateKeyFile(t, edKey)))
+			writeFile(t, filepath.Join(filepath.Dir(path), legacyReadKeyFile), string(privateKeyFile(t, goodKey)))
 		}, os.Geteuid(), 0, "is a read key in a plain file"},
 		{"the leftover temporary file of a plain read key", func(t *testing.T, path string, _ *secretstoretest.Fake) {
 			writeFile(t, filepath.Join(filepath.Dir(path), TempKeyName(legacyReadKeyFile)), "half a key")
@@ -349,7 +349,7 @@ func TestTheReadKeyThatIsFoundIsKeptOnlyIfItIsWhatWeWouldHaveMade(t *testing.T) 
 // The Secret Service store writes the read key as an OpenSSH private key under a passphrase, which no other test hands
 // refusePlainKey. A check widened to refuse every PEM would lock out every device with a keyring.
 func TestRefusePlainKeyAcceptsAnOpenSSHEncryptedKey(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

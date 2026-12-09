@@ -3,7 +3,6 @@ package dial
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -165,6 +164,7 @@ func tokenService(t *testing.T, root *authority) *svc.Service {
 
 type served struct {
 	peers []*x509.Certificate
+	curve tls.CurveID
 	err   error
 }
 
@@ -189,7 +189,8 @@ func listen(t *testing.T, cfg *tls.Config) (addr string, got <-chan served) {
 					return
 				}
 				err := tc.HandshakeContext(context.Background())
-				ch <- served{tc.ConnectionState().PeerCertificates, err}
+				cs := tc.ConnectionState()
+				ch <- served{cs.PeerCertificates, cs.CurveID, err}
 			}()
 		}
 	}()
@@ -366,6 +367,30 @@ func TestHandshakeRootIsTheRootThatStepThreeVerified(t *testing.T) {
 	}
 }
 
+func TestHandshakeNegotiatesSecP384r1MLKEM1024AndRefusesAnyOtherGroup(t *testing.T) {
+	leaf := valid(t, nil, false, serviceName)
+	cfg, err := TLSConfig(leafService(t, leaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, curve := range []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521, tls.MLKEM1024} {
+		t.Run("refuses "+curve.String(), func(t *testing.T) {
+			addr, got := listen(t, &tls.Config{Certificates: []tls.Certificate{serverCert(leaf)}, CurvePreferences: []tls.CurveID{curve}})
+			if err := handshake(t, addr, cfg); err == nil {
+				t.Fatalf("the handshake with a server that offers only %s passed", curve)
+			}
+			<-got
+		})
+	}
+	addr, got := listen(t, &tls.Config{Certificates: []tls.Certificate{serverCert(leaf)}, CurvePreferences: KeyExchanges()})
+	if err := handshake(t, addr, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if s := <-got; s.err != nil || s.curve != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("the server saw %s and error %v, want %s", s.curve, s.err, tls.SecP384r1MLKEM1024)
+	}
+}
+
 func TestLeafPinChecksTheFirstCertificateAndItsValidityOnly(t *testing.T) {
 	pinned := valid(t, nil, false, "")
 	other := valid(t, nil, false, "")
@@ -434,18 +459,19 @@ func TestTokenCAPinRefusesAHandshakeWithNoCertificate(t *testing.T) {
 	}
 }
 
+func ecKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 func TestTLSConfigRefusesAServiceOrKeyItCannotUse(t *testing.T) {
 	pinned := valid(t, nil, false, "")
-	_, whole, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, another, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spliced := append(ed25519.PrivateKey{}, whole...)
-	copy(spliced[32:], another[32:]) // the seed of one key with the public half of another
+	whole, another, p256 := ecKey(t, elliptic.P384()), ecKey(t, elliptic.P384()), ecKey(t, elliptic.P256())
+	spliced := &ecdsa.PrivateKey{PublicKey: another.PublicKey, D: whole.D} //nolint:staticcheck // SA1019: only D can give one key's scalar the public half of another
 	for _, tc := range []struct {
 		name string
 		s    *svc.Service
@@ -454,7 +480,7 @@ func TestTLSConfigRefusesAServiceOrKeyItCannotUse(t *testing.T) {
 	}{
 		{"no service", nil, nil, ErrUnset},
 		{"zero service", &svc.Service{}, nil, ErrUnset},
-		{"client key shorter than a seed", leafService(t, pinned), []Option{WithClientKey(append(ed25519.PrivateKey(nil), whole[:16]...))}, ErrClientKey},
+		{"client key on another curve", leafService(t, pinned), []Option{WithClientKey(p256)}, ErrClientKey},
 		{"client key whose halves do not belong together", leafService(t, pinned), []Option{WithClientKey(spliced)}, ErrClientKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -467,10 +493,8 @@ func TestTLSConfigRefusesAServiceOrKeyItCannotUse(t *testing.T) {
 
 func TestClientCertificateCarriesTheSyncKey(t *testing.T) {
 	pinned := valid(t, nil, false, "")
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	priv := ecKey(t, elliptic.P384())
+	pub := &priv.PublicKey
 	addr, got := listen(t, &tls.Config{Certificates: []tls.Certificate{serverCert(pinned)}, ClientAuth: tls.RequestClientCert})
 	cfg, err := TLSConfig(leafService(t, pinned), WithClientKey(priv))
 	if err != nil {
@@ -485,7 +509,7 @@ func TestClientCertificateCarriesTheSyncKey(t *testing.T) {
 			t.Fatalf("server saw %d client certificates and error %v", len(s.peers), s.err)
 		}
 		if k, err := svc.ClientKey(s.peers[0]); err != nil || !k.Equal(pub) {
-			t.Fatalf("server read key %x, %v, want the sync key", k, err)
+			t.Fatalf("server read key %v, %v, want the sync key", k, err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server saw no connection")

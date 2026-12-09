@@ -25,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/cpace"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -72,7 +73,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	doc := policydoc.Doc{Tenant: tenant, Version: 3, AdminThreshold: 1, Hosts: hostEntries,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: line(newKey(t)), Label: "laptop", Kind: "se"}, policydoc.AdminKey{Key: line(newKey(t)), Label: "phone", Kind: "se"})}
-	web1, web1Rep := newKey(t), newKey(t)
+	web1, web1Rep := newKey(t), sshsigtest.P384("web1 report key").PublicKey()
 	store := hosts.Hosts{"web1": {Key: line(web1), ReportKey: line(web1Rep), Pin: hosts.PinCode}}
 	return fixture{head: Head{Doc: doc, Hash: headHash, Service: service, Hosts: store}, web1: web1, web1Rep: web1Rep}
 }
@@ -119,7 +120,7 @@ func newServer(t *testing.T, typed string, offer hostanchor.Offer) *server {
 
 func offerOf(t *testing.T) hostanchor.Offer {
 	t.Helper()
-	return hostanchor.Offer{Addrs: []string{"192.0.2.12"}, Arch: "amd64", OS: "linux", Build: "v0.2.0", HostPub: newKey(t), ReportPub: newKey(t),
+	return hostanchor.Offer{Addrs: []string{"192.0.2.12"}, Arch: "amd64", OS: "linux", Build: "v0.2.0", HostPub: newKey(t), ReportPub: sshsigtest.P384(t.Name()).PublicKey(),
 		Hostname: "db2", KRLListing: true, RootLogin: hostanchor.RootDirect}
 }
 
@@ -334,6 +335,9 @@ func TestEachRefusalOfStepsOneToSevenStopsTheRun(t *testing.T) {
 		}, want: ErrHostKey},
 		{name: "step 4: the report key of another server", setup: func(_ *testing.T, fx *fixture, o *hostanchor.Offer, _ *fakeCoordinator, _ *Store) {
 			o.ReportPub = fx.web1Rep
+		}, want: ErrHostKey},
+		{name: "step 4: a host key that the head revokes", setup: func(_ *testing.T, fx *fixture, o *hostanchor.Offer, _ *fakeCoordinator, _ *Store) {
+			fx.head.Doc.RevokedHostKeys = policydoc.NewList(line(o.HostPub))
 		}, want: ErrHostKey},
 		{name: "step 5: a name that is not a server name", host: "DB2", want: bundle.ErrName},
 		{name: "step 5: a name that a host holds", host: "web1", want: ErrTaken},

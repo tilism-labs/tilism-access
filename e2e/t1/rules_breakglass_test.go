@@ -32,12 +32,12 @@ func TestT1WithNoNetworkTheOwnerAndTheBreakGlassKeysLogIn(t *testing.T) {
 			r.requireLogin("stranger-"+account, stranger, exitRefused, asAccount(account))
 		}
 
-		v1 := r.land(fixture.BreakGlass("", bg))
+		v1 := r.land(fixture.Follows(r.land(), 2), fixture.BreakGlass("", bg))
 		r.requireLogins(owner)
 		keys("root")
 
 		r.must(lab.Cmd{Argv: []string{"useradd", "--create-home", "--password", "*", "--shell", "/bin/sh", breakGlassOwner}})
-		r.land(fixture.Follows(v1, 2), fixture.RootAccount(root), fixture.AdminPrincipals(root, r.principal(root)), fixture.BreakGlass(breakGlassOwner, bg))
+		r.land(fixture.Follows(v1, 3), fixture.RootAccount(root), fixture.AdminPrincipals(root, r.principal(root)), fixture.BreakGlass(breakGlassOwner, bg))
 		r.requireLogins(owner, loginCase{name: root, ca: r.admin, principal: r.principal(root), exit: exitLogin, session: []sessionOpt{asAccount(root)}})
 		keys(breakGlassOwner)
 	})

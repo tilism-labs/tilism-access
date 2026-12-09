@@ -33,7 +33,11 @@ func fidoTwinOf(t *testing.T, k ssh.PublicKey) ssh.PublicKey {
 func TestHoldsSecretFindsAKeyInEveryKeyFieldByItsSecret(t *testing.T) {
 	d := baseDoc()
 	for n := 1; n <= 13; n++ {
-		if !d.HoldsSecret(signerN(n).PublicKey()) {
+		key := signerN(n).PublicKey()
+		if n == 4 || n == 8 {
+			key = p384SignerN(n).PublicKey()
+		}
+		if !d.HoldsSecret(key) {
 			t.Errorf("key %d of baseDoc is not held", n)
 		}
 	}

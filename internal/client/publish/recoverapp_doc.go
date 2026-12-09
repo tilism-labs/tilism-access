@@ -9,6 +9,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
@@ -177,8 +178,8 @@ func checkAppRecoverFlags(in machine.SetupInput) (appRecoverFiles, error) {
 		return appRecoverFiles{}, machine.Usage("--label is not a name that a key may have, which starts with a lower-case letter or _, has up to 32 letters, digits, - and _, and is not the name of a recovery key")
 	}
 	pub, err := keys.ReadPublicKeyFile(in.Owner.Pub)
-	if err != nil || pub.Type() != ssh.KeyAlgoECDSA256 {
-		return appRecoverFiles{}, machine.Usage("the file of --pub does not hold 1 ecdsa-sha2-nistp256 public key line, which is the key of an app's signer")
+	if err != nil || !names.AppKey.Allows(pub) {
+		return appRecoverFiles{}, machine.Usage("the file of --pub does not hold 1 " + names.AppKey.Wanted() + " public key line, which is the key of an app's signer")
 	}
 	recovery, err := keys.ReadRecoveryFile(in.RecoverKey, "")
 	switch {

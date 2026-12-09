@@ -72,9 +72,9 @@ func (p Pin) VouchesAlone() bool { return p == PinKnownHosts || p == PinFingerpr
 type Host struct {
 	// Key is the pinned key line of sshd's host key, an ssh-ed25519 key, which the pin and the host certificate are about.
 	Key string `json:"key" bundle:"key"`
-	// ReportKey is the host's report key, an ssh-ed25519 key line, tilism's own and not sshd's. Only a pin that
-	// [Pin.VouchesAlone] may lack it, and the host then stays unreported until a document that counts and is newer than the
-	// floor names its key.
+	// ReportKey is the host's report key, an ecdsa-sha2-nistp384 key line, tilism's own and not sshd's. Only a pin that
+	// [Pin.VouchesAlone] may lack it, and the host then stays unreported until a document that counts and is newer than the floor
+	// names its key.
 	ReportKey string `json:"report_key,omitempty" bundle:"report_key,omitempty"`
 	Pin       Pin    `json:"pin" bundle:"pin"`
 	// KeyDoc is the kept host key document and its signature, nil for a host that has none. A record with no ReportKey always
@@ -233,7 +233,7 @@ func (h Hosts) DelegateKeys() (map[string]ssh.PublicKey, error) {
 func (h Hosts) holdersOfDelegateKeys() error {
 	held := make(map[string]string, len(h))
 	for _, name := range slices.Sorted(maps.Keys(h)) {
-		identity, err := identityOf(h[name].DelegateKey, ssh.KeyAlgoECDSA256)
+		identity, err := identityOf(h[name].DelegateKey, names.DelegateKey)
 		if err != nil {
 			continue
 		}
@@ -261,8 +261,11 @@ func (h Hosts) Holder(key ssh.PublicKey) (string, bool, error) {
 func (h Hosts) holders() (map[string]string, error) {
 	held := make(map[string]string, 2*len(h))
 	for _, name := range slices.Sorted(maps.Keys(h)) {
-		for _, line := range []string{h[name].Key, h[name].ReportKey} {
-			identity, err := ed25519Identity(line)
+		for _, field := range []struct {
+			line string
+			role names.KeyRole
+		}{{h[name].Key, names.HostKey}, {h[name].ReportKey, names.ReportKey}} {
+			identity, err := identityOf(field.line, field.role)
 			if err != nil {
 				continue
 			}
@@ -289,12 +292,12 @@ func (h Host) validate(name string) error {
 	case h.ReportKey == "" && h.KeyDoc == nil:
 		return fmt.Errorf("%w: host %s has no report_key and no key_doc, whose floor a record with no report_key keeps", ErrInvalid, at)
 	}
-	key, err := ed25519Identity(h.Key)
+	key, err := identityOf(h.Key, names.HostKey)
 	if err != nil {
 		return fmt.Errorf("%w: host %s, key: %w", ErrInvalid, at, err)
 	}
 	if h.ReportKey != "" {
-		report, err := ed25519Identity(h.ReportKey)
+		report, err := identityOf(h.ReportKey, names.ReportKey)
 		if err != nil {
 			return fmt.Errorf("%w: host %s, report_key: %w", ErrInvalid, at, err)
 		}
@@ -306,22 +309,20 @@ func (h Host) validate(name string) error {
 	}
 	// The delegate key is the TPM's, of a type that neither role above holds, so no pair can be equal.
 	if h.DelegateKey != "" {
-		if _, err := identityOf(h.DelegateKey, ssh.KeyAlgoECDSA256); err != nil {
+		if _, err := identityOf(h.DelegateKey, names.DelegateKey); err != nil {
 			return fmt.Errorf("%w: host %s, delegate_key: %w", ErrInvalid, at, err)
 		}
 	}
 	return nil
 }
 
-func ed25519Identity(line string) (string, error) { return identityOf(line, ssh.KeyAlgoED25519) }
-
-func identityOf(line, keyType string) (string, error) {
+func identityOf(line string, role names.KeyRole) (string, error) {
 	k, err := names.KeyLine(line)
 	if err != nil {
 		return "", err
 	}
-	if k.Type() != keyType {
-		return "", fmt.Errorf("it is a %s key, and it must be an %s key", quote(k.Type()), keyType)
+	if !role.Allows(k) {
+		return "", fmt.Errorf("it is a %s key, and it must be an %s key", quote(k.Type()), role.Wanted())
 	}
 	return string(k.Marshal()), nil
 }

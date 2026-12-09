@@ -63,12 +63,11 @@ func startHost(t *testing.T, row testvectors.Version) *host {
 	if err != nil {
 		t.Fatalf("%s: %v", row.Service, err)
 	}
-	tr := rowTraits[row.Service]
-	c, err := l.Start(t.Context(), l.Name(t.Name()), tag, tr.init)
+	c, err := l.Start(t.Context(), l.Name(t.Name()), tag, lab.Systemd)
 	if err != nil {
 		t.Fatalf("%s: %v", row.Service, err)
 	}
-	h := &host{t: t, c: c, row: row, traits: tr, server: "t1-" + strings.ReplaceAll(row.Service, ".", "-")}
+	h := &host{t: t, c: c, row: row, traits: rowTraits[row.Service], server: "t1-" + strings.ReplaceAll(row.Service, ".", "-")}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), commandTimeout)
 		defer cancel()
@@ -142,9 +141,6 @@ func (h *host) put(files ...lab.File) {
 func (h *host) waitUntilUp() {
 	h.t.Helper()
 	up := []string{"systemctl", "is-active", "--quiet", "ssh.service", "ssh.socket", "sshd.service", "sshd.socket"}
-	if h.traits.init == lab.OpenRC {
-		up = []string{"rc-service", "sshd", "status"}
-	}
 	deadline := time.Now().Add(readyTimeout)
 	for {
 		last := ""
@@ -197,9 +193,6 @@ func (h *host) dumpIfFailed() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.t.Context()), commandTimeout)
 	defer cancel()
 	h.logf("the container is %s; its console:\n%s", h.c.State(ctx), h.c.Logs(ctx))
-	if h.traits.init != lab.Systemd {
-		return
-	}
 	for _, argv := range [][]string{{"systemctl", "--failed", "--no-pager"}, {"journalctl", "-b", "--no-pager", "-n", "120"}} {
 		res, _ := h.c.Exec(ctx, lab.Cmd{Argv: argv})
 		h.logf("%s:\n%s", strings.Join(argv, " "), res.Combined())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
@@ -36,6 +38,10 @@ func signer(t testing.TB, n uint32) ssh.Signer {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func readSigner(n int) ssh.Signer {
+	return sshsigtest.P384(fmt.Sprint("tlmaccess recovery read key ", n))
 }
 
 func lineOf(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
@@ -75,7 +81,7 @@ type people struct {
 func newPeople(t testing.TB) people {
 	t.Helper()
 	return people{
-		phone: signer(t, 1), laptop: signer(t, 2), tablet: signer(t, 3), laptopRead: signer(t, 4), phoneRead: signer(t, 5),
+		phone: signer(t, 1), laptop: signer(t, 2), tablet: signer(t, 3), laptopRead: readSigner(4), phoneRead: readSigner(5),
 		botA: signer(t, 6), botB: signer(t, 7), botC: signer(t, 8),
 	}
 }

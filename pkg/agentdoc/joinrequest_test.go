@@ -1,14 +1,9 @@
 package agentdoc
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -20,26 +15,13 @@ func baseJoinRequest(t testing.TB) JoinRequest {
 		Commit: "17342b55596b0050f3e0d9b9bc4bf4dad59f61443721e0fe4a82a956283ddfbe",
 		Head:   "sha256:ab998269d4c3b58714867444408a0f3ace5b0d0cf57a02b8e729d719eb3c1658",
 		Key:    keyLine(seededSigner(t, seedDeviceKey), ""), Kind: "software", Label: "desktop",
-		ReadKey: keyLine(seededSigner(t, seedDeviceRead), ""), RequestID: strings.Repeat("2f", 16),
+		ReadKey: keyLine(seededP384(t, seedDeviceRead), ""), RequestID: strings.Repeat("2f", 16),
 		SealKey: sealKeyOf(sealScalar(t, seedDeviceSeal)), Tenant: baseAsk().Tenant, TS: 1_700_000_000, Version: 7,
 	}
 }
 
-func p384Line(t testing.TB) string {
-	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := ssh.NewSignerFromKey(k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return keyLine(s, "")
-}
-
 func TestVerifyJoinRequestReadsARequestByTheStepsOfPairingMd(t *testing.T) {
-	key, tenant, p384 := seededSigner(t, seedDeviceKey), baseAsk().Tenant, p384Line(t)
+	key, tenant, ed := seededSigner(t, seedDeviceKey), baseAsk().Tenant, keyLine(seededSigner(t, seedOther), "")
 	const otherTenant = "1b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
 	for _, row := range []struct {
 		name         string
@@ -61,7 +43,7 @@ func TestVerifyJoinRequestReadsARequestByTheStepsOfPairingMd(t *testing.T) {
 		{name: "a commit of 63 hex digits", edit: func(r *JoinRequest) { r.Commit = r.Commit[1:] }, want: bundle.ErrInvalid},
 		{name: "a head that is no hash", edit: func(r *JoinRequest) { r.Head = strings.TrimPrefix(r.Head, "sha256:") }, want: bundle.ErrInvalid},
 		{name: "the version 0", edit: func(r *JoinRequest) { r.Version = 0 }, want: bundle.ErrInvalid},
-		{name: "an ecdsa-sha2-nistp384 read key", edit: func(r *JoinRequest) { r.ReadKey = p384 }, want: bundle.ErrKey},
+		{name: "an ssh-ed25519 read key", edit: func(r *JoinRequest) { r.ReadKey = ed }, want: bundle.ErrKey},
 		{name: "an empty seal_key", edit: func(r *JoinRequest) { r.SealKey = "" }, want: bundle.ErrKey},
 	} {
 		t.Run(row.name, func(t *testing.T) {

@@ -237,6 +237,41 @@ func OpenInviteWith(verified VerifiedInvite, head policydoc.Doc, device string, 
 	return nonce, nil
 }
 
+// OpenOwnEntry decodes raw, finds the 1 entry under key's public half, and opens it with the associated data built from
+// that entry's device, the seal and inviteKey. It checks nothing against a head or an invite, and more or fewer than 1
+// entry under the key is [bundle.ErrScope].
+func OpenOwnEntry(raw []byte, key ecdh.KeyExchanger, inviteKey string) ([]byte, error) {
+	s, err := DecodeSeal(raw)
+	if err != nil {
+		return nil, err
+	}
+	own := base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+	to := make([]sealRecipient, 0, s.Recipients.Len())
+	at := -1
+	for i, e := range s.Recipients.All() {
+		to = append(to, sealRecipient{Device: e.Device, Key: e.Key})
+		if e.Key == own {
+			if at >= 0 {
+				return nil, refuse(bundle.ErrScope, "the seal has 2 entries under this seal key")
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return nil, refuse(bundle.ErrScope, "the seal has no entry under this seal key")
+	}
+	sealed, err := decodeSealed(s.Recipients.At(at).Sealed)
+	if err != nil {
+		return nil, refuse(ErrSeal, "the entry is not the base64 of %d bytes", sealedBytes)
+	}
+	core := inviteCore{Tenant: s.Tenant, InviteID: s.InviteID, InviteKey: inviteKey}
+	data, err := canon.Encode(new(sealData(core, s.Version, to, to[at].Device)))
+	if err != nil {
+		return nil, err
+	}
+	return openFrom(sealed, key, data)
+}
+
 // recipientsOf returns every read key of head that has a seal key, in ascending order of device, which is the order of a
 // seal.
 func recipientsOf(head policydoc.Doc) []sealRecipient {

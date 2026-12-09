@@ -39,8 +39,8 @@ type carryKeys struct {
 
 func newCarryKeys(t *testing.T) carryKeys {
 	t.Helper()
-	k, _ := ed25519Signer(t)
-	read, _ := ed25519Signer(t)
+	k, _ := p384Signer(t)
+	read, _ := p384Signer(t)
 	mac, phone := p256Signer(t), p256Signer(t)
 	lines := func(signers []ssh.Signer) bundle.List[string] {
 		out := make([]string, len(signers))

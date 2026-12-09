@@ -43,7 +43,7 @@ func TestRolledBackHoldsWhileTheHostRunsLessThanItLastReported(t *testing.T) {
 }
 
 func TestReissueKeepsTheMarkAndDigestAndRenewsOnlyTheNonceTsAndFetcherKey(t *testing.T) {
-	const newKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV rotated\n"
+	const newKey = "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIozP9zGs/HQOVqDuX9ibptqOupXFhaWksFOuTjm4ymJq3a4EVTlBBfg3Xo4gny2OMUaFt4TfIk7V+csIOgm6WHhRMT3AGmLSx7sWjrdzTzhxb9Kz2QFFgLodkMWdWCrug== rotated\n"
 	in := baseApplied(t)
 	in.Dangers, in.RolledBack = []string{"account web: no delegated principals"}, true
 	raw, err := BuildApplied(in, testNonce, 1_700_000_100)

@@ -262,9 +262,9 @@ func givingBack(entries int, r serverReach) string {
 // here and from 1 in the text.
 type entryPlace struct{ record, entry int }
 
-// entryNamer names the revocation entries of 1 description in fixed words that every device writes byte for byte. An ID
-// entry's `id` and a line entry's `command` are text that whoever wrote the record chose, so a headline names the entry by
-// an agent of head, by its principal or by its place instead.
+// entryNamer names revocation entries in fixed words, byte for byte, so that every device names an entry 1 way. An ID entry's `id` and
+// a line entry's `command` are chosen by whoever wrote the record, so a headline names the entry by an agent, its principal or its place
+// instead.
 type entryNamer struct {
 	head *policydoc.Doc
 	// shared are the CA and the principal of each line entry whose "<who>" another line entry with another command

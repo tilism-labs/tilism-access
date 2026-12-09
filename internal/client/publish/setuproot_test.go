@@ -35,7 +35,7 @@ func newSetupRootWorld(t *testing.T, grants string) *setupRootWorld {
 	now := time.Now().Truncate(time.Second)
 	w.admin.Now = func() time.Time { return now }
 	w.co.now = w.admin.Now
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.saveStore(t, enrolledHosts(t, "db1", "web1"))
 	if _, err := w.publishFile(t, setupRootFile+grants); err != nil {
@@ -53,7 +53,7 @@ func enrolledHosts(t *testing.T, names ...string) hosts.Hosts {
 	store := hosts.Hosts{}
 	for _, name := range names {
 		signer, line := ed25519Signer(t)
-		store[name] = hosts.Host{Key: line, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, HostCert: hostCertLine(t, signer.PublicKey()), EnrolledAt: 1}
+		store[name] = hosts.Host{Key: line, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, HostCert: hostCertLine(t, signer.PublicKey()), EnrolledAt: 1}
 	}
 	return store
 }

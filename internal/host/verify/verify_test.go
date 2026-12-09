@@ -18,10 +18,18 @@ func TestGrantsDecideAgainstTheAppliedState(t *testing.T) {
 	x := newFixture(t)
 	v1 := x.encode(x.base())
 	atV1 := func(g *bundle.Grants) { g.Version, g.Previous = 1, "" }
+	breakGlass := newKey(t, "break-glass")
+	keyed := x.base()
+	keyed.BreakGlass, keyed.RecoveryKeys = bundle.NewList(breakGlass.line), bundle.NewList(x.a.line)
+	expired := x.base()
+	expired.Expires = now.Unix()
+	stolen := x.base()
+	stolen.AdminKeys, stolen.BreakGlass = bundle.NewList(x.a.line, x.b.line, newKey(t, "stolen").line), bundle.NewList(newKey(t, "removed").line)
 	for _, tc := range []struct {
 		name    string
 		first   bool
 		enrolAt uint64
+		keyed   bool
 		floor   int
 		replace bool
 		raw     []byte
@@ -43,11 +51,17 @@ func TestGrantsDecideAgainstTheAppliedState(t *testing.T) {
 		{name: "a first document when the floor is above the admin keys", first: true, floor: 5, raw: v1, by: []keyPair{x.a, x.b}, want: Accepted},
 		{name: "a first document below the version that the host enrolled at", first: true, enrolAt: 2, raw: v1, by: []keyPair{x.a}, want: Refused, err: bundle.ErrStale},
 		{name: "a first document that the host withdrew", first: true, replace: true, raw: v1, by: []keyPair{x.a}, want: Stale, err: bundle.ErrReplaced},
+		{name: "a first document that names the break-glass and recovery keys of the enrolment", first: true, keyed: true, raw: x.encode(keyed), by: []keyPair{x.a}, want: Accepted},
+		{name: "a first document that expired by the host's time mark", first: true, raw: x.encode(expired), by: []keyPair{x.a}, want: Refused, err: bundle.ErrStale},
+		{name: "an old first document that names a stolen admin key and a removed break-glass key", first: true, raw: x.encode(stolen), by: []keyPair{x.a, x.b}, want: Refused, err: bundle.ErrScope},
 		{name: "a document over the cap", raw: make([]byte, 4<<20+1), want: Refused, err: bundle.ErrLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &fakeState{enrol: x.enrolment(), floor: tc.floor}
 			st.enrol.Version = tc.enrolAt
+			if tc.keyed {
+				st.enrol.BreakGlass, st.enrol.RecoveryKeys = []ssh.PublicKey{breakGlass.pub()}, []ssh.PublicKey{x.a.pub()}
+			}
 			if tc.replace {
 				st.replaced = []string{bundle.RecordID(tc.raw)}
 			}

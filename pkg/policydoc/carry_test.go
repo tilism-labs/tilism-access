@@ -42,7 +42,7 @@ func TestDroppedSigningKeysKeepsAKeyWhoseLabelChanged(t *testing.T) {
 		AdminKey{Key: keyN(2), Label: "phone", Kind: "software"},
 		AdminKey{Key: keyN(3), Label: "backup-1", Kind: "sk"},
 	)
-	next.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "desk", SealKey: sealKeyN(2)})
+	next.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "desk", SealKey: sealKeyN(2)})
 	if got := droppedLines(DroppedSigningKeys(baseDoc(), next)); len(got) != 0 {
 		t.Errorf("the keys that drop are %q; want none", got)
 	}
@@ -55,12 +55,12 @@ func TestDroppedSigningKeysNamesTheRoleOfTheFieldThatLostTheKey(t *testing.T) {
 		want string
 	}{
 		{"admin_keys", func(d *Doc) { d.AdminKeys = NewList(d.AdminKeys.At(0), d.AdminKeys.At(1)) }, "owner " + authorized(signerN(3).PublicKey())},
-		{"read_keys", func(d *Doc) { d.ReadKeys = NewList[ReadKey]() }, "agent " + authorized(signerN(4).PublicKey())},
+		{"read_keys", func(d *Doc) { d.ReadKeys = NewList[ReadKey]() }, "agent " + authorized(p384SignerN(4).PublicKey())},
 		{"narrowing_key", func(d *Doc) { d.NarrowingKey = keyN(40) }, "narrowing " + authorized(signerN(7).PublicKey())},
 		{"a read key that becomes an admin key", func(d *Doc) {
 			d.ReadKeys = NewList[ReadKey]()
-			d.AdminKeys = NewList(d.AdminKeys.At(0), d.AdminKeys.At(1), d.AdminKeys.At(2), AdminKey{Key: keyN(4), Label: "tablet", Kind: "software"})
-		}, "agent " + authorized(signerN(4).PublicKey())},
+			d.AdminKeys = NewList(d.AdminKeys.At(0), d.AdminKeys.At(1), d.AdminKeys.At(2), AdminKey{Key: p384N(4), Label: "tablet", Kind: "software"})
+		}, "agent " + authorized(p384SignerN(4).PublicKey())},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			next := baseDoc()
@@ -120,7 +120,7 @@ func TestDroppedDelegateKeysComparesEachDelegationByEncoding(t *testing.T) {
 
 func TestListDroppedRecordsMarksARecordThatAReadKeyOfNextAlsoSigned(t *testing.T) {
 	head, next := baseDoc(), baseDoc()
-	next.ReadKeys = NewList(ReadKey{Key: keyN(5), Device: "tablet", SealKey: sealKeyN(3)})
+	next.ReadKeys = NewList(ReadKey{Key: p384N(5), Device: "tablet", SealKey: sealKeyN(3)})
 	var dropped []bundle.DroppedKey
 	for _, d := range DroppedSigningKeys(head, next) {
 		if d.Role == "agent" {
@@ -128,8 +128,12 @@ func TestListDroppedRecordsMarksARecordThatAReadKeyOfNextAlsoSigned(t *testing.T
 		}
 	}
 	signedBy := func(key int, signers ...int) bundle.Stored {
+		var keys []ssh.PublicKey
+		for _, n := range signers {
+			keys = append(keys, p384SignerN(n).PublicKey())
+		}
 		rev := bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: "tenant", TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}
-		return storedRecord(t, bundle.NamespaceRevokeAgent, rev, signers...)
+		return storedRecord(t, bundle.NamespaceRevokeAgent, rev, keys...)
 	}
 	alone, cosigned := signedBy(10, 4), signedBy(11, 4, 5)
 	var listed, marked, skipped []string
@@ -148,10 +152,10 @@ func TestListDroppedRecordsMarksARecordThatAReadKeyOfNextAlsoSigned(t *testing.T
 
 func TestRetirementsFromJudgesEachTargetForTheServerItIsGiven(t *testing.T) {
 	target := func(scope string, key int) bundle.Stored {
-		return storedRecord(t, bundle.NamespaceRevokeAgent, bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: scope, TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}, 4)
+		return storedRecord(t, bundle.NamespaceRevokeAgent, bundle.Revocation{Tenant: tenantA, Role: "agent", Scope: scope, TS: 1, Add: bundle.NewList(bundle.Target{Key: keyN(key)})}, p384SignerN(4).PublicKey())
 	}
 	retire := func(scope string, of bundle.Stored) bundle.Stored {
-		return storedRecord(t, bundle.NamespaceRevokeOwner, bundle.Revocation{Tenant: tenantA, Role: "owner", Scope: scope, TS: 2, Retire: bundle.NewList(of.ID)}, 1, 2)
+		return storedRecord(t, bundle.NamespaceRevokeOwner, bundle.Revocation{Tenant: tenantA, Role: "owner", Scope: scope, TS: 2, Retire: bundle.NewList(of.ID)}, signerN(1).PublicKey(), signerN(2).PublicKey())
 	}
 	tenantTarget, serverTarget := target("tenant", 10), target("server:s1", 11)
 	tenantRetire, serverRetire := retire("tenant", tenantTarget), retire("server:s1", serverTarget)
@@ -193,15 +197,11 @@ func TestCarryForReadsTheTenantAndEachPoliciesThreshold(t *testing.T) {
 	}
 }
 
-func storedRecord(t *testing.T, ns string, rev bundle.Revocation, signers ...int) bundle.Stored {
+func storedRecord(t *testing.T, ns string, rev bundle.Revocation, signers ...ssh.PublicKey) bundle.Stored {
 	t.Helper()
 	raw, err := canon.Encode(&rev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var keys []ssh.PublicKey
-	for _, n := range signers {
-		keys = append(keys, signerN(n).PublicKey())
-	}
-	return bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Signers: keys, Load: func() ([]byte, error) { return raw, nil }}
+	return bundle.Stored{ID: bundle.RecordID(raw), Namespace: ns, Signers: signers, Load: func() ([]byte, error) { return raw, nil }}
 }

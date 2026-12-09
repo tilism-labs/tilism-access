@@ -35,7 +35,7 @@ func newAgentWorld(t *testing.T) *agentWorld { return agentWorldOn(t, publishedW
 
 func agentWorldOn(t *testing.T, w *world) *agentWorld {
 	t.Helper()
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.saveStore(t, enrolledHosts(t, "web1", "web2"))
 	if _, err := w.publishFile(t, serversChanged); err != nil {
@@ -205,7 +205,7 @@ func otherDevice(t *testing.T, head policydoc.Doc) policydoc.ReadKey {
 	for _, k := range head.AdminKeys.All() {
 		taken := slices.ContainsFunc(readKeysSlice(head), func(r policydoc.ReadKey) bool { return r.Device == k.Label })
 		if !taken && k.Kind != "recovery" {
-			return policydoc.ReadKey{Key: keyLineOf(t), Device: k.Label, SealKey: sealKeyNamed(t, k.Label)}
+			return policydoc.ReadKey{Key: p384LineOf(t), Device: k.Label, SealKey: sealKeyNamed(t, k.Label)}
 		}
 	}
 	t.Fatal("the head has no admin key that another device's read key could name")
@@ -506,7 +506,7 @@ func deviceMatchOfInvite(t *testing.T, w *world, head policydoc.Parsed, id strin
 	}
 	inviter, inviterLine := ed25519Signer(t)
 	deviceKey, deviceLine := ed25519Signer(t)
-	_, readLine := ed25519Signer(t)
+	_, readLine := p384Signer(t)
 	inviteKey, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(inviteSeed))
 	if err != nil {
 		t.Fatal(err)

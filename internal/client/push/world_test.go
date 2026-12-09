@@ -88,8 +88,8 @@ func newWorld(t *testing.T, serverNames ...string) *world {
 		s := newReceiveServer(t, answerOf(0, okAnswer))
 		w.servers[name] = s
 		w.hosts[name] = policydoc.Host{Target: "ops@127.0.0.1", Port: uint64(s.port)} //nolint:gosec // G115: a port is not negative
-		w.reportKeys[name] = enroltest.NewSigner(t)
-		w.pins[name] = hosts.Host{Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.key.PublicKey()))), ReportKey: keyLine(t),
+		w.reportKeys[name] = enroltest.NewReportSigner(t)
+		w.pins[name] = hosts.Host{Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.key.PublicKey()))), ReportKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(enroltest.NewReportSigner(t).PublicKey()))),
 			Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 	}
 	return w

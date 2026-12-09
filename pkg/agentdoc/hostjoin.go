@@ -90,6 +90,17 @@ func AccountCheck(tenant string, threshold int, keys []ssh.PublicKey) (string, e
 	slices.SortFunc(wires, bytes.Compare)
 	wires = slices.CompactFunc(wires, bytes.Equal)
 	sum := sha256.Sum256(sasInput(accountCheckLabel, append([][]byte{[]byte(tenant), []byte(strconv.Itoa(threshold))}, wires...)...))
-	check := pairingAlphabet.EncodeToString(sum[:10])
-	return strings.Join([]string{check[:4], check[4:8], check[8:12], check[12:]}, "-"), nil
+	return checkGroups(pairingAlphabet.EncodeToString(sum[:10])), nil
+}
+
+func checkGroups(check string) string {
+	return strings.Join([]string{check[:4], check[4:8], check[8:12], check[12:]}, "-")
+}
+
+// IsAccountCheck is whether s is an account check exactly as [AccountCheck] writes it, such as `9K3K-9CYS-05KH-GE7Z`. A
+// server compares checks by their bytes, so a lower-case or ungrouped spelling is refused rather than read as a check
+// that no answer could match.
+func IsAccountCheck(s string) bool {
+	read, err := readCodeOf([]byte(s), 4)
+	return err == nil && checkGroups(read) == s
 }

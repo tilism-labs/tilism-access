@@ -1,4 +1,3 @@
-// Package texts owns the sentences that a client shows a person before it signs, and the rule that fills their slots. The
-// templates are strings.json beside this file, which the Go core embeds and the app reads by path, so the CLI and the app
-// say the same thing.
+// Package texts owns the sentences that a client shows a person before it signs, from strings.json, so the CLI and the app say the same thing. A slot's value is escaped exactly once
+// and never rescanned, so a value that holds {tenant} stays literal.
 package texts

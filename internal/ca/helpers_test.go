@@ -2,10 +2,8 @@ package ca
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -21,6 +19,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
@@ -37,14 +36,7 @@ const (
 	agentM, agentN, caKey, strayKey, adminKey, relayKey = 1, 2, 3, 4, 5, 6
 )
 
-func signerN(n int) ssh.Signer {
-	seed := sha256.Sum256(binary.BigEndian.AppendUint32([]byte("tlmaccess ca test key "), uint32(n))) //nolint:gosec // n is a small test number
-	s, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed[:]))
-	if err != nil {
-		panic(err)
-	}
-	return s
-}
+func signerN(n int) ssh.Signer { return sshsigtest.P384(fmt.Sprint("tlmaccess ca test key ", n)) }
 
 func keyLine(n int) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signerN(n).PublicKey())))

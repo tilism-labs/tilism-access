@@ -16,10 +16,10 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer/bundletie"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/approval"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/bundle/tie"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -169,7 +169,7 @@ func checkApplied(f DelegateFacts, head policydoc.Doc) (bundle.Grants, error) {
 	if !ok {
 		return bundle.Grants{}, refuse(CodeChain, "the applied document is no grants document")
 	}
-	if err := bundletie.Check(head, g); err != nil {
+	if err := tie.Check(head, g); err != nil {
 		return bundle.Grants{}, refuse(CodeChain, "the applied document is not tied to the head: %v", err)
 	}
 	if g.Server != f.Server {

@@ -91,7 +91,7 @@ func Logins(g bundle.Grants, out render.Output) []Login {
 		required := name == root || name == breakGlass
 		l := Login{Account: name, Owner: required || a.AdminPrincipals.Len() > 0, Required: required}
 		if a.AdminPrincipals.Len() > 0 {
-			l.KeyTypes, l.CATypes = []string{loginCertType}, keyTypes(g.AdminKeys)
+			l.KeyTypes, l.CATypes = loginCertTypes(), keyTypes(g.AdminKeys)
 		}
 		if name == breakGlass {
 			l.KeyTypes = append(l.KeyTypes, keyTypes(g.BreakGlass)...)
@@ -393,9 +393,11 @@ func (c Checker) overridden(t, want map[string][]string, account string) error {
 		}
 		return fmt.Errorf("%w: sshd applies another %s for %s%s", ErrOverridden, name, account, c.winner(k))
 	}
-	if algs := t["hostkeyalgorithms"]; want["hostcertificate"] != nil && algs != nil && !inList(algs, hostCertType) {
-		return fmt.Errorf("%w: sshd's HostKeyAlgorithms leaves out %s for %s, so it offers the host key and not the host certificate%s",
-			ErrOverridden, hostCertType, account, c.winner("hostkeyalgorithms"))
+	if algs := t["hostkeyalgorithms"]; want["hostcertificate"] != nil && algs != nil {
+		if missing := missingHostCertType(algs); missing != "" {
+			return fmt.Errorf("%w: sshd's HostKeyAlgorithms leaves out %s for %s, so it offers the host key and not the host certificate%s",
+				ErrOverridden, missing, account, c.winner("hostkeyalgorithms"))
+		}
 	}
 	return nil
 }

@@ -1,0 +1,1 @@
+{"request":{"op":"decode","argv":["sign","--message-stdin"],"role":"admin","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","now":0,"stdin":""},"answer":{"refusal":"refusing to sign: stdin is empty"},"test":"stdin_that_is_not_a_length_frame_is_refused"}

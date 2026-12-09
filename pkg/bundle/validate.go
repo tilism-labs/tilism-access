@@ -25,6 +25,9 @@ const (
 	// MaxRecoveryKeys is the most recovery keys that a grants document carries, and so the most admin keys of kind
 	// recovery that a policy holds. The tag `max=4` of Grants.RecoveryKeys is this number.
 	MaxRecoveryKeys = 4
+	// MaxBreakGlass is the most break-glass keys that a grants document or an anchor holds. The tag `max=16` of
+	// Grants.BreakGlass is this number.
+	MaxBreakGlass = 16
 	// maxSyncHours is a year, since a longer window is the same as never dropping.
 	maxSyncHours = 24 * 366
 )
@@ -122,8 +125,8 @@ func checkKeys(g *Grants) error {
 		if err != nil {
 			return err
 		}
-		if k.Type() != ssh.KeyAlgoED25519 {
-			return refuse(ErrKey, "sync_keys[%d] is %s, and the coordinator's sync key is ed25519", i, k.Type())
+		if !names.SyncKey.Allows(k) {
+			return refuse(ErrKey, "sync_keys[%d] is %s, and the coordinator's sync key is %s", i, k.Type(), names.SyncKey.Wanted())
 		}
 	}
 	for i := range g.Delegations.Len() {
@@ -334,10 +337,10 @@ func checkDelegatedPrincipals(g *Grants) error {
 	return nil
 }
 
-// validCommand holds a sudo command to an absolute clean path with literal arguments in printable ASCII, single spaces,
+// ValidCommand holds a sudo command to an absolute clean path with literal arguments in printable ASCII, single spaces,
 // and no character that sudoers or a shell reads as syntax or a wildcard. A trailing "/" would be a sudoers directory
 // spec that allows every command under it.
-func validCommand(c string) bool {
+func ValidCommand(c string) bool {
 	program, _, _ := strings.Cut(c, " ")
 	if program == "" || program[0] != '/' || path.Clean(program) != program || strings.HasSuffix(program, "/") {
 		return false
@@ -370,7 +373,7 @@ func checkRoles(g *Grants) error {
 			}
 		}
 		for _, c := range r.Sudo.All() {
-			if !validCommand(c) {
+			if !ValidCommand(c) {
 				return refuse(ErrName, "sudo command %s", quote([]byte(c)))
 			}
 		}
@@ -386,7 +389,7 @@ func checkRoles(g *Grants) error {
 				return err
 			}
 			for _, c := range u.Value.All() {
-				if !validCommand(c) {
+				if !ValidCommand(c) {
 					return refuse(ErrName, "sudo command %s as %s", quote([]byte(c)), quote([]byte(u.Name)))
 				}
 			}

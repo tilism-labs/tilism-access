@@ -213,6 +213,13 @@ func TestTheStrictWalkStopsOnARecordThatDoesNotLoad(t *testing.T) {
 			}
 		})
 	}
+	t.Run("render with a record that the host refused and that does not load", func(t *testing.T) {
+		refused := stored(t, record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: 2_000_000_000}), 6)
+		refused.Load, refused.Refused = failing.Load, true
+		if _, err := RevokeFrom(revGrants(), seq(refused, owner), hostNow); err != nil {
+			t.Errorf("RevokeFrom = %v; want none, since the host's verdict is read before the bytes", err)
+		}
+	})
 }
 
 func TestRevokeAroundRendersTheRecordsThatLoadAndThePriorSetWhileOneDoesNot(t *testing.T) {
@@ -464,101 +471,6 @@ func TestTheStreamAndTheSliceAgreeOnWhatIsInForce(t *testing.T) {
 	}
 }
 
-func TestRevokeFromAdmittedAgreesWithAHostThatAdmitsTheRecords(t *testing.T) {
-	v := testVerifier(t)
-	g := revGrants()
-	for _, row := range []struct {
-		name    string
-		held    []Stored
-		rev     Revocation
-		signers []int
-		q       CertQuery
-		host    bool
-		capped  bool
-	}{
-		{"a delegate's record of an ID under the routine CA, outside its delegation", nil,
-			record("delegated:ci", Target{CA: testKey(5), ID: "bot2"}), []int{8}, CertQuery{CA: pub(5), Key: pub(40), ID: "bot2"}, false, false},
-		{"a read key's record of an agent's ID", nil,
-			record("agent", Target{CA: testKey(5), ID: "agent-m"}), []int{3}, CertQuery{CA: pub(5), Key: pub(40), ID: "agent-m"}, true, false},
-		{"an owner record that 1 admin key signed, with an entry under an admin CA that it does not support", nil,
-			record("owner", Target{CA: testKey(1), Serial: 7}, Target{CA: testKey(5), Serial: 51}), []int{1}, CertQuery{CA: pub(5), Key: pub(40), Serial: 51}, true, false},
-		{"a delegate's record that takes its role past its cap on the host", ciRoom(t, capDelegate),
-			record("delegated:ci", Target{CA: testKey(8), ID: "bot3"}), []int{8}, CertQuery{CA: pub(8), Key: pub(40), ID: "bot3"}, false, true},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			out, err := AdmitFrom(g, seq(row.held...), []Parsed{signedBy(t, v, namespaceOf(row.rev.Role), revocationBytes(t, row.rev), row.signers...)}, hostNow, nil)
-			if err != nil {
-				t.Fatalf("AdmitFrom: %v", err)
-			}
-			if capped := errors.Is(out[0].Err, ErrCap); capped != row.capped {
-				t.Fatalf("AdmitFrom = %v; want a cap refusal %v", out[0].Err, row.capped)
-			}
-			st := stored(t, row.rev, row.signers...)
-			coordinator, err := RevokeFromAdmitted(g, seq(append(slices.Clone(row.held), st)...), hostNow)
-			if err != nil {
-				t.Fatalf("RevokeFromAdmitted: %v", err)
-			}
-			st.Refused = out[0].Err != nil
-			host, err := RevokeFrom(g, seq(append(slices.Clone(row.held), st)...), hostNow)
-			if err != nil {
-				t.Fatalf("RevokeFrom: %v", err)
-			}
-			if got := host.RevokesCert(row.q); got != row.host {
-				t.Errorf("the host revokes the record's certificate %v; want %v", got, row.host)
-			}
-			if got := coordinator.RevokesCert(row.q); got != (row.host || row.capped) {
-				t.Errorf("the coordinator revokes the record's certificate %v; want %v", got, row.host || row.capped)
-			}
-			if !row.capped && !reflect.DeepEqual(coordinator, host) {
-				t.Errorf("RevokeFromAdmitted = %+v; want RevokeFrom's %+v", coordinator, host)
-			}
-		})
-	}
-}
-
-func TestBetterCopyNeedsMoreOfTheRolesKeys(t *testing.T) {
-	g := revGrants()
-	for _, row := range []struct {
-		name      string
-		role      string
-		held, new []int
-		want      bool
-	}{
-		{"the quorum copy over a 1-signature copy", "owner", []int{1}, []int{1, 2}, true},
-		{"a 1-signature copy over the quorum copy", "owner", []int{1, 2}, []int{1}, false},
-		{"a copy with the same count", "owner", []int{1}, []int{2}, false},
-		{"more signatures, but not the role's keys", "owner", []int{1}, []int{3, 4, 5}, false},
-		{"a held copy that no key of the role signs", "narrowing", []int{1}, []int{6}, true},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			if got := BetterCopy(g, row.role, pubs(row.held...), pubs(row.new...)); got != row.want {
-				t.Errorf("BetterCopy = %v; want %v", got, row.want)
-			}
-		})
-	}
-}
-
-func TestReadStoredAdmitsAKeptRecordAgainUnderANewDocument(t *testing.T) {
-	g := revGrants()
-	quorum := stored(t, record("owner", Target{CA: testKey(1), Serial: 7}), 1, 2)
-	oneKey := quorum
-	oneKey.Signers = pubs(1)
-	for _, row := range []struct {
-		name    string
-		st      Stored
-		refused bool
-	}{
-		{"a record with the signatures its entry needs", quorum, false},
-		{"a copy with too few of them, which is kept with its verdict", oneKey, true},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			if rec, err := ReadStored(g, row.st, nil, hostNow); err != nil || rec.Refused() != row.refused {
-				t.Errorf("ReadStored = %v, refused %v; want none, refused %v", err, rec.Refused(), row.refused)
-			}
-		})
-	}
-}
-
 func TestKeptOfReadsAStoredCopyAsTheStoredCapsCountIt(t *testing.T) {
 	good := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1, 2)
 	raw, err := good.Load()
@@ -628,12 +540,13 @@ func TestInertKeptForPlacesACopyInTheRoomItsNamespaceAndSignersSelect(t *testing
 	}
 }
 
-func TestReadStoredKeepsItsOwnCopyOfTheSigners(t *testing.T) {
+func TestReadmitStoredKeepsItsOwnCopyOfTheSigners(t *testing.T) {
 	st := stored(t, record("owner", Target{CA: testKey(5), Serial: 1}), 1)
-	rec, err := ReadStored(revGrants(), st, nil, hostNow)
-	if err != nil {
-		t.Fatal(err)
+	out, err := ReadmitStored(revGrants(), []Stored{st}, nil, hostNow)
+	if err != nil || out[0].Err != nil {
+		t.Fatal(err, out[0].Err)
 	}
+	rec := out[0].Record
 	want := rec.keys[0]
 	st.Signers[0] = pub(99)
 	if !bytes.Equal(rec.keys[0].Marshal(), want.Marshal()) {
@@ -701,46 +614,4 @@ func TestAWalkCountsTheSignersOfEachRecordWhenAStoreReusesOneBuffer(t *testing.T
 	if want := digestOfIDs(trusted.ID); set.Digest() != want {
 		t.Errorf("digest %s; want %s, the record of the trusted key alone", set.Digest(), want)
 	}
-}
-
-func TestAStoreThatHoldsNothingOrABrokenRecordDoesNotStopAnAdmission(t *testing.T) {
-	const long = 2_000_000_000
-	g := revGrants()
-	incoming := stored(t, record("narrowing", Target{CA: testKey(5), Serial: 99, NotAfter: long}), 6)
-	good := stored(t, record("narrowing", Target{CA: testKey(5), Serial: 1, NotAfter: long}), 6)
-	failing, refusedFailing := good, good
-	failing.Load = func() ([]byte, error) { return nil, errors.New("disk") }
-	refusedFailing.Load, refusedFailing.Refused = failing.Load, true
-	brokenIncoming := incoming
-	brokenIncoming.Load = failing.Load
-	for _, row := range []struct {
-		name string
-		st   Stored
-		held iter.Seq2[Stored, error]
-		want error
-	}{
-		{"a store that is nil", incoming, nil, nil},
-		{"a held record that does not load", incoming, seq(failing, good), nil},
-		{"a held record that the host refused and that does not load", incoming, seq(refusedFailing), nil},
-		{"the record itself, which does not load", brokenIncoming, seq(good), ErrUnloadable},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			if _, err := ReadStored(g, row.st, row.held, hostNow); !errors.Is(err, row.want) {
-				t.Errorf("ReadStored = %v; want %v", err, row.want)
-			}
-		})
-	}
-	t.Run("render with a record that the host refused and that does not load", func(t *testing.T) {
-		if _, err := RevokeFrom(g, seq(refusedFailing, good), hostNow); err != nil {
-			t.Errorf("RevokeFrom = %v; want none, since the host's verdict is read before the bytes", err)
-		}
-	})
-	t.Run("a digest and a render of a nil store", func(t *testing.T) {
-		if set, err := DigestOf(g, nil, hostNow); err != nil || set.Digest() != emptyDigest {
-			t.Errorf("DigestOf = %s, %v; want the empty digest", set.Digest(), err)
-		}
-		if r, err := RevokeFrom(g, nil, hostNow); err != nil || len(serialsOf(r)) != 0 {
-			t.Errorf("RevokeFrom = %v, %v; want nothing", serialsOf(r), err)
-		}
-	})
 }

@@ -1,9 +1,0 @@
-# What the Swift bindings are called and how they are shaped. The Swift module is not named after the crate, so that the app
-# imports `TlmaccessDecode` next to its own `AppCore`, whose `Description` and `KeyRole` have the same names.
-[bindings.swift]
-module_name = "TlmaccessDecode"
-ffi_module_name = "TlmaccessDecodeFFI"
-cdylib_name = "tlmaccess_decode_ffi"
-# Fields are `let`, so a Swift caller cannot change a description after the decoder made it.
-generate_immutable_records = true
-experimental_sendable_value_types = true

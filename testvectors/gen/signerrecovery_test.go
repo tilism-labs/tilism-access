@@ -13,11 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-const (
-	recoveryChunkCount = 5
-	moveChunkCount     = 6
-	moveHeadChunk      = 4
-)
+const recoveryChunkCount = 5
 
 func requestChunks(t *testing.T, stdin []byte, n int) (chunks [][]byte, sigs [][]byte) {
 	t.Helper()

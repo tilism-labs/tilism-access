@@ -36,8 +36,8 @@ func newPhaseWorld(t *testing.T) *phaseWorld {
 	w.recovery, w.recoveryLine = line(1)
 	_, w.mac = line(2)
 	_, w.app = line(3)
-	_, w.macRead = line(4)
-	_, w.appRead = line(5)
+	_, w.macRead = p384Signer(t)
+	_, w.appRead = p384Signer(t)
 	_, w.thief = line(6)
 	return w
 }

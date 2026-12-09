@@ -431,6 +431,9 @@ func (ad *addition) followAndRoute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if head.Doc().RevokesHostKey(ad.seen.Key) {
+			return fmt.Errorf("%w: host %s", ErrHostKeyRevoked, canon.Quote([]byte(ad.a.Name)))
+		}
 		f := followed{paths: paths, s: s, service: service, read: read, head: head, verifier: verifier, store: store}
 		ad.head = head.Hash()
 		switch _, named := head.Doc().Hosts.Get(ad.a.Name); {

@@ -28,8 +28,8 @@ func ecKey(t *testing.T, curve elliptic.Curve) ssh.PublicKey {
 }
 
 func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
-	host, report, delegate := key(t, "host"), key(t, "report"), ecKey(t, elliptic.P256())
-	ca, relay := key(t, "ca"), key(t, "relay")
+	host, report, delegate := key(t, "host"), ecKey(t, elliptic.P384()), ecKey(t, elliptic.P256())
+	ca, relay := ecKey(t, elliptic.P384()), ecKey(t, elliptic.P384())
 	for _, c := range []struct {
 		name string
 		e    Enrolled
@@ -65,19 +65,18 @@ func TestEncodeEnrolledWritesCanonicalBytesThatDecodeBack(t *testing.T) {
 }
 
 func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
-	host, report, delegate := key(t, "host"), key(t, "report"), ecKey(t, elliptic.P256())
+	host, report, delegate := key(t, "host"), ecKey(t, elliptic.P384()), ecKey(t, elliptic.P256())
 	for _, c := range []struct {
 		name string
 		e    Enrolled
 	}{
 		{"no report key", Enrolled{HostPub: host, RootLogin: RootDirect}},
-		{"1 key as both", Enrolled{HostPub: host, ReportPub: host, RootLogin: RootDirect}},
 		{"a delegate key of another type", Enrolled{HostPub: host, ReportPub: report, DelegatePub: key(t, "delegate"), RootLogin: RootDirect}},
 		{"an issuer with no delegate key", Enrolled{HostPub: host, ReportPub: report, EKIssuer: "CN=EK CA", RootLogin: RootDirect}},
 		{"an issuer with a control byte", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: "CN=EK\aCA", RootLogin: RootDirect}},
 		{"no root login", Enrolled{HostPub: host, ReportPub: report}},
-		{"a routine CA key that is the host key", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootDirect,
-			CA: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: host, RelayPub: key(t, "relay")}}},
+		{"a routine CA key that is the report key", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootDirect,
+			CA: hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: report, RelayPub: ecKey(t, elliptic.P384())}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := EncodeEnrolled(c.e); !errors.Is(err, ErrEnrolled) {
@@ -88,7 +87,7 @@ func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
 }
 
 func TestDecodeEnrolledHoldsEachFieldToItsRules(t *testing.T) {
-	host, report := keyLine(key(t, "host")), keyLine(key(t, "report"))
+	host, report := keyLine(key(t, "host")), keyLine(ecKey(t, elliptic.P384()))
 	p256, p384 := keyLine(ecKey(t, elliptic.P256())), keyLine(ecKey(t, elliptic.P384()))
 	answerAs := func(fields, install, rootLogin string) string {
 		return fmt.Sprintf(`{%s"host_pub":%q,%s"krl_listing":true,"report_pub":%q,%s"v":2}`, fields, host, install, report, rootLogin)

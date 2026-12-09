@@ -1,0 +1,1 @@
+{"request":{"op":"device_token","stdin":"dGxtYWNjZXNzLWRldmljZS12Mg=="},"answer":{"refusal":"that device token was made by another version of Tilism Access. Make a device invite with a version that this one reads"},"test":"every_guard_that_gos_table_leaves_out_refuses_its_line"}

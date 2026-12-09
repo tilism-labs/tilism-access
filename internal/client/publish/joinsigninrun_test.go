@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/join"
@@ -117,7 +118,7 @@ type signinWorld struct {
 func newSigninWorld(t *testing.T, lost bool, shape ...func(*policydoc.Doc)) *signinWorld {
 	t.Helper()
 	laptop, _ := ed25519Signer(t)
-	_, laptopRead := ed25519Signer(t)
+	_, laptopRead := p384Signer(t)
 	before := policydoc.Doc{
 		Tenant: exampleTenant, Version: 6, Previous: "sha256:" + strings.Repeat("ab", 32), Expires: time.Now().Add(2 * join.ConfirmWindow).Unix(), AdminThreshold: 1,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: lineOf(laptop.PublicKey()), Label: "laptop", Kind: "software"}),
@@ -278,61 +279,69 @@ func documentKeys(t *testing.T, out string) []string {
 	return slices.Sorted(maps.Keys(doc))
 }
 
-func TestTheJoiningDeviceRevealsOnceAndTakesItsBaselineOnlyOnAMatchingConfirmation(t *testing.T) {
+func coordinatorConfirm(t *testing.T, f *signinJoinFake) string {
+	t.Helper()
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	req, err := agentdoc.DecodeJoinRequest(f.request.GetPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := agentdoc.ConfirmCode(req.Tenant, req.RequestID, key, f.reveal, f.answer, req.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func TestTheJoiningDeviceRevealsOnceAndEndsRefusedWhenItsSignerReadsNoConfirmation(t *testing.T) {
 	type step struct {
 		act  func(t *testing.T, w *signinWorld)
 		stop string
 	}
 	show := step{func(*testing.T, *signinWorld) {}, signinStopShowCode}
+	refused := func(act func(t *testing.T, w *signinWorld)) step { return step{act, join.SigninEndRefused} }
 	tests := []struct {
-		name       string
-		lost       bool
-		steps      []step
-		reveals    int
-		proofs     int
-		published  bool
-		noBaseline bool
-		shape      func(*policydoc.Doc)
+		name      string
+		lost      bool
+		steps     []step
+		reveals   int
+		proofs    int
+		readsNone bool
 	}{
-		{"a rerun after the reveal", false, []step{show, show}, 1, 0, false, true, nil},
-		{"a lost answer of the request", true, []step{show}, 1, 0, false, false, nil},
+		{"a rerun after the reveal", false, []step{show, refused(func(*testing.T, *signinWorld) {})}, 1, 0, true},
+		{"a lost answer of the request", true, []step{show}, 1, 0, false},
 		{"a second answer", false, []step{show, {func(_ *testing.T, w *signinWorld) {
 			w.fake.answer = bytes.Repeat([]byte{8}, agentdoc.NonceSize)
-		}, join.SigninEndSecondAnswer}}, 1, 0, false, false, nil},
-		{"a role-swap scan", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.swapPayload(t), true) }, signinStopShowCode}}, 1, 1, false, false, nil},
-		{"a confirmation that differs, and then the run's end", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, "abcd-efgh\n", false) }, signinStopShowCode},
-			{func(_ *testing.T, w *signinWorld) {
-				w.in.SigninJoin = &machine.SigninJoinFlags{Finish: true}
-				w.publisher.Admin.Now = func() time.Time { return time.Now().Add(join.SigninLife) }
-			}, join.SigninEndRunEnded}}, 1, 0, false, true, nil},
-		{"a matching confirmation", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, join.SigninEndJoined}}, 1, 0, true, true, nil},
-		{"a key file's matching confirmation before the publish lands", false, []step{show, {func(t *testing.T, w *signinWorld) {
+		}, join.SigninEndSecondAnswer}}, 1, 0, false},
+		{"a role-swap scan", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.swapPayload(t), true) }, signinStopShowCode}}, 1, 1, false},
+		{"a confirmation that differs", false, []step{show, refused(func(t *testing.T, w *signinWorld) { w.input(t, "abcd-efgh\n", false) })}, 1, 0, true},
+		{"the confirmation that the coordinator computes, typed by the owner", false, []step{show, refused(func(t *testing.T, w *signinWorld) {
+			w.input(t, coordinatorConfirm(t, w.fake)+"\n", false)
+		})}, 1, 0, true},
+		{"a key file's matching confirmation", false, []step{show, refused(func(t *testing.T, w *signinWorld) {
 			w.asKeyFile(t)
-			w.unpublish()
 			w.input(t, w.confirmation(t)+"\n", false)
-		}, signinStopWaitingPublish}}, 1, 0, false, false, nil},
-		{"a served request that names another head", false, []step{{func(t *testing.T, w *signinWorld) { w.serveOtherHead(t) }, ""}}, 0, 0, false, false, nil},
-		{"a matching confirmation over an anchor of another tenant", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, join.SigninEndOffChain}}, 1, 0, false, true,
-			func(d *policydoc.Doc) { d.Tenant = otherTenant }},
-		{"a key file's matching confirmation while the service refuses the read token", false, []step{show, {func(t *testing.T, w *signinWorld) {
+		})}, 1, 0, true},
+		{"a key file's run past its 600 seconds", false, []step{show, {func(t *testing.T, w *signinWorld) {
 			w.asKeyFile(t)
-			w.fake.readRefused = true
-			w.input(t, w.confirmation(t)+"\n", false)
-		}, signinStopWaitingPublish}}, 1, 0, false, false, nil},
+			w.publisher.Admin.Now = func() time.Time { return time.Now().Add(join.SigninLife) }
+		}, join.SigninEndRunEnded}}, 1, 0, false},
+		{"a served request that names another head", false, []step{{func(t *testing.T, w *signinWorld) { w.serveOtherHead(t) }, ""}}, 0, 0, false},
 		{"no record", false, []step{{func(t *testing.T, w *signinWorld) {
 			if err := os.Remove(filepath.Join(w.paths.Owner, localstate.SigninJoinFile)); err != nil {
 				t.Fatal(err)
 			}
-		}, signinStopExpired}}, 0, 0, false, false, nil},
-		{"a request that the service does not hold", false, []step{{func(_ *testing.T, w *signinWorld) { w.fake.missing = true }, signinStopExpired}}, 0, 0, false, false, nil},
+		}, signinStopExpired}}, 0, 0, false},
+		{"a request that the service does not hold", false, []step{{func(_ *testing.T, w *signinWorld) { w.fake.missing = true }, signinStopExpired}}, 0, 0, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var shape []func(*policydoc.Doc)
-			if tc.shape != nil {
-				shape = append(shape, tc.shape)
-			}
-			w := newSigninWorld(t, tc.lost, shape...)
+			w := newSigninWorld(t, tc.lost)
 			said := ""
 			for i, s := range tc.steps {
 				s.act(t, w)
@@ -360,19 +369,13 @@ func TestTheJoiningDeviceRevealsOnceAndTakesItsBaselineOnlyOnAMatchingConfirmati
 				t.Fatal(err)
 			case w.fake.reveals != tc.reveals || w.fake.proofs != tc.proofs:
 				t.Fatalf("the service read %d reveals and %d proofs, want %d and %d", w.fake.reveals, w.fake.proofs, tc.reveals, tc.proofs)
-			case s.Published != tc.published:
-				t.Fatalf("the state is published %t, want %t", s.Published, tc.published)
-			case tc.published && (s.Head == nil || s.Head.Version != 8):
-				t.Fatalf("the baseline is %+v, want version 8", s.Head)
+			case s.Published || s.Head != nil:
+				t.Fatalf("the state is published %t with the baseline %+v, want no baseline", s.Published, s.Head)
 			}
-			wantTold := 0
-			if tc.noBaseline {
-				wantTold = 1
+			if told := strings.Contains(said, errSignerReadsNoConfirm.Error()); told != tc.readsNone {
+				t.Errorf("the runs said that the signer reads no confirmation %t, want %t: %q", told, tc.readsNone, said)
 			}
-			if told := strings.Count(said, signerKeepsNoBaseline); told != wantTold {
-				t.Errorf("the runs said %d times that the key gets no baseline, want it said %t once: %q", told, tc.noBaseline, said)
-			}
-			if last := tc.steps[len(tc.steps)-1].stop; (last == join.SigninEndRunEnded || last == join.SigninEndOffChain) && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
+			if last := tc.steps[len(tc.steps)-1].stop; (last == join.SigninEndRunEnded || last == join.SigninEndRefused) && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
 				t.Errorf("the run's end says %q, want the way back by tilism key revoke desktop", w.stderr.String())
 			}
 		})
@@ -398,31 +401,38 @@ func TestASignerThatReadsTheConfirmationGivesTheCodeAndHoldsAnAnchorUntilTheHead
 		published bool
 		anchor    bool
 		refusal   error
+		shape     func(*policydoc.Doc)
 	}{
-		{"the signer reads the confirmation", (*signinWorld).confirmation, needVerifier, 0, join.SigninEndJoined, true, false, nil},
-		{"the signer reads the confirmation past the run's 600 seconds, inside its window", (*signinWorld).confirmation, needVerifier, join.ConfirmWindow - time.Second, join.SigninEndJoined, true, false, nil},
-		{"the signer is asked at the end of the confirmation's window", (*signinWorld).confirmation, nil, join.ConfirmWindow, join.SigninEndRunEnded, false, false, nil},
-		{"the owner types the confirmation for the run while the signer reads", shown, func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, 0, join.SigninEndRefused, false, true, nil},
-		{"the signer answers a code that differs", shown, nil, 0, join.SigninEndRefused, false, true, nil},
-		{"the signer refuses", func(*signinWorld, *testing.T) string { return "" }, nil, 0, join.SigninEndRefused, false, false, nil},
+		{"the signer is shown a committed head of another tenant", (*signinWorld).confirmation, needVerifier, 0, join.SigninEndRefused, false, false, nil,
+			func(d *policydoc.Doc) { d.Tenant = otherTenant }},
+		{"the signer reads the confirmation", (*signinWorld).confirmation, needVerifier, 0, join.SigninEndJoined, true, false, nil, nil},
+		{"the signer reads the confirmation past the run's 600 seconds, inside its window", (*signinWorld).confirmation, needVerifier, join.ConfirmWindow - time.Second, join.SigninEndJoined, true, false, nil, nil},
+		{"the signer is asked at the end of the confirmation's window", (*signinWorld).confirmation, nil, join.ConfirmWindow, join.SigninEndRunEnded, false, false, nil, nil},
+		{"the owner types the confirmation for the run while the signer reads", shown, func(t *testing.T, w *signinWorld) { w.input(t, w.confirmation(t)+"\n", false) }, 0, join.SigninEndRefused, false, true, nil, nil},
+		{"the signer answers a code that differs", shown, nil, 0, join.SigninEndRefused, false, true, nil, nil},
+		{"the signer refuses", func(*signinWorld, *testing.T) string { return "" }, nil, 0, join.SigninEndRefused, false, false, nil, nil},
 		{"the head does not hold the device yet", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) {
 			w.fake.chain.mu.Lock()
 			defer w.fake.chain.mu.Unlock()
 			delete(w.fake.chain.versions, 8)
-		}, 0, signinStopWaitingPublish, false, true, nil},
-		{"the service refuses the head's read before the publish lands", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) { w.unpublish() }, 0, signinStopShowCode, false, false, nil},
+		}, 0, signinStopWaitingPublish, false, true, nil, nil},
+		{"the service refuses the head's read before the publish lands", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) { w.unpublish() }, 0, signinStopShowCode, false, false, nil, nil},
 		{"the service serves other bytes at the head's version", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) {
 			w.fake.chain.mu.Lock()
 			defer w.fake.chain.mu.Unlock()
 			w.fake.chain.versions[7] = w.fake.chain.versions[6]
-		}, 0, "", false, false, errSigninOtherHead},
+		}, 0, "", false, false, errSigninOtherHead, nil},
 		{"the signer answers a recovery baseline once the confirmation matched", (*signinWorld).confirmation, func(_ *testing.T, w *signinWorld) {
 			w.app.followServed, w.app.follow = false, scriptedLine("recovery 7 "+w.fake.head)
-		}, 0, "", false, true, errSignerFollows},
+		}, 0, "", false, true, errSignerFollows, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newSigninWorld(t, false)
+			var shape []func(*policydoc.Doc)
+			if tc.shape != nil {
+				shape = append(shape, tc.shape)
+			}
+			w := newSigninWorld(t, false, shape...)
 			state := t.TempDir()
 			t.Setenv(signertest.StateEnv, state)
 			w.app.followServed = true

@@ -230,7 +230,7 @@ func (s *Store) loadKey(dir, id string) (Key, error) {
 		return Key{}, fmt.Errorf("the key name %q is not 32 lower-case hex digits", id)
 	}
 	kd := filepath.Join(dir, id)
-	signer, err := cakey.LoadFile(filepath.Join(kd, keyName), s.uid)
+	signer, err := cakey.LoadFile(filepath.Join(kd, keyName), s.uid, names.FileCAKey)
 	if err != nil {
 		return Key{}, err
 	}

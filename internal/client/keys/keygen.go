@@ -3,7 +3,9 @@ package keys
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
@@ -20,6 +22,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 )
 
@@ -37,11 +40,11 @@ const legacyReadKeyFile = "read-key"
 // non-resident and gets no option that changes what a signature needs, such as no-touch-required, which would let a
 // signature through without a touch.
 func keygenArgv(kind, path, label string) []string {
-	keyType := "ecdsa-sk"
+	keyType := []string{"-t", "ecdsa-sk"}
 	if kind == signer.KindFile {
-		keyType = "ed25519"
+		keyType = []string{"-t", "ecdsa", "-b", "384"}
 	}
-	return []string{"-t", keyType, "-a", "100", "-C", label, "-f", path}
+	return append(keyType, "-a", "100", "-C", label, "-f", path)
 }
 
 // runKeygen is what [Admin.Keygen] means when it is nil. Its environment is [signer.OpenSSHEnv], with no SSH_SK_PROVIDER
@@ -109,8 +112,8 @@ func (a Admin) makeHandle(ctx context.Context, dir, label, kind, passphrase stri
 	return nil
 }
 
-// ensureReadKey returns the public key line of the device's ed25519 read key, making the sealed key file when there is none.
-// A file that exists is kept only when it is what this function would have made, because a read key signs without a touch.
+// ensureReadKey returns the public key line of the device's read key, of [names.ReadKeyFile], making the sealed key file when there is none. A
+// file that exists is kept only when it is what this function would have made, because a read key signs without a touch.
 func ensureReadKey(ctx context.Context, dir string, euid int, store secretstore.Store) (string, error) {
 	s, err := readKeySigner(ctx, dir, euid, store, true)
 	if err != nil {
@@ -130,15 +133,15 @@ type sealedKind struct {
 }
 
 func readKeyKind() sealedKind {
-	return sealedKind{"read key", plainReadKeyAdvice(), parseEd25519Key, newEd25519Key}
+	return sealedKind{"read key", plainReadKeyAdvice(), parseKeyOf(names.ReadKeyFile), newP384Key}
 }
 
 func loginKeyKind() sealedKind {
-	return sealedKind{"login key", plainLoginKeyAdvice, parseEd25519Key, newEd25519Key}
+	return sealedKind{"login key", plainLoginKeyAdvice, parseKeyOf(names.LoginKey), newEd25519Key}
 }
 
 func agentKeyKind() sealedKind {
-	return sealedKind{"agent key", plainAgentKeyAdvice, parseEd25519Key, newEd25519Key}
+	return sealedKind{"agent key", plainAgentKeyAdvice, parseKeyOf(names.AgentKey), newEd25519Key}
 }
 
 const plainAgentKeyAdvice = "This version refuses an agent key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and Tilism Access makes its own agent key."
@@ -192,17 +195,19 @@ func unsealedKey(ctx context.Context, f *os.File, path string, kind sealedKind, 
 	return raw, s, nil
 }
 
-// parseEd25519Key is the signer of raw, a private key that needs no passphrase, and refuses a key that is not ed25519. It
-// does not clear raw, which the caller does.
-func parseEd25519Key(raw []byte) (ssh.Signer, error) {
-	s, err := ssh.ParsePrivateKey(raw)
-	if err != nil {
-		return nil, err
+// parseKeyOf is the parse of a sealed kind whose key is of role: the signer of raw, a private key that needs no passphrase,
+// refusing a key of another type. It does not clear raw, which the caller does.
+func parseKeyOf(role names.KeyRole) func(raw []byte) (ssh.Signer, error) {
+	return func(raw []byte) (ssh.Signer, error) {
+		s, err := ssh.ParsePrivateKey(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !role.Allows(s.PublicKey()) {
+			return nil, fmt.Errorf("it is a %s key, not %s", s.PublicKey().Type(), role.Wanted())
+		}
+		return s, nil
 	}
-	if t := s.PublicKey().Type(); t != ssh.KeyAlgoED25519 {
-		return nil, fmt.Errorf("it is a %s key, not ed25519", t)
-	}
-	return s, nil
 }
 
 // unsealKey returns the key that store opens from f after [KeyFileFault] has judged the file and [refusePlainKey] has
@@ -299,6 +304,20 @@ func newEd25519Key() ([]byte, ssh.PublicKey, error) {
 		return nil, nil, fmt.Errorf("keys: %w", err)
 	}
 	defer clear(priv)
+	return privatePEM(priv, pub)
+}
+
+// newP384Key makes an ECDSA P-384 key, and returns it as [newEd25519Key] returns its key.
+func newP384Key() ([]byte, ssh.PublicKey, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("keys: %w", err)
+	}
+	return privatePEM(priv, &priv.PublicKey)
+}
+
+// privatePEM is priv as an unencrypted OpenSSH private key in PEM form, which the caller clears, and pub, its public half.
+func privatePEM(priv, pub any) ([]byte, ssh.PublicKey, error) {
 	want, err := ssh.NewPublicKey(pub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("keys: %w", err)

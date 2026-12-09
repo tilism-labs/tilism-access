@@ -34,10 +34,10 @@ func encodingOf(line string) string {
 	return string(k.Marshal())
 }
 
-// adminView is what a signer shows an owner about the admin keys: each key by its encoding, with its label and kind. It is
+// AdminView is what a signer shows an owner about the admin keys: each key by its encoding, with its label and kind. It is
 // the encoding and not the identity, because a verifier trusts exact encodings, so rewriting a key as its FIDO twin takes
 // the key's vote away.
-func adminView(d Doc) []string {
+func AdminView(d Doc) []string {
 	ids := make([]string, 0, d.AdminKeys.Len())
 	for _, k := range d.AdminKeys.All() {
 		ids = append(ids, encodingOf(k.Key)+" "+k.Label+" "+k.Kind)
@@ -46,9 +46,9 @@ func adminView(d Doc) []string {
 	return ids
 }
 
-// readView is each read key with the device that holds it and its seal key, because a swapped seal key hands every later
+// ReadView is each read key with the device that holds it and its seal key, because a swapped seal key hands every later
 // invite's secret to whoever holds its private half.
-func readView(d Doc) []string {
+func ReadView(d Doc) []string {
 	ids := make([]string, 0, d.ReadKeys.Len())
 	for _, k := range d.ReadKeys.All() {
 		ids = append(ids, secretID(k.Key)+" "+k.Device+" "+k.SealKey)
@@ -73,7 +73,7 @@ func DroppedRevokedHostKeys(head, next Doc) []string {
 	return dropped
 }
 
-func breakGlassView(d Doc) []string {
+func BreakGlassView(d Doc) []string {
 	ids := make([]string, 0, d.BreakGlass.Len())
 	for _, k := range d.BreakGlass.All() {
 		ids = append(ids, secretID(k))
@@ -121,10 +121,10 @@ func ownerCoverage(d Doc, index map[string]int) map[string][]uint64 {
 	return cov
 }
 
-// ownerGrantsMove reports whether the owner's grants give or take an account's admin principals on a host that both
+// OwnerGrantsMove reports whether the owner's grants give or take an account's admin principals on a host that both
 // documents have, or give them on a host that only next has. A host that only next has counts because 1 document can
 // remove a host and the next re-add it under a tag that an owner grant names.
-func ownerGrantsMove(head, next Doc) bool {
+func OwnerGrantsMove(head, next Doc) bool {
 	common, added := map[string]int{}, map[string]int{}
 	for e := range head.Hosts.All() {
 		if _, ok := next.Hosts.Get(e.Name); ok {
@@ -176,16 +176,17 @@ func sameBits(a, b []uint64) bool {
 // changes the services' console_url, and 1 for any other change. A raise of the threshold costs head's threshold too, or a
 // thief with 1 key could make the owner's next change need the thief's own signature.
 func Need(head, next Doc) int {
-	if adminsChange(head, next) || !slices.Equal(readView(head), readView(next)) ||
-		!slices.Equal(breakGlassView(head), breakGlassView(next)) || ownerGrantsMove(head, next) ||
+	if AdminsChange(head, next) || !slices.Equal(ReadView(head), ReadView(next)) ||
+		!slices.Equal(BreakGlassView(head), BreakGlassView(next)) || OwnerGrantsMove(head, next) ||
 		len(DroppedRevokedHostKeys(head, next)) > 0 || head.Services.ConsoleURL != next.Services.ConsoleURL {
 		return int(head.AdminThreshold) //nolint:gosec // the threshold is at most 15
 	}
 	return 1
 }
 
-func adminsChange(head, next Doc) bool {
-	return next.AdminThreshold != head.AdminThreshold || !slices.Equal(adminView(head), adminView(next))
+// AdminsChange reports whether the admin keys, by [AdminView], or the threshold differ from head to next.
+func AdminsChange(head, next Doc) bool {
+	return next.AdminThreshold != head.AdminThreshold || !slices.Equal(AdminView(head), AdminView(next))
 }
 
 // KindRecovery is the kind of an admin key that is a recovery key. It is the owner's signed designation of the key's
@@ -236,7 +237,7 @@ func Shortfall(head, next Doc, signers []ssh.PublicKey) error {
 	if len(recovery) > 0 && head.Services.ConsoleURL != next.Services.ConsoleURL && signedBy(signers, head.RecoveryKeys()) == 0 {
 		return short(2, "no recovery key of the head signed, and a change of the console_url needs one")
 	}
-	if adminsChange(head, next) {
+	if AdminsChange(head, next) {
 		if got := signedByEncoding(signers, adminLines(next)); got < int(next.AdminThreshold) { //nolint:gosec // the threshold is at most 15
 			return short(3, "%d of the document's own admin keys signed, and its new threshold is %d", got, next.AdminThreshold)
 		}
@@ -478,9 +479,9 @@ func CheckRecoveryIdentities(admin, read, recovery []ssh.PublicKey) error {
 // that the 3 agree on a legal anchor.
 const MaxAnchorReadKeys = 4
 
-// CheckAnchorReadKeys refuses read keys that a coordinator may not hold in a tenant's anchor, after running
-// [CheckAnchor] and returning its error. More than 4 lines is [ErrLimit]. A line that is no key line, is not ssh-ed25519
-// or ecdsa-sha2-nistp256, or is 1 secret with another line or a key of a.Keys is [ErrKey].
+// CheckAnchorReadKeys refuses read keys that a coordinator may not hold in a tenant's anchor, after running [CheckAnchor] and
+// returning its error. More than 4 lines is [ErrLimit]. A line that is no key line, is not ecdsa-sha2-nistp384 or
+// ecdsa-sha2-nistp256, or is 1 secret with another line or a key of a.Keys is [ErrKey].
 func CheckAnchorReadKeys(a Anchor, lines []string) error {
 	if err := CheckAnchor(a); err != nil {
 		return err
@@ -497,8 +498,8 @@ func CheckAnchorReadKeys(a Anchor, lines []string) error {
 		if err != nil {
 			return fmt.Errorf("read key %d: %w", i, err)
 		}
-		if !slices.Contains(readKeyTypes, k.Type()) {
-			return refuse(ErrKey, "read key %d is %s, and a read key is ed25519 or ecdsa-sha2-nistp256", i, quote(k.Type()))
+		if !names.ReadKey.Allows(k) {
+			return refuse(ErrKey, "read key %d is %s, and a read key is %s", i, quote(k.Type()), names.ReadKey.Wanted())
 		}
 		id := sshsig.SecretID(k)
 		if role, dup := taken[id]; dup {

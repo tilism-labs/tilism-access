@@ -18,7 +18,7 @@ const (
 	testHost    = "s2"
 	testNonce   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testHash    = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-	testSyncKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519\n"
+	testSyncKey = "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIv2Fw8GulN7aoC4EC3wIkL+ijzbltzxZeMf4aqi795Clqe5f2hRYDpd8yCRtBihAjO8PXI2u8gvEdbdFLVul0qd1k67qp0HZNwKZxKbFu6L58AANXMhuYDrLKc9bDV8rA== testvectors-ecdsa-p384\n"
 )
 
 func noRecords(t testing.TB) bundle.Set {
@@ -67,7 +67,7 @@ func TestBuildAppliedRefusesWhatTheFormatsDecoderRefuses(t *testing.T) {
 		wantFetcherKey bool
 	}{
 		{"records that pkg/bundle never computed", func(in *Applied) { in.Records = bundle.Set{} }, false},
-		{"a fetcher key that is not sync's ed25519 key", func(in *Applied) { in.FetcherKey = []byte("junk") }, true},
+		{"a fetcher key that is not a key line", func(in *Applied) { in.FetcherKey = []byte("junk") }, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := baseApplied(t)

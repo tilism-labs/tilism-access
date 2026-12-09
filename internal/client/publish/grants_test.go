@@ -52,11 +52,11 @@ func serverWorld(t *testing.T, fault string) (w *world, web1Cert string) {
 	}
 	var narrowing string
 	w.narrowing, narrowing = ed25519Signer(t)
-	sync := keyLineOf(t)
+	sync := p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	hostSigner, hostLine := ed25519Signer(t)
 	web1Cert = hostCertLine(t, hostSigner.PublicKey())
-	if err := hosts.Save(w.paths.Owner, hosts.Hosts{"web1": {Key: hostLine, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, HostCert: web1Cert, EnrolledAt: 1}}); err != nil {
+	if err := hosts.Save(w.paths.Owner, hosts.Hosts{"web1": {Key: hostLine, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, HostCert: web1Cert, EnrolledAt: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	w.writePolicy(t, serversFile)

@@ -8,12 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 )
 
@@ -206,7 +205,7 @@ func (h hostBlock) options(b *strings.Builder, patterns []string, user string) {
 	}
 	option("HostKeyAlias", h.name)
 	if h.in.Hosts[h.name].HostCert != "" {
-		option("HostKeyAlgorithms", "^"+ssh.CertAlgoED25519v01)
+		option("HostKeyAlgorithms", hostCertAlgorithms())
 	}
 	if h.at.ph.Port != 0 && h.at.ph.Port != 22 {
 		option("Port", strconv.FormatUint(h.at.ph.Port, 10))
@@ -220,6 +219,10 @@ func (h hostBlock) options(b *strings.Builder, patterns []string, user string) {
 		option("ProxyJump", strings.Join(h.hops, ","))
 	}
 }
+
+// hostCertAlgorithms puts the certificate types of [names.HostKey] ahead of ssh's own list, so that ssh asks for the
+// certificate first.
+func hostCertAlgorithms() string { return "^" + strings.Join(names.HostKey.CertTypes(), ",") }
 
 func writeOption(b *strings.Builder, key, value string) {
 	b.WriteString("    " + key + " " + value + "\n")

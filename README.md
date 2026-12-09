@@ -22,6 +22,7 @@ and the coordination service are not in it.
 | `cmd/tlmaccess-approver` | The delegated approver |
 | `spec/` | The signed document formats, precise enough to write an independent reader |
 | `testvectors/` | The conformance corpus that every reader is checked against |
+| `models/` | Formal models of the protocols |
 
 ## Build
 

@@ -28,7 +28,7 @@ var sessionScope = regexp.MustCompile(`(?m)^0::(?:/.*)?/user\.slice/user-[0-9]+\
 
 func TestT1ARealScopeKillEndsTheSetsidChildOfASession(t *testing.T) {
 	citier.Require(t)
-	eachRowWhere(t, func(tr traits) bool { return enrolls(tr) && !tr.noPAM }, func(t *testing.T, r *rig) {
+	eachRowWhere(t, func(tr traits) bool { return !tr.noPAM }, func(t *testing.T, r *rig) {
 		r.land()
 		login := r.cert(r.admin, r.principal(fixture.Account))
 		res := r.loginAs("scope", login, false, running(detachedChild))

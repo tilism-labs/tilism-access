@@ -3,8 +3,6 @@ package notify
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,11 +153,9 @@ func newWorld(t *testing.T, app bool, change func(*keys.State)) *world {
 		state.ReadKey, state.ReadKeyStore = keyLine(w.readPub), "app"
 		w.ctx = signer.WithCallbacks(t.Context(), w.callback, nil)
 	} else {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if w.readPub, err = ssh.NewPublicKey(pub); err != nil {
+		priv := keystest.NewReadKey(t)
+		var err error
+		if w.readPub, err = ssh.NewPublicKey(&priv.PublicKey); err != nil {
 			t.Fatal(err)
 		}
 		state.ReadKey, state.ReadKeyStore = keyLine(w.readPub), keystest.PlaceReadKey(t, &admin, w.paths.Owner, priv)

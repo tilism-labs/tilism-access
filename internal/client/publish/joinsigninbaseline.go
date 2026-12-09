@@ -26,10 +26,9 @@ func (r signinRun) matched(ctx context.Context) error {
 	return r.takeBaseline(ctx, false)
 }
 
-// takeBaseline takes the head that the request committed to as this device's first baseline, and runs only for a record that
-// is Matched, because the anchor is the coordination service's word until the confirmation matched. A head that does not hold
-// the device yet is `waiting-publish`, a walk that a rerun can retry is `waiting-follow`, and a chain that the committed head
-// is not on ends `off-chain`.
+// takeBaseline takes the head that the request committed to as this device's first baseline, and runs only for a record that is Matched, because
+// the anchor is the coordination service's word until the confirmation matched. A head that does not hold the device yet is `waiting-publish`, a
+// walk that a rerun can retry is `waiting-follow`, and a chain that the committed head is not on ends `off-chain`.
 func (r signinRun) takeBaseline(ctx context.Context, rerun bool) error {
 	owner := r.in.Paths.Owner
 	s, err := keys.Load(owner)
@@ -59,7 +58,8 @@ func (r signinRun) takeBaseline(ctx context.Context, rerun bool) error {
 	if err != nil {
 		return err
 	}
-	// The signer holds the committed head as its anchor, because only a signer that read the confirmation itself gets here.
+	// The signer holds the committed head as its anchor, because only a signer that read the confirmation itself gets
+	// here.
 	held, _, err := askHeld(admin)
 	if err != nil {
 		return err

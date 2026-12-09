@@ -18,6 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/cakey"
 	"github.com/tilism-labs/tilism-access/internal/daemon"
 	"github.com/tilism-labs/tilism-access/internal/followerstore"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -102,7 +103,7 @@ func (p *process) build(ctx context.Context, cfg Config, opts Options, uid int) 
 	if err != nil {
 		return nil, err
 	}
-	relayKey, err := cakey.LoadFile(cfg.RelayKeyFile, uid)
+	relayKey, err := cakey.LoadFile(cfg.RelayKeyFile, uid, names.RelayKey)
 	if err != nil {
 		return nil, fmt.Errorf("relay_key_file: %w", err)
 	}
@@ -181,7 +182,7 @@ func (p *process) loadCAKey(ctx context.Context, cfg Config, chip tpmkey.Chip, u
 func openCAKey(ctx context.Context, custody, path string, chip tpmkey.Chip, uid int, create bool) (ca.Signer, func() error, error) {
 	switch custody {
 	case CustodyFile:
-		k, err := cakey.LoadFile(path, uid)
+		k, err := cakey.LoadFile(path, uid, names.FileCAKey)
 		if create && errors.Is(err, fs.ErrNotExist) {
 			k, err = cakey.CreateFile(path)
 		}

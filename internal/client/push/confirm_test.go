@@ -87,7 +87,7 @@ func TestHostPushConfirmsOnlyWhatTheSignedReportSays(t *testing.T) {
 		dangerLeft     = `{"applied":"","dangers":1,"grants":{"accepted":1},"records":{},"refused":[],"unread":0,"v":1}`
 		dangerLine     = hostanswer.DangerNote + "this server is rolled back, so it writes no applied report\n"
 	)
-	stranger := enroltest.NewSigner(t)
+	stranger := enroltest.NewReportSigner(t)
 	sealedCap := strings.Repeat("a", wire.SealedCap+1) + "\n"
 	tests := []struct {
 		name       string

@@ -21,8 +21,8 @@ var (
 	// ErrRecordRefused is a helper that answered `refusing to sign this record`. Nothing was signed, and the caller
 	// stops and shows the reason.
 	ErrRecordRefused = errors.New("signer: the helper refused to sign this record")
-	// ErrUnconfirmedBaseline is a helper that holds a recovery or move baseline that no follow has matched to the
-	// chain. Nothing was signed, and the caller calls `follow` with no entries and tries again.
+	// ErrUnconfirmedBaseline is a helper that holds a recovery baseline that no follow has matched to the chain.
+	// Nothing was signed, and the caller calls `follow` with no entries and tries again.
 	ErrUnconfirmedBaseline = errors.New("signer: the helper holds a baseline that the chain has not confirmed")
 )
 

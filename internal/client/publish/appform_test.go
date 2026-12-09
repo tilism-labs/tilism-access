@@ -343,7 +343,7 @@ func TestPublishAppSendsAKeptRepublishPair(t *testing.T) {
 
 func TestSealOnlyIsThePairThatAddsTheSealKeyAndNothingElse(t *testing.T) {
 	t.Parallel()
-	read, admin := keyLineOf(t), newKeyLine(t)
+	read, admin := p384LineOf(t), newKeyLine(t)
 	head := policydoc.Doc{
 		Tenant: tenant, Version: 1, Expires: 2_000_000_000, AdminThreshold: 1,
 		AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: admin, Label: "mac", Kind: "software"}),

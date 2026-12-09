@@ -13,7 +13,7 @@ const svcPkg = "github.com/tilism-labs/tilism-access/pkg/svc"
 // document or a file that a root wrote.
 var serviceFences = fenceTable{
 	"svc.FromToken": {pkg: svcPkg, sites: map[string]string{
-		"internal/client/keys/account.go AccountOf":               "reads the pin of an account's words, which may be a CA pin",
+		"pkg/agentdoc/token.go TokenAccount":                      "reads the pin of an account's words, which may be a CA pin, for keys.AccountOf and the tokens' reader",
 		"internal/client/keys/account.go Account.Service":         "the 1 owner of the client's Service",
 		"internal/client/keys/signupforms.go signUpService":       "the service that init owner --service and --pin name, in the terminal's sign-up and the app's begin and its run file, before any account exists for Account.Service to read",
 		"internal/client/publish/joinsignin.go signinJoinService": "the service that a sign-in join's begin was confirmed at, before any account exists on the device for Account.Service to read",

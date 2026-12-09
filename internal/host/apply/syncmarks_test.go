@@ -58,7 +58,7 @@ func TestASyncProofsTsIsHeldToTheHostsClockWhenTheTimeMarkIs30MinutesBehindIt(t 
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			r.enrol()
-			sync := signer(t, "sync")
+			sync := p384Signer("sync")
 			in := r.doc(1, "", func(g *bundle.Grants) { g.SyncKeys = bundle.NewList(line(sync.PublicKey())) }, "ops")
 			_, _, err := r.apply(Options{}, in)
 			must(t, err)
@@ -84,7 +84,7 @@ func TestFirstSyncApplyIsTheClockOfTheFirstDocumentThatSetsSyncHours(t *testing.
 	r.enrol()
 	withHours := func(hours uint64) func(*bundle.Grants) {
 		return func(g *bundle.Grants) {
-			g.SyncKeys = bundle.NewList(line(signer(t, "sync").PublicKey()))
+			g.SyncKeys = bundle.NewList(line(p384Signer("sync").PublicKey()))
 			g.RoutineSyncHours = hours
 		}
 	}

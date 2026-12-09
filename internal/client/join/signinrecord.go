@@ -36,27 +36,25 @@ var signinEnds = []string{"", SigninEndSecondAnswer, SigninEndRunEnded, SigninEn
 // in base64, and 4 KiB for the other fields.
 var maxSigninJoinFile = base64.StdEncoding.EncodedLen(agentdoc.MaxJoinRequest) + 2*base64.StdEncoding.EncodedLen(commonv1.MaxSigBytes) + 4<<10
 
-// SigninJoinRecord is what `init --join-signin --finish --confirm-tenant T --json` keeps of the new device's join request, so
-// that a later run reads its answer, reveals N once and computes its code from the run's own view. N is this device's secret
-// until it reveals it, and the later fields are written in the order of the steps, each empty until its step.
+// SigninJoinRecord is what `init --join-signin --finish --confirm-tenant T --json` keeps of the new device's join request, so that a later run reads its answer, reveals N once and computes its code from the run's own
+// view. N is this device's secret until it reveals it, and the later fields are written in the order of the steps, each empty until its step.
 type SigninJoinRecord struct {
-	V               int    `json:"v"`
-	Tenant          string `json:"tenant"`
-	URL             string `json:"url"`
-	Pin             string `json:"pin"`
-	RequestID       string `json:"request_id"`
-	Label           string `json:"label"`
-	TS              uint64 `json:"ts"`
-	HeadHash        string `json:"head_hash"`
-	Request         []byte `json:"request"`
-	Sig             []byte `json:"sig"`
-	N               []byte `json:"n"`
-	E               []byte `json:"e"`
-	Revealed        bool   `json:"revealed"`
-	SignerReadsNone bool   `json:"signer_reads_none"`
-	Matched         bool   `json:"matched"`
-	KeyListSig      []byte `json:"keylist_sig"`
-	Ended           string `json:"end"`
+	V          int    `json:"v"`
+	Tenant     string `json:"tenant"`
+	URL        string `json:"url"`
+	Pin        string `json:"pin"`
+	RequestID  string `json:"request_id"`
+	Label      string `json:"label"`
+	TS         uint64 `json:"ts"`
+	HeadHash   string `json:"head_hash"`
+	Request    []byte `json:"request"`
+	Sig        []byte `json:"sig"`
+	N          []byte `json:"n"`
+	E          []byte `json:"e"`
+	Revealed   bool   `json:"revealed"`
+	Matched    bool   `json:"matched"`
+	KeyListSig []byte `json:"keylist_sig"`
+	Ended      string `json:"end"`
 }
 
 // View is the run's own view of the record's request, from the bytes that this device signed and the E that it took, so that

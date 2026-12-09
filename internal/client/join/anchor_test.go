@@ -52,7 +52,7 @@ func newNoHead(t testing.TB, v2Expires int64) *noHead {
 		doc := policydoc.Doc{
 			Tenant: tenantID, Version: uint64(i + 1), Expires: s.expires,
 			AdminKeys: policydoc.NewList(s.admins...), AdminThreshold: 1,
-			ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: keyLine(edSigner(t, 4).PublicKey()), Device: "backup"}),
+			ReadKeys: policydoc.NewList(policydoc.ReadKey{Key: keyLine(readSigner(t, 4).PublicKey()), Device: "backup"}),
 		}
 		if i > 0 {
 			doc.Previous = policydoc.Hash(w.docs[i-1].Doc)

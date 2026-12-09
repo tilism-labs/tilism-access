@@ -201,7 +201,7 @@ func TestASessionEndsAtTheLaterOfTheTimeMarkAndTheClock(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			r.enrol()
-			_, _, err := r.apply(Options{}, r.doc(1, "", func(g *bundle.Grants) { g.SyncKeys = bundle.NewList(line(signer(t, "sync").PublicKey())) }, "ops"))
+			_, _, err := r.apply(Options{}, r.doc(1, "", func(g *bundle.Grants) { g.SyncKeys = bundle.NewList(line(p384Signer("sync").PublicKey())) }, "ops"))
 			must(t, err)
 			must(t, r.store().SetTimeMark(t.Context(), uint64(max(nowUnix+c.mark, 0))))
 			if c.rolledBack {

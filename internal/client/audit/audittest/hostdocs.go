@@ -15,7 +15,7 @@ import (
 // HostKeyDoc is the key document of host that names the report key of reportSeed, stamped at, signed by the admin key.
 func HostKeyDoc(t testing.TB, host string, reportSeed byte, at time.Time) *commonv1.Signed {
 	t.Helper()
-	doc, err := hostcert.NewKeyDoc(Tenant, host, archivetest.PublicKey(t, reportSeed), at)
+	doc, err := hostcert.NewKeyDoc(Tenant, host, archivetest.ReportPublicKey(t, reportSeed), at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ type AppliedSpec struct {
 
 func AppliedReport(t testing.TB, host string, a AppliedSpec) *commonv1.Signed {
 	t.Helper()
-	line, _ := archivetest.Key(t, a.Seed)
+	line, _ := archivetest.ReportKey(t, a.Seed)
 	report := hostreport.AppliedReport{
 		Build: "1.0.0", FetcherKey: line, Host: host, LoginSeq: a.LoginSeq, Nonce: strings.Repeat("0123456789abcdef", 4),
 		Records: "sha256:" + strings.Repeat("0", 64), TimeMark: a.TS, TS: a.TS,
@@ -71,5 +71,5 @@ func sign(t testing.TB, seed byte, namespace string, report any) *commonv1.Signe
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &commonv1.Signed{Payload: payload, Sig: archivetest.Sign(t, seed, namespace, payload)}
+	return &commonv1.Signed{Payload: payload, Sig: archivetest.ReportSign(t, seed, namespace, payload)}
 }

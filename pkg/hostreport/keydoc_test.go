@@ -16,12 +16,12 @@ import (
 const tenantA = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
 
 func baseKeyDoc(t testing.TB) KeyDoc {
-	return KeyDoc{Host: "s2", Key: keyLine(hostSigner(t, 9).PublicKey(), " s2"), Tenant: tenantA, TS: 1_700_000_000}
+	return KeyDoc{Host: "s2", Key: keyLine(hostSigner(9).PublicKey(), " s2"), Tenant: tenantA, TS: 1_700_000_000}
 }
 
 func largestKeyDoc(t testing.TB) KeyDoc {
 	d := baseKeyDoc(t)
-	line := keyLine(hostSigner(t, 9).PublicKey(), "")
+	line := keyLine(hostSigner(9).PublicKey(), "")
 	d.Key = line + " " + strings.Repeat(`\`, (2*MaxRejectedText-len(line)-1)/2)
 	d.Host, d.Tenant, d.TS = longHost, tenantA, canon.MaxSafeInt
 	return d
@@ -43,7 +43,7 @@ func TestCheckReplacesHoldsTheFloorAndTheClockWindowOfAKeyDocument(t *testing.T)
 	held := at(1_699_999_000)
 	floor := held.TS
 	other := at(1_699_999_000)
-	other.Key = keyLine(hostSigner(t, 8).PublicKey(), " s2")
+	other.Key = keyLine(hostSigner(8).PublicKey(), " s2")
 	for _, row := range []struct {
 		name      string
 		floor     *uint64
@@ -75,15 +75,15 @@ func TestCheckReplacesHoldsTheFloorAndTheClockWindowOfAKeyDocument(t *testing.T)
 
 func TestVerifyKeyDocAcceptsOneSignatureByAnyAdminKeyAndNoOther(t *testing.T) {
 	v := newVerifier(t)
-	admins := []ssh.PublicKey{hostSigner(t, 1).PublicKey(), hostSigner(t, 2).PublicKey()}
+	admins := []ssh.PublicKey{hostSigner(1).PublicKey(), hostSigner(2).PublicKey()}
 	raw := encode(t, baseKeyDoc(t))
 	for _, row := range []struct {
 		name   string
 		signer ssh.Signer
 		want   error
 	}{
-		{"the second admin key", hostSigner(t, 2), nil},
-		{"the host's own key", hostSigner(t, 9), sshsig.ErrUntrustedKey},
+		{"the second admin key", hostSigner(2), nil},
+		{"the host's own key", hostSigner(9), sshsig.ErrUntrustedKey},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			sig, err := sshsig.Sign(row.signer, NamespaceHostKey, raw)

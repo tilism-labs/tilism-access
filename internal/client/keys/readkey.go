@@ -89,7 +89,7 @@ func pipedSigner(key *os.File, kind sealedKind) (ssh.Signer, error) {
 		return nil, err
 	}
 	defer clear(raw)
-	s, err := parseEd25519Key(raw)
+	s, err := kind.parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("keys: the %s that the holder was given: %w", kind.name, err)
 	}
@@ -452,7 +452,7 @@ type AgentKey struct {
 var _ ssh.Signer = (*AgentKey)(nil)
 
 // OpenAgentKey opens the sealed agent key file at path through store, and makes the file when create is set and it is missing.
-// A file that is a link, is not private, is a plain key or is not an ed25519 key is refused before store sees it.
+// A file that is a link, is not private, is a plain key or is not of [names.AgentKey] is refused before store sees it.
 func (a Admin) OpenAgentKey(ctx context.Context, path string, store secretstore.Store, create bool) (*AgentKey, error) {
 	defer forgetKept(store)
 	s, err := sealedKeySigner(ctx, path, agentKeyKind(), os.Geteuid(), store, create)

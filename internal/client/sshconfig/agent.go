@@ -344,9 +344,14 @@ func approvedBlock(in AgentInput, l Login) (agentBlock, string) {
 	return agentBlock{matches: patterns, approved: true, account: l.Account, at: at, cert: cert}, ""
 }
 
-// agentKnownHosts holds only 1 @cert-authority line for each admin key of the head for each host that has a block. The config
-// sets the host's name as the HostKeyAlias, so ssh looks the host up under it.
+// agentKnownHosts holds 1 @revoked line for each revoked host key of the head, then 1 @cert-authority line for each admin
+// key for each host that has a block, and no other line. The config sets the host's name as the HostKeyAlias, so ssh looks
+// the host up under it.
 func agentKnownHosts(head policydoc.Doc, withBlocks []hostLogins) ([]byte, error) {
+	revoked, err := revokedHostKeyLines(head)
+	if err != nil {
+		return nil, err
+	}
 	var authorities []string
 	for _, key := range head.AdminKeys.All() {
 		line, err := keyText(key.Key)
@@ -356,6 +361,7 @@ func agentKnownHosts(head policydoc.Doc, withBlocks []hostLogins) ([]byte, error
 		authorities = append(authorities, line)
 	}
 	var b strings.Builder
+	b.WriteString(revoked)
 	for _, h := range withBlocks {
 		_, patterns := hosts.CertNames(h.name, h.ph)
 		for _, authority := range authorities {
@@ -406,7 +412,7 @@ func writeAgentOptions(b *strings.Builder, dir, sock, host string, blk agentBloc
 		option("User", blk.account)
 	}
 	option("HostKeyAlias", host)
-	option("HostKeyAlgorithms", "^"+ssh.CertAlgoED25519v01)
+	option("HostKeyAlgorithms", hostCertAlgorithms())
 	if blk.at.ph.Port != 0 && blk.at.ph.Port != 22 {
 		option("Port", strconv.FormatUint(blk.at.ph.Port, 10))
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/cacmd"
 	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
 	"github.com/tilism-labs/tilism-access/internal/cakey"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
@@ -266,10 +267,10 @@ func (w *world) checkCAAccepts(custody string) {
 		} else {
 			_ = k.Close()
 		}
-	} else if _, err := cakey.LoadFile(w.l.CAKeyFile(), w.uid); err != nil {
+	} else if _, err := cakey.LoadFile(w.l.CAKeyFile(), w.uid, names.FileCAKey); err != nil {
 		w.t.Errorf("the CA refuses its key: %v", err)
 	}
-	if _, err := cakey.LoadFile(w.l.RelayKeyFile(), w.uid); err != nil {
+	if _, err := cakey.LoadFile(w.l.RelayKeyFile(), w.uid, names.RelayKey); err != nil {
 		w.t.Errorf("the CA refuses its relay key: %v", err)
 	}
 	for _, m := range []struct {

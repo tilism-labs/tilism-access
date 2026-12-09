@@ -1,0 +1,16 @@
+(* Host join on the terminal path when someone else saw the code (line 294). A guessed
+   code is the same case at 2^-40 per guess. Run with
+   models/run.sh models/proverif/hostjoin_leak_terminal.pv hostjoin *)
+
+(* No server installs another account's anchor: root's comparison of the 80-bit account
+   check (step 6, line 188) stands where the code no longer does. Expected: true. *)
+query hp: bitstring; event(InstallForeign(hp)).
+(* The owner's device accepts only the real server's offer. Expected: false, because a
+   stranger who knows the code can play the server to the device (line 294). The spec
+   leaves this to the owner declining on the device after the server's terminal shows
+   another account. *)
+query hp: bitstring, s: bitstring, a: bitstring, t: bitstring;
+  inj-event(DevAccept(hp, s, a, t)) ==> inj-event(ServerTa(hp, s, a, t)).
+
+process
+  (!Server(true, true)) | (!Device())

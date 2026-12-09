@@ -11,8 +11,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -89,14 +89,11 @@ var errNotAnAccount = errors.New("the tenant is not a lower-case UUID, or the au
 // as. The pin may be a CA pin, whose root the service sends in its handshake, and a refusal repeats no word of its input
 // that the service's own parse did not already repeat.
 func AccountOf(tenant, url, pin string) (Account, error) {
-	s, err := svc.FromToken(url, pin)
+	url, pin, err := agentdoc.TokenAccount(tenant, url, pin, errNotAnAccount)
 	if err != nil {
-		return Account{}, fmt.Errorf("the service can't be used: %w", err)
+		return Account{}, err
 	}
-	if _, err := readauth.Audience(tenant, s); err != nil {
-		return Account{}, errNotAnAccount
-	}
-	return Account{tenant, s.URL(), s.Pin().String()}, nil
+	return Account{tenant, url, pin}, nil
 }
 
 // Service is the coordination service that a is on. It is the 1 place in the client that makes a [svc.Service] from an

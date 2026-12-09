@@ -80,7 +80,7 @@ func walkedLines(t *testing.T, w *world) []string {
 func TestStatusChecklistReadsTheChainAndKeepsEachServerThatTookTheRemoval(t *testing.T) {
 	t.Parallel()
 	w := statusWorld(t)
-	read := newKeyLine(t)
+	read := p384LineOf(t)
 	w.phonePublishes(t, func(d *policydoc.Doc) {
 		d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: keyLineOf(t), Label: "ipad", Kind: "device"})...)
 		d.ReadKeys = policydoc.NewList(append(readKeyList(*d), policydoc.ReadKey{Key: read, Device: "ipad"})...)
@@ -184,7 +184,7 @@ func TestStatusChecklistResumesFromTheWalkThatAnEarlierStatusKept(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := statusWorld(t)
-			read := newKeyLine(t)
+			read := p384LineOf(t)
 			w.phonePublishes(t, func(d *policydoc.Doc) {
 				d.AdminKeys = policydoc.NewList(append(adminKeys(*d), policydoc.AdminKey{Key: keyLineOf(t), Label: "ipad", Kind: "device"})...)
 				d.ReadKeys = policydoc.NewList(append(readKeyList(*d), policydoc.ReadKey{Key: read, Device: "ipad"})...)

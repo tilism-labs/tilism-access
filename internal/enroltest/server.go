@@ -347,6 +347,20 @@ type Owner struct {
 	KnownHosts string
 }
 
+// NewReportSigner is a new key of the type of a host's own keys ([names.ReportKey]): its report key and its sync key.
+func NewReportSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // NewOwner writes the owner's ssh config and identity into a temp directory, and has h log that identity in. The config
 // reads ~/.ssh nowhere and offers no agent, so that the only key it can offer is its own file.
 func NewOwner(t *testing.T, h *Server, target string, extra ...string) Owner {

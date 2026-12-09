@@ -59,8 +59,8 @@ func (c *carryKit) signaturesChunk(policy signer.Document, signers ...string) []
 	return frame(frame(sigs...))
 }
 
-// refusedAs is r refused by the helper alone with answer, since Go makes none of the recovery or move publish checks
-// before the helper runs, so the refusal has no reason.
+// refusedAs is r refused by the helper alone with answer, since Go makes none of the recovery publish checks before the
+// helper runs, so the refusal has no reason.
 func refusedAs(r signerRow, answer string) signerRow {
 	r.want, r.answer = testvectors.Refuse, answer
 	return r

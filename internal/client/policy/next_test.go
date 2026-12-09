@@ -26,7 +26,7 @@ func readsOf(list policydoc.List[policydoc.ReadKey]) []policydoc.ReadKey {
 
 func TestNextSourcesCarriesTheStagedReadKeyOfARecoveredDevice(t *testing.T) {
 	_, head := compileFile(t, "hosts: {}\n", nil)
-	newRead := keyN(t, 20)
+	newRead := p384N(20)
 	recovered := func(staged bool) keys.State {
 		return keys.State{
 			Keys: []keys.Key{
@@ -38,7 +38,7 @@ func TestNextSourcesCarriesTheStagedReadKeyOfARecoveredDevice(t *testing.T) {
 	}
 	headHolding := head
 	headHolding.ReadKeys = policydoc.NewList(append(readsOf(head.ReadKeys), policydoc.ReadKey{Key: newRead, Device: "laptop"})...)
-	phones := policydoc.ReadKey{Key: keyN(t, 3), Device: "phone"}
+	phones := policydoc.ReadKey{Key: p384N(3), Device: "phone"}
 	tests := []struct {
 		name string
 		s    keys.State
@@ -69,7 +69,7 @@ func TestTheSealOnlyPolicyIsTheHeadWithTheSealKeyWhateverTheStateStages(t *testi
 	}
 	seal := base64.StdEncoding.EncodeToString(point.PublicKey().Bytes())
 	s := keys.State{
-		Tenant: tenantA, ReadKey: keyN(t, 3), SealKey: seal, Require: 3,
+		Tenant: tenantA, ReadKey: p384N(3), SealKey: seal, Require: 3,
 		Keys: []keys.Key{{Label: "tablet", Pub: keyN(t, 50), Kind: "software", Staged: true}},
 	}
 	now, previous := time.Unix(1_700_000_000, 0), "sha256:"+strings.Repeat("cd", 32)

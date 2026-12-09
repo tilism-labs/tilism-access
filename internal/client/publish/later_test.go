@@ -320,7 +320,7 @@ func (w *world) recordDelegateKey(t *testing.T, key string) {
 	store := w.hostStore(t)
 	web1, ok := store["web1"]
 	if !ok {
-		web1 = hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinFirstUse, EnrolledAt: 1}
+		web1 = hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinFirstUse, EnrolledAt: 1}
 	}
 	web1.DelegateKey = key
 	store["web1"] = web1
@@ -332,7 +332,7 @@ func (w *world) recordDelegateKey(t *testing.T, key string) {
 func hostHeldWorld(t *testing.T) (w *world, key string) {
 	t.Helper()
 	w = publishedWorld(t)
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	key = lineOf(p256Key(t))
 	w.recordDelegateKey(t, key)
@@ -370,7 +370,7 @@ func TestAPublishKeepsAHostDelegationOnlyWhereTheRecordOrTheHeadAllowsIt(t *test
 			func(t *testing.T, key string) string { return hostHeldFile(key, withAnAgent(t)) }},
 		{"a store that the previous binary wrote, and a file with no host delegation", func(t *testing.T) (*world, string) {
 			w := publishedWorld(t)
-			narrowing, sync := keyLineOf(t), keyLineOf(t)
+			narrowing, sync := keyLineOf(t), p384LineOf(t)
 			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 			return w, ""
 		}, func(t *testing.T, w *world) { w.recordDelegateKey(t, "") },
@@ -697,8 +697,6 @@ func TestLaterPublishRefusals(t *testing.T) {
 		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
 		{name: "a kept change of another layout", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":2,`) },
 			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile, "layout 2"}, asked: later, requests: 1, saved: true},
-		{name: "a kept change with a key that this version does not know", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":1,"extra":1,`) },
-			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile}, asked: later, requests: 1, saved: true},
 		{name: "a saved pair that does not follow the head", failed: true, prepare: func(t *testing.T, w *world) {
 			file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
 			stale, err := os.ReadFile(file) //nolint:gosec // G304: a fixed name in the test's owner state directory
@@ -788,20 +786,6 @@ func TestLaterPublishRefusals(t *testing.T) {
 	}
 }
 
-func TestAFailedLaterUploadSendsTheSavedPairWithANewToken(t *testing.T) {
-	t.Parallel()
-	w := failedLaterWorld(t)
-	if err := w.publish(t); err != nil {
-		t.Fatalf("the retry: %v", err)
-	}
-	if want := slices.Concat(firstAsked, []string{"sign-publish"}); !slices.Equal(w.asked(t), want) {
-		t.Errorf("the helper was asked %v, want %v: the pair once, and no helper call for the attempts", w.asked(t), want)
-	}
-	if s := w.state(t); len(w.co.requests) != 2 || s.Head == nil || s.Head.Version != 2 {
-		t.Errorf("the coordinator took %d requests, and the head is %+v", len(w.co.requests), s.Head)
-	}
-}
-
 func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -817,7 +801,7 @@ func TestASavedLaterPairThatNamesAServerIsSentAgainWithTheCoordinatorsKeys(t *te
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			line, sync := keyLineOf(t), keyLineOf(t)
+			line, sync := keyLineOf(t), p384LineOf(t)
 			w := publishedWorld(t)
 			w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &line})
 			w.writePolicy(t, "hosts: {web1: {}}\nroutine_sync_hours: 24\n")

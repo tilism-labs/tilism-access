@@ -1,8 +1,6 @@
 package hostreport
 
 import (
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
@@ -13,7 +11,7 @@ const (
 	MaxBatch = 500
 	// MaxAppliedReport, MaxLoginReport and MaxClaimReport are the largest report of each kind, in bytes, and the wire
 	// caps of pkg/proto are derived from these.
-	MaxAppliedReport = 19 << 10
+	MaxAppliedReport = 20 << 10
 	MaxLoginReport   = 448 << 10
 	MaxClaimReport   = 320 << 10
 
@@ -217,8 +215,8 @@ func (r AppliedReport) validate() error {
 	}
 	if k, err := names.KeyLine(r.FetcherKey); err != nil {
 		return err
-	} else if k.Type() != ssh.KeyAlgoED25519 {
-		return refuse(bundle.ErrKey, "fetcher_key is a %s key, and sync's is ed25519", k.Type())
+	} else if !names.FetcherKey.Allows(k) {
+		return refuse(bundle.ErrKey, "fetcher_key is a %s key, and sync's is %s", k.Type(), names.FetcherKey.Wanted())
 	}
 	if _, err := r.CAKeys(); err != nil {
 		return err

@@ -78,7 +78,7 @@ func kinds(t testing.TB) []kind {
 
 func TestVerifyAcceptsAReportOnlyFromTheHostInItsOwnNamespace(t *testing.T) {
 	v := newVerifier(t)
-	host, other := hostSigner(t, 1), hostSigner(t, 2)
+	host, other := hostSigner(1), hostSigner(2)
 	ks := kinds(t)
 	for _, row := range []struct {
 		name      string
@@ -118,7 +118,7 @@ func TestVerifyRefusesAPayloadOverItsCapBeforeAskingTheVerifier(t *testing.T) {
 	for _, k := range kinds(t) {
 		t.Run(k.name, func(t *testing.T) {
 			big := make([]byte, k.max+1)
-			if err := k.verify(t.Context(), refuseAll{t}, hostSigner(t, 1).PublicKey(), big, []byte("sig")); !errors.Is(err, bundle.ErrLimit) {
+			if err := k.verify(t.Context(), refuseAll{t}, hostSigner(1).PublicKey(), big, []byte("sig")); !errors.Is(err, bundle.ErrLimit) {
 				t.Errorf("got %v, want %v", err, bundle.ErrLimit)
 			}
 		})

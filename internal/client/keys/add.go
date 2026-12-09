@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -63,20 +62,16 @@ func (a Admin) stagedKey(ctx context.Context, dir, label, pubFile string) (Key, 
 	return a.newKey(ctx, in, dir, label, kind)
 }
 
-// An ed25519 key is left out because this device can't know how another device stores it, and the line of an unencrypted
-// file looks the same as one that is encrypted. This narrows what a file can stage and does not close it.
-var deviceKeyTypes = []string{ssh.KeyAlgoECDSA256, ssh.KeyAlgoSKECDSA256}
-
 // deviceKey is the public key in file as another owner device's key, and the file must hold exactly 1 public key line
-// of a type in deviceKeyTypes. It does not refuse a key this device already has, [State.holds] does.
+// of a type of [names.DeviceKey]. It does not refuse a key this device already has, [State.holds] does.
 func deviceKey(label, file string) (Key, error) {
 	pub, err := ReadKeyLine(file)
 	if err != nil {
 		return Key{}, err
 	}
-	if !slices.Contains(deviceKeyTypes, pub.Type()) {
+	if !names.DeviceKey.Allows(pub) {
 		return Key{}, fmt.Errorf("%s holds a %s key, and --pub takes one of %s. A device with a software key enrols itself, where its own key step checks that the key is encrypted: run tilism init owner on it, or run tilism device add LABEL on one of your devices and give the new device its token",
-			file, pub.Type(), strings.Join(deviceKeyTypes, ", "))
+			file, pub.Type(), strings.Join(names.DeviceKey.Types(), ", "))
 	}
 	return Key{Label: label, Pub: keyLine(pub), Storage: kindDevice, Kind: kindDevice}, nil
 }

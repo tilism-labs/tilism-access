@@ -135,7 +135,7 @@ func TestASignerThatIsNotAnExecHelperReadsNoToken(t *testing.T) {
 func deviceJoin(t *testing.T, tenant string) []byte {
 	t.Helper()
 	b, err := canon.Encode(agentdoc.DeviceJoin{
-		InviteID: strings.Repeat("3f", 16), Key: keyLine(t, 1), Kind: "software", ReadKey: keyLine(t, 2), Tenant: tenant,
+		InviteID: strings.Repeat("3f", 16), Key: keyLine(t, 1), Kind: "software", ReadKey: p384Line(2), Tenant: tenant,
 		TS: 1_700_000_100,
 	})
 	if err != nil {

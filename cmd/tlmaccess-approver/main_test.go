@@ -62,8 +62,8 @@ func TestGenMakesAPrivateKeyPrintsItsPublicLineAndKeepsAKeyThatExists(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 || key.PublicKey().Type() != ssh.KeyAlgoED25519 || strings.TrimSpace(stdout) != strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) {
-		t.Errorf("mode %04o, type %s, printed %q; want 0600, ed25519 and the key's own public line", fi.Mode().Perm(), key.PublicKey().Type(), stdout)
+	if fi.Mode().Perm() != 0o600 || key.PublicKey().Type() != ssh.KeyAlgoECDSA384 || strings.TrimSpace(stdout) != strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) {
+		t.Errorf("mode %04o, type %s, printed %q; want 0600, ecdsa-sha2-nistp384 and the key's own public line", fi.Mode().Perm(), key.PublicKey().Type(), stdout)
 	}
 	if code, _, _ := runWith(t, "gen", path); code != 1 {
 		t.Errorf("a second gen exited %d, want 1", code)

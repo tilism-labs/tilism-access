@@ -203,9 +203,9 @@ A handler that can run twice with the same message and no harm MAY skip the spen
 
 ## A worked example
 
-The values below were produced by the reference implementation, from a signer whose key is the Ed25519 key with the line `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM7MFQfcHd1ylZUcKQiI8JWtuQRNG3PWlubfBl1oO9T8`, at Unix time 1800000000. The tenant is `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77`. The coordination service has the URL `https://coordinator.example.com:8443` and a pin that is `sha256:` and 32 repetitions of `ab`, which is not the hash of any certificate. The procedure is `/tilism.access.owner.v1.OwnerService/ListHosts`. The call example reuses the procedure of the read example to show the difference between the 2 documents, and a procedure that is read-only takes a read token in use.
+The values below were produced by the reference implementation, from a signer whose key is the P-384 key with the line `ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJZDHQQeOFpcLhL4n6wY0iWJuZzIpMw0hiU7P5pdlIQ860Ptd50uYzbYOS5sgIXSlh95cYvPF/WtYnEZDtAZI29+bNNKVmZdNy216PDjMgt5+fvKjiha5J1zxdgGW9vUMg==`, at Unix time 1800000000. The tenant is `0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77`. The coordination service has the URL `https://coordinator.example.com:8443` and a pin that is `sha256:` and 32 repetitions of `ab`, which is not the hash of any certificate. The procedure is `/tilism.access.owner.v1.OwnerService/ListHosts`. The call example reuses the procedure of the read example to show the difference between the 2 documents, and a procedure that is read-only takes a read token in use.
 
-The fingerprint of the key is `SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M`. The audience is 145 bytes long.
+The fingerprint of the key is `SHA256:9gIzsw7roRdNb8iLFq7S4J3YLFNbHhf7Ky5D8v+rHIY`. The audience is 145 bytes long.
 
 ```
 0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab
@@ -214,16 +214,16 @@ The fingerprint of the key is `SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3
 The document of the read token is 304 bytes long, written on 1 line with no whitespace.
 
 ```
-{"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","exp":1800000300,"iat":1800000000,"key":"SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M","proc":"/tilism.access.owner.v1.OwnerService/ListHosts"}
+{"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","exp":1800000300,"iat":1800000000,"key":"SHA256:9gIzsw7roRdNb8iLFq7S4J3YLFNbHhf7Ky5D8v+rHIY","proc":"/tilism.access.owner.v1.OwnerService/ListHosts"}
 ```
 
 The request message of the call token is the 27 bytes `{"host":"web1.example.com"}`, and its body hash is `sha256:ee172dd4119a11196f43bc4d0045f556ef48b498741c81a1fa5f3d523bf22a24`. The body hash of a message of 0 bytes is `sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. The document of the call token is 385 bytes long, also written on 1 line.
 
 ```
-{"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","body":"sha256:ee172dd4119a11196f43bc4d0045f556ef48b498741c81a1fa5f3d523bf22a24","exp":1800000300,"iat":1800000000,"key":"SHA256:+7Mp32er4lydoNiApNjjbYQK0PA6q+yZEYhxADwBN3M","proc":"/tilism.access.owner.v1.OwnerService/ListHosts"}
+{"aud":"0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77 https://coordinator.example.com:8443 sha256:abababababababababababababababababababababababababababababababab","body":"sha256:ee172dd4119a11196f43bc4d0045f556ef48b498741c81a1fa5f3d523bf22a24","exp":1800000300,"iat":1800000000,"key":"SHA256:9gIzsw7roRdNb8iLFq7S4J3YLFNbHhf7Ky5D8v+rHIY","proc":"/tilism.access.owner.v1.OwnerService/ListHosts"}
 ```
 
-The spend ID of that call token and that key is `0091753df0403856186e266a064eda5741565b8c43b2d0b006e7c1837e89314c`.
+The spend ID of that call token and that key is `337b1e9a74f9bd189eb0c3395c2a1e65f330af759f054aeafaabfc428f6353ce`.
 
 ## Refusals
 

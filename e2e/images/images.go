@@ -1,5 +1,6 @@
-// Package images holds the Dockerfiles of the T1 rows and the files they copy: 1 image for each OpenSSH version of the
-// corpus, which runs that version's real sshd under the init that the distribution ships.
+// Package images holds the Dockerfiles of the T1 rows and the files they copy: 1 image for each row's OpenSSH version,
+// which runs its real sshd under the init that the distribution ships. The Alpine image is the exception: no row runs it,
+// and the lab's network tests do.
 package images
 
 import "embed"

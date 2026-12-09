@@ -91,7 +91,7 @@ func (w *keyWorld) phoneRecord(t *testing.T) {
 
 func (w *keyWorld) keepsPhoneKeyDoc(t *testing.T, notNewer bool) []byte {
 	t.Helper()
-	report, _ := ed25519Signer(t)
+	report, _ := p384Signer(t)
 	payload, err := hostcert.NewKeyDoc(tenant, botServer, report.PublicKey(), w.now.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)

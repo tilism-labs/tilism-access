@@ -147,7 +147,7 @@ func TestKeptKeyRefusesWhatTheHeadDidNotVouchFor(t *testing.T) {
 			}
 			key, err := KeptKey(t.Context(), trust, tc.kept, host)
 			switch {
-			case tc.want == nil && (err != nil || key == nil || string(key.Marshal()) != string(signerOf(t, 9).PublicKey().Marshal())):
+			case tc.want == nil && (err != nil || key == nil || string(key.Marshal()) != string(reportSignerOf(9).PublicKey().Marshal())):
 				t.Errorf("KeptKey = %v and %v, want the report key of the document", key, err)
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Errorf("KeptKey = %v, want %v", err, tc.want)

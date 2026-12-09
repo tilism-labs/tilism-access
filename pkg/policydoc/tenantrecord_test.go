@@ -28,7 +28,7 @@ func equivalentPolicy(narrowing string) (Doc, bundle.Grants) {
 		Tenant:         tenantA,
 		AdminKeys:      NewList(AdminKey{Key: keyN(1)}, AdminKey{Key: keyN(2)}, AdminKey{Key: keyN(3)}),
 		AdminThreshold: 2,
-		ReadKeys:       NewList(ReadKey{Key: keyN(4)}),
+		ReadKeys:       NewList(ReadKey{Key: p384N(4)}),
 		RoutineCA:      keyN(5),
 		NarrowingKey:   narrowing,
 		BreakGlass:     NewList(keyN(9)),
@@ -42,7 +42,7 @@ func equivalentPolicy(narrowing string) (Doc, bundle.Grants) {
 		Server:         "s1",
 		AdminKeys:      bundle.NewList(keyN(1), keyN(2), keyN(3)),
 		AdminThreshold: 2,
-		ReadKeys:       bundle.NewList(keyN(4)),
+		ReadKeys:       bundle.NewList(p384N(4)),
 		RoutineCA:      keyN(5),
 		NarrowingKey:   narrowing,
 		BreakGlass:     bundle.NewList(keyN(9)),
@@ -61,18 +61,18 @@ func TestPolicyRecordChecksJudgeAsAHostOfTheSameKeysDoes(t *testing.T) {
 		namespace string
 		role      string
 		target    bundle.Target
-		signer    int
+		signer    ssh.Signer
 		want      error
 		refused   bool
 	}{
-		{"an owner record under an admin key", keyN(7), bundle.NamespaceRevokeOwner, "owner", bundle.Target{Key: keyN(20)}, 1, nil, false},
-		{"an owner record that touches admin access, under 1 of 2 admin keys", keyN(7), bundle.NamespaceRevokeOwner, "owner", bundle.Target{CA: keyN(1), Serial: 1}, 1, nil, true},
-		{"an agent record under a read key", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(10)}, 4, nil, false},
-		{"a narrowing record under the narrowing key", keyN(7), bundle.NamespaceRevokeNarrowing, "narrowing", bundle.Target{CA: keyN(5), ID: "x"}, 7, nil, false},
-		{"a delegated record under a key of a delegation that signs certificates", keyN(7), bundle.NamespaceRevokeDelegated, "delegated:ops", bundle.Target{CA: keyN(12), ID: "x"}, 12, nil, false},
-		{"a narrowing record when the policy has no narrowing key", "", bundle.NamespaceRevokeNarrowing, "narrowing", bundle.Target{CA: keyN(5), ID: "x"}, 7, bundle.ErrScope, false},
-		{"an agent record that names a key that is no agent's", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(20)}, 4, bundle.ErrScope, false},
-		{"an agent record under a key that is no read key", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(10)}, 5, bundle.ErrQuorum, false},
+		{"an owner record under an admin key", keyN(7), bundle.NamespaceRevokeOwner, "owner", bundle.Target{Key: keyN(20)}, signerN(1), nil, false},
+		{"an owner record that touches admin access, under 1 of 2 admin keys", keyN(7), bundle.NamespaceRevokeOwner, "owner", bundle.Target{CA: keyN(1), Serial: 1}, signerN(1), nil, true},
+		{"an agent record under a read key", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(10)}, p384SignerN(4), nil, false},
+		{"a narrowing record under the narrowing key", keyN(7), bundle.NamespaceRevokeNarrowing, "narrowing", bundle.Target{CA: keyN(5), ID: "x"}, signerN(7), nil, false},
+		{"a delegated record under a key of a delegation that signs certificates", keyN(7), bundle.NamespaceRevokeDelegated, "delegated:ops", bundle.Target{CA: keyN(12), ID: "x"}, signerN(12), nil, false},
+		{"a narrowing record when the policy has no narrowing key", "", bundle.NamespaceRevokeNarrowing, "narrowing", bundle.Target{CA: keyN(5), ID: "x"}, signerN(7), bundle.ErrScope, false},
+		{"an agent record that names a key that is no agent's", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(20)}, p384SignerN(4), bundle.ErrScope, false},
+		{"an agent record under a key that is no read key", keyN(7), bundle.NamespaceRevokeAgent, "agent", bundle.Target{Key: keyN(10)}, signerN(5), bundle.ErrQuorum, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			doc, grants := equivalentPolicy(row.narrowing)
@@ -81,7 +81,7 @@ func TestPolicyRecordChecksJudgeAsAHostOfTheSameKeysDoes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v := verified(t, row.namespace, raw, []ssh.PublicKey{signerN(row.signer).PublicKey()}, signerN(row.signer))
+			v := verified(t, row.namespace, raw, []ssh.PublicKey{row.signer.PublicKey()}, row.signer)
 			p, err := bundle.Parse(v)
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
@@ -121,10 +121,14 @@ func TestPolicyRecordChecksJudgeAsAHostOfTheSameKeysDoes(t *testing.T) {
 
 func TestSignersOfRoleAreTheRolesKeysAmongTheSignersInBlobOrder(t *testing.T) {
 	d := baseDoc()
-	d.ReadKeys = NewList(ReadKey{Key: keyN(4), Device: "phone", SealKey: sealKeyN(1)}, ReadKey{Key: keyN(14), Device: "desk", SealKey: sealKeyN(2)})
+	d.ReadKeys = NewList(ReadKey{Key: p384N(4), Device: "phone", SealKey: sealKeyN(1)}, ReadKey{Key: p384N(14), Device: "desk", SealKey: sealKeyN(2)})
 	keys := func(ns ...int) []ssh.PublicKey {
 		out := make([]ssh.PublicKey, 0, len(ns))
 		for _, n := range ns {
+			if n == 4 || n == 14 {
+				out = append(out, p384SignerN(n).PublicKey())
+				continue
+			}
 			out = append(out, signerN(n).PublicKey())
 		}
 		return out

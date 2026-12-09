@@ -6,17 +6,23 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 )
 
-// loginCertType is the type of the owner's login certificate, which the client makes and accepts only as ed25519. The
-// document does not carry the type, so the check holds sshd to this one.
-const loginCertType = ssh.CertAlgoED25519v01
+// loginCertTypes are the types of the owner's login certificate, of [names.LoginKey], which the client makes and
+// accepts and nothing else. The document does not carry the type, so the check holds sshd to these.
+func loginCertTypes() []string { return names.LoginKey.CertTypes() }
 
-// hostCertType is the algorithm of the host certificate that sshd must offer. sshdHostKey refuses any host key but
-// ed25519 and hostcert.CheckHostCert requires the certificate to certify that key, so the certificate file need not be
-// read.
-const hostCertType = ssh.CertAlgoED25519v01
+// missingHostCertType is the certificate type of [names.HostKey] that algs, sshd's HostKeyAlgorithms, leaves out, or "".
+// sshdHostKey refuses any other host key type and hostcert.CheckHostCert requires the certificate to certify that key, so
+// the certificate file need not be read.
+func missingHostCertType(algs []string) string {
+	if cert := names.HostKey.CertTypes()[0]; !inList(algs, cert) {
+		return cert
+	}
+	return ""
+}
 
 func keyTypes(l bundle.List[string]) []string {
 	var types []string

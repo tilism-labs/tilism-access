@@ -1,1 +1,0 @@
-refusing to sign these host certificates: the bundle for "db1" holds a host certificate, and the bundles of this request hold none

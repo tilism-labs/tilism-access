@@ -90,13 +90,13 @@ func TestCAOfReportHoldsTheReportToSteps2To6OfTheReportSpec(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_800_000_000, 0)
 	head := caHeadDoc(t, caMove(t))
-	adminKey, err := names.KeyLine(head.AdminKeys.At(0).Key)
+	readKey, err := names.KeyLine(head.ReadKeys.At(0).Key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tpm, file := caKeysOf(t, hostreport.CustodyTPM), caKeysOf(t, hostreport.CustodyFile)
 	heldRelay, heldCA := caKeysOf(t, hostreport.CustodyTPM), caKeysOf(t, hostreport.CustodyFile)
-	heldRelay.RelayPub, heldCA.Pub = adminKey, adminKey
+	heldRelay.RelayPub, heldCA.Pub = readKey, readKey
 	tests := []struct {
 		name    string
 		keys    hostreport.CAKeys
@@ -167,7 +167,7 @@ func TestCheckCAServerNamesOnlyAServerThatThisDeviceAddedAndThePolicyNames(t *te
 			t.Parallel()
 			owner := t.TempDir()
 			if tc.pin != "" {
-				store := hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: tc.pin, EnrolledAt: 1}}
+				store := hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: tc.pin, EnrolledAt: 1}}
 				if err := hosts.Save(owner, store); err != nil {
 					t.Fatal(err)
 				}
@@ -233,7 +233,7 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 	}{
 		{name: "a record that the head does not name", wantErr: ErrNotHeadHost, world: func(t *testing.T) *addWorld {
 			a := newAddWorld(t)
-			a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
+			a.saveStore(t, hosts.Hosts{"web1": {Key: a.hostKeyLine(), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
 			return a
 		}},
 		{name: "a pin that nothing but an answer vouched for", wantErr: ErrCAPinUnconfirmed, world: func(t *testing.T) *addWorld {

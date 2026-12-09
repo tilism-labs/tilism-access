@@ -13,14 +13,6 @@ type ActiveEntry struct {
 	Target Target
 }
 
-// ActiveEntriesAdmitted yields every entry in force by now among recs for the server of g, in the order of record ID and
-// then of index, judged as [RevokeFromAdmitted] does. g must be the grants document whose keys signed the records, the
-// head before a rotation, or a rotated key's records silently give nothing. A failure is yielded first and alone, and a
-// caller must not consolidate when the first value is an error.
-func ActiveEntriesAdmitted(g Grants, recs iter.Seq2[Stored, error], now time.Time) iter.Seq2[ActiveEntry, error] {
-	return activeEntries(func() *storedSource { return admittedSource(g, recs) }, now)
-}
-
 // ActiveEntriesKept yields the active entries of the host's own walk, as [RevokeAround] reads them. A non-owner record is
 // judged by the host's verdict ([Stored.Refused]) and not by the role rules of g, so a narrowing record that the host kept
 // stays in force under a later document.

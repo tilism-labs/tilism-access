@@ -33,6 +33,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
@@ -218,7 +219,7 @@ func newSetupWorld(t *testing.T) *setupWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, readPub := freshKey(t)
+	readPub := sshsigtest.P384("agentdir read key").PublicKey()
 	seal, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

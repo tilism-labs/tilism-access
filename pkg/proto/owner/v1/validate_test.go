@@ -307,7 +307,11 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ed, ec := keyLine(t, edKey.Public()), keyLine(t, &ecKey.PublicKey)
+	syncKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, ec, sync := keyLine(t, edKey.Public()), keyLine(t, &ecKey.PublicKey), keyLine(t, &syncKey.PublicKey)
 	syncKeys, recordEntries := tagMax(t, policydoc.Doc{}, "SyncKeys"), tagMax(t, bundle.Revocation{}, "Add")
 	adminKeys := tagMax(t, policydoc.Doc{}, "AdminKeys")
 	k := edLines(t, 24)
@@ -414,10 +418,10 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"host with no state", &ownerv1.ListHostsResponse{Hosts: []*ownerv1.Host{{Name: "a", EnrolledAt: 1}}}, "state"},
 		{"host with a state that is not a known value", &ownerv1.ListHostsResponse{Hosts: []*ownerv1.Host{{Name: "a", EnrolledAt: 1, State: 9}}}, "state"},
 
-		{"coordinator keys", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{ed}, NextSyncKey: ptr(ed), NarrowingKey: ptr(ec), AuditHeadKeys: []string{ec, ed}}, ""},
+		{"coordinator keys", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NextSyncKey: ptr(sync), NarrowingKey: ptr(ec), AuditHeadKeys: []string{ec, ed}}, ""},
 		{"coordinator with no keys", &ownerv1.GetCoordinatorKeysResponse{}, ""},
-		{"sync keys at the format cap", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: repeat(ed, syncKeys)}, ""},
-		{"sync keys past the format cap", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: repeat(ed, syncKeys+1)}, "sync keys"},
+		{"sync keys at the format cap", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: repeat(sync, syncKeys)}, ""},
+		{"sync keys past the format cap", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: repeat(sync, syncKeys+1)}, "sync keys"},
 		{"sync key of another type", &ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{ec}}, "sync key 0"},
 		{"next sync key of another type", &ownerv1.GetCoordinatorKeysResponse{NextSyncKey: ptr(ec)}, "next_sync_key"},
 		{"narrowing key that is not a key", &ownerv1.GetCoordinatorKeysResponse{NarrowingKey: ptr("junk")}, "narrowing_key"},

@@ -6,7 +6,7 @@ package syncd
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"errors"
 	"log/slog"
@@ -55,7 +55,7 @@ type syncd struct {
 	Config
 	t      timing
 	side   *spool.SyncSide
-	key    ed25519.PrivateKey
+	key    *ecdsa.PrivateKey
 	conn   *conn
 	posted [32]byte
 	// accepted is the grants hash that the last applied report named when the coordinator accepted it, and "" before it

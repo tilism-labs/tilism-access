@@ -26,6 +26,7 @@ type fenceTable map[string]fence
 var fences = fenceTable{
 	"sshsig.NewVerifierWithSecondCheck": {pkg: "github.com/tilism-labs/tilism-access/pkg/sshsig", sites: map[string]string{
 		"internal/client/publish/later.go Publisher.verifier": "only under signer.InProcess, whose context only entry.call makes, as signer.WithCallbacks's fence holds",
+		"cmd/tilism/internal/helper/follow.go call.walk":      "the helper's follow, whose 1 caller is TilismHelper, the app's export, with the check that TilismSetVerifier registered",
 	}},
 	"signer.WithCallbacks": {pkg: "github.com/tilism-labs/tilism-access/internal/signer", sites: map[string]string{
 		"cmd/tilism/call.go entry.call": "the entry of TilismCall, which is the 1 call into the app",

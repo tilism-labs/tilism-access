@@ -37,7 +37,7 @@ func enrolWorld(t *testing.T, opts ...worldOption) *world {
 		t.Fatalf("the first publish: %v", err)
 	}
 	w.co.needsHostKey.Store(true)
-	narrowing, sync := keyLineOf(t), keyLineOf(t)
+	narrowing, sync := keyLineOf(t), p384LineOf(t)
 	w.co.coordKeys.Store(&ownerv1.GetCoordinatorKeysResponse{SyncKeys: []string{sync}, NarrowingKey: &narrowing})
 	w.writePolicy(t, enrolFile)
 	w.admin.In = strings.NewReader("y\n")
@@ -49,7 +49,7 @@ func (w *world) enrolment(t *testing.T, pin hosts.Pin) Enrolment {
 	_, key := ed25519Signer(t)
 	return Enrolment{
 		Name: "web1", Head: w.state(t).Head.Hash, Version: 1,
-		Record: hosts.Host{Key: key, ReportKey: keyLineOf(t), Pin: pin, EnrolledAt: w.admin.Now().Unix(), DelegateKey: lineOf(p256Signer(t).PublicKey())},
+		Record: hosts.Host{Key: key, ReportKey: p384LineOf(t), Pin: pin, EnrolledAt: w.admin.Now().Unix(), DelegateKey: lineOf(p256Signer(t).PublicKey())},
 	}
 }
 
@@ -111,13 +111,13 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 			w.admin.In = strings.NewReader("y\n")
 		}},
 		{name: "the key of the host is held by another host", wantErr: hosts.ErrHeldByOther, prepare: held("db", func(t *testing.T, e Enrolment) hosts.Host {
-			return hosts.Host{Key: e.Record.Key, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+			return hosts.Host{Key: e.Record.Key, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 		})},
 		{name: "the report key of the host is held by another host", wantErr: hosts.ErrHeldByOther, prepare: held("db", func(t *testing.T, e Enrolment) hosts.Host {
 			return hosts.Host{Key: keyLineOf(t), ReportKey: e.Record.ReportKey, Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 		})},
 		{name: "a record that pins another key", wantErr: ErrRecordMoved, prepare: held("web1", func(t *testing.T, _ Enrolment) hosts.Host {
-			return hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
+			return hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}
 		})},
 		{name: "a head that a publish of the phone has passed", wantErr: ErrHeadMoved, prepare: func(t *testing.T, w *world, _ *Enrolment) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
@@ -135,7 +135,7 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 		}},
 		{name: "a record that pins another key, under a fingerprint pin that this run was not given", pin: hosts.PinFingerprint, wantErr: ErrRecordMoved,
 			prepare: held("web1", func(t *testing.T, _ Enrolment) hosts.Host {
-				return hosts.Host{Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinFingerprint, EnrolledAt: 1}
+				return hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinFingerprint, EnrolledAt: 1}
 			})},
 		{name: "a host whose chain this device can't follow", wantErr: ErrUnfollowed, saved: true, prepare: func(t *testing.T, w *world, e *Enrolment) {
 			w.co.keyHost(t, "web1")
@@ -151,6 +151,9 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 		{name: "a threshold that goes out in the same publish", wantErr: ErrAdminChange, saved: true, prepare: func(t *testing.T, w *world, _ *Enrolment) {
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 		}},
+		{name: "a break-glass key that goes out in the same publish", wantErr: ErrAdminChange, saved: true, prepare: func(t *testing.T, w *world, _ *Enrolment) {
+			w.writePolicy(t, enrolFile+"break_glass: ["+emergencyKey(t)+"]\n")
+		}},
 		{name: "a head that needs 2 admin keys", wantErr: ErrEnrolNeedsKeys, saved: true, prepare: func(t *testing.T, w *world, e *Enrolment) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 			w.writePolicy(t, "hosts: {}\n")
@@ -162,7 +165,7 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 		{name: "a policy.yaml without the host", wantErr: ErrNotInPolicy, saved: true, prepare: func(t *testing.T, w *world, _ *Enrolment) { w.writePolicy(t, changedFile) }},
 		{name: "a policy.yaml that is the published policy", wantErr: ErrNoChange, saved: true, prepare: func(t *testing.T, w *world, _ *Enrolment) { w.writePolicy(t, "hosts: {}\n") }},
 		{name: "a replaced record whose floor is above now", want: "not one to sign", saved: true, prepare: held("web1", func(t *testing.T, e Enrolment) hosts.Host {
-			return hosts.Host{Key: e.Record.Key, ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: farFloor}}
+			return hosts.Host{Key: e.Record.Key, ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: farFloor}}
 		})},
 		{name: "a key document that the coordinator refuses", want: "refused", saved: true, asked: signed, puts: 1, notNewer: true, prepare: func(_ *testing.T, w *world, _ *Enrolment) {
 			w.co.answerHostKey.Store(&refuse)
@@ -240,7 +243,7 @@ func TestAnEnrollingPublishIs1ApprovalAndKeepsTheKeyDocument(t *testing.T) {
 				}
 			}
 			if tc.replaces {
-				w.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1},
+				w.saveStore(t, hosts.Hosts{"web1": {Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1, KeyDoc: &hosts.KeptKeyDoc{Floor: 1},
 					DelegateKey: lineOf(p256Signer(t).PublicKey())}})
 			}
 			approvals := t.TempDir()

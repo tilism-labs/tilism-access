@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
@@ -371,9 +372,8 @@ func errHeadExpired(head policydoc.Doc) error {
 // It is not [ErrNoHead], which is an account that has published no policy at all.
 var ErrNoStoredHead = errors.New("this device has not stored a verified policy yet")
 
-// StoredHead is the head that this device last stored, for `tilism ensure` and `tilism host push`, which must not touch the network or the record. It
-// verifies the saved head again with the keys saved beside it. A head that has ended is [policydoc.ErrExpired], a damaged record
-// [followerstore.ErrDamaged], and a record with no head [ErrNoStoredHead].
+// StoredHead is the head that this device last stored, for a reader that must not touch the network or the record. It verifies the saved head again with the keys saved beside it. A head that has ended is
+// [policydoc.ErrExpired], a damaged record [followerstore.ErrDamaged], and a record with no head [ErrNoStoredHead].
 func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (policydoc.Parsed, error) {
 	path := filepath.Join(paths.Owner, localstate.FollowerFile)
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
@@ -384,6 +384,17 @@ func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (poli
 		return policydoc.Parsed{}, err
 	}
 	return storedHead(ctx, v, path, p.Admin.Now())
+}
+
+// StoredAccountCheck is the account check of the head that this device last stored, which `tilism host install-command`
+// gives the server as --expect-account, read without the network, the owner lock or the read key. A later head with other
+// admin keys or another threshold has another check, so the owner copies a new command.
+func (p Publisher) StoredAccountCheck(ctx context.Context, paths localstate.Paths) (string, error) {
+	head, err := p.StoredHead(ctx, paths)
+	if err != nil {
+		return "", err
+	}
+	return hostjoin.AccountCheck(head.Doc())
 }
 
 func storedHead(ctx context.Context, v sigdoc.Verifier, path string, now time.Time) (policydoc.Parsed, error) {

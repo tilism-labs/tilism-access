@@ -1,1 +1,0 @@
-refusing to sign the first publish: this device has held the account "0b9c7a0e", whose chain may hold this device's key, and a device whose key an account already holds takes its first baseline by a device invite, a recovery or a move

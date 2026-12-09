@@ -80,6 +80,15 @@ func honestAnswer(t *testing.T) answerJSON {
 	}
 }
 
+const exampleCheck = "9K3K-9CYS-05KH-GE7Z"
+
+func honestCheck(t *testing.T) string {
+	t.Helper()
+	check, err := agentdoc.AccountCheck(testTenant, 1, []ssh.PublicKey{pubKey(t, "admin")})
+	must(t, err)
+	return check
+}
+
 type message2 struct{ yb, answer, tb []byte }
 
 type device struct {
@@ -662,6 +671,10 @@ func TestJoinStopsBeforeItRegisters(t *testing.T) {
 		why  error
 	}{
 		{"with no terminal and no code file", func(j *joinRig) *joinRig { j.term = nil; return j }, nil, errJoinNoTerminal},
+		{"with a code file, no terminal and no account check", func(j *joinRig) *joinRig { j.term = nil; return j },
+			[]string{"--code-out", filepath.Join(t.TempDir(), "code")}, errJoinNoExpect},
+		{"with an account check in lower case", same, []string{"--expect-account", strings.ToLower(exampleCheck)}, errJoinExpectForm},
+		{"with an empty account check, which is not the absence of one", same, []string{"--expect-account", ""}, errJoinExpectForm},
 		{"on an enrolled server", func(j *joinRig) *joinRig { j.enrolled(testTenant); return j }, nil, errJoinEnrolled},
 		{"on a server that has applied a grants document under no enrolment", func(j *joinRig) *joinRig {
 			j.withApplied()
@@ -708,11 +721,54 @@ func TestJoinWithACodeFileAndNoTerminalAsksNothing(t *testing.T) {
 					}
 				}
 			}
-			if code := j.runJoin("--code-out", path); code != exitOK || len(j.posted) != 1 || j.posted[0].Refused {
+			if code := j.runJoin("--code-out", path, "--expect-account", honestCheck(t)); code != exitOK || len(j.posted) != 1 || j.posted[0].Refused {
 				t.Fatalf("join exited %d (%s) with message 3 %+v; want 0 and Ta", code, j.errOut.String(), j.posted)
 			}
 			if _, err := os.Lstat(path); mode != 0o600 || !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("the code file was mode %04o while the join ran, and is %v after it; want 0600 and gone", mode, err)
+			}
+		})
+	}
+}
+
+func TestJoinDeclinesAnAnswerFromAnotherAccountThanExpectAccountNames(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		terminal bool
+		expect   func(t *testing.T) string
+		kept     bool
+	}{
+		{"another account on a terminal", true, func(*testing.T) string { return exampleCheck }, false},
+		{"another account with a code file", false, func(*testing.T) string { return exampleCheck }, false},
+		{"the owner's account on a terminal", true, honestCheck, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			j := newJoinRig(t)
+			asked := false
+			j.term.onAsk = func() { asked = true }
+			args := []string{"--expect-account", c.expect(t)}
+			said := j.term.text
+			if !c.terminal {
+				j.term, said = nil, j.errOut.String
+				must(t, os.Mkdir(j.paths.Etc, 0o755)) //nolint:gosec // G301: /etc/tilism-access as install makes it, which a join's code file may go in
+				args = append(args, "--code-out", filepath.Join(j.paths.Etc, "code"))
+			}
+			code := j.runJoin(args...)
+			if c.kept {
+				if code != exitOK || !asked || !exists(j.joinFile()) {
+					t.Errorf("join exited %d (%s), asked root %t and kept %t; want 0, asked and kept", code, j.errOut.String(), asked, exists(j.joinFile()))
+				}
+				return
+			}
+			if code != exitFail || asked || exists(j.joinFile()) || len(j.sids) != maxCodes {
+				t.Errorf("join exited %d, asked root %t, kept %t and registered %d codes (%s); want 1, no question, nothing kept and %d codes",
+					code, asked, exists(j.joinFile()), len(j.sids), j.errOut.String(), maxCodes)
+			}
+			if len(j.posted) != 1 || !j.posted[0].Refused {
+				t.Errorf("message 3 is %+v, want 1 refusal", j.posted)
+			}
+			if !strings.Contains(said(), "refused ("+refusalDeclined+": the answer is from the account with the account check "+honestCheck(t)) {
+				t.Errorf("the join said %q, want the reason %s and the answer's check", said(), refusalDeclined)
 			}
 		})
 	}

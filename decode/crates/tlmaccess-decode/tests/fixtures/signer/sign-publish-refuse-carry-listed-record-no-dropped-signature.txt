@@ -1,1 +1,0 @@
-refusing to sign this publish as a pair: the dropped keys' records are refused: an entry that no dropped key of its role signed and that no retire of such a record names

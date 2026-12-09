@@ -32,7 +32,7 @@ type DeviceJoin struct {
 	Key string `bundle:"key"`
 	// Kind is how the new device says that it holds Key, 1 of [policydoc.AdminKinds] other than [policydoc.KindRecovery].
 	Kind string `bundle:"kind"`
-	// ReadKey is the key line of the new device's read key, ssh-ed25519 or ecdsa-sha2-nistp256 with no comment.
+	// ReadKey is the key line of the new device's read key, ecdsa-sha2-nistp384 or ecdsa-sha2-nistp256 with no comment.
 	ReadKey string `bundle:"read_key"`
 	// SealKey is the new device's seal key, which its read key carries, or empty for a device that has no place to hold one.
 	SealKey string `bundle:"seal_key,omitempty"`
@@ -67,7 +67,7 @@ func (j DeviceJoin) validate() error {
 
 // checkDeviceKeys holds the kind, the admin key and the read key of a joining device to their rules. A kind outside
 // [policydoc.AdminKinds] or [policydoc.KindRecovery] is [bundle.ErrInvalid], and a key or readKey that is not exactly 1
-// public key without a comment, or a readKey that is not ssh-ed25519 or ecdsa-sha2-nistp256, is [bundle.ErrKey].
+// public key without a comment, or a readKey not of [names.ReadKey], is [bundle.ErrKey].
 func checkDeviceKeys(kind, key, readKey string) error {
 	if !slices.Contains(policydoc.AdminKinds(), kind) || kind == policydoc.KindRecovery {
 		return invalid("kind %s is none of the kinds that a joining device may take", quote(kind))
@@ -79,8 +79,8 @@ func checkDeviceKeys(kind, key, readKey string) error {
 	if err != nil {
 		return err
 	}
-	if t := read.Type(); t != ssh.KeyAlgoED25519 && t != ssh.KeyAlgoECDSA256 {
-		return refuse(bundle.ErrKey, "read_key is %s, and a read key is ssh-ed25519 or ecdsa-sha2-nistp256", t)
+	if !names.ReadKey.Allows(read) {
+		return refuse(bundle.ErrKey, "read_key is %s, and a read key is %s", read.Type(), names.ReadKey.Wanted())
 	}
 	return nil
 }

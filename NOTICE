@@ -26,3 +26,36 @@ CLI draws the passphrase of a backup key from it.
 EFF's copyright page asks that "if you redistribute something you got from the EFF site, it is appreciated if
 you make it known where the file originated, so people can get more info or updated versions." Attribution under
 the licence also means keeping this credit with the file and saying whether it was changed.
+
+bcrypt_pbkdf (golang.org/x/crypto)
+---------------------------------
+
+internal/client/recoverykey/bcryptpbkdf.go is a copy of golang.org/x/crypto/ssh/internal/bcrypt_pbkdf, which that module
+keeps internal. Seal runs it at 100 rounds, where x/crypto's own writer runs it at 16.
+
+  Work:      golang.org/x/crypto/ssh/internal/bcrypt_pbkdf (bcrypt_pbkdf.go)
+  Creator:   The Go Authors
+  Source:    https://cs.opensource.google/go/x/crypto
+  Licence:   BSD 3-Clause
+  Changes:   the function that returns an error for bad arguments is a function that takes none, because its only caller
+             passes good ones, and the names are not exported.
+
+  Copyright 2009 The Go Authors.
+
+  Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+  following conditions are met:
+
+     * Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+     * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+     * Neither the name of Google LLC nor the names of its contributors may be used to endorse or promote products
+       derived from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+  INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+  THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

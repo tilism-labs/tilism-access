@@ -102,10 +102,7 @@ func signedFor(t *testing.T, tenant, host string, ts int64) (doc, sig []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize)).Public())
-	if err != nil {
-		t.Fatal(err)
-	}
+	report := reportSignerOf(9).PublicKey()
 	if doc, err = hostcert.NewKeyDoc(tenant, host, report, time.Unix(ts, 0)); err != nil {
 		t.Fatal(err)
 	}

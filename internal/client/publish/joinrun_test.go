@@ -201,6 +201,18 @@ func (w *serverJoinWorld) record(t *testing.T) hostjoin.Record {
 	return rec
 }
 
+func TestTheStoredAccountCheckIsTheCheckThatAJoinShows(t *testing.T) {
+	t.Parallel()
+	w := newServerJoinWorld(t, nil)
+	stored, err := w.publisher().StoredAccountCheck(t.Context(), w.paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peek := w.join(t, peekArgs, joinTyped+"\n"); peek.AccountCheck == "" || stored != peek.AccountCheck {
+		t.Errorf("the stored head's account check is %q, and the join shows %q; want 1 check", stored, peek.AccountCheck)
+	}
+}
+
 func TestAJoinFromThePeekToTheReportHoldsTheCodeInNoDocumentLineOrFile(t *testing.T) {
 	t.Parallel()
 	w := newServerJoinWorld(t, nil)
@@ -293,7 +305,7 @@ func TestAJoinRunStopsOrEndsAtTheIdOfEachRefusal(t *testing.T) {
 		{name: "a peek of an offer that is not of the format", args: peekArgs, setup: func(_ *testing.T, w *serverJoinWorld) { w.jc.offer = []byte("{}") },
 			stop: JoinOfferRefused, reason: JoinReasonFormat},
 		{name: "an offer whose host key another server holds", args: answerArgs, setup: func(t *testing.T, w *serverJoinWorld) {
-			w.saveStore(t, hosts.Hosts{"web9": {Key: lineOf(w.offer.HostPub), ReportKey: keyLineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
+			w.saveStore(t, hosts.Hosts{"web9": {Key: lineOf(w.offer.HostPub), ReportKey: p384LineOf(t), Pin: hosts.PinKnownHosts, EnrolledAt: 1}})
 		}, end: JoinOfferRefused, reason: JoinReasonHostKey},
 		{name: "a Ta that is not the server's", args: answerArgs, setup: func(_ *testing.T, w *serverJoinWorld) { w.jc.badTa = true }, end: "mismatch", answered: true},
 		{name: "a code that the server's side does not match", args: answerArgs, typed: "4F7K-AB12-CD34", end: "wrong-code", answered: true},
@@ -418,7 +430,7 @@ func TestAnAddressThatAnotherJoinTookEndsTheJoinAtTheApproval(t *testing.T) {
 			web1 := w.jc
 			joinWeb2 := func() {
 				hostKey, _ := ed25519Signer(t)
-				reportKey, _ := ed25519Signer(t)
+				reportKey, _ := p384Signer(t)
 				offer2 := w.offer
 				offer2.Hostname, offer2.HostPub, offer2.ReportPub = "web2", hostKey.PublicKey(), reportKey.PublicKey()
 				const typed2 = "7K4F-HJ56-KM78"
@@ -530,7 +542,7 @@ func TestAPublishOfTheNameIsTheJoinsOnlyWithItsReportKey(t *testing.T) {
 	if res := w.join(t, answerArgs, joinTyped+"\n"); res.End != JoinEndJoined {
 		t.Fatalf("the join is %+v (%v), want joined", res, res.Cause)
 	}
-	reportKey, _ := ed25519Signer(t)
+	reportKey, _ := p384Signer(t)
 	other := w.offer
 	other.ReportPub = reportKey.PublicKey()
 	for _, tc := range []struct {

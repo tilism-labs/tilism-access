@@ -89,32 +89,11 @@ func TestScratchRefusals(t *testing.T) {
 			_, err := Dir(linkOut(t), "x-")
 			return "", err
 		}, "not a plain directory"},
-		{"Fallback with the root directory", func(t *testing.T) (string, error) {
-			_, err := Fallback("/", "x-")
-			return "", err
-		}, "no run directory"},
-		{"Fallback with a scratch directory root does not own", func(t *testing.T) (string, error) {
+		{"makeIn with a scratch directory root does not own", func(t *testing.T) (string, error) {
 			onlyRootTrusted(t)
-			_, err := Fallback(buildScratch(t), "x-")
+			p := buildScratch(t)
+			_, err := makeIn(filepath.Dir(p), filepath.Base(p), 0o700, "x-")
 			return "", err
-		}, "not root"},
-		{"Usable in a world-writable state tree", func(t *testing.T) (string, error) {
-			return "", Usable(stateDir(t, 0o777))
-		}, "world-writable"},
-		{"Usable when scratch is a link out of the state tree", func(t *testing.T) (string, error) {
-			return "", Usable(linkOut(t))
-		}, "not a plain directory"},
-		{"Usable when scratch cannot be examined", func(t *testing.T) (string, error) {
-			state := stateDir(t, 0o000)
-			t.Cleanup(func() { _ = os.Chmod(state, 0o755) }) //nolint:gosec // G302: the test's own directory, made removable again
-			return "", Usable(state)
-		}, "permission denied"},
-		{"FallbackUsable with a run directory that is not clean", func(t *testing.T) (string, error) {
-			return "", FallbackUsable("/run/tilism/..")
-		}, "no run directory"},
-		{"FallbackUsable with a scratch directory root does not own", func(t *testing.T) (string, error) {
-			onlyRootTrusted(t)
-			return "", FallbackUsable(buildScratch(t))
 		}, "not root"},
 	}
 	for _, c := range cases {

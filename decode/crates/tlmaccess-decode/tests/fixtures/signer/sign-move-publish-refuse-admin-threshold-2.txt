@@ -1,1 +1,0 @@
-refusing to sign the move publish: the move publish has an admin_threshold of 2, and it must be 1

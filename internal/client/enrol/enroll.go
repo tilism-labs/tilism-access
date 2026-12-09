@@ -13,6 +13,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
 	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -73,7 +74,27 @@ func CoordinatorRoot(head policydoc.Doc, service *svc.Service) (string, error) {
 	return s.CoordinatorRoot, nil
 }
 
-// NewAnchor is the anchor that [Enroll] sends, built from head's tenant, admin keys and threshold, the coordinator service
+// AnchorKeys are head's admin, break-glass and recovery keys, each in head's order, that [NewAnchor] puts in an anchor. A
+// key line that does not parse is left out, as [policydoc.NamespaceKeys] leaves it out.
+func AnchorKeys(head policydoc.Doc) (admin, breakGlass, recovery []ssh.PublicKey) {
+	lines := make([]string, 0, head.BreakGlass.Len())
+	for _, line := range head.BreakGlass.All() {
+		lines = append(lines, line)
+	}
+	return policydoc.NamespaceKeys(head), parsedKeys(lines), parsedKeys(head.RecoveryKeys())
+}
+
+func parsedKeys(lines []string) []ssh.PublicKey {
+	var out []ssh.PublicKey
+	for _, line := range lines {
+		if k, err := names.KeyLine(line); err == nil {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// NewAnchor is the anchor that [Enroll] sends, built from head's tenant, threshold and [AnchorKeys], the coordinator service
 // this device uses and the server. Whoever head names signs the host's first document, and the service's word is never
 // asked.
 //
@@ -91,8 +112,9 @@ func NewAnchor(head policydoc.Doc, service *svc.Service, server string, version 
 		}
 	}
 	threshold := int(head.AdminThreshold) //nolint:gosec // G115: a followed head's threshold is at most 15, and Encode refuses a negative one
-	a := hostanchor.Anchor{Tenant: head.Tenant, Server: server, AdminKeys: policydoc.NamespaceKeys(head), Threshold: threshold,
-		Version: version, Coordinator: coordinator, CoordinatorCA: root}
+	admin, breakGlass, recovery := AnchorKeys(head)
+	a := hostanchor.Anchor{Tenant: head.Tenant, Server: server, AdminKeys: admin, Threshold: threshold, BreakGlass: breakGlass,
+		RecoveryKeys: recovery, Version: version, Coordinator: coordinator, CoordinatorCA: root}
 	if _, err := hostanchor.Encode(a); err != nil {
 		return hostanchor.Anchor{}, err
 	}

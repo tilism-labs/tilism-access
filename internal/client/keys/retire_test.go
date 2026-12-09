@@ -2,7 +2,7 @@ package keys
 
 import (
 	"crypto/ecdh"
-	"crypto/ed25519"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/pem"
@@ -159,7 +159,7 @@ func TestCheckRetiredRemovableKeepsADirectoryThatHoldsAKeyOfTheHeadOrNoStateThat
 	heldPriv, held := newReadKeyPair(t)
 	freePriv, free := newReadKeyPair(t)
 	head := policydoc.Doc{AdminKeys: policydoc.NewList(policydoc.AdminKey{Key: keyLine(held), Label: "backup-1", Kind: policydoc.KindRecovery}), AdminThreshold: 1}
-	private := func(k ed25519.PrivateKey) string {
+	private := func(k *ecdsa.PrivateKey) string {
 		block, err := ssh.MarshalPrivateKey(k, "")
 		if err != nil {
 			t.Fatal(err)

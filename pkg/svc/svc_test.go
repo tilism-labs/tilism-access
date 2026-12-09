@@ -225,33 +225,41 @@ func TestNewRefusesAServerNameThatIsNotAHostName(t *testing.T) {
 	}
 }
 
-func TestClientKeyTakesOnlyEd25519(t *testing.T) {
-	_, ecDER := certPEM(t, true)
-	ec, err := x509.ParseCertificate(ecDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ClientKey(ec); !errors.Is(err, ErrClientKey) {
-		t.Errorf("ClientKey(ECDSA certificate) = %v, want ErrClientKey", err)
-	}
-	if _, err := ClientKey(nil); !errors.Is(err, ErrClientKey) {
-		t.Errorf("ClientKey(nil) = %v, want ErrClientKey", err)
-	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+func selfSigned(t *testing.T, pub, priv any) *x509.Certificate {
+	t.Helper()
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1)}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, pub, priv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	edc, err := x509.ParseCertificate(der)
+	c, err := x509.ParseCertificate(der)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ClientKey(edc); err != nil || !got.Equal(pub) {
-		t.Errorf("ClientKey(ed25519 certificate) = %x, %v, want the certificate's key", got, err)
+	return c
+}
+
+func TestClientKeyTakesOnlyAHostSyncKey(t *testing.T) {
+	_, p256DER := certPEM(t, true)
+	p256, err := x509.ParseCertificate(p256DER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*x509.Certificate{"no certificate": nil, "a P-256 key": p256, "an ed25519 key": selfSigned(t, edPub, edPriv)} {
+		if _, err := ClientKey(c); !errors.Is(err, ErrClientKey) {
+			t.Errorf("ClientKey(%s) = %v, want ErrClientKey", name, err)
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ClientKey(selfSigned(t, &key.PublicKey, key)); err != nil || !got.Equal(&key.PublicKey) {
+		t.Errorf("ClientKey(P-384 certificate) = %v, %v, want the certificate's key", got, err)
 	}
 }
 

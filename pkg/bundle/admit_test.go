@@ -35,8 +35,16 @@ func pub(n int) ssh.PublicKey {
 	return k
 }
 
+func syncPub(n int) ssh.PublicKey {
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(testSyncKey(n)))
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
 func pubs(nums ...int) []ssh.PublicKey {
-	var out []ssh.PublicKey
+	out := make([]ssh.PublicKey, 0, len(nums))
 	for _, n := range nums {
 		out = append(out, pub(n))
 	}
@@ -585,7 +593,7 @@ func TestNamespaceKeysAreTheKeysTheVerifierTrustsForTheNamespace(t *testing.T) {
 		{"narrowing with no narrowing key", NamespaceRevokeNarrowing, noNarrowing, nil, true},
 		{"agent", NamespaceRevokeAgent, revGrants(), pubs(3), true},
 		{"delegated", NamespaceRevokeDelegated, revGrants(), pubs(8, 9, 11), true},
-		{"sync", NamespaceSync, revGrants(), pubs(7), true},
+		{"sync", NamespaceSync, revGrants(), []ssh.PublicKey{syncPub(7)}, true},
 		{"sync with no sync keys", NamespaceSync, noSync, nil, true},
 		{"grants", NamespaceGrants, revGrants(), pubs(1, 2), true},
 		{"delegated grants", NamespaceGrantsDelegated, revGrants(), pubs(8, 9, 12), true},

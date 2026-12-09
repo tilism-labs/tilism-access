@@ -115,30 +115,6 @@ func Spent(rec Revocation, hwm time.Time) bool {
 	return true
 }
 
-// Retirable returns the IDs, in order, of the records of recs for the server of g that have nothing left in force by the
-// high-water mark now: every entry has expired. The answer is for the 1 server of g, so the caller must ask for every
-// server in a record's scope and propose only the records that every one of them lists.
-func Retirable(g Grants, recs []Record, now time.Time) []string {
-	var mine []Record
-	for _, r := range recs {
-		if r.rev.AppliesTo(g) {
-			mine = append(mine, r)
-		}
-	}
-	s := newScope(g)
-	w, _ := newWalk(s, sliceSource{g, mine})
-	live := map[string]bool{}
-	_ = w.active(now, func(a activeItem) bool { live[a.rec.id] = true; return true })
-	var out []string
-	for _, r := range mine {
-		if !live[r.id] && !w.retired(r.id) && r.rev.Retire.Len() == 0 {
-			out = append(out, r.id)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // KeyForm is 1 form of a revoked key, for the KRL: its print, and the key itself, or nil for a form that the render
 // carried from the set before it, which keeps no key.
 type KeyForm struct {

@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 )
@@ -44,13 +41,7 @@ var (
 	ErrPlaceholder = errors.New("texts: a template has a brace that is not a known placeholder")
 	// ErrText is a template whose id or text is empty or holds a byte that is not printable ASCII, which the decoder's
 	// Description refuses.
-	ErrText   = errors.New("texts: a template id or text is empty or is not printable ASCII")
-	ErrNoText = errors.New("texts: there is no template of that id")
-	// ErrSlots is a [Fill] whose values are not exactly the slots of the text: a slot with no value, a value for a slot
-	// the text lacks, or a list where 1 value is taken or the reverse.
-	ErrSlots = errors.New("texts: the values do not match the slots of the text")
-	// ErrValue is a value, or an item of a list, that is empty or not valid UTF-8, or a list with no item.
-	ErrValue = errors.New("texts: a value is empty or is not valid UTF-8")
+	ErrText = errors.New("texts: a template id or text is empty or is not printable ASCII")
 )
 
 var limits = canon.Limits{MaxBytes: 64 << 10, MaxDepth: 4, MaxKey: 16, MaxString: 512, MaxEntries: 64, MaxValues: 512, MaxHeld: 1 << 20}
@@ -131,129 +122,4 @@ func parse(text string) ([]piece, error) {
 		text = rest[end+1:]
 	}
 	return out, nil
-}
-
-// Fill returns the text of id with each slot replaced by its value from values, escaped by [Escape]. It fails on a text
-// with a {targets} slot.
-func Fill(id string, values map[string]string) (string, error) { return FillList(id, values, nil) }
-
-// FillList returns the text of id with each slot replaced by its escaped value from values or its escaped items from
-// lists, scanning once so a value that holds a brace stays literal. It fails with [ErrNoText] for an unknown id,
-// [ErrSlots] when values and lists are not exactly the text's slots, and [ErrValue] for an empty or non-UTF-8 value or
-// an empty list.
-func FillList(id string, values map[string]string, lists map[string][]string) (string, error) {
-	texts, err := Templates()
-	if err != nil {
-		return "", err
-	}
-	text, ok := texts[id]
-	if !ok {
-		return "", fmt.Errorf("%w: %q", ErrNoText, id)
-	}
-	pieces, err := parse(text)
-	if err != nil {
-		return "", err
-	}
-	if err := matchSlots(pieces, values, lists); err != nil {
-		return "", fmt.Errorf("text %q: %w", id, err)
-	}
-	var b strings.Builder
-	for _, p := range pieces {
-		if !p.slot {
-			b.WriteString(p.text)
-			continue
-		}
-		filled, err := fillSlot(p.text, values, lists)
-		if err != nil {
-			return "", fmt.Errorf("text %q, slot {%s}: %w", id, p.text, err)
-		}
-		b.WriteString(filled)
-	}
-	return b.String(), nil
-}
-
-func matchSlots(pieces []piece, values map[string]string, lists map[string][]string) error {
-	used := map[string]bool{}
-	for _, p := range pieces {
-		if !p.slot {
-			continue
-		}
-		used[p.text] = true
-		_, one := values[p.text]
-		_, many := lists[p.text]
-		switch {
-		case one && many:
-			return fmt.Errorf("%w: {%s} is given a value and a list", ErrSlots, p.text)
-		case slots[p.text] && !many, !slots[p.text] && !one:
-			return fmt.Errorf("%w: {%s} has no value of the form it takes", ErrSlots, p.text)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if !used[name] {
-			return fmt.Errorf("%w: a value for {%s}, which the text lacks", ErrSlots, name)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(lists)) {
-		if !used[name] {
-			return fmt.Errorf("%w: a list for {%s}, which the text lacks", ErrSlots, name)
-		}
-	}
-	return nil
-}
-
-func fillSlot(name string, values map[string]string, lists map[string][]string) (string, error) {
-	if !slots[name] {
-		return escapeValue(values[name])
-	}
-	items := lists[name]
-	if len(items) == 0 {
-		return "", fmt.Errorf("%w: the list has no item", ErrValue)
-	}
-	escaped := make([]string, len(items))
-	for i, item := range items {
-		var err error
-		if escaped[i], err = escapeValue(item); err != nil {
-			return "", err
-		}
-	}
-	return joinList(escaped), nil
-}
-
-// joinList writes 1 item as it is, 2 as "A and B", and more as "A, B and C", as the decoder's sentence_list does.
-func joinList(items []string) string {
-	last := len(items) - 1
-	if last == 0 {
-		return items[0]
-	}
-	return strings.Join(items[:last], ", ") + " and " + items[last]
-}
-
-// escapeValue is [Escape] of a slot's value, and fails closed on an empty one.
-func escapeValue(value string) (string, error) {
-	if value == "" {
-		return "", fmt.Errorf("%w: the value is empty", ErrValue)
-	}
-	return Escape(value)
-}
-
-// Escape writes text as printable ASCII: a backslash becomes 2, a byte from 0x20 to 0x7E stays, and any other character
-// becomes \u{ with at least 4 upper-case hex digits and }, so no value can pass for an escape it did not write. It
-// fails with [ErrValue] when text is not valid UTF-8.
-func Escape(text string) (string, error) {
-	if !utf8.ValidString(text) {
-		return "", fmt.Errorf("%w: the value is not valid UTF-8", ErrValue)
-	}
-	var b strings.Builder
-	b.Grow(len(text))
-	for _, r := range text {
-		switch {
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r >= 0x20 && r <= 0x7E:
-			b.WriteRune(r)
-		default:
-			fmt.Fprintf(&b, `\u{%04X}`, r)
-		}
-	}
-	return b.String(), nil
 }

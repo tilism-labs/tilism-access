@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 )
@@ -73,7 +74,7 @@ func TestLoadFileLoadsTheKeyCreateFileMade(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Mode() != 0o600 {
 		t.Fatalf("the key file is %v, %v; want mode 0600", fi, err)
 	}
-	loaded, err := LoadFile(p, me)
+	loaded, err := LoadFile(p, me, names.FileCAKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestLoadFileRefusesAFileTheCAMayNotUse(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			p := path(t)
 			r.setup(t, p)
-			if _, err := LoadFile(p, r.uid); !errors.Is(err, ErrKeyFile) {
+			if _, err := LoadFile(p, r.uid, names.FileCAKey); !errors.Is(err, ErrKeyFile) {
 				t.Fatalf("LoadFile = %v, want ErrKeyFile", err)
 			}
 		})
@@ -139,7 +140,7 @@ func copyKey(t *testing.T, from, to string, mode os.FileMode) {
 }
 
 func TestLoadFileOfAMissingFileIsNotExist(t *testing.T) {
-	_, err := LoadFile(path(t), me)
+	_, err := LoadFile(path(t), me, names.FileCAKey)
 	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrKeyFile) {
 		t.Fatalf("LoadFile = %v, want not-exist and not ErrKeyFile", err)
 	}
@@ -148,7 +149,7 @@ func TestLoadFileOfAMissingFileIsNotExist(t *testing.T) {
 func TestLoadFileRefusesAKeyThatIsNotEd25519(t *testing.T) {
 	p := path(t)
 	ecdsaKeyFile(t, p)
-	if _, err := LoadFile(p, me); !errors.Is(err, ErrKeyType) {
+	if _, err := LoadFile(p, me, names.FileCAKey); !errors.Is(err, ErrKeyType) {
 		t.Fatalf("LoadFile = %v, want ErrKeyType", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestLoadAndCreateRemoveTheLeftoverTemporaryLink(t *testing.T) {
 			if err := os.Link(p, leftover(p)); err != nil {
 				return err
 			}
-			_, err := LoadFile(p, me)
+			_, err := LoadFile(p, me, names.FileCAKey)
 			return err
 		},
 		"create": func(p string) error {

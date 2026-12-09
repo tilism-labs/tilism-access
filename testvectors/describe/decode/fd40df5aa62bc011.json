@@ -1,0 +1,1 @@
+{"request":{"op":"decode","argv":["sign"],"role":"admin","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBG3c9B02GKG5KwL91+XmbQZXmD7Oidj0C2I6UMoiCqV testvectors-ed25519","now":1700000000,"stdin":"AA=="},"answer":{"refusal":"refusing to sign: not a certificate that Tilism Access signs: a field is cut short"},"test":"a_certificate_cut_short_at_any_byte_is_refused"}

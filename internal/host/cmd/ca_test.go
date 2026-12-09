@@ -4,7 +4,8 @@ package cmd
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -107,9 +108,11 @@ func newCAPair(t *testing.T) hostreport.CAKeys {
 	t.Helper()
 	var keys [2]ssh.PublicKey
 	for i := range keys {
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
-		must(t, err)
-		keys[i], err = ssh.NewPublicKey(pub)
+		k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i], err = ssh.NewPublicKey(&k.PublicKey)
 		must(t, err)
 	}
 	return hostreport.CAKeys{Custody: hostreport.CustodyFile, Pub: keys[0], RelayPub: keys[1]}
