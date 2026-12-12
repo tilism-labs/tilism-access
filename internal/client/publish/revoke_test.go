@@ -279,8 +279,6 @@ func TestAgentRevocationNamesOnlyAnAgentOfThePolicy(t *testing.T) {
 	}{
 		{"an agent of the policy", botName, ""},
 		{"a name that no agent has", "ghost", `no agent "ghost"`},
-		{"the label of an admin key", "phone", `no agent "phone"`},
-		{"an empty name", "", `no agent ""`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

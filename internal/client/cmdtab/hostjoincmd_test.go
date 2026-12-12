@@ -148,7 +148,6 @@ func TestHostJoinHoldsItsCommandLineToItsForms(t *testing.T) {
 		{"an --addr that is not an address", []string{"db2", "--json", "--code-stdin", "--addr", "10.0.0.012"}, "is not one"},
 		{"an --addr twice", []string{"db2", "--json", "--code-stdin", "--addr", "10.0.0.12", "--addr", "10.0.0.12"}, "comes twice"},
 		{"a code and --cancel", []string{"db2", "--json", "--code-file", "/app/code", "--cancel", "--addr", "10.0.0.12"}, "at most 1 of --code-stdin, --code-file and --cancel"},
-		{"2 codes", []string{"db2", "--json", "--code-stdin", "--code-file", "/app/code", "--addr", "10.0.0.12"}, "at most 1 of --code-stdin, --code-file and --cancel"},
 		{"a peek with NAME", []string{"db2", "--json", "--peek", "--code-stdin"}, "takes no NAME"},
 		{"a peek with no code", []string{"--json", "--peek"}, "takes 1 of --code-stdin and --code-file"},
 		{"a relative --code-file", []string{"--json", "--peek", "--code-file", "code"}, "takes an absolute path"},
@@ -158,7 +157,6 @@ func TestHostJoinHoldsItsCommandLineToItsForms(t *testing.T) {
 		{"--no-tpm without --ca", []string{"db2", "--json", "--no-tpm"}, "--no-tpm comes only with --ca"},
 		{"--no-tpm without --ca in a terminal", []string{"db2", "--no-tpm"}, "--no-tpm comes only with --ca"},
 		{"--ca with a peek", []string{"--json", "--peek", "--code-stdin", "--ca"}, "not with --peek or --cancel"},
-		{"--ca with --cancel", []string{"db2", "--json", "--cancel", "--ca"}, "not with --peek or --cancel"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

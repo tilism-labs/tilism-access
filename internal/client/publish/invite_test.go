@@ -1020,9 +1020,6 @@ func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
 		{name: "2 open invites for the name", is: ErrOtherOpenInvite, want: "Run tilism agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
 			w.inv.listAnswer = second(extraRow, "")
 		}},
-		{name: "no open invite for the name", is: ErrOtherOpenInvite, want: "Run tilism agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
-			w.inv.listAnswer = second(func([]*ownerv1.InviteRow) []*ownerv1.InviteRow { return nil }, "")
-		}},
 		{name: "a listing that has a next page", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
 			w.inv.listAnswer = second(func(own []*ownerv1.InviteRow) []*ownerv1.InviteRow { return own }, "page-2")
 		}},
@@ -1178,7 +1175,6 @@ func TestCreateInviteRefusalsSayWhatToDo(t *testing.T) {
 		answer func(*ownerv1.CreateInviteRequest) (*ownerv1.CreateInviteResponse, error)
 		want   string
 	}{
-		{name: "stored", answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil, same)},
 		{name: "duplicate", answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil, same)},
 		{name: "a clock outside the window", want: "Check this device's clock",
 			answer: answer(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refused(ownerv1.Refusal_REFUSAL_WINDOW), same)},

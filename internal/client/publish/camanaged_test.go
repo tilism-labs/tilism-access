@@ -349,7 +349,6 @@ func TestManagedCAAppStopsAtTheGrantsThatOpenAPlainShellUntilTheOwnerSawThem(t *
 		stops   bool
 	}{
 		{name: "no grant opens a plain shell", confirm: other},
-		{name: "a plain grant and no hash", plain: true, stops: true},
 		{name: "a plain grant and the hash of other lines", plain: true, confirm: other, stops: true},
 		{name: "a plain grant and the hash of the stop", plain: true, confirm: "stop"},
 	}

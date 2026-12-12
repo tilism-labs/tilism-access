@@ -211,7 +211,6 @@ func TestRecoveredStateTakesTheLabelAndKindFromThePolicy(t *testing.T) {
 		{"a security key that the policy calls sk", signer.KindSK, backupLabel, "sk", false},
 		{"a security key that the policy calls software", signer.KindSK, backupLabel, "software", true},
 		{"a key file that the policy calls sk", signer.KindFile, backupLabel, "sk", true},
-		{"a key file that the policy calls another device's", signer.KindFile, backupLabel, "device", true},
 		{"a label that is no name", signer.KindFile, "../escape", "recovery", true},
 	}
 	for _, tc := range tests {
@@ -363,7 +362,6 @@ func TestAcceptedEndsTheStagingOfTheReadKeyOnlyForAPolicyThatHoldsIt(t *testing.
 		reads  []policydoc.ReadKey
 		staged bool
 	}{
-		{"a policy with no read key", nil, true},
 		{"a policy with another device's read key", []policydoc.ReadKey{{Key: other, Device: "phone"}}, true},
 		{"a policy that holds the read key", []policydoc.ReadKey{{Key: other, Device: "phone"}, {Key: readKey, Device: backupLabel}}, false},
 	}

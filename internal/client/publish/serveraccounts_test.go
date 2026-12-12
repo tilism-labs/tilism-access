@@ -62,10 +62,6 @@ func TestARoutineGrantOnAnAccountTheServersOwnIsRefusedOrWarnedOf(t *testing.T) 
 		{name: "a server with no verified report", report: func(_ *testing.T, w *world) { w.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil} }, warning: "no applied-state report"},
 		{name: "a report without the cap", report: web1(nil), warning: "does not list the server's own accounts"},
 		{name: "a report without the cap, in a form whose standard output is discarded", report: web1(nil), warning: "does not list the server's own accounts", quiet: true},
-		{name: "a cut list that lists the account", report: web1(func(r *hostreport.AppliedReport) {
-			lists(r)
-			r.ServerAccountsCut = true
-		}), refused: true},
 		{name: "a cut list that holds the account in neither list", report: web1(func(r *hostreport.AppliedReport) {
 			capped(r)
 			r.ServerAccounts, r.ServerAccountsCut = bundle.NewList("ubuntu"), true

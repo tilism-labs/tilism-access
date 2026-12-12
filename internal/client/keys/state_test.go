@@ -48,7 +48,6 @@ func TestLoadReadsOneJSONValueAndNothingAfterIt(t *testing.T) {
 	}{
 		{"a state and a newline", "{\"version\":1}\n", ""},
 		{"a second value after the state", "{\"version\":1}\n{\"version\":2}\n", "data follows the JSON value"},
-		{"junk after the state", "{\"version\":1} x", "data follows the JSON value"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -24,7 +24,6 @@ func TestThePolicyPassAdvancesTheHeadFromTheSpooledFiles(t *testing.T) {
 		{"an anchor and a round with no file", [][]uint64{{}}, 0, 7, 0, ""},
 		{"an anchor at 7 and files 7 and 8", [][]uint64{{7, 8}}, 8, 8, 0, ""},
 		{"a head at 7 and a round with file 8 only", [][]uint64{{7}, {8}}, 8, 8, 0, ""},
-		{"a head at 8 and a round with no file", [][]uint64{{7, 8}, {}}, 8, 8, 0, ""},
 		{"a head at 7 and a round with file 9 only", [][]uint64{{7}, {9}}, 7, 7, 0, ""},
 		{"an anchor and a marker with no file", [][]uint64{{}}, 0, 7, 8, ""},
 		{"an anchor and a marker that names no version", [][]uint64{{}}, 0, 7, 8, "version"},

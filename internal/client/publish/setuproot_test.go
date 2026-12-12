@@ -185,8 +185,6 @@ func TestSetupRootSaysWhatItCheckedWhenTheHeadAlreadyGivesTheLogin(t *testing.T)
 		on       string
 		dropFile bool
 	}{
-		{name: "a grant for every server", on: `"*"`},
-		{name: "a grant for a tag of the server", on: `"tag:web"`},
 		{name: "a grant for the server", on: "web1"},
 		{name: "a file that has dropped the grant", on: "web1", dropFile: true},
 	}

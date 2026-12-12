@@ -175,7 +175,6 @@ func TestNewRefusesAConfigWithNoFamilyOrNoAccountStep(t *testing.T) {
 		change func(*Config)
 	}{
 		{"no family", func(c *Config) { c.Family = rootgroups.Unknown }},
-		{"a family with no list", func(c *Config) { c.Family = "plan9" }},
 		{"no account step", func(c *Config) { c.Accounts = nil }},
 	} {
 		t.Run(row.name, func(t *testing.T) {

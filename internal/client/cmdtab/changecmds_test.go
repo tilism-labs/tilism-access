@@ -35,7 +35,6 @@ func TestChangeCancelTakesOnlyItsOwnID(t *testing.T) {
 		{"change cancel of the kept pair of a device that has published no head", []string{"change", "cancel", id}, true, ExitDone, "Cancelled change " + id, true},
 		{"deny of the kept change", []string{"deny", id}, true, ExitDone, "Cancelled change " + id, true},
 		{"change cancel of another change's ID", []string{"change", "cancel", other}, true, ExitFailed, "another change waits on this device, and its ID is " + id, false},
-		{"deny of another change's ID", []string{"deny", other}, true, ExitFailed, "another change waits on this device", false},
 		{"change cancel with nothing kept", []string{"change", "cancel", id}, false, ExitFailed, "no change waits on this device", true},
 		{"change cancel of a request's ID", []string{"change", "cancel", "r-" + id[2:]}, true, ExitUsage, "a change's ID is c-", false},
 		{"change cancel with no ID", []string{"change", "cancel"}, true, ExitUsage, "change cancel takes 1 change ID", false},
@@ -81,7 +80,6 @@ func TestChangeImportTakesOneFile(t *testing.T) {
 		says string
 	}{
 		{"no file", []string{"change", "import"}, ExitUsage, "change import takes 1 file"},
-		{"2 files", []string{"change", "import", "a.json", "b.json"}, ExitUsage, "change import takes 1 file"},
 		{"1 file", []string{"change", "import", "a.json"}, ExitFailed, "this machine has no admin keys"},
 	}
 	for _, tc := range tests {

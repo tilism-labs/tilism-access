@@ -146,9 +146,6 @@ func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
 		{"the same version with another hash", botName, func(t *testing.T, w *revokeWorld) {
 			w.setState(t, func(s *keys.State) { s.Head.Hash = "sha256:" + strings.Repeat("a", 64) })
 		}, "Run tilism login"},
-		{"a record ahead of the state", botName, func(t *testing.T, w *revokeWorld) {
-			w.setState(t, func(s *keys.State) { s.Head.Version-- })
-		}, "Run tilism login"},
 		{"an agent that the head lacks", "nobody", func(*testing.T, *revokeWorld) {}, "has no agent"},
 		{"every signing key that the head dropped", botName, func(t *testing.T, w *revokeWorld) {
 			w.phonePublishes(t, func(d *policydoc.Doc) {

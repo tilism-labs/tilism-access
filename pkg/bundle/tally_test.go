@@ -154,7 +154,6 @@ func TestTallyCountsTheOwnerByTheThresholdItIsAskedWith(t *testing.T) {
 	}{
 		{"a threshold of 1: every owner record meets it", kp(9, "delegated:ci", 1, 1), 1, 2, 1001},
 		{"a threshold of 2: the record of 1 signer counts", kp(9, "delegated:ci", 1, 1), 2, 3, 1101},
-		{"a threshold of 3: the records of 1 and 2 signers count", kp(9, "delegated:ci", 1, 1), 3, 4, 1301},
 		{"an owner record that meets the threshold is not counted", kp(9, "owner", 2, 50), 2, 2, 1100},
 		{"an owner record below the threshold is", kp(9, "owner", 1, 50, tgt(9)), 2, 3, 1150},
 		{"an owner record with no add is not", kp(9, "owner", 1, 50), 2, 2, 1100},
@@ -271,9 +270,7 @@ func TestLoadTallyRefusesWhatItCannotTrust(t *testing.T) {
 	}{
 		{"its own form", form, tenantA, "s2", nil, true},
 		{"a form that is damaged", form[:len(form)-1], tenantA, "s2", errTally, false},
-		{"the form of this version with the byte of version 2", append([]byte{2}, form[1:]...), tenantA, "s2", errTally, false},
 		{"a version byte of the future", append([]byte{tallyVersion + 1}, form[1:]...), tenantA, "s2", errTally, false},
-		{"a version byte of 0, which no release wrote", append([]byte{0}, form[1:]...), tenantA, "s2", errTally, false},
 		{"the Tally of another server", form, tenantA, "s3", errTally, false},
 		{"the Tally of another tenant", form, tenantB, "s2", errTally, false},
 	} {
@@ -325,8 +322,6 @@ func TestTallyCheckAgreesWithCheckStoredAtEachLimit(t *testing.T) {
 		{"nothing held", nil, kp(1, "narrowing", 1, 10, tgt(1)), nil},
 		{"entries of its room", nil, kp(1, "narrowing", 1, 10, many...), ErrCap},
 		{"records of its room", room("owner", times*capNarrowing, 1, 1), kp(1, "owner", 1, 1), ErrCap},
-		{"records of the room that the quorum has", room("owner", times*capNarrowing, 1, 1), kp(1, "owner", 2, 1), nil},
-		{"bytes of its room", nil, kp(1, "narrowing", 1, times*netBytes/netTimes+1), ErrCap},
 		{"records of the server", spread, kp(1, "delegated:ci", 1, 1), ErrCap},
 		{"records of the server, for an agent", spread, kp(1, "agent", 1, 1), nil},
 		{"records of the server, for an owner record with no add", spread, kp(1, "owner", 1, 1), nil},

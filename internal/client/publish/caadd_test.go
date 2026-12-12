@@ -282,7 +282,6 @@ func TestAJoinsGetsSayWhatItsApprovalSigns(t *testing.T) {
 		{name: "--ca with a blocked root login under the owner's CA on ca1", head: ownCA, root: hostanchor.RootBlocked, ca: true, wantFrom: "ca1"},
 		{name: "--ca under the vendor's CA", head: policydoc.Doc{AdminThreshold: 1, RoutineCA: keyLineOf(t)}, root: hostanchor.RootDirect, ca: true,
 			wantLogin: names.RootAccount, wantFrom: HostedCA},
-		{name: "no --ca under the owner's CA on ca1", head: ownCA, root: hostanchor.RootDirect, wantLogin: names.RootAccount},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

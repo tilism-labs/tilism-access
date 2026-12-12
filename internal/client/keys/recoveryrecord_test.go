@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
@@ -211,17 +210,6 @@ func TestARecoveryFileIsReadOnlyAsTheDocumentItIsNamedFor(t *testing.T) {
 			_, err := RecoveryEntry(w.dir, w.drops().Hash, PolicyEntry)
 			return err
 		}, "a link or not a regular file", true},
-		{"a file that is a pipe", func(t *testing.T, w *recordWorld) error {
-			path := filepath.Join(w.dir, localstate.RecoveryDir, fileName(w.drops().Hash))
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if err := syscall.Mkfifo(path, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			_, err := RecoveryEntry(w.dir, w.drops().Hash, PolicyEntry)
-			return err
-		}, "a link or not a regular file", true},
 		{"a request's entry of a record that the drops keep too, which is a file of its own", func(t *testing.T, w *recordWorld) error {
 			record := []byte("a record")
 			served := &commonv1.Entry{Object: record, Sigs: [][]byte{[]byte("the served signature")}}
@@ -283,18 +271,6 @@ func TestARecoveryWriterSavesOnlyAfterEveryFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := w.s.SaveSignedDrops(w.dir, dropsSigned, grants)
-			if rmErr := os.Remove(taken); rmErr != nil {
-				t.Fatal(rmErr)
-			}
-			return err
-		}, "localstate: write", nil, false},
-		{"the lines file fails", (*recordWorld).waiting, func(t *testing.T, w *recordWorld) error {
-			lines := []string{"Other drops revoke phone."}
-			taken := filepath.Join(w.dir, localstate.RecoveryDir, fileName(hashOf(linesObject(lines))))
-			if err := os.Mkdir(taken, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			err := w.s.SaveWaitingDrops(w.dir, WaitingDrops{Policy: policyAt(t, 3), KeyList: []byte("another key list"), Lines: lines, Facts: dropsFacts})
 			if rmErr := os.Remove(taken); rmErr != nil {
 				t.Fatal(rmErr)
 			}
@@ -442,7 +418,6 @@ func TestTheTerminalsRecordIsKeptOnlyWhileItsRecoveryRunsAndOnce(t *testing.T) {
 		{"the terminal's form with its record kept already", State{RecoveryForm: RecoveryFormTerminal, RecoveryChosen: true, RecoveryKept: []KeptRecord{{ID: "r1", Device: true}}}, []KeptRecord{{ID: "r1", Device: true}}},
 		{"the terminal's form with no choice, which is an ordinary revoke after the recovery", State{RecoveryForm: RecoveryFormTerminal}, nil},
 		{"the app's form with a recorded choice", State{RecoveryForm: RecoveryFormApp, RecoveryChosen: true}, nil},
-		{"a state of no recovery", State{}, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

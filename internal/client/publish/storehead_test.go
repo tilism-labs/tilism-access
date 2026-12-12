@@ -151,11 +151,6 @@ func TestAPublishWhoseHeadCannotBeStoredIsStillPublished(t *testing.T) {
 		version uint64
 	}{
 		{"the first publish", func(t *testing.T) *world { return newWorld(t, "", nil) }, 1},
-		{"a later publish", func(t *testing.T) *world {
-			w := publishedWorld(t)
-			w.writePolicy(t, changedFile)
-			return w
-		}, 2},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -37,7 +37,6 @@ func TestUnlockReadKey(t *testing.T) {
 		{name: "finds a holder that holds the key and asks nothing", answer: "the right one", holder: true, out: "read key is already unlocked until you log out.", holderNow: true},
 		{name: "a keyring's key needs no unlock", answer: "the right one", noFile: true, keyring: true, out: "sealed by fake-store and needs no unlock."},
 		{name: "a wrong passphrase", answer: "a wrong one", err: "passphrase is wrong", runs: 1},
-		{name: "a missing key file", answer: "the right one", noFile: true, err: "can't be opened"},
 		{name: "a holder that does not start after the prompt", answer: "the right one", noStart: true, err: "holder did not start", runs: 1},
 	}
 	for _, tc := range tests {

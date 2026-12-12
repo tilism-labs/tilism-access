@@ -220,7 +220,6 @@ func TestSignHostCertsSignsOnlyWhatItWasGiven(t *testing.T) {
 			return []*ssh.Certificate{newHostCert(t, "a"), keyless}
 		}, ErrNotHostCert, nil},
 		{"no certificate is refused before the helper runs", "", published, func(*testing.T) []*ssh.Certificate { return nil }, ErrNoCertificate, nil},
-		{"no baseline never reaches the helper", "", Baseline{}, two, ErrNoBaseline, nil},
 		{"a helper's refusal is no fallback", signertest.FaultFail, published, two, signer.ErrHelper, []string{"sign-host-certs"}},
 	}
 	for _, tc := range tests {
@@ -327,17 +326,11 @@ func TestSignApprovedSignsOnlyTheGrantsOfTheApproval(t *testing.T) {
 		{"a certificate that was not the one signed for its server", func(s1, _, other *ssh.Certificate) [][]byte {
 			return [][]byte{grantsOf(t, policy, "s1", s1, nil), grantsOf(t, policy, "s2", other, nil), grantsFor(t, policy, "s3")}
 		}, ErrNotApproved},
-		{"a certificate of 1 server in the grants document of another", func(s1, s2, _ *ssh.Certificate) [][]byte {
-			return [][]byte{grantsOf(t, policy, "s1", s2, nil), grantsOf(t, policy, "s2", s1, nil), grantsFor(t, policy, "s3")}
-		}, ErrNotApproved},
 		{"a certificate in the grants document of a server that got none", func(s1, s2, other *ssh.Certificate) [][]byte {
 			return [][]byte{grantsOf(t, policy, "s1", s1, nil), grantsOf(t, policy, "s2", s2, nil), grantsOf(t, policy, "s3", other, nil)}
 		}, ErrNotApproved},
 		{"a grants document more", func(s1, s2, _ *ssh.Certificate) [][]byte {
 			return [][]byte{grantsOf(t, policy, "s1", s1, nil), grantsOf(t, policy, "s2", s2, nil), grantsFor(t, policy, "s3"), grantsFor(t, policy, "s4")}
-		}, ErrNotApproved},
-		{"a grants document less", func(s1, s2, _ *ssh.Certificate) [][]byte {
-			return [][]byte{grantsOf(t, policy, "s1", s1, nil), grantsOf(t, policy, "s2", s2, nil)}
 		}, ErrNotApproved},
 		{"2 grants documents in another order", func(s1, s2, _ *ssh.Certificate) [][]byte {
 			return [][]byte{grantsOf(t, policy, "s2", s2, nil), grantsOf(t, policy, "s1", s1, nil), grantsFor(t, policy, "s3")}

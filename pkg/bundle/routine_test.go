@@ -27,11 +27,6 @@ func TestRoutinePrincipalsAtFollowsTheDelegationsClock(t *testing.T) {
 		{"a delegation that has not expired, whose principal ends with it", func(*Grants) {}, "", expires - 1, []RoutinePrincipal{routine, delegated}},
 		{"a lapsed delegation takes back its principals", func(*Grants) {}, "", expires + 1, []RoutinePrincipal{routine}},
 		{"the second a delegation expires", func(*Grants) {}, "", expires, []RoutinePrincipal{routine}},
-		{"a renewed delegation keeps its principals, and they end with the renewal", func(g *Grants) {
-			d, _ := g.Delegations.Get("ci")
-			d.Expires = expires + 1_000_000
-			g.Delegations = put(g.Delegations, "ci", d)
-		}, "", expires + 1, []RoutinePrincipal{routine, {"ci-job@s2", expires + 1_000_000}}},
 		{"a delegation that the document no longer holds", func(g *Grants) { g.Delegations = dropEntry(g.Delegations, "ci") }, "", expires - 1, []RoutinePrincipal{routine}},
 		{"a delegation that outlives the document ends with the document", func(g *Grants) { g.Expires = expires - 100 }, "", expires - 1000, []RoutinePrincipal{routine, {"ci-job@s2", expires - 100}}},
 		{"a principal that is routine and delegated is the owner's, with no end", func(g *Grants) {

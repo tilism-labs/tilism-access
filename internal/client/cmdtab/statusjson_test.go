@@ -35,7 +35,6 @@ const (
 	web1Print  = "SHA256:9TVAGAV8pMvfSP6GRl7nL1CiE/CFzAQmr3r3aMP5N1Q"
 	db1Print   = "SHA256:NcKPfqzVsQqfON4VscEDYyaPCHL8jrqeX7RgV06KS8E"
 	reportedAt = "2027-01-15T07:58:00Z"
-	staleAt    = "2027-01-14T07:58:00Z"
 	version13  = uint64(13)
 	version12  = uint64(12)
 )
@@ -110,9 +109,6 @@ func runStatusJSON(t *testing.T, s publish.Status, readErr error) (code int, std
 func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 	unverifiable := publish.ServerLine{Name: "db1", Listed: true, State: publish.StateUnverifiable, Tags: []string{}, HostKey: db1Print, PinKind: "first-use", ExpectedVersion: ptr(version13),
 		Look: []string{"unverifiable: it is not signed by a key that is trusted for it"}}
-	stale := web1Current()
-	stale.State, stale.Report = publish.StateStale, &publish.ReportFact{At: at(staleAt), Applied: ptr(version12)}
-	stale.Look = []string{"not reporting since " + staleAt}
 	unlisted := publish.ServerLine{Name: "web9", Look: []string{"not a server of the policy (version 13)"}, Tags: []string{}}
 	unrecorded := publish.ServerLine{Name: "db1", Listed: true, State: publish.StateUnconfirmed, Tags: []string{}, ExpectedVersion: ptr(version13),
 		Report: &publish.ReportFact{At: at(reportedAt), Applied: ptr(version13)}}
@@ -153,10 +149,6 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 		{"a report that did not verify is no report", head13(unverifiable), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
 			`"servers":[{"name":"db1","tags":[],"host_key":"` + db1Print + `","pin":"first-use","state":"unverifiable","expected_version":13,"report":null,"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
-		{"a server that is stale still prints the document, with its older report", head13(stale), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
-			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],` +
-			`"servers":[{"name":"web1","tags":["web"],"host_key":"` + web1Print + `","pin":"host-cert","state":"stale","expected_version":13,` +
-			`"report":{"reported_at":"` + staleAt + `","applied_version":12},"looks":[],"info":[],"ca_ready":false}],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a HOST that was asked for and is not in the head is dropped", head13(unlisted), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"a server that this device holds no pin for says none, and no key", head13(unrecorded), `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +

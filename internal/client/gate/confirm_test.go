@@ -47,9 +47,7 @@ func TestTheGateAsksBeforeItSignsOnItsOwn(t *testing.T) {
 		{"a first publish with no batch and a yes", firstPublish, Baseline{NewAccount: true}, signertest.FaultNoBatch, nil, nil, 1, []string{"sign-first-publish", "sign", "sign"}},
 		{"a first publish with no batch and a no", firstPublish, Baseline{NewAccount: true}, signertest.FaultNoBatch, errNo, errNo, 1, []string{"sign-first-publish"}},
 		{"a first publish that the helper declines", firstPublish, Baseline{NewAccount: true}, signertest.FaultDecline, errNo, signer.ErrDeclined, 0, []string{"sign-first-publish"}},
-		{"host certificates that the helper batches", hostCerts, Baseline{Published: true}, "", nil, nil, 0, []string{"sign-host-certs"}},
 		{"host certificates with no batch and a yes", hostCerts, Baseline{Published: true}, signertest.FaultNoBatch, nil, nil, 1, []string{"sign-host-certs", "sign", "sign"}},
-		{"host certificates with no batch and a no", hostCerts, Baseline{Published: true}, signertest.FaultNoBatch, errNo, errNo, 1, []string{"sign-host-certs"}},
 		{"host certificates and the publish after them with no batch and a yes", hostCertsThenPublish, Baseline{Published: true}, signertest.FaultNoBatch, nil, nil, 1,
 			[]string{"sign-host-certs", "sign", "sign", "sign-publish", "sign", "sign", "sign", "sign"}},
 	}

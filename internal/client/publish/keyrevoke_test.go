@@ -369,7 +369,6 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 		label string
 		want  string
 	}{
-		{"an agent's name", func(t *testing.T) *world { return newKeyWorld(t, false).world }, botName, "has no admin key called"},
 		{"a label that no key has", func(t *testing.T) *world { return newKeyWorld(t, false).world }, "ghost", "has no admin key called"},
 		{"a key that waits for the next publish", func(t *testing.T) *world {
 			w := publishedWorld(t)

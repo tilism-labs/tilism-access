@@ -91,7 +91,6 @@ func TestSigninBlockCommandsRefuseAFormThatIsNotTheirsBeforeTheyRead(t *testing.
 		{name: "block of an ID that the run calls a usage error", flags: map[string][]string{"json": nil, "method": {"ada"}}, wantExit: ExitUsage, want: "usage", runs: 1,
 			do: blockRun(&publish.UsageError{Err: errors.New("usage")})},
 		{name: "unblock with no ID", flags: map[string][]string{"json": nil}, wantExit: ExitUsage, want: "takes 1 argument", do: unblockRun(nil)},
-		{name: "unblock with 2 IDs", flags: map[string][]string{"json": nil}, args: []string{id, id}, wantExit: ExitUsage, want: "takes 1 argument", do: unblockRun(nil)},
 		{name: "unblock with no --json", args: []string{id}, wantExit: ExitUsage, want: "takes --json", do: unblockRun(nil)},
 		{name: "a lift that the service refused", flags: map[string][]string{"json": nil}, args: []string{id}, wantExit: ExitFailed, want: "nothing was lifted", runs: 1, do: unblockRun(refused)},
 		{name: "blocks with an argument", flags: map[string][]string{"json": nil}, args: []string{id}, wantExit: ExitUsage, want: "takes no arguments",

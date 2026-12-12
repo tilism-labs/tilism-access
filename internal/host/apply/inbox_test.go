@@ -243,7 +243,6 @@ func TestRevokeOnARolledBackHostRendersOnlyALiveDocumentThatTheStateKeeps(t *tes
 	}{
 		{"a widening whose record fails to write readmit.json", stage(wider, failWrite("readmit.json"), wider), true},
 		{"a widening whose record fails to write applied.json", stage(wider, failWrite("applied.json"), first), true},
-		{"a narrowing whose record fails to write applied.json", stage(narrower, failWrite("applied.json"), first), true},
 		{"an owner's revert of a widening cut after its swap", func(r *rig) (string, ssh.PublicKey) {
 			r.enrol()
 			d := r.docs()

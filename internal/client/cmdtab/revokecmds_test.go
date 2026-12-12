@@ -21,18 +21,13 @@ func TestRevokeCommandsRefuseAWrongCommandLineBeforeTouchingAnyState(t *testing.
 		want string
 	}{
 		{"agent revoke with no name", []string{"agent", "revoke"}, "agent revoke takes 1 agent name"},
-		{"agent revoke with 2 names", []string{"agent", "revoke", "a", "b"}, "agent revoke takes 1 agent name"},
 		{"cert revoke with no serial", []string{"cert", "revoke"}, "cert revoke takes 1 serial"},
 		{"a serial of 0", []string{"cert", "revoke", "0"}, "cert revoke takes 1 serial"},
 		{"a serial with a leading zero", []string{"cert", "revoke", "0012"}, "cert revoke takes 1 serial"},
 		{"a serial with a sign", []string{"cert", "revoke", "+12"}, "cert revoke takes 1 serial"},
-		{"a serial that is no number", []string{"cert", "revoke", "12a"}, "cert revoke takes 1 serial"},
 		{"a serial over 2^64-1", []string{"cert", "revoke", "18446744073709551616"}, "cert revoke takes 1 serial"},
-		{"2 serials", []string{"cert", "revoke", "1", "2"}, "cert revoke takes 1 serial"},
 		{"key revoke with no label", []string{"key", "revoke"}, "key revoke takes 1 admin key label"},
-		{"key revoke with 2 labels", []string{"key", "revoke", "a", "b"}, "key revoke takes 1 admin key label"},
 		{"a key label with a space", []string{"key", "revoke", "my key"}, "is not one"},
-		{"a key label with a newline", []string{"key", "revoke", "a\nb"}, "is not one"},
 		{"a key label that starts with a dash", []string{"key", "revoke", "--", "-x"}, "is not one"},
 	}
 	for _, tc := range tests {

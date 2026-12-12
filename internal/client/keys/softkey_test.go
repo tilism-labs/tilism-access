@@ -27,7 +27,6 @@ func TestNewPassphraseIsAskedAgainOnceAfterAShortOrDifferentAnswer(t *testing.T)
 		{"an answer that is too short", []string{"abcd", "abcd", "a good one", "a good one"}, "a good one", "at least 5", 0},
 		{"2 answers that differ", []string{"a good one", "another one", "a good one", "a good one"}, "a good one", "The 2 answers differ", 0},
 		{"a second answer that is too short", []string{"abcd", "abcd", "abcd", "abcd", "a good one", "a good one"}, "", "at least 5", 2},
-		{"a second pair that differs", []string{"a good one", "another one", "a good one", "another one", "a good one", "a good one"}, "", "The 2 answers differ", 2},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

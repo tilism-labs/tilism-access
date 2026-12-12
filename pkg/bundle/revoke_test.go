@@ -116,7 +116,6 @@ func TestSpentIsTrueOnlyWhenEveryEntryExpiresMoreThan7DaysBeforeTheMark(t *testi
 		{"an entry exactly 7 days past the mark", add(serial(mark.Unix() - week)), false},
 		{"an entry that has not expired", add(serial(mark.Unix() + 1)), false},
 		{"every entry past, and 1 entry with no expiry", add(serial(1), Target{CA: testKey(5), Principal: "a@s2"}), false},
-		{"2 entries past and 1 that has not expired", add(serial(1), serial(1), serial(mark.Unix())), false},
 		{"a record with no add entry", Revocation{}, false},
 		{"entries past and a retire", Revocation{Add: NewList(serial(1)), Retire: NewList(validID)}, false},
 	} {

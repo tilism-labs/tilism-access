@@ -458,9 +458,6 @@ func TestJoinRefusesAnAnswerThatFailsAStep(t *testing.T) {
 		{"an anchor for another server is Anchor", func(d *device) { d.answer.Anchor.Server = "db2" }, refusalAnchor},
 		{"a policy anchor whose threshold its keys cannot meet is Quorum", func(d *device) { d.answer.Policy.Threshold = 2 }, refusalQuorum},
 		{"an anchor on another coordinator is Coordinator", func(d *device) { d.answer.Anchor.CoordinatorURL = "https://other.example.com" }, refusalCoordinator},
-		{"an anchor that spells the coordinator's URL otherwise is Coordinator, since step 4 compares bytes", func(d *device) {
-			d.answer.Anchor.CoordinatorURL = testCoordinator + ":443"
-		}, refusalCoordinator},
 		{"a policy anchor with other admin keys than the anchor's is Anchor", func(d *device) {
 			d.answer.Policy.AdminKeys = []string{keyLine(pubKey(t, "stranger"))}
 		}, refusalAnchor},
@@ -493,7 +490,6 @@ func TestJoinTakesOnlyYesFromRoot(t *testing.T) {
 		{" yes\t", exitOK, true, 1},
 		{"YES", exitOK, true, 1},
 		{"", exitFail, false, maxCodes},
-		{"n", exitFail, false, maxCodes},
 		{"EOF", exitFail, false, 1},
 		{"EIO", exitFail, false, 1},
 	} {

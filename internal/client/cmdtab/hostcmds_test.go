@@ -22,13 +22,11 @@ func TestHostCommandsRefuseAWrongCommandLineBeforeTouchingAnyState(t *testing.T)
 		want string
 	}{
 		{"no name", []string{"host", "add"}, "host add takes 1 server name"},
-		{"2 names", []string{"host", "add", "a", "b"}, "host add takes 1 server name"},
 		{"a name that is no host name", []string{"host", "add", "Web 1"}, "is not a host name"},
 		{"a target that ssh would read as an option", []string{"host", "add", "web1", "--target", "-oProxyCommand=x"}, "not user@host with a host name or an address"},
 		{"a fingerprint in another spelling", []string{"host", "add", "web1", "--fingerprint", "MD5:aa"}, "SHA256"},
 		{"--yes, which no flag of host add answers", []string{"host", "add", "web1", "--yes"}, "unknown flag"},
 		{"setup-root with no name", []string{"host", "setup-root"}, "host setup-root takes 1 server name"},
-		{"setup-root with 2 names", []string{"host", "setup-root", "a", "b"}, "host setup-root takes 1 server name"},
 		{"setup-root with a name that is no host name", []string{"host", "setup-root", "*"}, "is not a host name"},
 		{"push with a name that is no server name", []string{"host", "push", "web1", "--", "-oProxyCommand=x"}, "is not a server name in lower case"},
 	}

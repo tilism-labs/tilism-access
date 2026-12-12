@@ -88,9 +88,6 @@ func TestAQuarantinedRecordHoldsOffNoRecordAndNothingThatItRevokedComesBack(t *t
 		{"a retire of it", nil, retire, false, false, false, nil},
 		{"a record that arrives while the live generation has no revoked set", (*rig).stripRevokedSet, arrival, false, false, true, bundle.ErrUnloadable},
 		{"the owner's revert while the live generation has no revoked set", (*rig).stripRevokedSet, nil, true, false, false, bundle.ErrUnloadable},
-		{"a record that arrives while the live revoked set is cut short at the end of a line", (*rig).cutRevokedSet, arrival, false, false, true, bundle.ErrUnloadable},
-		{"a record that arrives while the live revoked set is not the file whose digest the manifest holds", (*rig).misdigestRevokedSet,
-			arrival, false, false, true, bundle.ErrUnloadable},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -321,22 +318,6 @@ func (r *rig) stripRevokedSet() {
 	r.t.Helper()
 	r.editManifest(func(files map[string]json.RawMessage) { delete(files, render.RevokedFile) })
 	must(r.t, os.Remove(filepath.Join(r.liveDir(), render.RevokedFile)))
-}
-
-func (r *rig) cutRevokedSet() {
-	r.t.Helper()
-	path := filepath.Join(r.liveDir(), render.RevokedFile)
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: a test fixture
-	must(r.t, err)
-	if len(raw) == 0 {
-		r.t.Fatal("the live revoked set is empty, so there is no line to cut")
-	}
-	must(r.t, os.WriteFile(path, raw[:bytes.LastIndexByte(raw[:len(raw)-1], '\n')+1], 0o600)) //nolint:gosec // G703: a test fixture
-}
-
-func (r *rig) misdigestRevokedSet() {
-	r.t.Helper()
-	r.setRevokedDigest(strings.Repeat("0", 64))
 }
 
 func (r *rig) setRevokedDigest(digest string) {

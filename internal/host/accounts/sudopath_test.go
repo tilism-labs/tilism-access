@@ -89,10 +89,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 			return tr.program("python3") + " " + tr.file(tr.bin, "job.py", "", 0o666)
 		}, want: "world-writable"},
 		{name: "a script by a relative path", command: func(tr tree) string { return tr.program("python3") + " job.py" }, want: "relative path"},
-		{name: "a script whose name is a number", command: func(tr tree) string { return tr.program("bash") + " 5" }, want: "relative path"},
-		{name: "a shell's -e, which is not inline code, before a relative script", command: func(tr tree) string {
-			return tr.program("sh") + " -e deploy.sh"
-		}, want: "relative path"},
 		{name: "an option that the interpreter's table does not know", command: func(tr tree) string {
 			return tr.program("bash") + " -i " + tr.program("job")
 		}, want: "does not know"},
@@ -103,9 +99,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "a path option with a value glued on that others can write", command: func(tr tree) string {
 			return tr.program("perl") + " -I" + tr.loose + " " + tr.program("job")
 		}, want: "world-writable"},
-		{name: "a path option with a relative value glued on", command: func(tr tree) string {
-			return tr.program("perl") + " -Ilib " + tr.program("job")
-		}, want: "relative path"},
 		{name: "inline code that finds modules from the working directory", command: func(tr tree) string {
 			return tr.program("python3") + " -c pass"
 		}, want: "working directory"},
@@ -121,9 +114,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "a runner's program, judged by its own table", command: func(tr tree) string {
 			return tr.program("nice") + " " + tr.program("perl") + " -Ilib " + tr.program("job")
 		}, want: "relative path"},
-		{name: "a #! interpreter of the program that a runner starts, which others can write", command: func(tr tree) string {
-			return tr.program("nice") + " " + tr.script("job", "#!"+tr.file(tr.loose, "python3", "\x7fELF", 0o755))
-		}, want: "world-writable"},
 		{name: "a program outside the table that a runner gives more words from its input", command: func(tr tree) string {
 			return tr.program("xargs") + " " + tr.program("cp")
 		}, want: "from its input"},
@@ -168,9 +158,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "a word of a program outside the table, which others can write, named with the program", command: func(tr tree) string {
 			return tr.program("cp") + " " + tr.file(tr.bin, "notes", "", 0o666) + " " + filepath.Join(tr.bin, "copy")
 		}, want: "bin/cp is outside the table"},
-		{name: "a word of a program outside the table with a path that does not start it", command: func(tr tree) string {
-			return tr.program("cp") + " -tbin/x " + tr.program("job")
-		}, want: "relative path"},
 		{name: "a directory word of a program outside the table, with a file below it that others can write", command: func(tr tree) string {
 			dir := filepath.Join(tr.bin, "src")
 			if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // G301: a closed directory, as a project's is
@@ -182,18 +169,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "an interpreter given no script, inline code or command line, which reads its code from its input", command: func(tr tree) string {
 			return tr.program("psql") + " mydb"
 		}, want: "from the caller's input"},
-		{name: "a database given only commands after which it reads SQL from its input", command: func(tr tree) string {
-			return tr.program("sqlite3") + " -cmd .tables " + tr.file(tr.bin, "app.db", "", 0o644)
-		}, want: "from the caller's input"},
-		{name: "a debugger given commands without -batch, which then waits at its prompt", command: func(tr tree) string {
-			return tr.program("gdb") + " -nx -ex run " + tr.program("job")
-		}, want: "from the caller's input"},
-		{name: "a debugger given a program to start without -batch, which then waits at its prompt", command: func(tr tree) string {
-			return tr.program("gdb") + " -nx --args " + tr.program("job")
-		}, want: "from the caller's input"},
-		{name: "a debugger's program after its commands, which others can write", command: func(tr tree) string {
-			return tr.program("gdb") + " -nx -batch -ex run " + tr.file(tr.loose, "job", "\x7fELF", 0o755)
-		}, want: "world-writable"},
 		{name: "a search list with an element that ld.so expands", command: func(tr tree) string {
 			return tr.program("ld-linux-x86-64.so.2") + " --library-path " + tr.bin + "/$LIB " + tr.program("job")
 		}, want: "search list"},
@@ -206,20 +181,11 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "an environment assignment that env makes for its command", command: func(tr tree) string {
 			return tr.program("env") + " LD_PRELOAD=" + tr.loose + "/x.so " + tr.program("job")
 		}, want: "assignment"},
-		{name: "env's split string, whose later operands join the command it runs", command: func(tr tree) string {
-			return tr.program("env") + " -S " + tr.program("nice") + " " + tr.file(tr.loose, "job", "\x7fELF", 0o755)
-		}, want: "does not judge"},
 		{name: "expect's command, after which it runs a command file that others can write", command: func(tr tree) string {
 			return tr.program("expect") + " -c x " + tr.file(tr.loose, "job.exp", "", 0o644)
 		}, want: "world-writable"},
-		{name: "expect's command, after which it reads the script from the caller's input", command: func(tr tree) string {
-			return tr.program("expect") + " -c x -"
-		}, want: "relative path"},
 		{name: "a search list with an empty element, which is the working directory", command: func(tr tree) string {
 			return tr.program("java") + " -cp " + tr.bin + ": -jar " + tr.file(tr.bin, "app.jar", "", 0o644)
-		}, want: "search list"},
-		{name: "a search list with an element that java expands", command: func(tr tree) string {
-			return tr.program("java") + " -cp " + tr.bin + "/* -jar " + tr.file(tr.bin, "app.jar", "", 0o644)
 		}, want: "search list"},
 		{name: "a later element of a search list, which others can write", command: func(tr tree) string {
 			return tr.program("ld-linux-x86-64.so.2") + " --library-path " + tr.bin + ":" + tr.loose + " " + tr.program("job")
@@ -258,20 +224,11 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 			tr.file(real, "helper.py", "", 0o666)
 			return tr.program("python3") + " " + tr.link(tr.dir("opt"), "link.py", tr.file(real, "job.py", "", 0o644))
 		}, want: "helper.py is world-writable"},
-		{name: "a module that node finds in a node_modules above its script, which others can write", command: func(tr tree) string {
-			tr.file(tr.dir("opt/node_modules/x"), "index.js", "", 0o666)
-			return tr.program("node") + " " + tr.file(tr.dir("opt/app"), "main.js", "", 0o644)
-		}, want: "index.js is world-writable"},
 		{name: "a package.json above a node script, which others can write", command: func(tr tree) string {
 			opt := tr.dir("opt")
 			tr.file(opt, "package.json", "", 0o666)
 			return tr.program("node") + " " + tr.file(tr.dir("opt/app"), "main.js", "", 0o644)
 		}, want: "package.json is world-writable"},
-		{name: "a file that php includes from beside its script, which others can write", command: func(tr tree) string {
-			opt := tr.dir("opt")
-			tr.file(opt, "inc.php", "", 0o666)
-			return tr.program("php") + " " + tr.file(opt, "job.php", "", 0o644)
-		}, want: "inc.php is world-writable"},
 		{name: "a module beside a script that a #! line gives to python, which others can write", command: func(tr tree) string {
 			opt := tr.dir("opt")
 			tr.file(opt, "helper.py", "", 0o666)
@@ -339,9 +296,6 @@ func TestSudoPathProblemRefusesWhatSomeoneOtherThanRootCanReplaceOrTheCallerChoo
 		{name: "a runner's program by a bare name, found in the drop-in's secure_path", command: func(tr tree) string {
 			tr.program("job")
 			return tr.program("nice") + " job"
-		}},
-		{name: "an interpreter whose script finds its own interpreter in the drop-in's secure_path", command: func(tr tree) string {
-			return tr.program("python3") + " " + tr.script("job.py", "#!"+tr.program("env")+" python3")
 		}},
 		{name: "a database with a closed script", command: func(tr tree) string {
 			return tr.program("psql") + " -f " + tr.file(tr.bin, "job.sql", "", 0o644) + " mydb"

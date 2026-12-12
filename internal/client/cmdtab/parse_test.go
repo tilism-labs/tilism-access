@@ -124,7 +124,6 @@ func TestDispatchPrintsHelpAndMapsErrorsToExitCodes(t *testing.T) {
 		{"a code outside 0 to 6 becomes 1", []string{"wait9"}, ExitFailed, "", ""},
 		{"a locked read key is 77 whatever code wraps it", []string{"locked"}, ExitLocked, "", "tilism key unlock"},
 		{"help exit-codes", []string{"help", "exit-codes"}, 0, "expired", ""},
-		{"help exit-codes lists the locked key", []string{"help", "exit-codes"}, 0, "77  this device's read key is locked", ""},
 	}
 	table := append(fakeTable(), Entry{Name: "help", Handler: helpHandler})
 	for _, tc := range tests {

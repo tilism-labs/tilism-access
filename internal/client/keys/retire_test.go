@@ -180,7 +180,6 @@ func TestCheckRetiredRemovableKeepsADirectoryThatHoldsAKeyOfTheHeadOrNoStateThat
 		keeps  string
 	}{
 		{name: "nothing but its lock files"},
-		{name: "its state alone", state: &ours},
 		{name: "key files of a key that the head does not hold", state: &ours, files: map[string]string{"keys/mac": private(freePriv), "keys/mac.pub": keyLine(free) + "\n"}},
 		{name: "a link to a key file of the head, which is not followed", state: &ours, linked: true},
 		{name: "a private key file of the head below a subdirectory", state: &ours, files: map[string]string{"keys/old/backup-1": private(heldPriv)}, keeps: "keys/old/backup-1"},

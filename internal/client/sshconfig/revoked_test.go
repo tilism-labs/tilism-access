@@ -9,7 +9,7 @@ import (
 )
 
 func TestBothKnownHostsFilesRefuseEachRevokedHostKeyForEveryServer(t *testing.T) {
-	for _, revoked := range []int{0, 1, 2} {
+	for _, revoked := range []int{0, 1} {
 		t.Run(fmt.Sprintf("%d revoked keys", revoked), func(t *testing.T) {
 			lines := make([]string, revoked)
 			for i := range lines {

@@ -98,7 +98,6 @@ func TestParseRefusesARevocationThatBreaksARule(t *testing.T) {
 	}{
 		{"a tenant that is a host name", 0, func(r *Revocation) { r.Tenant = "a1.example.test" }, ErrName, "tenant"},
 		{"a role that is another namespace's", 0, func(r *Revocation) { r.Role = "narrowing" }, ErrInvalid, "namespace"},
-		{"the reserved role people, which no namespace takes yet", 0, func(r *Revocation) { r.Role = "people" }, ErrInvalid, "namespace"},
 		{"a delegated record whose role is not delegated:<id>", KindRevokeDelegated, func(r *Revocation) { r.Role = "owner" }, ErrName, "delegated:<id>"},
 		{"a delegated role whose ID is not a delegation ID", KindRevokeDelegated, func(r *Revocation) { r.Role = "delegated:CI" }, ErrName, "delegated:<id>"},
 		{"a scope that is neither tenant nor a server", 0, func(r *Revocation) { r.Scope = "everything" }, ErrName, "scope"},

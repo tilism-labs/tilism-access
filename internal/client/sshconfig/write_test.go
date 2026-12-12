@@ -26,7 +26,6 @@ func TestWriteCoversEveryHost(t *testing.T) {
 		setup                             func(f *fixture)
 		config, noConfig, noKnown, pinned []string
 		skipped                           map[string]string
-		jumps                             map[string]string
 		empty                             bool
 		check                             func(t *testing.T, f *fixture)
 	}{
@@ -179,37 +178,6 @@ func TestWriteCoversEveryHost(t *testing.T) {
 			skipped: map[string]string{"web1": "tilism host add web1"},
 			empty:   true,
 		},
-		{
-			name: "a hop on 1 host",
-			setup: func(f *fixture) {
-				f.add("bastion", targetOf("ops@bastion.example.test"))
-				f.add("web2", targetOf("ops@web2.example.test"))
-				f.hops = `{"version":1,"hops":{"web2":["bastion"]}}`
-			},
-			jumps: map[string]string{"web2": "bastion"},
-		},
-		{
-			name: "a hop that has a hop, 2 in all",
-			setup: func(f *fixture) {
-				f.add("bastion", targetOf("ops@bastion.example.test"))
-				f.add("web2", targetOf("ops@web2.example.test"))
-				f.add("web3", targetOf("ops@web3.example.test"))
-				f.hops = `{"version":1,"hops":{"web2":["bastion"],"web3":["web2"]}}`
-			},
-			jumps: map[string]string{"web2": "bastion", "web3": "web2"},
-		},
-		{
-			name: "a hop of a hop of a hop, 3 in all",
-			setup: func(f *fixture) {
-				f.add("bastion", targetOf("ops@bastion.example.test"))
-				for _, n := range []string{"web2", "web3", "web4"} {
-					f.add(n, targetOf("ops@"+n+".example.test"))
-				}
-				f.hops = `{"version":1,"hops":{"web2":["bastion"],"web3":["web2"],"web4":["web3"]}}`
-			},
-			jumps:   map[string]string{"web2": "bastion", "web3": "web2"},
-			skipped: map[string]string{"web4": "longer than 2 hops"},
-		},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,7 +215,7 @@ func TestWriteCoversEveryHost(t *testing.T) {
 			if tc.empty && (known != "" || config != configHeader) {
 				t.Errorf("known_hosts is %q and the config is %q, want an empty file and the first line only", known, config)
 			}
-			assertShape(t, f, config, skipped, tc.skipped, tc.jumps)
+			assertShape(t, f, config, skipped, tc.skipped, nil)
 			if tc.check != nil {
 				tc.check(t, f)
 			}

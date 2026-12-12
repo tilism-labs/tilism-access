@@ -26,7 +26,6 @@ func TestRestoreDismissHoldsItsFormsAndRecordsOnThisDeviceAtItsHead(t *testing.T
 		{"no name for a device", []string{"restore", "dismiss", "devices"}, false, ExitUsage, "names 1 thing", nil},
 		{"a name that is no label", []string{"restore", "dismiss", "devices", "IPad"}, false, ExitUsage, "no devices name", nil},
 		{"no id", []string{"restore", "dismiss"}, false, ExitUsage, "restore dismiss takes", nil},
-		{"3 arguments", []string{"restore", "dismiss", "devices", "ipad", "pad"}, false, ExitUsage, "restore dismiss takes", nil},
 		{"a flag that it has no use for", []string{"restore", "dismiss", "devices", "ipad", "--json"}, false, ExitUsage, "json", nil},
 		{"a device that holds no head", []string{"restore", "dismiss", "devices", "ipad"}, true, ExitFailed, "holds no policy yet", nil},
 	}

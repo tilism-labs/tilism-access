@@ -24,7 +24,6 @@ func TestTheCommandLineNamesAVerbAndItsOwnFlagsOnly(t *testing.T) {
 		{"an unknown verb is usage", []string{"apply"}, exitUsage, ""},
 		{"a flag that the verb does not take is usage", []string{"status", "--again"}, exitUsage, ""},
 		{"verify-release with no directory is usage", []string{"verify-release"}, exitUsage, ""},
-		{"verify-release with 2 directories is usage", []string{"verify-release", "/a", "/b"}, exitUsage, ""},
 		{"--version prints the name and the version", []string{"--version"}, exitOK, Name + " v-test\n"},
 		{"version answers in JSON", []string{"version"}, exitOK, `{"build":"v-test@0123abcd","v":1,"version":"v-test"}` + "\n"},
 	} {

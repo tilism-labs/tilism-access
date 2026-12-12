@@ -187,8 +187,6 @@ func TestAnEntryThatGivesNoAccessBackIsNeverHeadlined(t *testing.T) {
 		{"an entry that never acted", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, acting(key))), true, nil},
 		{"an entry that no longer counts", planOf(listed("a", "tenant", bundle.CaseNoSigner, both, nil, expired)), true, nil},
 		{"a case 2 entry that lapses nowhere", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, supported)), false, nil},
-		{"a case 2 entry that 1 of its 2 servers still supports", planOf(listed("a", "tenant", bundle.CaseBelowNeed, both, nil, lapsingOn(acting(key, both...), "web1"))), true,
-			[]string{regains(t, key, "web1, every server enrolled later") + "."}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

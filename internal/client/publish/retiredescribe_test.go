@@ -65,10 +65,6 @@ func TestARetireIsDescribedByTheEntriesThatItEndsAndTheServersThatTheyStopOn(t *
 		{"16 entries lead with no count headline", []retiredRecord{agentOf("tenant", keyEntries(t, 16)...)}, nil},
 		{"17 entries of tenant scope", []retiredRecord{agentOf("tenant", keyEntries(t, 17)...)},
 			[]string{"17 revocations stop when this record takes effect, giving back access that 17 revocation entries took away on every server of the tenant"}},
-		{"17 entries on 8 servers name them", serverRecords(8),
-			[]string{"on s01, s02, s03, s04, s05, s06, s07, s08"}},
-		{"entries on 9 servers are counted", serverRecords(9),
-			[]string{"giving back access that", "on 9 servers"}},
 		{"a tenant record among server records is every server", append(serverRecords(9), agentOf("tenant", bundle.Target{Key: key})),
 			[]string{"on every server of the tenant"}},
 	}

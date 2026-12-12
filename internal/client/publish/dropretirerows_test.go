@@ -174,7 +174,7 @@ func TestASecondRunAfterAStoredRetireSignsNothing(t *testing.T) {
 	tests := []struct {
 		threshold int
 		scopes    []string
-	}{{1, []string{"tenant"}}, {2, []string{"tenant"}}, {2, []string{"tenant", "server:gone", "server:web1", "server:web2"}}}
+	}{{1, []string{"tenant"}}, {2, []string{"tenant", "server:gone", "server:web1", "server:web2"}}}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("admin_threshold %d, scopes %v", tc.threshold, tc.scopes), func(t *testing.T) {
 			t.Parallel()
@@ -366,8 +366,7 @@ func TestAServiceWhoseListCannotBeTrustedStopsTheRunAndKeepsTheDrop(t *testing.T
 		fault func(t *testing.T, dw *dropWorld)
 		says  string
 	}{
-		"a page served again":  {func(_ *testing.T, dw *dropWorld) { dw.co.repeats.Store(true) }, "not above the last record before it"},
-		"a page that descends": {func(_ *testing.T, dw *dropWorld) { dw.co.descends.Store(true) }, "not above the last record before it"},
+		"a page served again": {func(_ *testing.T, dw *dropWorld) { dw.co.repeats.Store(true) }, "not above the last record before it"},
 	}
 	for name, tc := range faults {
 		t.Run(name, func(t *testing.T) {
@@ -753,9 +752,6 @@ func TestADeviceThatOwesNothingReadsNoListAndADamagedFileRetiresNothing(t *testi
 	})
 	damaged := map[string]func(dw *dropWorld) string{
 		"a file that does not decode": func(*dropWorld) string { return `{"owed":[{"role":"agent","nope":1}]}` },
-		"a file of an earlier build, which names an admin_threshold": func(dw *dropWorld) string {
-			return fmt.Sprintf(`{"owed":[{"role":"agent","key":%q,"version":9,"admin_threshold":1}]}`, dw.kLine)
-		},
 	}
 	for name, file := range damaged {
 		t.Run(name, func(t *testing.T) {

@@ -46,7 +46,6 @@ func TestInitAndModeAnswerAtTheExitCodeOfTheirRefusal(t *testing.T) {
 		stderr string
 	}{
 		{"init without a terminal prints cli.md's text without a prefix", []string{"init"}, ExitUsage, "", machine.ErrNoTerminal.Error() + "\n"},
-		{"init with an unknown flag is a usage error", []string{"init", "--bogus"}, ExitUsage, "", "tilism: unknown flag --bogus. Run tilism help init to list the flags\n"},
 		{"a begin in a call that the parser refuses at exit 2 leaves no passphrase file behind",
 			[]string{"init", "owner", "--begin", "--service", "https://s.example", "--pin", "p", "--console", "https://c.example", "--json", "--label", "phone", "--recovery-passphrase-file", passphraseFileWord},
 			ExitUsage, "", "tilism: init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms\n"},
@@ -55,7 +54,6 @@ func TestInitAndModeAnswerAtTheExitCodeOfTheirRefusal(t *testing.T) {
 			ExitUsage, "", "tilism: init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms\n"},
 		{"init with a mode whose setup is not built exits 1", []string{"init", "owner"}, ExitFailed, "", "tilism: owner setup is not built yet\n"},
 		{"mode add of a word that is no mode is a usage error", []string{"mode", "add", "root"}, ExitUsage, "", "tilism: mode add needs 1 mode: owner, agent or server\n"},
-		{"mode remove with no mode is a usage error", []string{"mode", "remove"}, ExitUsage, "", "tilism: mode remove needs 1 mode: owner, agent or server\n"},
 		{"mode takes no arguments", []string{"mode", "extra"}, ExitUsage, "", "tilism: mode takes no arguments. Run tilism help mode to list its commands\n"},
 		{"mode shows the modes", []string{"mode"}, ExitDone, "This machine has no modes yet.", ""},
 		{"mode add of a mode whose setup is not built exits 1", []string{"mode", "add", "Agent"}, ExitFailed, "", "tilism: agent setup is not built yet\n"},

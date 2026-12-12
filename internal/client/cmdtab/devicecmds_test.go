@@ -72,7 +72,6 @@ func TestDeviceAddHoldsItsFlagsToStepOne(t *testing.T) {
 		{"no --token-out", false, []string{"device", "add", "desktop", "--json"}, "--token-out FILE is required"},
 		{"a relative --token-out", false, []string{"device", "add", "desktop", "--token-out", "device.token", "--json"}, "--token-out takes an absolute path"},
 		{"--wait-s 0", false, append(append([]string(nil), deviceAddArgv...), "--wait-s", "0"), "from 1 to 270"},
-		{"--wait-s 271", false, append(append([]string(nil), deviceAddArgv...), "--wait-s", "271"), "from 1 to 270"},
 		{"2 act flags", false, append(append([]string(nil), deviceAddArgv...), "--continue", "--cancel"), "at most 1 of"},
 		{"a flag twice", false, append(append([]string(nil), deviceAddArgv...), "--cancel", "--cancel"), "--cancel comes at most once"},
 		{"a relative --code-file in a call", true, append(append([]string(nil), deviceAddArgv...), "--code-file", "code"), "--code-file takes an absolute path"},

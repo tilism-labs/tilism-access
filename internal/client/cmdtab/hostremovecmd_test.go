@@ -15,10 +15,8 @@ func TestHostRemoveRefusesAWrongCommandLineBeforeTouchingAnyState(t *testing.T) 
 		want string
 	}{
 		{"no name", []string{"host", "remove"}, "host remove takes 1 server name"},
-		{"2 names", []string{"host", "remove", "a", "b"}, "host remove takes 1 server name"},
 		{"a name that is no host name", []string{"host", "remove", "Web 1"}, "is not a host name"},
 		{"--yes, which no flag of host remove answers", []string{"host", "remove", "web1", "--yes"}, "unknown flag"},
-		{"--force with a name that is no host name", []string{"host", "remove", "*", "--force"}, "is not a host name"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

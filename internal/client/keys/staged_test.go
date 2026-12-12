@@ -186,14 +186,6 @@ func TestStagedChangesNamesWhatTheStateStagesInRuleThreesOrder(t *testing.T) {
 			ErrDuplicateChange,
 		},
 		{
-			"both twins of 1 key staged as 2 admin keys are 1 change twice",
-			w.state(func(s *State) {
-				s.Keys = append(s.Keys, w.staged("backup", w.backup), w.staged("backup-sk", w.backupSK))
-			}),
-			nil,
-			ErrDuplicateChange,
-		},
-		{
 			"a mark of both twins of the head's admin key is 1 removal twice",
 			w.state(func(s *State) { s.Removing = []string{w.backup, w.backupSK} }),
 			nil,

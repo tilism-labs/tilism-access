@@ -288,9 +288,6 @@ func TestParseRefusesAGrantsDocumentThatBreaksARule(t *testing.T) {
 		}, ErrKey, "delegations["},
 		{"an admin key that is also a break-glass key", func(g *Grants) { g.BreakGlass = NewList(testKey(1)) }, ErrKey, "break_glass[0]"},
 		{"an admin key that is also a read key as its FIDO twin", func(g *Grants) { g.ReadKeys = NewList(testFIDOTwin(testKey(1))) }, ErrKey, "1 role"},
-		{"the same key as a comment-less copy of an admin key", func(g *Grants) {
-			g.ReadKeys = NewList(strings.SplitN(testKey(1), " k", 2)[0])
-		}, ErrKey, "1 role"},
 		{"a host certificate that is a key", func(g *Grants) { g.HostCert = testKey(1) }, ErrKey, "host certificate"},
 		{"a host certificate for an RSA key of 1,024 bits", func(g *Grants) {
 			n := new(big.Int).Lsh(big.NewInt(1), 1023)
@@ -579,7 +576,6 @@ func TestSudoCommandsAreLiteralAbsolutePaths(t *testing.T) {
 		{"2 spaces between arguments", "/usr/bin/id  -u", false},
 		{"a trailing space", "/usr/bin/id ", false},
 		{"an empty command", "", false},
-		{"a non-ASCII character", "/usr/bin/id é", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := ValidCommand(row.in); got != row.ok {

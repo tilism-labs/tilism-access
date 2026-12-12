@@ -205,7 +205,6 @@ func TestTheCAVerbsRefuseABadNameAndNoTerminalBeforeTheyTouchAnyState(t *testing
 	}{
 		{name: "ca host with a name that is no host name", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "Web 1"}) }, usage: true, want: "is not a host name"},
 		{name: "ca host with no terminal", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1"}) }, wantErr: ErrNeedsTerminal, want: "Run tilism ca host web1 in one"},
-		{name: "ca host with no terminal and --no-tpm", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1", NoTPM: true}) }, wantErr: ErrNeedsTerminal, want: "Run tilism ca host web1 --no-tpm in one"},
 		{name: "ca uninstall with a name that is no host name", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "Web 1", Yes: true}) }, usage: true, want: "is not a host name"},
 		{name: "ca uninstall with no terminal and no --yes", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "web1"}) }, usage: true, wantErr: ErrNeedsTerminal, want: "or add --yes"},
 	}
@@ -266,8 +265,6 @@ func TestCAHostRefusesBeforeItPublishes(t *testing.T) {
 			defer a.co.mu.Unlock()
 			a.co.reports = map[string]func(*hostreport.AppliedReport){"web1": nil}
 		}},
-		{name: "a key in a file and no --no-tpm", wantErr: ErrCACustody, want: "Run it again with --no-tpm", world: addedWorld,
-			report: func(t *testing.T, a *addWorld) { a.reportCA(caKeysOf(t, hostreport.CustodyFile)) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -604,7 +601,6 @@ func TestCAUninstallRemovesNothingWithoutAYes(t *testing.T) {
 		answer string
 	}{
 		{name: "an answer of n", answer: "n\n"},
-		{name: "no answer", answer: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

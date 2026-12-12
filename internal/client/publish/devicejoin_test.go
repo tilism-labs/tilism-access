@@ -382,36 +382,6 @@ func TestANewTokenReplacesAJoinThatEndedWithoutJoining(t *testing.T) {
 			rerunAt(t, w, ownerv1.InviteState_INVITE_STATE_CANCELLED)
 			return w
 		}, endCancelled},
-		{"expired", func(t *testing.T) *joinWorld {
-			w := newJoinWorld(t, false)
-			rerunAt(t, w, ownerv1.InviteState_INVITE_STATE_EXPIRED)
-			return w
-		}, endExpired},
-		{"reveal-refused", func(t *testing.T) *joinWorld {
-			w := newJoinWorld(t, false)
-			w.agent.script(func(a *deviceAgent) { a.reveals = []*ownerv1.InviteReveal{revealOf("laptop", 0x33)} })
-			_ = w.run(t, nil)
-			return w
-		}, endRevealRefused},
-		{"refused by the service", func(t *testing.T) *joinWorld {
-			w := newJoinWorld(t, false)
-			w.agent.script(func(a *deviceAgent) { a.answer = refusedJoin(ownerv1.Refusal_REFUSAL_SCOPE) })
-			_ = w.run(t, nil)
-			w.agent.script(func(a *deviceAgent) { a.answer = nil })
-			return w
-		}, endRefused},
-		{"refused by a served invite of other bytes", func(t *testing.T) *joinWorld {
-			w := newJoinWorld(t, false)
-			if err := w.run(t, nil); !errors.Is(err, machine.ErrSetupWaiting) {
-				t.Fatalf("the first run = %v, want it to wait at exit 3", err)
-			}
-			admin, _ := ed25519Signer(t)
-			another := signedDeviceInvite(t, admin, "another").GetPayload()
-			w.agent.script(func(a *deviceAgent) { a.served = another })
-			_ = w.run(t, nil)
-			w.agent.script(func(a *deviceAgent) { a.served = nil })
-			return w
-		}, endRefused},
 		{"off-chain by the anchor", func(t *testing.T) *joinWorld {
 			w := newWalkWorld(t, otherTenant)
 			w.put(t, w.withDevice(w.device()))

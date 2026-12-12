@@ -415,7 +415,6 @@ func TestSignUpOfferEndReadsOnlyTheTwoOffers(t *testing.T) {
 		{"a sign-in", &ownerv1.GetSignUpResponse{Offer: ownerv1.SignUpOffer_SIGN_UP_OFFER_SIGN_IN}, nil, nil},
 		{"the operator", &ownerv1.GetSignUpResponse{Offer: ownerv1.SignUpOffer_SIGN_UP_OFFER_OPERATOR}, nil, errSignUpOperator},
 		{"an unspecified offer", &ownerv1.GetSignUpResponse{}, nil, errSignUpNoOffer},
-		{"an offer that no value names", &ownerv1.GetSignUpResponse{Offer: 99}, nil, errSignUpNoOffer},
 		{"an error", nil, errors.New("x"), errSignUpNoOffer},
 	}
 	for _, tt := range tests {

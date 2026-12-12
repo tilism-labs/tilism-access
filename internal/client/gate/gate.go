@@ -266,9 +266,10 @@ func (g *Gate) OpenSeal(seal []byte, inviteKey string) ([]byte, error) {
 	return signer.OpenSeal(g.signer, seal, inviteKey)
 }
 
-// RegisterCert allows 1 signature of tbs, the to-be-signed bytes of a certificate, and refuses bytes that do not begin
-// with a certificate key type with [ErrNotCertificate]. tbs is cloned once, and the clone is both what is checked and what
-// is registered, so a caller that edits tbs meanwhile cannot register unchecked bytes.
+// RegisterCert allows 1 signature of tbs, the to-be-signed bytes of a certificate, by [Gate.Sign]; a second signature
+// needs a second registration. Bytes that do not begin with a certificate key type, such as an SSHSIG preimage or empty
+// bytes, are refused with [ErrNotCertificate]. tbs is cloned once, so a caller that edits tbs meanwhile cannot register
+// bytes that were not checked.
 func (g *Gate) RegisterCert(tbs []byte) error {
 	tbs = bytes.Clone(tbs)
 	if !startsAsCertificate(tbs) {

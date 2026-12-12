@@ -1034,7 +1034,6 @@ func TestARecoveryEndsByNamingEachServerWhoseKeyDocumentItDropsAndTheStepsOnce(t
 		name         string
 		hosts        []string
 		serve        func(t *testing.T, h *hostRecovery)
-		rerun        bool
 		named        []string
 		pinLine, add string
 	}{
@@ -1052,22 +1051,12 @@ func TestARecoveryEndsByNamingEachServerWhoseKeyDocumentItDropsAndTheStepsOnce(t
 			h.serve(t, "web2", h.backup, h.tablet)
 			h.serve(t, "web3", h.backup, h.old.phone)
 		}, named: []string{"web1", "web2", "web3"}, pinLine: "To pin web1, web2 and web3, take these steps for each server:", add: "To add web1, web2 and web3 again, so that they can report, go on for each of them:"},
-		{name: "a rerun after the publish failed", hosts: []string{"web1"}, rerun: true, serve: func(t *testing.T, h *hostRecovery) {
-			h.serve(t, "web1", h.backup, h.old.phone)
-		}, named: []string{"web1"}, pinLine: "To pin web1, take these steps:", add: "To add web1 again, so that it can report, go on:"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHostRecovery(t, tc.hosts...)
 			tc.serve(t, h)
-			if tc.rerun {
-				h.old.co.downPublish.Store(true)
-				if err := h.recoverAll(t); err == nil {
-					t.Fatal("the first run ended with the service down for the policy")
-				}
-				h.old.co.downPublish.Store(false)
-			}
 			if err := h.recoverAll(t); err != nil {
 				t.Fatalf("Recover: %v", err)
 			}

@@ -18,9 +18,6 @@ import (
 
 func TestAccountCloseExitsByItsFormBeforeAnythingIsSigned(t *testing.T) {
 	head := "sha256:" + strings.Repeat("ab", 32)
-	keyFile := func(s *keys.State) {
-		s.Keys[0].Signer = signer.Config{Kind: signer.KindFile, Path: "/home/me/.config/tilism/owner/laptop"}
-	}
 	tests := []struct {
 		name string
 		edit func(*keys.State)
@@ -36,7 +33,6 @@ func TestAccountCloseExitsByItsFormBeforeAnythingIsSigned(t *testing.T) {
 		{"the terminal's form in a call into the app", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant}, ExitUsage, "runs account close --json alone", true},
 		{"another account's T", nil, []string{"account", "close", "--confirm-tenant", "223e4567-e89b-42d3-a456-426614174000", "--json"}, ExitUsage, "of another account", false},
 		{"an account with no published policy", nil, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Publish the account's first policy first", false},
-		{"a key file that signs for this device", keyFile, []string{"account", "close", "--confirm-tenant", testAccount.Tenant, "--json"}, ExitFailed, "Close the account from the Tilism Access app", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

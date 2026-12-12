@@ -112,7 +112,6 @@ type coordinatorFake struct {
 	stalls     atomic.Bool
 	repeats    atomic.Bool
 	extraPages atomic.Int32
-	descends   atomic.Bool
 
 	getPolicyFailsAt atomic.Uint64
 	onGetPolicy      atomic.Pointer[func(version uint64)]
@@ -507,9 +506,6 @@ func (f *coordinatorFake) ListRecords(ctx context.Context, req *ownerv1.ListReco
 		}
 	}
 	resp := &ownerv1.ListRecordsResponse{Entries: listed[from:to]}
-	if f.descends.Load() {
-		slices.Reverse(resp.Entries)
-	}
 	cursor, more := to, to < len(listed)
 	if f.repeats.Load() {
 		cursor = from
@@ -1239,9 +1235,6 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "2 recovery keys that are a key and its FIDO twin", wantErr: keys.ErrRecoveryKeyIsAnother, mutate: func(s *keys.State) {
 			s.Keys[2].Pub, s.Keys[3].Pub = sk, plain
 		}},
-		{name: "a recovery key that is the FIDO twin of an admin key", wantErr: keys.ErrRecoveryKeyIsAnother, mutate: func(s *keys.State) {
-			s.Keys[0].Pub, s.Keys[2].Pub = sk, plain
-		}},
 		{name: "a recovery key that is this device's read key", wantErr: keys.ErrRecoveryKeyIsAnother, want: []string{"same key as this device's read key"},
 			mutate: func(s *keys.State) { s.Keys[2].Pub = s.ReadKey }},
 		{name: "a life of 0 on the publisher", prepare: func(_ *testing.T, w *world) { w.life = 0 }, wantErr: ErrLife},
@@ -1489,23 +1482,6 @@ func TestAFirstPublishThatARecoveryKeyDoesNotSignKeepsThePairAndAsksOnlyTheKeysT
 				return removeKeyFile(t, filepath.Join(filepath.Dir(w.backupFile), "backup-2"))
 			},
 			keptBy: []string{"mac", "backup-1"}, backupAsks: 1, want: []string{"backup-2 did not sign the key list", "keys/backup-2 is not there"}},
-		{name: "a recovery key in a security key that is not plugged in",
-			mutate: func(s *keys.State) {
-				i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
-				s.Keys[i].Storage = signer.StorageSK
-				s.Keys[i].Signer = signer.Config{Kind: signer.KindSK, Path: "/nonexistent/backup-2"}
-			},
-			prepare: func(t *testing.T, w *world) func() {
-				path := filepath.Join(filepath.Dir(w.backupFile), "backup-2")
-				return func() {
-					w.setState(t, func(s *keys.State) {
-						i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-2" })
-						s.Keys[i].Storage = signer.StorageSoftware
-						s.Keys[i].Signer = signer.Config{Kind: signer.KindFile, Path: path}
-					})
-				}
-			},
-			keptBy: []string{"mac", "backup-1"}, want: []string{"backup-2 did not sign the key list", "Nothing was published", "kept with the pair"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

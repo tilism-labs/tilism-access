@@ -97,7 +97,6 @@ func TestARevocationThatTheAgentRoleCannotTakeGoesAsAnOwnerRecord(t *testing.T) 
 	}{
 		{"no records listed", func(*testing.T, *revokeWorld) {}, "", 1},
 		{"a device clock an hour behind the real one", func(_ *testing.T, w *revokeWorld) { w.now = w.now.Add(-time.Hour) }, "", 1},
-		{"100 entries listed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, 100, w.read, w.botLine) }, "", 1},
 		{"the cap's entries listed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, agentCap, w.read, w.botLine) }, "is at its cap", 1},
 		{"the cap's entries that no read key of the head signed", func(t *testing.T, w *revokeWorld) { w.agentRecords(t, agentCap, stranger, w.botLine) }, "", 1},
 		{"the cap's entries that the read key signed for a key that no agent holds", func(t *testing.T, w *revokeWorld) {

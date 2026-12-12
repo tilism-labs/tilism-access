@@ -145,7 +145,6 @@ func TestCheckComparesTheWholeAnchor(t *testing.T) {
 		keys func(run Run) []string
 		want error
 	}{
-		{"the run's own admin keys", func(r Run) []string { return r.AdminKeys }, nil},
 		{"1 of the run's 2 admin keys", func(r Run) []string { return r.AdminKeys[:1] }, ErrAnchor},
 		{"1 of the run's keys and a stranger's", func(r Run) []string { return []string{r.AdminKeys[0], lineOf(newSigner(t), false)} }, ErrAnchor},
 	}

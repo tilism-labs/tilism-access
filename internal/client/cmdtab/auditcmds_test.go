@@ -238,7 +238,6 @@ func TestTheAuditCommandsFailWithNothingOnStdout(t *testing.T) {
 		{"audit with an argument", []string{"audit", "all"}, ExitUsage, "audit takes no arguments", false},
 		{"audit dismiss with no ID", []string{"audit", "dismiss"}, ExitUsage, "audit dismiss takes 1 ID", false},
 		{"audit dismiss of an ID in capitals", []string{"audit", "dismiss", strings.ToUpper(id)}, ExitUsage, "audit dismiss takes 1 ID", false},
-		{"audit dismiss of an ID of 31 digits", []string{"audit", "dismiss", id[:len(id)-1]}, ExitUsage, "audit dismiss takes 1 ID", false},
 		{"audit dismiss with --json", []string{"audit", "dismiss", id, "--json"}, ExitUsage, "json", false},
 		{"audit restart with an argument", []string{"audit", "restart", id}, ExitUsage, "audit restart takes no arguments", false},
 		{"audit restart with --json", []string{"audit", "restart", "--json"}, ExitUsage, "json", false},

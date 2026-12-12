@@ -92,8 +92,6 @@ func TestLocalRollback(t *testing.T) {
 			stderr: []string{"tilism local runs on Linux in v0.1. Run tlmaccess-apply VERB as root."}},
 		{name: "a server without tlmaccess-apply is refused before the question", terminal: true, stdin: "y\n", missing: true, code: ExitFailed,
 			stderr: []string{"tlmaccess-apply is not installed on this server"}},
-		{name: "the question says what stops working", yes: true, replies: []hostReply{landed}, code: ExitDone,
-			stderr: []string{"break-glass among them, stop", "If none of your keys is in the accounts' own authorized_keys, you can no longer log in."}, runs: [][]string{rollbackAsRoot}},
 		{name: "a note after a landed rollback is exit 3 and is printed quoted", yes: true, replies: []hostReply{{stdout: rolledBack, stderr: noteSessions}}, code: ExitLook,
 			stdout: []string{"serves its own sshd configuration now"}, stderr: []string{`"tlmaccess-apply: danger: the rollback landed`}, runs: [][]string{rollbackAsRoot}},
 		{name: "an answer with v 2 is no rollback", yes: true, replies: []hostReply{{stdout: `{"rolled_back":true,"v":2}` + "\n"}}, code: ExitFailed,

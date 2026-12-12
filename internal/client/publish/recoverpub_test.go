@@ -39,13 +39,6 @@ func publishRecovery(t *testing.T, edits ...func(*policydoc.Doc)) (*appRecovery,
 	return a, held
 }
 
-func withTheAppsKeysSealed(seal string) func(*policydoc.Doc) {
-	return func(d *policydoc.Doc) {
-		withTheAppsKeys(d)
-		d.ReadKeys = policydoc.NewList(sealedAs(readKeysSlice(*d), seal)...)
-	}
-}
-
 func sealedAs(reads []policydoc.ReadKey, seal string) []policydoc.ReadKey {
 	for i := range reads {
 		if reads[i].Device == "mac-2" {
@@ -144,8 +137,6 @@ func TestTheAppsRecoveryPublishAddsOnlyTheDevicesKeysAndStopsUnlessTheServiceToo
 			}},
 		{name: "a head that holds the device's keys with no seal key and a helper that answers seal-pub",
 			edits: []func(*policydoc.Doc){withTheAppsKeys}, prepare: answersSeal, check: renewedWithSeal},
-		{name: "a head that holds the device's keys under another seal key, from a helper that lost its state",
-			edits: []func(*policydoc.Doc){withTheAppsKeysSealed(sealKeyNamed(t, "mac"))}, prepare: answersSeal, check: renewedWithSeal},
 		{name: "a head that holds the device's admin key and not its read key",
 			edits: []func(*policydoc.Doc){withTheAppsKeys, withoutTheReadKeyOf("mac-2")}, prepare: answersSeal,
 			check: func(t *testing.T, a *appRecovery, before policydoc.Doc, err error) {

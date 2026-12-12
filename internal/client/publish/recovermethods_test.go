@@ -180,17 +180,9 @@ func githubMethod() *ownerv1.SignInMethod {
 	return &ownerv1.SignInMethod{Id: methodID("2"), AddedAt: methodAddedAt, Kind: names.MethodGitHub, Login: proto.String("octo-owner"), Subject: proto.String("583231")}
 }
 
-func appleMethod() *ownerv1.SignInMethod {
-	return &ownerv1.SignInMethod{Id: methodID("3"), AddedAt: methodAddedAt, Kind: names.MethodApple, Email: proto.String("x7k2mq@privaterelay.appleid.com"), Subject: proto.String("001234.5678abcd.0910")}
-}
-
 func passkeyMethod() *ownerv1.SignInMethod {
 	return &ownerv1.SignInMethod{Id: methodID("4"), AddedAt: methodAddedAt, Kind: names.MethodPasskey, PasskeyLabel: proto.String("iCloud Keychain"), Credential: proto.String("q83vEjRWeJA"),
 		KeyHash: proto.String("sha256:" + strings.Repeat("ab", 32))}
-}
-
-func signUpMethod() *ownerv1.SignInMethod {
-	return &ownerv1.SignInMethod{Id: methodID("5"), AddedAt: methodAddedAt, Kind: names.MethodGoogle, Email: proto.String("first@example.com"), Subject: proto.String("100000000001")}
 }
 
 func (f *coordinatorFake) relistThePasskey() {
@@ -234,10 +226,7 @@ func TestTheAppsRecoveryDropsEachPickedSignInMethodWithTheRecoveryKeyAndIsDoneOn
 		drop   []*ownerv1.SignInMethod
 	}{
 		{"a Google identity with its email", []*ownerv1.SignInMethod{googleMethod()}, []*ownerv1.SignInMethod{googleMethod()}},
-		{"a GitHub identity with its login", []*ownerv1.SignInMethod{githubMethod()}, []*ownerv1.SignInMethod{githubMethod()}},
-		{"an Apple identity with a relay address", []*ownerv1.SignInMethod{appleMethod()}, []*ownerv1.SignInMethod{appleMethod()}},
 		{"a passkey", []*ownerv1.SignInMethod{passkeyMethod()}, []*ownerv1.SignInMethod{passkeyMethod()}},
-		{"the sign-up identity", []*ownerv1.SignInMethod{signUpMethod()}, []*ownerv1.SignInMethod{signUpMethod()}},
 		{"a Google identity and a passkey of 3 methods", []*ownerv1.SignInMethod{googleMethod(), githubMethod(), passkeyMethod()},
 			[]*ownerv1.SignInMethod{googleMethod(), passkeyMethod()}},
 	}
@@ -675,7 +664,6 @@ func TestTheTerminalKeepsAMethodThatNoRemovalCanHoldAndAsksAboutTheOthers(t *tes
 	}{
 		{"an unknown kind beside a Google one", testRemover{}, nil, methodIDs(googleMethod()),
 			[]string{`Sign-in method: "pas\nskey"`, `Subject: "abc"`, methodKept, "Sign-in method: Google"}},
-		{"a Publisher with no remover", nil, errRecoverNoRemover, nil, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

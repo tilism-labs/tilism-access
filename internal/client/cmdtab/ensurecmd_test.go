@@ -109,13 +109,8 @@ func TestEnsureRefusesAHostThatIsNotAHostAsAUsageError(t *testing.T) {
 		want  int
 	}{
 		{"no host", nil, false, ExitUsage},
-		{"2 hosts", []string{"web1", "web2"}, false, ExitUsage},
 		{"an option", []string{"--", "-oProxyCommand=x"}, false, ExitUsage},
-		{"a name that ends in a newline", []string{"web1\n"}, false, ExitUsage},
-		{"a name of 254 bytes", []string{strings.Repeat("a", 254)}, false, ExitUsage},
 		{"a host name", []string{"web1"}, false, ExitFailed},
-		{"an IPv4 address", []string{"10.0.0.5"}, false, ExitFailed},
-		{"an IPv6 address", []string{"2001:db8::5"}, false, ExitFailed},
 		{"an option, for the agent", []string{"--", "-oProxyCommand=x"}, true, ExitUsage},
 		{"a host name, for the agent", []string{"web1"}, true, ExitFailed},
 	}

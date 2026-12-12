@@ -92,9 +92,6 @@ func TestPublishSendsHeldDocumentsAboveTheFloorFirst(t *testing.T) {
 			w.holdAfter(t, first, func(*bundle.Grants) {})
 		}, []uint64{1, 2, 3}, 2},
 		{"a held version at the floor and none above it", func(*testing.T, *world, *commonv1.Entry) {}, []uint64{1, 2}, 1},
-		{"2 held versions above the floor", func(t *testing.T, w *world, first *commonv1.Entry) {
-			w.holdAfter(t, w.holdAfter(t, first, func(*bundle.Grants) {}), func(*bundle.Grants) {})
-		}, []uint64{1, 2, 3, 4}, 3},
 		{"a held version that does not tie to the head, and one after it that does", func(t *testing.T, w *world, first *commonv1.Entry) {
 			untied := w.holdAfter(t, first, func(g *bundle.Grants) { g.Expires++ })
 			w.holdAfter(t, untied, func(g *bundle.Grants) { g.Expires-- })

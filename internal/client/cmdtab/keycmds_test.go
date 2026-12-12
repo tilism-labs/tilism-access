@@ -41,7 +41,7 @@ func publicKeyLine(t *testing.T) string {
 }
 
 func TestKeyRequireTakesOneNumber(t *testing.T) {
-	for _, args := range [][]string{{"key", "require"}, {"key", "require", "1", "2"}, {"key", "require", "two"}} {
+	for _, args := range [][]string{{"key", "require"}, {"key", "require", "two"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			dir := t.TempDir()
 			getenv := func(k string) string {

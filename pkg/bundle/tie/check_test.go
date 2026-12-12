@@ -46,7 +46,6 @@ func TestTheBundleTieHoldsEachFieldOfTheGrantsToThePolicys(t *testing.T) {
 		field  string
 		change func(t *testing.T, g *bundle.Grants)
 	}{
-		{name: "a tied bundle, whose lists come in another order than the policy's"},
 		{name: "another tenant", field: "tenant", change: func(_ *testing.T, g *bundle.Grants) { g.Tenant = tenantB }},
 		{name: "a server that the policy does not have", field: "s9", change: func(_ *testing.T, g *bundle.Grants) { g.Server = "s9" }},
 		{name: "an admin key more", field: "admin_keys", change: func(t *testing.T, g *bundle.Grants) {

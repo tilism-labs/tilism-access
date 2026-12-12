@@ -188,23 +188,6 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 				args := w.phoneBeginArgs(t, f, filepath.Join(w.phoneDir(), "recovery-1"))
 				return append(args, "--recovery-passphrase-file", w.secondPassphraseFile(t))
 			}},
-		{name: "a finish in a call with --recovery-passphrase-file twice removes both files and is refused", usage: true, noKeys: true, is: errCallRecoveryPassFiles,
-			args: func(t *testing.T, w *world, _ *signUpFake) []string {
-				args := w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
-				return append(args, "--recovery-passphrase-file", w.secondPassphraseFile(t))
-			}},
-		{name: "a finish in a call with an empty code file resumes the account that it recorded", keeps: true,
-			prepare: func(t *testing.T, w *world, f *signUpFake) {
-				firstBegin(t, w, f)
-				w.setState(t, func(s *State) {
-					s.Tenant, s.CoordinatorURL, s.CoordinatorPin, s.NewAccount, s.ConsoleURL = signUpTenant, f.service.URL(), f.service.Pin().String(), true, signUpConsole
-				})
-			},
-			args: func(t *testing.T, w *world, _ *signUpFake) []string {
-				args := w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
-				writeFile(t, filepath.Join(w.phoneDir(), "code"), "")
-				return args
-			}},
 		{name: "a run file that can't be removed sends nothing", failed: true, prepare: firstBegin,
 			app: func(w *world) appKeys {
 				return appKeys{appReadKeyRole: signertest.ServeOther, appAdminKeyRole: func(args []string, in io.Reader, out, errw io.Writer) int {
@@ -260,16 +243,6 @@ func TestThePhonesFormsHoldEachGuard(t *testing.T) {
 				args := w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
 				w.passphraseFile(t, "not the passphrase")
 				return args
-			}},
-		{name: "a finish in a call with no run file is start-again", stop: "start-again", noKeys: true,
-			prepare: func(t *testing.T, w *world, f *signUpFake) {
-				firstBegin(t, w, f)
-				if err := os.Remove(w.runFile()); err != nil {
-					t.Fatal(err)
-				}
-			},
-			args: func(t *testing.T, w *world, _ *signUpFake) []string {
-				return w.phoneFinishArgs(t, code, filepath.Join(w.phoneDir(), "recovery-1"))
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

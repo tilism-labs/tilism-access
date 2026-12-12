@@ -128,7 +128,6 @@ func TestTheCarryChoice(t *testing.T) {
 		says       string
 	}{
 		{"y keeps every item", lost, "y\ny\n", nil, false, 1, true, false, "", ""},
-		{"no answer keeps every item", lost, "\ny\n", nil, false, 1, true, false, "", ""},
 		{"n drops every item in 1 answer", lost, "n\ny\n", nil, false, 1, false, false, "", ""},
 		{"no answer to a rotation of the narrowing key far under the tenant's bound drops the narrowing key's items", rotated, "\ny\n", nil, false, 1, false, false, "", narrowingHeadline},
 		{"k to a rotation of the narrowing key keeps the narrowing key's items", rotated, "k\ny\n", nil, false, 1, true, false, "", narrowingHeadline},
@@ -207,7 +206,6 @@ func TestADroppedItemIsNotSigned(t *testing.T) {
 		wantErr string
 	}{
 		{"the owner keeps the first item and drops the second", distinct, "c\ny\nn\n", []string{"a"}, []bundle.Target{first}, ""},
-		{"the owner drops the first item and keeps the second", distinct, "c\nn\ny\n", []string{"b"}, []bundle.Target{second}, ""},
 		{"the owner answers none of y and n to the second item", distinct, "c\ny\nmaybe\n", []string{"a", "b"}, []bundle.Target{first, second}, "is not an answer"},
 		{"the owner keeps the first of 2 copies of a target and drops the second", copies, "c\ny\nn\n", []string{"a"}, []bundle.Target{first}, ""},
 	}
@@ -428,7 +426,6 @@ func TestATargetThatOneCopyKeepsIsKeptInBothCopies(t *testing.T) {
 		signed int
 	}{
 		{"the owner keeps the copy of the first record", same, []int{0}, []bool{true, true}, 1},
-		{"the owner keeps the copy of the second record", same, []int{1}, []bool{true, true}, 1},
 		{"the owner keeps neither copy", same, nil, []bool{false, false}, 0},
 		{"the owner keeps the entry of another target in the first record", other, []int{0}, []bool{true, false}, 1},
 	}

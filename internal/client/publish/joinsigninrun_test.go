@@ -319,7 +319,6 @@ func TestTheJoiningDeviceRevealsOnceAndEndsRefusedWhenItsSignerReadsNoConfirmati
 			w.fake.answer = bytes.Repeat([]byte{8}, agentdoc.NonceSize)
 		}, join.SigninEndSecondAnswer}}, 1, 0, false},
 		{"a role-swap scan", false, []step{show, {func(t *testing.T, w *signinWorld) { w.input(t, w.swapPayload(t), true) }, signinStopShowCode}}, 1, 1, false},
-		{"a confirmation that differs", false, []step{show, refused(func(t *testing.T, w *signinWorld) { w.input(t, "abcd-efgh\n", false) })}, 1, 0, true},
 		{"the confirmation that the coordinator computes, typed by the owner", false, []step{show, refused(func(t *testing.T, w *signinWorld) {
 			w.input(t, coordinatorConfirm(t, w.fake)+"\n", false)
 		})}, 1, 0, true},

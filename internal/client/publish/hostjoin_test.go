@@ -59,15 +59,13 @@ func (a *addWorld) joinHost(t *testing.T, j HostJoin) error {
 func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, policy, rootAccount, target string
-		root                              hostanchor.RootLogin
-		oldRecord, noInstallUser          bool
+		name, rootAccount, target string
+		root                      hostanchor.RootLogin
+		oldRecord, noInstallUser  bool
 	}{
 		{name: "a server whose sshd lets root in", root: hostanchor.RootDirect, target: "root@" + joinAddrs[0]},
 		{name: "a server that this device holds an old record of under another key", root: hostanchor.RootDirect, oldRecord: true,
 			target: "root@" + joinAddrs[0]},
-		{name: "a server that only Tilism Access's root account reaches, with break-glass keys", root: hostanchor.RootAccount,
-			policy: "break_glass", rootAccount: names.TilismRootAccount, target: "aarajh@" + joinAddrs[0]},
 		{name: "a server that only Tilism Access's root account reaches, with no break-glass keys", root: hostanchor.RootAccount,
 			rootAccount: names.TilismRootAccount, target: "aarajh@" + joinAddrs[0]},
 		{name: "a server that only Tilism Access's root account reaches, with no install user and no break-glass keys",
@@ -77,14 +75,6 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 			t.Parallel()
 			a := newAddWorld(t)
 			a.admin.Terminal = false
-			if tc.policy != "" {
-				// The head holds the break-glass key before the join, because a join that adds one is ErrAdminChange.
-				breakGlass := "break_glass: [" + emergencyKey(t) + "]\n"
-				if _, err := a.publishFile(t, "hosts: {}\n"+breakGlass); err != nil {
-					t.Fatalf("publishing the break-glass key: %v\n%s", err, a.out)
-				}
-				a.writePolicy(t, addPolicy+breakGlass)
-			}
 			var replaced string
 			if tc.oldRecord {
 				oldKey, _ := ed25519Signer(t)

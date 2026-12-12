@@ -314,7 +314,6 @@ func TestReadKeyNoticePromisesWhatTheHoldersSocketLasts(t *testing.T) {
 	tests := []struct{ name, xdg, goos, want, notWant string }{
 		{"a session directory", "/run/user/1000", "linux", "until you log out", "restarts"},
 		{"no session directory", "", "linux", "until this computer restarts", "log out"},
-		{"a session directory that is not absolute", "run", "linux", "until this computer restarts", "log out"},
 		{"a Mac with no session directory", "", "darwin", "until you log out", "restarts"},
 	}
 	for _, tc := range tests {

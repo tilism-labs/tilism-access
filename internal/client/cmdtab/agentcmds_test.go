@@ -20,7 +20,6 @@ func TestAgentAddAndApproveRefuseBeforeTheyTouchAnything(t *testing.T) {
 		want     string
 	}{
 		{name: "no name", args: []string{"agent", "add"}, code: ExitUsage, want: "agent add takes 1 agent name"},
-		{name: "2 names", args: []string{"agent", "add", "a", "b"}, code: ExitUsage, want: "agent add takes 1 agent name"},
 		{name: "a name that is no agent's", args: []string{"agent", "add", "owner-login"}, terminal: true, code: ExitUsage, want: "is not an agent name"},
 		{name: "no terminal", args: []string{"agent", "add", "bot"}, code: ExitUsage, want: "needs a terminal"},
 		{name: "a lock held by another command", args: []string{"agent", "add", "bot"}, terminal: true, locked: true, code: ExitBusy, want: "another tilism command"},

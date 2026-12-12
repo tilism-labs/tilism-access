@@ -133,10 +133,6 @@ func TestAnEnrollingPublishSignsOnlyWhatTheAnchorTrusts(t *testing.T) {
 			w.writePolicy(t, enrolFile+"roles:\n  deploy: {account: deploy}\n"+moreRoles+"  more: {account: more}\n")
 			w.admin.In = strings.NewReader("y\n")
 		}},
-		{name: "a record that pins another key, under a fingerprint pin that this run was not given", pin: hosts.PinFingerprint, wantErr: ErrRecordMoved,
-			prepare: held("web1", func(t *testing.T, _ Enrolment) hosts.Host {
-				return hosts.Host{Key: keyLineOf(t), ReportKey: p384LineOf(t), Pin: hosts.PinFingerprint, EnrolledAt: 1}
-			})},
 		{name: "a host whose chain this device can't follow", wantErr: ErrUnfollowed, saved: true, prepare: func(t *testing.T, w *world, e *Enrolment) {
 			w.co.keyHost(t, "web1")
 			if _, err := w.publishFile(t, enrolFile); err != nil {

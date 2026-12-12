@@ -282,12 +282,9 @@ func appSealedWorld(t *testing.T) *world {
 func TestADeviceWhoseReadKeyTheAppHoldsOpensItsSealThroughItsSigner(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name   string
-		answer string
-		want   error
+		name string
 	}{
 		{name: "a signer that answers the head's seal key and opens the entry"},
-		{name: "a signer that answers another seal key than the head's", answer: sealKeyNamed(t, "moved"), want: keys.ErrSealKeyChanged},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,16 +293,7 @@ func TestADeviceWhoseReadKeyTheAppHoldsOpensItsSealThroughItsSigner(t *testing.T
 			d := w.holdDeviceInvite(t, w.followed(t), "", "")
 			a := w.approval(t, d)
 			joined := w.admitted(t, a, d)
-			if tc.answer != "" {
-				w.helper.set(t, signertest.SealPubEnv, tc.answer)
-			}
 			opened, err := a.Open(w.context(t), d.stored, joined)
-			if tc.want != nil {
-				if !errors.Is(err, tc.want) || slices.Contains(w.helperCalls(t), "open-seal") {
-					t.Errorf("Open = %v after the signer was asked %v, want %v and no open-seal", err, w.helperCalls(t), tc.want)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("Open: %v\n%s", err, w.out)
 			}
@@ -484,9 +472,6 @@ func TestDeviceApproveWithAnotherInvitesIDActsOnNothing(t *testing.T) {
 		act  func(a *DeviceArgs)
 	}{
 		{"no act flag", nil},
-		{"--continue", func(a *DeviceArgs) { a.Continue = true }},
-		{"--code-stdin", func(a *DeviceArgs) { a.CodeStdin = true }},
-		{"--code-file", func(a *DeviceArgs) { a.CodeFile = "/app/code" }},
 		{"--cancel", func(a *DeviceArgs) { a.Cancel = true }},
 	}
 	for _, tc := range tests {

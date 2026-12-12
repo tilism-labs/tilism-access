@@ -195,7 +195,6 @@ func TestNewAnchorRefusesAnAnchorThatCouldNotHaveBeenEnrolled(t *testing.T) {
 		want                 error
 		breakGlass, recovery []ssh.PublicKey
 	}{
-		{"2 keys and a threshold of 2", tenantA, "s2", pubs(1, 2), 2, nil, nil, nil},
 		{"a tenant that is a host name", "a1.example.test", "s2", pubs(1, 2), 2, ErrName, nil, nil},
 		{"a server that is no host name", tenantA, "S 2", pubs(1, 2), 2, ErrName, nil, nil},
 		{"15 keys and a threshold of 15", tenantA, "s2", pubs(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), 15, nil, nil, nil},

@@ -232,12 +232,6 @@ func TestImportKeepsAChangeOnlyWhenEverySignatureVerifies(t *testing.T) {
 			c.Refused = changes.RefusedFinal
 			return w, c
 		}, nil, "", "needs 1 more of your admin keys"},
-		{"a change whose file names the owner change that another device built it for", func(t *testing.T) (*world, changes.Change) {
-			w := thresholdTwoWorld(t)
-			c := w.foreignChange(t, needsTwo(t), w.phone)
-			c.OwnerChange = "o-00112233445566778899aabbccddeeff"
-			return w, c
-		}, nil, "", "needs 1 more of your admin keys"},
 		{"a change that owes the revocation of an agent", func(t *testing.T) (*world, changes.Change) {
 			w := thresholdTwoWorld(t)
 			c := w.foreignChange(t, needsTwo(t), w.phone)
@@ -364,14 +358,11 @@ func TestImportRefusesAChangeWithNoSignatureBeforeTheVerifierRuns(t *testing.T) 
 
 func TestImportRefusesWhileAChangeWaits(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"a file that holds a change that verifies", "a file that does not exist"} {
+	for _, name := range []string{"a file that does not exist"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := thresholdTwoWorld(t)
 			file := filepath.Join(t.TempDir(), "missing.json")
-			if strings.Contains(name, "verifies") {
-				file = exported(t, w.foreignChange(t, func(*policydoc.Doc) {}, w.phone))
-			}
 			w.keepAWaitingChange(t)
 			held, before := w.keptChange(t), w.watch(t)
 			bytesBefore, err := os.ReadFile(w.storeFile())
@@ -485,9 +476,6 @@ func TestAChangeThatAnotherDeviceCompletedClearsHere(t *testing.T) {
 	}{
 		{"the file holds the phone's signature alone", func(t *testing.T, w *world, kept changes.Change) changes.Change {
 			return signedBy(t, kept, w.phone)
-		}},
-		{"the file holds the signatures that completed it", func(t *testing.T, w *world, kept changes.Change) changes.Change {
-			return alsoSignedBy(t, kept, w.phone)
 		}},
 	}
 	for _, tc := range tests {

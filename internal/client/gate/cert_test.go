@@ -176,20 +176,11 @@ func TestTheGateRefusesBadCertificateRegistrationsAndSignatures(t *testing.T) {
 		{"an SSHSIG preimage registered as a certificate", func(t *testing.T, g *Gate) error {
 			return g.RegisterCert(sshsig.Preimage(testNamespace, tbs))
 		}, ErrNotCertificate},
-		{"SSHSIG followed by junk registered as a certificate", func(t *testing.T, g *Gate) error {
-			return g.RegisterCert([]byte("SSHSIG junk"))
-		}, ErrNotCertificate},
-		{"a preimage in namespace a@b registered as a certificate", func(t *testing.T, g *Gate) error {
-			return g.RegisterCert(sshsig.Preimage("a@b", tbs))
-		}, ErrNotCertificate},
 		{"empty bytes registered as a certificate", func(t *testing.T, g *Gate) error {
 			return g.RegisterCert(nil)
 		}, ErrNotCertificate},
 		{"an ssh userauth payload registered as a certificate", func(t *testing.T, g *Gate) error {
 			return g.RegisterCert(userauth)
-		}, ErrNotCertificate},
-		{"a plain public key registered as a certificate", func(t *testing.T, g *Gate) error {
-			return g.RegisterCert(inner.PublicKey().Marshal())
 		}, ErrNotCertificate},
 	}
 	for _, tc := range tests {

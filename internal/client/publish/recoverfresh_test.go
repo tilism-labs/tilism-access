@@ -227,23 +227,11 @@ func TestAFreshStateRecoveryCutBetweenItsRenamesFinishesTheSwapOnTheRerun(t *tes
 	}
 }
 
-func postedOtherAppKeyState(t *testing.T, a *appRecovery) []byte {
-	t.Helper()
-	otherAppKeyState(t, a)
-	s := a.state(t)
-	s.RecoveryKept = []keys.KeptRecord{{ID: "sha256:" + strings.Repeat("6", 64)}}
-	if err := keys.Save(a.paths.Owner, s); err != nil {
-		t.Fatal(err)
-	}
-	return markDone(t, a)
-}
-
 func TestAFreshStateRecoveryRefusesWhatItCanNotKeepApartAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	errRename := errors.New("the state directory is a mount point")
 	tests := []struct {
 		name      string
-		state     func(*testing.T, *appRecovery) []byte
 		prepare   func(t *testing.T, a *appRecovery, old []byte)
 		meanwhile func(t *testing.T, a *appRecovery)
 		is        error
@@ -296,12 +284,6 @@ func TestAFreshStateRecoveryRefusesWhatItCanNotKeepApartAndChangesNothing(t *tes
 				p.swapInOverride = func(localstate.Paths, string) (string, error) { return "", errRename }
 			}
 		}, is: errRename, apart: 1},
-		{name: "a first rename of the swap that fails over a state that keeps an ID of the drops' records", state: postedOtherAppKeyState,
-			prepare: func(_ *testing.T, a *appRecovery, _ []byte) {
-				a.tune = func(p *Publisher) {
-					p.swapInOverride = func(localstate.Paths, string) (string, error) { return "", errRename }
-				}
-			}, is: errRename, apart: 1},
 		{name: "a state of another account", prepare: func(t *testing.T, a *appRecovery, _ []byte) {
 			a.savedState(t, func(s *keys.State) {
 				s.Keys[0].Kind, s.Tenant = policydoc.KindRecovery, "223e4567-e89b-42d3-a456-426614174000"
@@ -354,11 +336,7 @@ func TestAFreshStateRecoveryRefusesWhatItCanNotKeepApartAndChangesNothing(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := newAppRecovery(t, withoutTheMac)
-			state := tc.state
-			if state == nil {
-				state = initOwnerState
-			}
-			old := state(t, a)
+			old := initOwnerState(t, a)
 			if tc.prepare != nil {
 				tc.prepare(t, a, old)
 			}

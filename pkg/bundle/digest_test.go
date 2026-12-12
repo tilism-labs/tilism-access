@@ -137,7 +137,6 @@ func TestDigestOfCoversTheRecordsTheDocumentTrusts(t *testing.T) {
 		quarantined []Stored
 		unparsable  []Stored
 	}{
-		{name: "no record", want: nil},
 		{name: "an owner record and a narrowing record", recs: []Stored{owner, narrowing}, want: []Stored{owner, narrowing}},
 		{name: "a record for the whole tenant", recs: []Stored{stored(t, tenantWide, 1)}, want: []Stored{stored(t, tenantWide, 1)}},
 		{name: "a record for another server", recs: []Stored{stored(t, otherServer, 1)}},

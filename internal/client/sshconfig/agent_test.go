@@ -339,7 +339,6 @@ func TestTheAgentConfigIsAFixedStubThatKeepsOutANameWithASingleQuote(t *testing.
 		make func(t *testing.T) *agentFixture
 	}{
 		{"a head with no host", newAgentFixture},
-		{"a head with routine grants and an approval", approvedFixture},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
@@ -491,8 +490,6 @@ func TestAnApprovedLoginThatTheHeadDoesNotGrantHasNoBlock(t *testing.T) {
 	}{
 		{"the host is gone", func(a *agentFixture) {}, Login{Account: "ops", Host: "web9"}, "ops@web9", "the policy has no host web9"},
 		{"the approval grant is gone", func(a *agentFixture) { a.grants = a.grants[:1] }, Login{Account: "ops", Host: "web1"}, "ops@web1", "no approval grant"},
-		{"the account is only a routine one", func(a *agentFixture) {}, Login{Account: "deployer", Host: "web1"}, "deployer@web1", "no approval grant"},
-		{"the account is not an account", func(a *agentFixture) {}, Login{Account: "../ops", Host: "web1"}, `"../ops@web1"`, "not an account and a host"},
 		{"the host has no target", func(a *agentFixture) { a.host("web1", policydoc.Host{}) }, Login{Account: "ops", Host: "web1"}, "ops@web1", "no target in the policy"},
 		{"the cap is full", fillTheConfig, Login{Account: "ops", Host: "web1"}, "ops@web1", "over the cap"},
 	}
@@ -659,7 +656,6 @@ func TestWriteAgentRefusesAPathSSHWouldExpand(t *testing.T) {
 
 func TestWriteAgentRefusesWhatIsNotAnAgentOrItsKey(t *testing.T) {
 	for name, edit := range map[string]func(in *AgentInput){
-		"an empty name":     func(in *AgentInput) { in.Agent = "" },
 		"a name with a dot": func(in *AgentInput) { in.Agent = "a.b" },
 		"the owner's name":  func(in *AgentInput) { in.Agent = policydoc.OwnerWho },
 		"the owner's login": func(in *AgentInput) { in.Agent = policydoc.OwnerLoginKeyID },

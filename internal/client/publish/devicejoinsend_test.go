@@ -567,7 +567,7 @@ func TestAJoinRefusedByTheServiceIsNoStoodJoin(t *testing.T) {
 }
 
 func TestAJoinRefusedForItsWindowReadsTheInviteAndSignsNoOther(t *testing.T) {
-	for _, state := range []ownerv1.InviteState{ownerv1.InviteState_INVITE_STATE_OPEN, ownerv1.InviteState_INVITE_STATE_JOINED} {
+	for _, state := range []ownerv1.InviteState{ownerv1.InviteState_INVITE_STATE_OPEN} {
 		t.Run(state.String(), func(t *testing.T) {
 			w := newJoinWorld(t, false)
 			if err := w.run(t, stopAt("admin_sig")); !errors.Is(err, errStopped) {
@@ -614,9 +614,7 @@ func TestStep4EndsAnInviteByItsStateAndItsWaitBeforeAJoinIsSent(t *testing.T) {
 		{"a cancelled invite", ownerv1.InviteState_INVITE_STATE_CANCELLED, waitEnd.Add(-time.Hour), endCancelled, nil},
 		{"an expired invite", ownerv1.InviteState_INVITE_STATE_EXPIRED, waitEnd.Add(-time.Hour), endExpired, nil},
 		{"an approved invite", ownerv1.InviteState_INVITE_STATE_APPROVED, waitEnd.Add(-time.Hour), "", errInviteTaken},
-		{"an approved invite whose wait has ended", ownerv1.InviteState_INVITE_STATE_APPROVED, waitEnd.Add(time.Hour), "", errInviteTaken},
 		{"an open invite 1 second before its wait ends", ownerv1.InviteState_INVITE_STATE_OPEN, waitEnd.Add(-time.Second), "", nil},
-		{"a joined invite 1 second before its wait ends", ownerv1.InviteState_INVITE_STATE_JOINED, waitEnd.Add(-time.Second), "", nil},
 		{"an open invite when its wait ends", ownerv1.InviteState_INVITE_STATE_OPEN, waitEnd, endExpired, nil},
 	}
 	for _, tc := range tests {

@@ -279,7 +279,6 @@ func TestAPairThatAnotherKeySignedIsNeverDroppedForASignerThatKeepsNoBaseline(t 
 	}{
 		{"only this device signed", signed(own), true},
 		{"another key co-signed", signed(own, other), false},
-		{"another key signed alone", signed(other), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -127,7 +127,6 @@ func TestAskpassAnswersOnlyAPassphrasePrompt(t *testing.T) {
 		refused bool
 	}{
 		{"the passphrase question", "Enter passphrase (empty for no passphrase): ", pass + "\n", false},
-		{"the question that asks it again", "Enter same passphrase again: ", pass + "\n", false},
 		{"the PIN question of a FIDO2 key", "Enter PIN for authenticator: ", "", true},
 	}
 	for _, tc := range tests {

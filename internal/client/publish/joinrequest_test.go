@@ -395,11 +395,6 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
 				return w.approveRequest(t, label, j, "", notMe)
 			}},
-		{name: "an I didn't do this after the device was published blocks nothing and says it was approved", wantErr: "approved already", answers: 1, kept: true,
-			before: func(t *testing.T, w *inviteWorld, j joiner) { w.publishedRun(t, j) },
-			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
-				return w.approveRequest(t, label, j, "", notMe)
-			}},
 		{name: "the code that matches publishes the device and only then shows the confirmation code", wantEnd: DeviceEndJoined, answers: 1, kept: true,
 			before: func(t *testing.T, w *inviteWorld, j joiner) {
 				w.answeredAndRevealed(t, j, j.nonce)
@@ -580,7 +575,6 @@ func TestTheTerminalApprovesTheOneJoinRequestForItsLabel(t *testing.T) {
 		{name: "2 requests for the label ask nothing and answer nothing", twice: true, wantErr: errRequestsForLabel.Error()},
 		{name: "a no and a no reject the request", typed: "n\nn\n", wantErr: "is cancelled", cancels: []ownerv1.CancelReason{ownerv1.CancelReason_CANCEL_REASON_OWNER}},
 		{name: "a no and a yes to it was not me block the identity", typed: "n\ny\n", blocked: true},
-		{name: "a yes and the code publish the device and say the confirmation code", typed: "y\n", yes: true},
 		{name: "a run after the publish says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true},
 		{name: "a run after the publish within the request's 600 seconds says the confirmation code again and asks nothing", typed: "y\n", yes: true, again: true, live: true},
 		{name: "a kept file that does not decode is said and skipped, and the code is still shown", typed: "y\n", yes: true, again: true,

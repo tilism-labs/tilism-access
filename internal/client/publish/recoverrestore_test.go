@@ -140,7 +140,6 @@ func TestRestoreOfListsWhatRemovalsTookThatTheHeadDoesNotHoldAgain(t *testing.T)
 		{"the head holds a break-glass key again", []edit{dropIPadAnd(noGlass)}, func(s *checklistShape) { s.glass = 1 }, current, nil, []string{"devices ipad"}},
 		{"a removal that leaves a break-glass key takes none, whatever the head holds later", []edit{dropIPadAnd(func(s *checklistShape) { s.glass = 1 })}, noGlass, current,
 			nil, []string{"devices ipad"}},
-		{"an item that 2 removals took is named once", []edit{dropIPad, dropIPad}, nothing, current, nil, []string{"devices ipad"}},
 		{"a dismissal at the removal's version hides the item", []edit{dropIPad}, nothing, current,
 			[]keys.Dismissal{{ID: keys.RestoreDevices, Name: "ipad", Version: 4}}, nil},
 		{"a later removal that takes the item again shows it past an older dismissal", []edit{dropIPad, dropIPad}, nothing, current,

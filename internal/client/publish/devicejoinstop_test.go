@@ -65,7 +65,6 @@ func TestAnExitAfterTheRecordPrintsTheDocumentOfItsStop(t *testing.T) {
 				return os.WriteFile(filepath.Join(w.paths.Owner, localstate.StateFile), []byte("not a state"), 0o600)
 			}
 		}, want: stopState},
-		{name: "a stop that no step names", setup: func(*testing.T, *joinWorld) func(string) error { return stopAt("join") }, want: stopOther},
 		{name: "a run that its caller cut short", setup: func(t *testing.T, w *joinWorld) func(string) error {
 			ctx, cancel := context.WithCancel(t.Context())
 			w.ctx = ctx

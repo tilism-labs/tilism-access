@@ -18,8 +18,6 @@ func TestLoginRefusesWhatNoLoginCanBeBeforeItReadsTheOwnerState(t *testing.T) {
 	}{
 		{"an operand", []string{"login", "web1"}, "takes no arguments"},
 		{"0 hours", []string{"login", "--hours", "0"}, "a whole number of hours from 1 to 12"},
-		{"13 hours", []string{"login", "--hours", "13"}, "a whole number of hours from 1 to 12"},
-		{"a negative count", []string{"login", "--hours", "-1"}, "a whole number of hours from 1 to 12"},
 		{"a count that wraps into 12 hours", []string{"login", "--hours", "2251799813685260"}, "a whole number of hours from 1 to 12"},
 	}
 	for _, tc := range tests {

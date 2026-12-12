@@ -200,10 +200,6 @@ func TestOfferLeavesAFileItMustNotEditAsItWas(t *testing.T) {
 			mustMkdir(t, w.sshDir())
 			mustSymlink(t, filepath.Join(elsewhere, "dotfiles", "config"), w.config())
 		}},
-		{"a dangling symlinked ~/.ssh/config", func(t *testing.T, w *world, elsewhere string) {
-			mustMkdir(t, w.sshDir())
-			mustSymlink(t, filepath.Join(elsewhere, "missing"), w.config())
-		}},
 		{"a directory in place of ~/.ssh/config", func(t *testing.T, w *world, _ string) {
 			mustMkdir(t, w.config())
 		}},

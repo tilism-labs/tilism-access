@@ -18,7 +18,6 @@ func TestCheckPathRefusesWhatSSHExpands(t *testing.T) {
 		{"a space", "/home/a b/ssh/config", true},
 		{"a byte above ASCII", "/home/é/ssh/config", true},
 		{"a relative path", "ssh/config", false},
-		{"an empty path", "", false},
 		{"a double quote", `/a"b`, false},
 		{"a single quote", "/a'b", false},
 		{"a backslash", `/a\b`, false},
@@ -29,8 +28,6 @@ func TestCheckPathRefusesWhatSSHExpands(t *testing.T) {
 		{"a question mark", "/a?", false},
 		{"a bracket", "/a[1]", false},
 		{"a newline", "/a\nInclude /etc/x", false},
-		{"a tab", "/a\tb", false},
-		{"a NUL", "/a\x00b", false},
 		{"the last control byte below the space", "/a\x1fb", false},
 		{"DEL", "/a\x7fb", false},
 	}

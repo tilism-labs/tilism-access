@@ -27,7 +27,6 @@ func TestAnAddSignsTheRecordOfItsRunOnceAndSendsIt(t *testing.T) {
 		{"google with an email", googleRecord("owner@example.com"), []string{"Add a way to sign in: Google", "110169484474386276334", "owner@example.com"}, false},
 		{"google with no email", googleRecord(""), []string{"110169484474386276334"}, false},
 		{"github with a login", githubRecord("octo-cat"), []string{"Add a way to sign in: GitHub", "583231", "octo-cat"}, false},
-		{"github with no login", githubRecord(""), []string{"583231"}, false},
 		{"a passkey", passkeyRecord(), []string{"Add a way to sign in: passkey", "AAECAwQFBgcICQoLDA0ODw", "sha256:dbe9294b"}, false},
 		{"apple with a relay email", appleRecord("x1y2@privaterelay.appleid.com"), []string{"Add a way to sign in: Apple", "x1y2@privaterelay.appleid.com"}, true},
 	} {

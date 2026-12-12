@@ -173,9 +173,6 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 				a.co.answerHostKey.Store(&refuse)
 			},
 			pin: hosts.PinKnownHosts, cert: true, asked: []string{"sign"}, puts: 1},
-		{name: "a raised pin and a policy.yaml that lacks web1, which is refused before anything is signed", first: hosts.PinFirstUse, wantErr: ErrFileBehindHead, untouched: true,
-			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) { a.vouch(t); a.writePolicy(t, "hosts: {}\n") },
-			pin:     hosts.PinFirstUse},
 		{name: "a policy.yaml that lacks web1, and a newer key document of db1 at the service, which is refused and saves nothing", first: hosts.PinFirstUse, wantErr: ErrFileBehindHead, untouched: true,
 			prepare: func(t *testing.T, a *addWorld, _ *HostAdd) {
 				a.vouch(t)

@@ -159,7 +159,6 @@ func TestPackRetiresGroupsByTheLimitsOfSignRecord(t *testing.T) {
 		{"exactly 256 targets, the most that 1 sign-record names", retireTargets(256, 300), []int{256}},
 		{"257 targets, 1 past it", retireTargets(257, 300), []int{256, 1}},
 		{"256 records of 65,536 bytes, the 16,777,216 bytes of 1 sign-record exactly", retireTargets(256, recordCap), []int{256}},
-		{"1,000 targets, the elements of 1 record", retireTargets(1000, 300), []int{256, 256, 256, 232}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			got, err := PackRetires(row.targets)

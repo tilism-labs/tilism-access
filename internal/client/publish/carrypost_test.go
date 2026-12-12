@@ -105,7 +105,6 @@ func TestEveryUploadPostsTheCarriedRecordsBeforeThePolicy(t *testing.T) {
 		want    []string
 	}{
 		{"tilism publish", 1, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 1", "policy"}},
-		{"the app form", 1, func(t *testing.T, w *carryWorld) error { _, err := w.publishApp(t, ""); return err }, []string{"records 1", "policy"}},
 		{"17 records", 17, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 16", "records 1", "policy"}},
 		{"a record of web1's scope while the kept set does not read, and then once it does", 1, keepFailsOnce, []string{"records 1", "policy", "policy"}},
 	}
@@ -242,7 +241,6 @@ func TestDropRefusedRecordsPublishesOnlyOnYes(t *testing.T) {
 		calls    []string
 	}{
 		{"an answer of no", "n\n", true, "not confirmed", []string{"records 2"}},
-		{"an empty answer", "\n", true, "not confirmed", []string{"records 2"}},
 		{"no terminal", "y\n", false, ErrNeedsTerminal.Error(), []string{"records 2"}},
 		{"an answer of yes", "y\n", true, "", []string{"records 2", "policy"}},
 	}

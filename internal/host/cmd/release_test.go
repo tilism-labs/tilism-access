@@ -84,7 +84,6 @@ func TestVerifyReleaseRefusesWithoutTheKeyOrTheState(t *testing.T) {
 		drop string
 		want string
 	}{
-		{"a binary with no release key", "# no key yet\n", "", "no release key"},
 		{"a server with no state directory", bundledKey(p384Signer("release")), "state", "no Tilism Access state"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

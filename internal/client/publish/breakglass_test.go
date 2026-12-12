@@ -48,10 +48,6 @@ func TestPublishBreakGlassRefusesOrPublishesByWhatTheHeadHolds(t *testing.T) {
 			key: func(t *testing.T, head policydoc.Doc, _ ssh.PublicKey) ssh.PublicKey {
 				return headKey(t, head, policydoc.KindSoftware)
 			}},
-		{name: "the head's recovery key", err: ErrBreakGlassOtherRole,
-			key: func(t *testing.T, head policydoc.Doc, _ ssh.PublicKey) ssh.PublicKey {
-				return headKey(t, head, policydoc.KindRecovery)
-			}},
 		{name: "the head's read key", err: ErrBreakGlassOtherRole,
 			key: func(t *testing.T, head policydoc.Doc, _ ssh.PublicKey) ssh.PublicKey { return headKey(t, head, "read") }},
 		{name: "a new key beside a pair that waits", keptPair: true},

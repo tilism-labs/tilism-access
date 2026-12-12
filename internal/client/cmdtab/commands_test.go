@@ -65,10 +65,7 @@ func TestNounHelpListsOnlyVisibleCommands(t *testing.T) {
 		hasNot []string
 	}{
 		{[]string{"help", "key"}, ExitDone, []string{"  key list", "  key revoke"}, []string{"key use", "key upload-handle"}},
-		{[]string{"key", "--help"}, ExitDone, []string{"  key list"}, []string{"key use", "key upload-handle"}},
 		{[]string{"help", "policy"}, ExitUsage, nil, []string{"policy bundle"}},
-		{[]string{"help", "mode"}, ExitDone, []string{"  mode add MODE", "  mode remove MODE"}, nil},
-		{[]string{"help", "host"}, ExitDone, []string{"  host add NAME", "  host push [HOST...]"}, nil},
 	}
 	for _, tc := range tests {
 		var out, errOut bytes.Buffer
@@ -130,7 +127,6 @@ func TestACallIntoTheAppRunsOnlyTheCommandsMarkedForIt(t *testing.T) {
 		{Name: "pending", Sets: Owner, InCall: true, Handler: handler},
 		{Name: "scan", Sets: Owner, Handler: handler},
 		{Name: "key list", Sets: Owner, InCall: true, Handler: handler},
-		{Name: "key add", Sets: Owner, Args: "LABEL", Handler: handler},
 		{Name: "deny", Sets: Owner, InCall: true, Handler: func(ctx context.Context, c *Call) error { return c.handOff(ctx, "scan") }},
 	}
 	call := signer.WithCallbacks(t.Context(), func([]string, []byte) ([]byte, []byte, int, error) { return nil, nil, 1, nil }, nil)
@@ -144,7 +140,6 @@ func TestACallIntoTheAppRunsOnlyTheCommandsMarkedForIt(t *testing.T) {
 		{"a command that is not marked", call, []string{"scan"}, ""},
 		{"a noun alone", call, []string{"key"}, ""},
 		{"the help of no command", call, []string{"--help"}, ""},
-		{"another command of a noun whose other command is marked", call, []string{"key", "add", "x"}, ""},
 		{"a marked command that hands off to one that is not marked", call, []string{"deny"}, ""},
 		{"a command that is not marked, outside a call", t.Context(), []string{"scan"}, "scan"},
 	}

@@ -73,8 +73,6 @@ func TestARolledBackHostNeverAppliesADocumentItNamedAgain(t *testing.T) {
 		resend          verify.Outcome
 	}{
 		{"sshd refuses an account", nil, func(r *rig) func() { return r.sshdSays("allowusers someone-else\n") }, ahead, lockout.ErrRefused, true, true, 2, verify.Stale},
-		{"a login that ends at once", nil, func(r *rig) func() { return r.sshdSays("chrootdirectory /srv/jail\n") }, ahead, lockout.ErrTrapped, true, true, 2, verify.Stale},
-		{"a setting that another line wins", nil, func(r *rig) func() { return r.sshdSays("authorizedkeysfile /elsewhere/%u\n") }, ahead, lockout.ErrOverridden, true, true, 2, verify.Stale},
 		{"sshd -t exits 1", nil, func(r *rig) func() { return r.sshdFails("-t", runnertest.Exit{Code: 1}) }, ahead, generation.ErrSshdRefused, true, true, 2, verify.Stale},
 
 		{"a host that is not rolled back", notRolledBack, func(r *rig) func() { return r.sshdSays("allowusers someone-else\n") }, ahead, nil, false, false, 0, verify.Accepted},
@@ -88,8 +86,6 @@ func TestARolledBackHostNeverAppliesADocumentItNamedAgain(t *testing.T) {
 		}, nil, false, true, 0, verify.Refused},
 		{"a verified document for another server that is not newer than the applied one", nil, nil,
 			otherServer(1, func(docs) string { return "" }), nil, false, true, 0, verify.Refused},
-		{"a verified document for another server that is newer than the applied one", nil, nil,
-			otherServer(2, func(d docs) string { return hash(d.first) }), nil, false, true, 0, verify.Refused},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)

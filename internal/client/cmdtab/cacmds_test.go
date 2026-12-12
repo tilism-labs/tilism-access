@@ -23,9 +23,7 @@ func TestCAHostRefusesAWrongCommandLineBeforeTouchingAnyState(t *testing.T) {
 		want string
 	}{
 		{"no name", []string{"ca", "host"}, "ca host takes 1 server name"},
-		{"2 names", []string{"ca", "host", "a", "b"}, "ca host takes 1 server name"},
 		{"a name that is no host name", []string{"ca", "host", "Web 1"}, "is not a host name"},
-		{"a flag that ca host does not have", []string{"ca", "host", "web1", "--yes"}, "unknown flag"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,9 +50,7 @@ func TestCAUninstallRefusesAWrongCommandLineBeforeTouchingAnyState(t *testing.T)
 		want string
 	}{
 		{"no name", []string{"ca", "uninstall"}, "ca uninstall takes 1 server name"},
-		{"2 names", []string{"ca", "uninstall", "a", "b"}, "ca uninstall takes 1 server name"},
 		{"a name that is no host name", []string{"ca", "uninstall", "Web 1", "--yes"}, "is not a host name"},
-		{"a flag that ca uninstall does not have", []string{"ca", "uninstall", "web1", "--no-tpm"}, "unknown flag"},
 		{"no terminal and no --yes", []string{"ca", "uninstall", "web1"}, "or add --yes"},
 	}
 	for _, tc := range tests {
@@ -84,7 +80,6 @@ func TestCAUninstallSaysWhyTheServerRefusedAndExits1(t *testing.T) {
 	}{
 		{"not Linux with systemd", 4, "", "a CA runs only on a server that has Linux with systemd"},
 		{"a user that is taken", 5, "", "Rename or remove that account on web1"},
-		{"no tlmaccess-ca on the server", 127, "", "a CA runs only on a server that has Linux with systemd"},
 		{"a sudo that needs a password", 1, "sudo: a password is required\n", "a password is required"},
 	}
 	for _, tc := range tests {

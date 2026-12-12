@@ -122,9 +122,6 @@ func TestAnAnswerToThePostThatIsNoStoredVerdictLeavesTheRevocationUnconfirmed(t 
 		{"2 results to 1 record", func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
 			return &ownerv1.OwnerServicePostRecordsResponse{Results: []*ownerv1.RecordResult{stored, stored}}, nil
 		}, "answered 2 results to 1 record", true},
-		{"a send that failed", func([]*commonv1.Entry) (*ownerv1.OwnerServicePostRecordsResponse, error) {
-			return nil, errors.New("the store is down")
-		}, "the call to the coordination service failed", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

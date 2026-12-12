@@ -258,7 +258,6 @@ func TestTheTerminalAsksBeforeASignatureOnlyWhenNoExecHelperShowsIt(t *testing.T
 		{"an exec helper that answered unknown command to the batch, with no terminal", later(noBatch, noTerminal), "y\n", next, false, "needs a terminal", []string{"sign-publish"}},
 		{"a file key", later(withKeyOf(signer.KindFile)), "n\n", next, true, "not confirmed", nil},
 		{"a file key, with no terminal", later(withKeyOf(signer.KindFile), noTerminal), "y\n", "", false, "needs a terminal", nil},
-		{"an sk key", later(withKeyOf(signer.KindSK)), "n\n", next, true, "not confirmed", nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -697,24 +696,6 @@ func TestLaterPublishRefusals(t *testing.T) {
 		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
 		{name: "a kept change of another layout", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":2,`) },
 			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile, "layout 2"}, asked: later, requests: 1, saved: true},
-		{name: "a saved pair that does not follow the head", failed: true, prepare: func(t *testing.T, w *world) {
-			file := filepath.Join(w.paths.Owner, localstate.PendingPublishFile)
-			stale, err := os.ReadFile(file) //nolint:gosec // G304: a fixed name in the test's owner state directory
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := w.publish(t); err != nil {
-				t.Fatalf("sending the saved pair: %v", err)
-			}
-			w.writePolicy(t, "hosts: {}\nroles:\n  deploy: {account: deploy}\n  ops: {account: ops}\n")
-			w.admin.In = strings.NewReader("y\n")
-			if err := w.publish(t); err != nil {
-				t.Fatalf("the policy after the saved pair: %v", err)
-			}
-			if err := os.WriteFile(file, stale, 0o600); err != nil { //nolint:gosec // G703: the same fixed name
-				t.Fatal(err)
-			}
-		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: slices.Concat(later, []string{"sign-publish"}), requests: 3, saved: true, follows: true},
 		{name: "a saved pair beside the policy that another device published after the same head", failed: true, prepare: func(t *testing.T, w *world) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
 		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},

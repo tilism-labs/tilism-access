@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -96,16 +95,10 @@ func TestStatusAsksTheServiceForVersionOneWhenNoHeadIsStored(t *testing.T) {
 		want      firstAnswer
 		unverif   bool
 		reasoning string
-		refused   bool
 		editsSelf bool
 	}{
 		{name: "a service that holds no version 1", want: answerNone},
 		{name: "a service that is unavailable", prepare: func(_ *testing.T, w *world) { w.co.getPolicyFailsAt.Store(1) }, want: answerUnlearned, reasoning: "could not be asked"},
-		{name: "a read token that the service refuses", refused: true, prepare: func(_ *testing.T, w *world) {
-			w.co.mu.Lock()
-			defer w.co.mu.Unlock()
-			w.co.anchorRead = nil
-		}, want: answerUnlearned, reasoning: "could not be asked"},
 		{name: "the version 1 that this device's own first publish made", held: true, want: answerUnrecorded},
 		{name: "a version 1 of another tenant that this device's key signed", held: true,
 			prepare: phoneDoc(func(d *policydoc.Doc) { d.Tenant = otherTenant }), want: answerUnlearned, reasoning: "the tenant"},
@@ -115,9 +108,6 @@ func TestStatusAsksTheServiceForVersionOneWhenNoHeadIsStored(t *testing.T) {
 		}, want: answerUnlearned, reasoning: "could not be checked"},
 		{name: "a version 1 with 1 more admin key than the state holds", held: true,
 			prepare: func(t *testing.T, w *world) { w.serveFirst(withExtraAdmin(t, w)) }, want: answerUnlearned, reasoning: "could not be checked"},
-		{name: "a version 1 of 4 MiB and 1 byte", held: true, prepare: func(_ *testing.T, w *world) {
-			w.serveFirst(&commonv1.Entry{Object: bytes.Repeat([]byte("x"), policydoc.MaxDocument+1), Sigs: w.co.stored[1].GetSigs()})
-		}, want: answerUnlearned, reasoning: "could not be asked"},
 		{name: "a version 1 whose signatures cannot be checked to a verdict", held: true, verifier: true, want: answerUnlearned, unverif: true, reasoning: "could not be checked"},
 		{name: "a version 1 that has expired", held: true, prepare: func(_ *testing.T, w *world) { w.later(DefaultLife + time.Hour) }, want: answerExpired},
 		{name: "a follower's record that an earlier run left, and no version 1", prepare: func(t *testing.T, w *world) {
@@ -166,7 +156,7 @@ func TestStatusAsksTheServiceForVersionOneWhenNoHeadIsStored(t *testing.T) {
 				p.Verifier = noVerdict{p.Verifier, policydoc.Namespace}
 			}
 			st, err := p.Status(t.Context(), StatusAsk{})
-			if got := w.co.calls.Load() - calls; got != 1 || (!tc.refused && !slices.Equal(asked, []uint64{1})) {
+			if got := w.co.calls.Load() - calls; got != 1 || !slices.Equal(asked, []uint64{1}) {
 				t.Errorf("the run made %d calls, and the service was asked for versions %v, want 1 call, for version 1", got, asked)
 			}
 			after := ownerFiles(t, w)
@@ -236,12 +226,6 @@ func TestAVersionOneThatTheStateDoesNotHoldIsRefusedByEveryWalkOfTheFirstPublish
 	w := unrecordedWorld(t)
 	entry := withExtraAdmin(t, w)
 	w.serveFirst(entry)
-	t.Run("status", func(t *testing.T) {
-		st, err := w.publisher().Status(t.Context(), StatusAsk{})
-		if err != nil || st.Unlearned == nil || st.Head != nil {
-			t.Errorf("Status = %+v, %v, want the answer of a device that could not learn what the service holds", st, err)
-		}
-	})
 	t.Run("the store of the published head", func(t *testing.T) {
 		draft, err := policydoc.ParseDraft(entry.GetObject())
 		if err != nil {

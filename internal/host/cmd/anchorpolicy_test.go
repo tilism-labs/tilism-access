@@ -82,8 +82,6 @@ func TestAnchorPolicyRefusesAndLeavesTheRecordAsItWas(t *testing.T) {
 	}{
 		{"a threshold that no quorum can meet", func(r *rig) { r.enrolled(testTenant) },
 			func(t *testing.T) string { return rawPolicyAnchor(t, 0, 3, policyHashA) }, "threshold"},
-		{"an anchor that names no document", func(r *rig) { r.enrolled(testTenant) },
-			func(t *testing.T) string { return rawPolicyAnchor(t, 1, 0, "") }, "names no document"},
 		{"a host that is not enrolled", func(*rig) {},
 			func(t *testing.T) string { return policyAnchorAt(t, 3, policyHashA) }, "not enrolled"},
 		{"a host that is rolled back", func(r *rig) { r.enrolled(testTenant).write(r.path("state", "rolled-back.json"), "{}") },

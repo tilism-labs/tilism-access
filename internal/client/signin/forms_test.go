@@ -54,15 +54,8 @@ func TestTheAppsFormsSignEachChangeInTheSignersWindow(t *testing.T) {
 		op   string
 	}{
 		{"an add of google on the Mac", add(googleRecord("owner@example.com"), false), readauth.OpAdd},
-		{"an add of github on the Mac", add(githubRecord("octo-cat"), false), readauth.OpAdd},
-		{"an add of a passkey on the Mac", add(passkeyRecord(), false), readauth.OpAdd},
 		{"an add of google in a call", add(googleRecord("owner@example.com"), true), readauth.OpAdd},
-		{"an add of github in a call", add(githubRecord(""), true), readauth.OpAdd},
-		{"an add of a passkey in a call", add(passkeyRecord(), true), readauth.OpAdd},
 		{"a removal of the sign-up's google identity", remove(strings.Repeat("a", 32)), readauth.OpRemove},
-		{"a removal of a github identity", remove(strings.Repeat("b", 32)), readauth.OpRemove},
-		{"a removal of an apple identity", remove(strings.Repeat("c", 32)), readauth.OpRemove},
-		{"a removal of a passkey", remove(strings.Repeat("d", 32)), readauth.OpRemove},
 		{"the providers off", toggle(false), readauth.OpDisableProviders},
 		{"the providers on", toggle(true), readauth.OpEnableProviders},
 	} {

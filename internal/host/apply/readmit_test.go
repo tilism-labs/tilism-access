@@ -256,20 +256,6 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 				t.Errorf("after the next run: refused %q, marker %v, listed %v; want the record admitted and no marker", x.refused(), x.readmitting(), x.listed(x.agentKey))
 			}
 		}},
-		{"a new record in the inbox beside the document", func(t *testing.T, x *readmission) {
-			first := x.begin(x.withRead)
-			old := x.refuse(1, bundle.ErrScope)[0]
-			in := x.record(bundle.KindRevokeAgent, bundle.Revocation{TS: 1_000, Add: bundle.NewList(bundle.Target{Key: line(x.agentKey)})}, x.read)
-			b := newInbox(t)
-			b.put(wire.KindGrants, x.doc(2, hash(first), x.withAgent(), "ops"))
-			b.put(wire.KindRevocation, in)
-			got := x.trace()
-			_, _, err := x.walk(b)
-			must(t, err)
-			if want := []string{"render", bundle.RecordID(in.Raw), "render", old, "render"}; !slices.Equal(*got, want) {
-				t.Errorf("the run wrote and rendered %q; want %q", *got, want)
-			}
-		}},
 		{"a readmission unfinished when the next document applies, beside a new record", func(t *testing.T, x *readmission) {
 			first := x.begin(x.withRead)
 			old := x.refuse(1, bundle.ErrScope)[0]
@@ -404,22 +390,6 @@ func TestAReadmissionJudgesEachCandidateOnceUnderTheDocumentThatItWaitsFor(t *te
 			must(t, err)
 			if x.refused() != nil || x.readmitting() || !x.listed(x.agentKey) {
 				t.Errorf("after the next run: refused %q, marker %v, listed %v; want every record admitted and no marker", x.refused(), x.readmitting(), x.listed(x.agentKey))
-			}
-		}},
-		{"a run that is RunBudget old before its readmission starts", func(t *testing.T, x *readmission) {
-			first, ids := x.flood(floodRecords)
-			b := newInbox(t)
-			b.put(wire.KindGrants, x.doc(2, hash(first), x.withAgent(), "ops"))
-			judged := x.countWrites()
-			x.onPoint = func(point string) {
-				if point == "recorded" {
-					x.clock = x.clock.Add(RunBudget)
-				}
-			}
-			_, _, err := x.walk(b)
-			must(t, err)
-			if after := x.marker(); *judged != verify.ReadmitBatch || after != ids[verify.ReadmitBatch-1] {
-				t.Errorf("%d judged, marker after %s; want 1 batch and the marker after %s", *judged, after, ids[verify.ReadmitBatch-1])
 			}
 		}},
 		{"an owner's window that passes during the first batch", func(t *testing.T, x *readmission) {

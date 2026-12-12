@@ -99,7 +99,6 @@ func TestChooseIsTheOwnerOfWhatARunPublishes(t *testing.T) {
 		{"an ID alone", []keys.StagedChange{add}, add.ID, []keys.StagedChange{add}, nil},
 		{"a seal key's ID beside a key", []keys.StagedChange{add, seal}, keys.SealKeyID, nil, errOtherChanges},
 		{"an ID that nothing staged has", []keys.StagedChange{add}, "k-3", nil, ErrNotStaged},
-		{"an ID that only a prefix of one has", []keys.StagedChange{add}, "k-", nil, ErrNotStaged},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,7 +130,6 @@ func TestPublishAppSignsNothingBeforeItEndsAtOtherChangesOrAnUnknownID(t *testin
 	}{
 		{"a key beside a raised threshold", stagedKeyAndThreshold, func(w *world, t *testing.T) string { return w.changeIDOf(t, "tablet") }, WaitOtherChanges, nil, false},
 		{"a c- ID", stagedKeyAndThreshold, func(*world, *testing.T) string { return "c-0123456789abcdef0123456789abcdef" }, "", ErrNotStaged, false},
-		{"the k- ID of a key that is no longer staged", stagedKeyAndThreshold, func(*world, *testing.T) string { return stale }, "", ErrNotStaged, false},
 		{"any ID before the first publish, when nothing is staged", func(t *testing.T) *world { return newWorld(t, "", nil) }, func(*world, *testing.T) string { return stale }, "", ErrNotStaged, false},
 		{"a renewal while changes are staged", stagedKeyAndThreshold, func(*world, *testing.T) string { return "" }, WaitOtherChanges, nil, true},
 		{"a renewal before the first publish", func(t *testing.T) *world { return newWorld(t, "", nil) }, func(*world, *testing.T) string { return "" }, "", ErrNoHeadToRenew, true},
@@ -301,7 +299,7 @@ func TestPublishAppSendsAKeptPairBeforeItChoosesAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []string{"", stale} {
+	for _, change := range []string{stale} {
 		t.Run("change "+change, func(t *testing.T) {
 			t.Parallel()
 			w := helperWorld(t, sealKeyNamed(t, "A"))

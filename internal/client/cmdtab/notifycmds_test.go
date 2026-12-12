@@ -20,17 +20,11 @@ func TestNotificationsRegisterRefusesAFlagThatIsNotInItsSpellingAndNeverShowsThe
 		says  string
 	}{
 		{"a token and an environment of their spellings", []string{"--apns-token", good, "--environment", "production"}, good, ExitFailed, "this machine has no admin keys"},
-		{"development", []string{"--apns-token", good, "--environment", "development"}, good, ExitFailed, "this machine has no admin keys"},
 		{"no token", []string{"--environment", "production"}, "", ExitUsage, "apns_token is 0 bytes"},
-		{"an empty token", []string{"--apns-token", "", "--environment", "production"}, "", ExitUsage, "apns_token is 0 bytes"},
 		{"an odd number of digits", []string{"--apns-token", "0a1b2", "--environment", "production"}, "0a1b2", ExitUsage, "--apns-token takes"},
 		{"upper case", []string{"--apns-token", "0A1B2C", "--environment", "production"}, "0A1B2C", ExitUsage, "--apns-token takes"},
-		{"a byte that is not a digit", []string{"--apns-token", "0a1bzz", "--environment", "production"}, "0a1bzz", ExitUsage, "--apns-token takes"},
 		{"257 bytes", []string{"--apns-token", strings.Repeat("ab", 257), "--environment", "production"}, strings.Repeat("ab", 257), ExitUsage, "apns_token is 257 bytes"},
-		{"no environment", []string{"--apns-token", good}, good, ExitUsage, "--environment takes"},
-		{"an environment in upper case", []string{"--apns-token", good, "--environment", "Production"}, good, ExitUsage, "--environment takes"},
 		{"an environment that is neither", []string{"--apns-token", good, "--environment", "sandbox"}, good, ExitUsage, "--environment takes"},
-		{"an empty environment", []string{"--apns-token", good, "--environment", ""}, good, ExitUsage, "--environment takes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

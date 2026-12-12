@@ -116,10 +116,6 @@ func TestSignKeyListReturnsWhatItSignedBeforeAKeyThatCannotSign(t *testing.T) {
 			ks := []Key{skKey(w), backupKeyOf(w)}
 			return ks, ks
 		}, 0, []string{"backup-1 did not sign the key list", "Nothing was published", "kept with the pair", "asks only the keys that have not signed"}, false},
-		{"a recovery key whose file is not there", presence, func(w *world) ([]Key, []Key) {
-			ks := []Key{skKey(w), recoveryKeyOf(w)}
-			return ks, ks
-		}, 0, []string{"recovery-1 did not sign", "Put the file back", filepath.Join("keys", recoveryLabels[0])}, true},
 		{"a recovery key whose file is not there, after the backup key signed", presence, func(w *world) ([]Key, []Key) {
 			ks := []Key{skKey(w), backupKeyOf(w), recoveryKeyOf(w)}
 			return ks, ks

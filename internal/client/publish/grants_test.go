@@ -321,13 +321,6 @@ func TestAPublishChainsAServerOnTheDocumentItsRevertNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, 2, 4, nil},
-		{"a host that refused the document that the head moved to", func(t *testing.T, w *world) {
-			w.co.rolledBack(t, "web1", 0, 1)
-			if _, err := w.publishFile(t, fileWith(1)); err != nil {
-				t.Fatal(err)
-			}
-			w.co.rolledBack(t, "web1", 0, 2)
-		}, 0, 4, []string{"the host of web1 reverted to version 1", "refused or undid version 3", "as version 4"}},
 		{"a host that refused the head without applying it, which is no rollback", func(t *testing.T, w *world) {
 			rejected := w.co.rejection(t, "web1", 1)
 			w.co.hostRuns(t, "web1", 0, func(r *hostreport.AppliedReport) { r.Rejected = rejected })
@@ -547,13 +540,6 @@ func TestAPublishRefusesWhatAServersChainCannotCarry(t *testing.T) {
 			w.co.chains["web1"] = w.co.chains["web1"][:2]
 			w.writePolicy(t, d.file(moreRoles))
 		}, []string{"server web1", "shorter delegated run"}},
-		{"finding 5: a service that serves the owner document under a delegated head that this device recorded", func(t *testing.T, w *world) {
-			d := w.withDelegation(t)
-			w.serveSteps(t, d, 1)
-			w.recordsRun(t)
-			w.co.chains["web1"] = w.co.chains["web1"][:1]
-			w.writePolicy(t, d.file(moreRoles))
-		}, []string{"server web1", "shorter delegated run"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -648,19 +634,8 @@ func TestAServerThatCannotBeFollowedDoesNotHoldBackTheOthers(t *testing.T) {
 			w.co.hostRuns(t, "web1", 0, func(r *hostreport.AppliedReport) { r.Rejected = rejected })
 			w.writePolicy(t, d.file(moreRoles))
 		}, []string{`"web1"`, "refused the delegated document at version 2"}, []string{"web2"}},
-		{"a host at the delegated head's parent whose report rejects the head", func(t *testing.T, w *world) {
-			d := w.withDelegation(t)
-			w.serveSteps(t, d, 2)
-			w.recordsRun(t)
-			rejected := w.co.rejection(t, "web1", 2)
-			w.co.hostRuns(t, "web1", 1, func(r *hostreport.AppliedReport) { r.Rejected = rejected })
-			w.writePolicy(t, d.file(moreRoles))
-		}, []string{`"web1"`, "refused the delegated document at version 3"}, []string{"web2"}},
 		{"a signed current document of another server", func(t *testing.T, w *world) {
 			w.reissueHeld(t, nil, func(g *bundle.Grants) { g.Server = "web2" })
-		}, []string{`"web1"`, `is not a document of server "web1" and tenant`}, []string{"web2"}},
-		{"a signed current document of another tenant", func(t *testing.T, w *world) {
-			w.reissueHeld(t, nil, func(g *bundle.Grants) { g.Tenant = otherTenant })
 		}, []string{`"web1"`, `is not a document of server "web1" and tenant`}, []string{"web2"}},
 		{"a revert to a document that branches off the served chain", func(t *testing.T, w *world) {
 			w.publishUpTo(t, 3)

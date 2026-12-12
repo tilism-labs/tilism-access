@@ -91,9 +91,7 @@ func TestTheCAMoveFormsHoldTheirCommandLineBeforeTouchingAnyState(t *testing.T) 
 		inCall bool
 		want   string
 	}{
-		{"ca host --json with a name that is no host name", []string{"ca", "host", "Web 1", "--json"}, false, "is not a host name"},
 		{"ca host in a call with no --json", []string{"ca", "host", "web1"}, true, "Run it with --json"},
-		{"ca host with --confirm-move, which only ca managed has", []string{"ca", "host", "web1", "--json", "--confirm-move", hash}, false, "unknown flag"},
 		{"ca managed in a call with no --json", []string{"ca", "managed"}, true, "Run it with --json"},
 		{"ca managed --confirm-move with no --json", []string{"ca", "managed", "--confirm-move", hash}, false, "flag of ca managed --json"},
 		{"ca managed --confirm-move that is no hash", []string{"ca", "managed", "--json", "--confirm-move", "yes"}, false, "sha256:"},

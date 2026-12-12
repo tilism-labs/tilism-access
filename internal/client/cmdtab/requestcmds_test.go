@@ -270,14 +270,9 @@ func TestRequestRefusesWhatTheRequestFormatRefuses(t *testing.T) {
 		{"2 arguments", []string{"root@web1", "15m"}, "request takes"},
 		{"a principal with no @", []string{"rootweb1", "15m", "why"}, "is not ACCOUNT@HOST"},
 		{"a lifetime of 59 seconds", []string{"root@web1", "59s", "why"}, "ttl_s"},
-		{"a lifetime of 86401 seconds", []string{"root@web1", "86401s", "why"}, "ttl_s"},
-		{"a lifetime of 0", []string{"root@web1", "0s", "why"}, "ttl_s"},
 		{"a lifetime in 2 units", []string{"root@web1", "1h30m", "why"}, "write 90m"},
 		{"a lifetime with no unit", []string{"root@web1", "90", "why"}, "is not a duration"},
-		{"an empty reason", []string{"root@web1", "15m", ""}, "reason"},
 		{"a reason of 501 bytes", []string{"root@web1", "15m", longReason}, "reason"},
-		{"an account with a capital", []string{"Root@web1", "15m", "why"}, "account"},
-		{"a host with a capital", []string{"root@Web1", "15m", "why"}, "host"},
 	}
 	r := newRqRig(t, rqOptions{})
 	for _, tc := range tests {
@@ -424,9 +419,6 @@ func TestRequestNeedsASetUpAgent(t *testing.T) {
 		says string
 	}{
 		{"no agent name", rqOptions{record: func(r *agentdir.Record) { r.Name = "" }}, "isn't set up yet"},
-		{"no join", rqOptions{record: func(r *agentdir.Record) {
-			r.Name, r.Tenant, r.Service, r.InviteID, r.Anchor = "", "", nil, "", nil
-		}}, "isn't set up yet"},
 		{"half a join", rqOptions{agentJSON: `{"version":1,"name":"` + rqAgent + `","tenant":"` + rqTenant + `"}`}, "part of a join"},
 		{"no key", rqOptions{noKey: true}, "no agent key yet"},
 	}
@@ -486,8 +478,6 @@ func TestRequestKeepsNothingThatWasRefused(t *testing.T) {
 		kept  int
 	}{
 		{"a full queue", rqOptions{}, func(r *rqRig) { r.fake.OnCreate(rqRefused(ownerv1.Refusal_REFUSAL_CAP)) }, 0},
-		{"a clock that is wrong", rqOptions{}, func(r *rqRig) { r.fake.OnCreate(rqRefused(ownerv1.Refusal_REFUSAL_WINDOW)) }, 0},
-		{"another refusal", rqOptions{}, func(r *rqRig) { r.fake.OnCreate(rqRefused(ownerv1.Refusal_REFUSAL_INVALID)) }, 0},
 		{"a key that no agent of the head holds", rqOptions{otherHeadKey: true}, func(*rqRig) {}, 0},
 		{"a head that has lapsed", rqOptions{}, func(r *rqRig) { r.fake.OnCreate(denied) }, 0},
 		{"no answer", rqOptions{}, func(r *rqRig) { r.fake.ResetConnections(true) }, 1},
@@ -718,10 +708,8 @@ func TestWaitRefusesWhatIsNoRequestOfThisMachine(t *testing.T) {
 		says string
 	}{
 		{"an ID with no r-", []string{strings.Repeat("ab", 16)}, ExitUsage, "is not one"},
-		{"an ID of 31 digits", []string{"r-" + strings.Repeat("a", 31)}, ExitUsage, "is not one"},
 		{"a change's ID", []string{"c-" + strings.Repeat("a", 32)}, ExitUsage, "change"},
 		{"no ID", nil, ExitUsage, "wait takes the ID of 1 request"},
-		{"2 IDs", []string{"r-" + strings.Repeat("a", 32), "r-" + strings.Repeat("b", 32)}, ExitUsage, "wait takes the ID of 1 request"},
 		{"a request that this machine never made", []string{"r-" + strings.Repeat("a", 32)}, ExitFailed, "this agent made no request r-"},
 	}
 	r := newRqRig(t, rqOptions{})

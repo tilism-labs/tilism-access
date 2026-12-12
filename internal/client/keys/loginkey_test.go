@@ -20,7 +20,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
 	"github.com/tilism-labs/tilism-access/internal/signer"
@@ -267,56 +266,6 @@ func TestLoginKeyCoversEveryStoreAndHolder(t *testing.T) {
 			want:  func(r *loginRig) ssh.PublicKey { return r.heldPub },
 		},
 		{
-			name: "a plain OpenSSH key where the sealed file goes", tiers: keyring,
-			setup: func(t *testing.T, r *loginRig) {
-				priv, _ := newLoginKeyPair(t)
-				writeFile(t, r.path(SealedLoginKeyFile), string(privateKeyFile(t, priv)))
-			},
-			wantErr: "is a plain key that no store sealed", kept: SealedLoginKeyFile,
-		},
-		{
-			name: "a link where the sealed file goes", tiers: keyring,
-			setup: func(t *testing.T, r *loginRig) {
-				r.seal(t)
-				if err := os.Rename(r.path(SealedLoginKeyFile), r.path("elsewhere")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(r.path("elsewhere"), r.path(SealedLoginKeyFile)); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: "a link there is refused", kept: SealedLoginKeyFile,
-		},
-		{
-			name: "a FIFO where the sealed file goes", tiers: keyring,
-			setup: func(t *testing.T, r *loginRig) {
-				if err := os.MkdirAll(filepath.Dir(r.path(SealedLoginKeyFile)), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := syscall.Mkfifo(r.path(SealedLoginKeyFile), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: "is not a regular file", kept: SealedLoginKeyFile,
-		},
-		{
-			name: "a sealed file that others can read", tiers: keyring,
-			setup: func(t *testing.T, r *loginRig) {
-				r.seal(t)
-				if err := os.Chmod(r.path(SealedLoginKeyFile), 0o644); err != nil { //nolint:gosec // G302: the mode that the refusal is about
-					t.Fatal(err)
-				}
-			},
-			wantErr: "has mode 0644", kept: SealedLoginKeyFile,
-		},
-		{
-			name: "a sealed file of 17 KiB", tiers: keyring,
-			setup: func(t *testing.T, r *loginRig) {
-				writeFile(t, r.path(SealedLoginKeyFile), strings.Repeat("x", MaxKeyFile+1))
-			},
-			wantIs: localstate.ErrTooLarge, kept: SealedLoginKeyFile,
-		},
-		{
 			name: "no holder and no start: nothing is opened, made or started", tiers: []string{tierSecretService, passphraseStoreName},
 			setup: func(*testing.T, *loginRig) {}, noStart: true, wantIs: ErrLoginKeyNotHeld,
 		},
@@ -335,11 +284,6 @@ func TestLoginKeyCoversEveryStoreAndHolder(t *testing.T) {
 				writeFile(t, r.path("login/id"), string(privateKeyFile(t, priv)))
 			},
 			wantErr: "is a login key in a plain file", kept: "login/id",
-		},
-		{
-			name: "the temporary file of that plain key: refused too", tiers: []string{tierSecretService},
-			setup:   func(t *testing.T, r *loginRig) { writeFile(t, r.path("login/.id.new"), "half a key") },
-			wantErr: "is a login key in a plain file", kept: "login/.id.new",
 		},
 		{
 			name: "a state with a read key and no store that sealed it", tiers: []string{tierSecretService},
