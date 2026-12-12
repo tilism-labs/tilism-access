@@ -37,6 +37,10 @@ With the Go version that `go.mod` names:
 How it works, setup guides and the CLI reference are in
 [tilism-access-docs](https://github.com/tilism-labs/tilism-access-docs).
 
+## Security
+
+To report a vulnerability, follow [SECURITY.md](SECURITY.md).
+
 ## Licence
 
 Apache 2.0. See `LICENSE`.
