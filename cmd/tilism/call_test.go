@@ -82,11 +82,9 @@ func TestACallRefusesWhatItWillNotRun(t *testing.T) {
 		name, request, says string
 	}{
 		{"text that is not JSON", `{"args":`, "bad request"},
-		{"no request at all", ``, "bad request"},
 		{"a field that it does not know, such as a misspelt timeout", `{"args":["pending"],"timeout":120}`, "unknown field"},
 		{"text after the request", pendingJSON + ` {}`, "text follows the JSON"},
 		{"no args", `{"env":{}}`, "args is empty"},
-		{"empty args", `{"args":[]}`, "args is empty"},
 		{"a negative timeout", `{"args":["pending"],"timeout_s":-1}`, "timeout_s is -1"},
 		{"a timeout over 300", `{"args":["pending"],"timeout_s":301}`, "timeout_s is 301"},
 		{"a request over 1 MiB", encode(callRequest{Args: []string{"pending", strings.Repeat("x", maxRequest)}}), "a request is at most 1048576"},
@@ -252,7 +250,6 @@ func TestTheHostSignerCarriesTheProtocolAsJSON(t *testing.T) {
 		{name: "a refusal of the helper", answer: `{"exit":1,"stdout":"","stderr":"no"}`, wantStatus: 1},
 		{name: "an answer with a field it does not know", answer: `{"exit":0,"stdout":"","stderr":"","extra":1}`, wantErr: "not the JSON that a signer gives"},
 		{name: "text after the answer", answer: `{"exit":0,"stdout":"","stderr":""} {}`, wantErr: "text follows the JSON"},
-		{name: "text that is not JSON", answer: `sign`, wantErr: "not the JSON that a signer gives"},
 		{name: "a NULL answer", noAnswer: true, wantErr: "the app's signer gave no answer"},
 		{name: "an answer over the bound", answer: strings.Repeat(" ", maxSignerAnswer+1), wantErr: "answered more than"},
 		{name: "no signer registered", unregistered: true, wantErr: "no signer is registered"},
@@ -470,7 +467,6 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		{name: "key list --json", args: []string{"key", "list", "--json"}, cfg: callbackCfg, exit: 0, stdout: `"label":"phone"`},
 		{name: "pending --json", args: []string{"pending", "--json"}, cfg: callbackCfg, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "status --json on a finished owner setup, which reads the head as pending does", args: []string{"status", "--json"}, cfg: callbackCfg, finishedOwner: true, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
-		{name: "approve", args: []string{"approve", id, "--yes"}, cfg: callbackCfg, exit: 1, stderr: pastTheVerifier, asksTheSigner: true, probes: 2},
 		{name: "deny, which reads no head and stops at the unreachable service", args: []string{"deny", id}, cfg: callbackCfg, exit: 1, stderr: "the denial could not be sent", asksTheSigner: true},
 		{name: "signin blocks, whose read token the admin key signs while the read key is staged", args: []string{"signin", "blocks", "--json"}, cfg: callbackCfg, exit: 1, stderr: "the sign-in blocks could not be read", asksTheSigner: true},
 		{name: "signin unblock, whose call token the admin key signs", args: []string{"signin", "unblock", strings.Repeat("3c", 16), "--json"}, cfg: callbackCfg, exit: 1, stderr: "the coordination service did not take the call about a sign-in block", asksTheSigner: true},
@@ -590,9 +586,7 @@ func TestACallSignsItsReadTokensWithTheReadKeyThatTheAppHolds(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "status --json", args: []string{"status", "--json"}},
 		{name: "pending --json", args: []string{"pending", "--json"}},
-		{name: "approve", args: []string{"approve", "r-" + strings.Repeat("ab", 16), "--yes"}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

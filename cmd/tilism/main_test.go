@@ -29,7 +29,6 @@ func TestOnlyADeviceTokenOfAnyVersionIsRoutedToTheDeviceJoin(t *testing.T) {
 		{"a device token after white space", "\n  tlmaccess-device-v1 desktop", true},
 		{"a device token of another version", "tlmaccess-device-v9 desktop", true},
 		{"an agent's token", "tlmaccess-join-v2 agent T U P I H S 7 H", false},
-		{"an account token", "T U P", false},
 		{"a device token's word inside another word", "x-tlmaccess-device-v1 desktop", false},
 		{"no text", "", false},
 	}

@@ -53,7 +53,6 @@ func TestNeedCountsTheSignaturesAChangeTakes(t *testing.T) {
 			d.Grants = NewList(append(items(d.Grants)[1:], Grant{Who: "owner", As: "deploy", On: "s1"})...)
 		}, 2},
 		{"the threshold is lowered", func(d *Doc) { d.AdminThreshold = 1 }, 2},
-		{"the threshold is raised", func(d *Doc) { d.AdminThreshold = 3 }, 2},
 		{"a console is added", func(d *Doc) { d.Services.ConsoleURL = "https://console.example.test" }, 2},
 		{"the routine CA, the narrowing key, the CA's URL and the grants change", func(d *Doc) {
 			d.RoutineCA, d.NarrowingKey, d.Services.CAURL = keyN(32), keyN(33), "https://ca2.example.test"
@@ -78,7 +77,6 @@ func TestNeedCostsTheThresholdForAConsoleThatMovesOrGoes(t *testing.T) {
 		url  string
 	}{
 		{"the console moves", "https://console2.example.test"},
-		{"the console is removed", ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			next := head

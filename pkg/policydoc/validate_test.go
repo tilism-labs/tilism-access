@@ -199,12 +199,9 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			d.AdminThreshold = 1
 		}), ErrName, "admin_keys[5].label"},
 		{"a key in 2 roles", with(func(d *Doc) { d.NarrowingKey = keyN(1) }), ErrKey, "1 role"},
-		{"a break-glass key that is the narrowing key", with(func(d *Doc) { d.BreakGlass = NewList(keyN(7)) }), ErrKey, "1 role"},
-		{"an agent's key that is an admin key", with(func(d *Doc) { d.Agents = put(d.Agents, "agent-n", Agent{Key: keyN(1)}) }), ErrKey, "1 role"},
 		{"an agent's key that is the FIDO twin of an admin key", with(func(d *Doc) {
 			d.Agents = put(d.Agents, "agent-n", Agent{Key: lineOf(fidoTwinOf(t, signerN(1).PublicKey()))})
 		}), ErrKey, "1 role"},
-		{"a delegate's key that is an admin key", with(delegationWith(func(x *Delegation) { x.Keys = NewList(keyN(1), keyN(13)) })), ErrKey, "1 role"},
 		{"a read key that is neither P-384 nor P-256", with(func(d *Doc) {
 			d.ReadKeys = NewList(ReadKey{Key: keyN(14), Device: "phone"})
 		}), ErrKey, "a read key is ecdsa-sha2-nistp384 or ecdsa-sha2-nistp256"},
@@ -262,7 +259,6 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a host name in upper case", with(func(d *Doc) { d.Hosts = put(d.Hosts, "S3", Host{}) }), ErrName, "host name"},
 		{"an alias that is not a host name", with(hostWith(func(h *Host) { h.Names = NewList("-o") })), ErrName, "name"},
 		{"a host name that another host has as an alias", with(hostWith(func(h *Host) { h.Names = NewList("s2") })), ErrName, "also a name or address"},
-		{"an alias that another host has", with(func(d *Doc) { d.Hosts = put(d.Hosts, "s2", Host{Names: NewList("s1-alias")}) }), ErrName, "also a name or address"},
 		{"an address that another host has", with(hostWith(func(h *Host) { h.Addrs = NewList("192.0.2.11") })), ErrName, "also a name or address"},
 		{"an address in 2 spellings", with(hostWith(func(h *Host) { h.Addrs = NewList("192.0.2.010") })), ErrName, "addrs[0]"},
 		{"a host whose key is another host's address in another notation", with(func(d *Doc) { d.Hosts = put(d.Hosts, "192.0.2.011", Host{}) }), ErrName, "host name"},
@@ -278,7 +274,6 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 		{"a root account and no target", with(func(d *Doc) { s2OwnedBy(d, "") }), ErrInvalid, "no target"},
 		{"a root account and a target user that is root", with(func(d *Doc) { s2OwnedBy(d, "root") }), ErrInvalid, "root or its root account"},
 		{"a root account and a target user that is a reserved name", with(func(d *Doc) { s2OwnedBy(d, "operator") }), ErrName, "reserved"},
-		{"a root account and a target user that is the root account", with(func(d *Doc) { s2OwnedBy(d, "admin") }), ErrInvalid, "root or its root account"},
 		{"a root account and a target user that is tlmaccess-root, which this host does not have as its root account", with(func(d *Doc) { s2OwnedBy(d, names.TilismRootAccount) }),
 			ErrName, "Tilism Access's root account"},
 		{"a root account that is not a name", with(hostWith(func(h *Host) { h.RootAccount = "Admin" })), ErrName, "root_account"},

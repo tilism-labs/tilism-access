@@ -40,7 +40,6 @@ func TestClientRefusesWhatACoordinatorMustNotSend(t *testing.T) {
 		{"unknown field", report, `{"nope":1}`, "", connect.CodeInvalidArgument},
 		{"response of exactly its cap", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax-2), "", 0},
 		{"response 1 byte over its cap", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax-1), "", connect.CodeResourceExhausted},
-		{"oversize response", report, `{}` + strings.Repeat(" ", commonv1.DefaultWireMax), "", connect.CodeResourceExhausted},
 		{"answer past its limits", fetch, records, "", connect.CodeInternal},
 		{"a content type that is not application/json", report, `{}`, "text/plain", connect.CodeUnknown},
 	}

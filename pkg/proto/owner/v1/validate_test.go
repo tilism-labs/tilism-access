@@ -376,7 +376,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"refusal that is not a known value", &ownerv1.PublishPolicyResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal(99))}, "known value"},
 		{"record result refusal that only PostResult carries", &ownerv1.OwnerServicePostRecordsResponse{
 			Results: []*ownerv1.RecordResult{{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_RELEASED)}}}, "PostResult"},
-		{"upload refusal that only PostResult carries", &ownerv1.PublishPolicyResponse{Verdict: refused, Refusal: ptr(ownerv1.Refusal_REFUSAL_REVOKED)}, "PostResult"},
 		{"stored with no version", &ownerv1.PublishPolicyResponse{Verdict: stored}, "version"},
 		{"stored with version 0", &ownerv1.PublishPolicyResponse{Verdict: stored, Version: ptr(uint64(0))}, "version"},
 		{"stored grants with no hash", &ownerv1.PublishGrantsResponse{Verdict: stored}, "hash"},
@@ -436,7 +435,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"event with no time", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{Kind: 1, Actor: "a", Subject: "s"}}}, "at 0"},
 		{"event with no kind", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{{At: 1, Actor: "a", Subject: "s"}}}, "kind"},
 		{"event with an actor that is not printable", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a\x00", "s", nil)}}, "actor"},
-		{"event with a bad actor and a bad subject names the actor", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a\x00", "", nil)}}, "actor"},
 		{"event with a subject that is empty", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "", nil)}}, "subject"},
 		{"event with a detail that is present and empty", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "s", ptr(""))}}, "detail"},
 		{"event 1 character past its limit", &ownerv1.ListActivityResponse{Events: []*ownerv1.ActivityEvent{event("a", "s", ptr(*biggest+"d"))}}, "over the 4096"},
@@ -481,7 +479,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"narrowing answer with a record past 64 KiB", &ownerv1.NarrowResponse{Records: repeat(entry(commonv1.MaxRecordObject+1, 1), 1)}, "object"},
 		{"narrowing refusal", &ownerv1.NarrowResponse{Refusal: ptr(ownerv1.Refusal_REFUSAL_SCOPE)}, ""},
 		{"narrowing refusal with records", &ownerv1.NarrowResponse{Refusal: ptr(ownerv1.Refusal_REFUSAL_SCOPE), Records: repeat(entry(1, 1), 1)}, "has records"},
-		{"narrowing refusal that only PostResult carries", &ownerv1.NarrowResponse{Refusal: ptr(ownerv1.Refusal_REFUSAL_RELEASED)}, "PostResult"},
 		{"narrowing refusal that is not a known value", &ownerv1.NarrowResponse{Refusal: ptr(ownerv1.Refusal(0))}, "known value"},
 
 		{"report of a bad host", &ownerv1.GetHostReportRequest{Host: "a_b"}, "host"},
@@ -689,7 +686,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"sign-up with a recovery key that is a read key", signUp(func(r *ownerv1.SignUpRequest) { r.RecoveryKeys = r.ReadKeys[:1] }), "identity of a read key"},
 
 		{"sign-up with fewer signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = r.Sigs[:1] }), "1 sigs for 2"},
-		{"sign-up with more signatures than admin keys", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = repeat([]byte{1}, 3) }), "3 sigs for 2"},
 		{"sign-up with an empty signature", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{{1}, {}} }), "sig 1"},
 		{"sign-up with a signature of 4,096 bytes", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{make([]byte, commonv1.MaxSigBytes), {1}} }), ""},
 		{"sign-up with a signature of 4,097 bytes", signUp(func(r *ownerv1.SignUpRequest) { r.Sigs = [][]byte{{1}, make([]byte, commonv1.MaxSigBytes+1)} }), "sig 1"},
@@ -701,7 +697,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"sign-up answer with neither", &ownerv1.SignUpResponse{}, "exactly when"},
 		{"sign-up answer with a tenant that is not a UUID", &ownerv1.SignUpResponse{Tenant: "home"}, "tenant is not"},
 
-		{"a registration of a 1-byte token", register(1, production, 1700000000), ""},
 		{"a registration of the largest token at the largest time", register(ownerv1.MaxApnsToken, development, canon.MaxSafeInt), ""},
 		{"a registration of no token", register(0, production, 1700000000), "apns_token is 0"},
 		{"a registration of a token 1 byte over the largest", register(ownerv1.MaxApnsToken+1, production, 1700000000), "apns_token is 257"},

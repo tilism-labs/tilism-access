@@ -14,6 +14,7 @@ import (
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
+	_ "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
 	_ "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )
 

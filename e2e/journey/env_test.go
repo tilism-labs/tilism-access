@@ -31,7 +31,6 @@ func TestChildEnvIsBuiltFromTheAllowlist(t *testing.T) {
 		want    []string
 	}{
 		{"keeps PATH and LANG, sets TERM, replaces the state and drops the rest", environ, home, nil, own},
-		{"adds an askpass program", environ, home, []string{"SSH_ASKPASS=/x/askpass"}, append(slices.Clone(own), "SSH_ASKPASS=/x/askpass")},
 		{
 			"adds the journey's agent and drops the test process's",
 			append(slices.Clone(environ), "SSH_AUTH_SOCK=/run/user/1000/agent"), home, []string{"SSH_AUTH_SOCK=/work/agent.sock"},

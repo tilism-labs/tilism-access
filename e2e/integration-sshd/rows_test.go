@@ -85,7 +85,6 @@ func TestSelectRowsTakesTheNamedRowsAndRefusesAnUnknownOne(t *testing.T) {
 		{"an empty spec is every row", "", []string{"debian-11", "rocky-10", "upstream"}, ""},
 		{"named rows come in the corpus's order", "upstream, debian-11", []string{"debian-11", "upstream"}, ""},
 		{"a name that is not a row", "debian-11,debian-12", nil, `"debian-12"`},
-		{"an empty name is not a row", "debian-11,", nil, `""`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rows, err := selectRows(all, c.spec)

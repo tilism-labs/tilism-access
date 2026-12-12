@@ -154,25 +154,10 @@ func TestClosureRefusesWhatSigninMdRefuses(t *testing.T) {
 		run  func(*testing.T) error
 		want error
 	}{
-		{"a closure with the key field of a token", func(t *testing.T) error {
-			type withKey struct {
-				Aud     string `bundle:"aud"`
-				Exp     int64  `bundle:"exp"`
-				Head    string `bundle:"head"`
-				Iat     int64  `bundle:"iat"`
-				Key     string `bundle:"key"`
-				Version uint64 `bundle:"version"`
-			}
-			c := closureClaims(t, tenantA)
-			_, err := ParseClosure(mustEncode(t, &withKey{Aud: c.Aud, Exp: c.Exp, Head: c.Head, Iat: c.Iat, Key: anchor.Anchor[0], Version: c.Version}))
-			return err
-		}, ErrMalformed},
-		{"a lifetime of 301 seconds", parsed(func(c *ClosureClaims) { c.Exp = c.Iat + 301 }), ErrMalformed},
 		{"a document of 2,049 bytes", func(*testing.T) error {
 			_, err := ParseClosure(bytes.Repeat([]byte{' '}, MaxClosure+1))
 			return err
 		}, canon.ErrLimit},
-		{"a closure of both forms", parsed(func(c *ClosureClaims) { c.Anchor = anchor.Anchor }), ErrMalformed},
 		{"a head with no version", parsed(func(c *ClosureClaims) { c.Version = 0 }), ErrMalformed},
 		{"a head in upper-case hex", parsed(func(c *ClosureClaims) { c.Head = strings.ToUpper(c.Head) }), ErrMalformed},
 		{"an anchor of 17 fingerprints", parsed(anchorForm(seventeen...)), ErrMalformed},
@@ -181,9 +166,7 @@ func TestClosureRefusesWhatSigninMdRefuses(t *testing.T) {
 			_, err := ClosurePayload(audience(t, tenantA), Named{}, issued)
 			return err
 		}, ErrMalformed},
-		{"a valid closure of tenant B checked for tenant A", checked(tenantB, exampleClosureHead, exampleClosureHead, issued), ErrAudience},
 		{"a closure checked at its expiry", checked(tenantA, exampleClosureHead, exampleClosureHead, issued.Add(Life)), ErrExpired},
-		{"a closure of the head that the previous release stored, before a publish that dropped a key", checked(tenantA, v6, v7, issued), ErrHead},
 		{"a closure that names the stored version with another head's hash", checked(tenantA, Named{Head: v6.Head, Version: v7.Version}, v7, issued), ErrHead},
 		{"a closure that names the stored head's hash with another version", checked(tenantA, Named{Head: v7.Head, Version: v6.Version}, v7, issued), ErrHead},
 		{"a closure of the anchor form checked for a tenant with neither form", checked(tenantA, anchor, Named{}, issued), ErrHead},

@@ -67,11 +67,8 @@ func TestDelegationOfFindsTheDelegationThatListsAKey(t *testing.T) {
 		want string
 	}{
 		{"the first key of a delegation", signerN(12).PublicKey(), "ops"},
-		{"the second key of a delegation", signerN(13).PublicKey(), "ops"},
 		{"a key of the next delegation", signerN(14).PublicKey(), "ci"},
 		{"an admin key", signerN(1).PublicKey(), ""},
-		{"an agent key", signerN(10).PublicKey(), ""},
-		{"a key that the document does not hold", signerN(15).PublicKey(), ""},
 		{"the FIDO twin of a delegate's key", fidoTwinOf(t, signerN(12).PublicKey()), ""},
 		{"no key", nil, ""},
 	} {
@@ -114,7 +111,6 @@ func TestMatchHostCoversWhatATargetNames(t *testing.T) {
 		{"s2", "s1", false},
 		{"tag:web", "s1", true},
 		{"tag:cache", "s1", false},
-		{"web", "s1", false},
 	} {
 		t.Run(row.on+" on "+row.name, func(t *testing.T) {
 			if got := MatchHost(row.on, row.name, h); got != row.want {

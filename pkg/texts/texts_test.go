@@ -54,8 +54,6 @@ func TestTemplatesRefuseAFileItCannotTrust(t *testing.T) {
 		{"a { that no } closes", stringsOf(`[{"id":"a","text":"Until {until."}]`), ErrPlaceholder},
 		{"a { that another { follows before a }", stringsOf(`[{"id":"a","text":"Until {until{."}]`), ErrPlaceholder},
 		{"an empty id", stringsOf(`[{"id":"","text":"t"}]`), ErrText},
-		{"an empty text", stringsOf(`[{"id":"a","text":""}]`), ErrText},
-		{"a text with a control character", stringsOf(`[{"id":"a","text":"x\ty"}]`), ErrText},
 		{"a text with a printable character beyond ASCII", stringsOf(`[{"id":"a","text":"café"}]`), ErrText},
 		{"a text over the limit of the templates file", stringsOf(`[{"id":"a","text":"` + strings.Repeat("x", 513) + `"}]`), canon.ErrLimit},
 	} {

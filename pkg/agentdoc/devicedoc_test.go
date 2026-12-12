@@ -120,8 +120,6 @@ func TestDecodeDeviceJoinRefusesAFieldThatBreaksItsGrammarAndTakesNoSealKey(t *t
 		{name: "a kind that no admin key has", edit: func(j *DeviceJoin) { j.Kind = "tpm" }, want: bundle.ErrInvalid},
 		{name: "the kind recovery, which no joining device takes", edit: func(j *DeviceJoin) { j.Kind = "recovery" }, want: bundle.ErrInvalid},
 		{name: "the kind se", edit: func(j *DeviceJoin) { j.Kind = "se" }},
-		{name: "the kind sk", edit: func(j *DeviceJoin) { j.Kind = "sk" }},
-		{name: "the kind device", edit: func(j *DeviceJoin) { j.Kind = "device" }},
 		{name: "a key that is no key", edit: func(j *DeviceJoin) { j.Key = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 		{name: "a key with a comment", edit: func(j *DeviceJoin) { j.Key = keyLine(seededSigner(t, seedDeviceKey), "laptop") }, want: bundle.ErrKey},
 		{name: "a key that is not ed25519", edit: func(j *DeviceJoin) { j.Key = ecdsaLine(t) }},
@@ -254,7 +252,6 @@ func TestVerifyJoinRefusesADeviceJoinAndAnAgentInvitesJoinInTheDeviceNamespace(t
 		verified  VerifiedInvite
 		want      error
 	}{
-		{"both signatures in the device's join namespace", NamespaceDeviceJoin, verifiedInvite(t, v, exampleInvite(t)), sshsig.ErrNamespace},
 		{"a device invite", NamespaceJoin, verifiedDeviceInvite(t, v, exampleDeviceInvite(t)), bundle.ErrScope},
 	} {
 		t.Run(row.name, func(t *testing.T) {

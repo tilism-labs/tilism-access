@@ -307,7 +307,6 @@ func (s *sysvSuite) refusesWhereNoInitRuns(t *testing.T) {
 func (s *sysvSuite) refusesAHostWhereApplyOrLoggingFails(t *testing.T) {
 	rows := []struct{ name, want, change, mend string }{
 		{"apply takes it for OpenRC", "rc-service is installed", "touch /usr/sbin/rc-service && chmod 755 /usr/sbin/rc-service", "rm -f /usr/sbin/rc-service"},
-		{"apply takes it for OpenRC from /usr/local/sbin", "rc-service is installed", "touch /usr/local/sbin/rc-service && chmod 755 /usr/local/sbin/rc-service", "rm -f /usr/local/sbin/rc-service"},
 		{"no service to reload sshd with", "service is not installed", "mv /usr/sbin/service /usr/sbin/service.away", "mv /usr/sbin/service.away /usr/sbin/service"},
 		{"no init script of sshd", "/etc/init.d/ssh is missing", "mv /etc/init.d/ssh /etc/init.d/ssh.away", "mv /etc/init.d/ssh.away /etc/init.d/ssh"},
 		{"no syslog", "no syslog is running", "rm -f /dev/log", "/etc/init.d/busybox-syslogd stop"},

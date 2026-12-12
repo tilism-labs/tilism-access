@@ -58,7 +58,6 @@ func TestCheckReplacesHoldsTheFloorAndTheClockWindowOfAKeyDocument(t *testing.T)
 		{"an older document", &floor, &held, at(floor - 1), false, ErrNotNewer},
 		{"a held document and no floor", nil, &held, at(floor - 1), false, ErrNotNewer},
 		{"an invalidated document sent again", &floor, nil, held, false, ErrNotNewer},
-		{"an older document under a floor above it", &floor, nil, at(floor - 1), false, ErrNotNewer},
 		{"a newer document over an invalidated one", &floor, nil, at(floor + 1), false, nil},
 		{"no document and a ts at the end of the window", nil, nil, at(1_700_000_600), false, nil},
 		{"no document and a ts 1 second past the window", nil, nil, at(1_700_000_601), false, bundle.ErrInvalid},

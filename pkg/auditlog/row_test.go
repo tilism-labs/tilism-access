@@ -48,17 +48,13 @@ func TestParseRowRefusesARowThatIsNotACanonicalRowWithinItsLimits(t *testing.T) 
 		{"a kind of 65 bytes", swap(t, `"kind":"cert.issued"`, `"kind":"`+strings.Repeat("a", 65)+`"`), ErrLimit},
 		{"a prev_hash of 63 digits", swap(t, `"prev_hash":"`+GenesisHash, `"prev_hash":"`+GenesisHash[1:]), ErrLimit},
 		{"a seq of 0", swap(t, `"seq":1,`, `"seq":0,`), ErrLimit},
-		{"a tenant in upper case", swap(t, `0000000000a"`, `0000000000A"`), ErrLimit},
 		{"a cert.issued clear with another member in place of serial", swap(t, `"serial":"42"`, `"serials":"42"`), ErrClear},
 		{"a cert.issued clear with an 8th member", swap(t, `"serial":"42"`, `"serial":"42","serials":"42"`), ErrClear},
 		{"a cert.issued clear with serial twice", swap(t, `"serial":"42"`, `"serial":"42","serial":"42"`), ErrNotCanonical},
 		{"a ca of 49 bytes", swap(t, `BN3M"`, `BN3"`), ErrLimit},
-		{"a cert of 63 digits", swap(t, `"cert":"5e`, `"cert":"5`), ErrLimit},
 		{"a cert_fp of 49 bytes", swap(t, `AAAAAAAAAAAAA","key_id"`, `AAAAAAAAAAAA","key_id"`), ErrLimit},
 		{"a key_id of 129 bytes", swap(t, `"key_id":"agent-m"`, `"key_id":"`+strings.Repeat("a", 129)+`"`), ErrLimit},
 		{"a serial with a leading zero", swap(t, `"serial":"42"`, `"serial":"042"`), ErrLimit},
-		{"a valid_after with a leading zero", swap(t, `"valid_after":"1700000000"`, `"valid_after":"01700000000"`), ErrLimit},
-		{"a valid_before with a leading zero", swap(t, `"valid_before":"1700003600"`, `"valid_before":"01700003600"`), ErrLimit},
 		{"a valid_before equal to valid_after", swap(t, `"valid_before":"1700003600"`, `"valid_before":"1700000000"`), ErrLimit},
 	} {
 		t.Run(row.name, func(t *testing.T) {

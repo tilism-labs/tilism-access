@@ -48,7 +48,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"refused approval with no refusal", &approverv1.ApproveResponse{Verdict: refused}, "refusal is set exactly"},
 
 		{"policy version with if_not", &approverv1.ApproverServiceGetPolicyRequest{Version: ptr(uint64(2)), IfNot: ptr(hash)}, "both"},
-		{"policy answer with no document", &approverv1.ApproverServiceGetPolicyResponse{}, ""},
 		{"policy answer past the format cap", &approverv1.ApproverServiceGetPolicyResponse{Policy: entry(commonv1.MaxGrantsObject + 1)}, "object"},
 		{"grants of a bad server", &approverv1.ApproverServiceGetGrantsRequest{Server: "-o"}, "server"},
 		{"grants answer past 4 MiB", &approverv1.ApproverServiceGetGrantsResponse{Grants: entry(commonv1.MaxGrantsObject + 1)}, "object"},

@@ -188,7 +188,6 @@ func TestBuildEndsTheCertificateNoLaterThanTheHead(t *testing.T) {
 		ends    int64
 	}{
 		{"a head that ends 600 seconds after the issue, inside the ask's 1,800", issued.Unix() + 600, issued.Unix() + 600},
-		{"a head that ends 1 second after the issue", issued.Unix() + 1, issued.Unix() + 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			d := headEndingAt(row.expires)

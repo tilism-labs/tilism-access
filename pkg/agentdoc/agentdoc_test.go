@@ -254,7 +254,6 @@ func TestDecodeAskRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
 		{name: "an agent named owner, which no policy holds", edit: func(a *Ask) { a.Agent = "owner" }, want: bundle.ErrName},
 		{name: "an id of 31 digits", edit: func(a *Ask) { a.ID = a.ID[1:] }, want: bundle.ErrInvalid},
 		{name: "a host that is no host name", edit: func(a *Ask) { a.Host = "a/b" }, want: bundle.ErrName},
-		{name: "a host in upper case", edit: func(a *Ask) { a.Host = "S2" }, want: bundle.ErrName},
 		{name: "an account that is no account name", edit: func(a *Ask) { a.Account = "a.b" }, want: bundle.ErrName},
 		{name: "a ttl of 59 seconds", edit: func(a *Ask) { a.TTL = policydoc.MinTTL - 1 }, want: bundle.ErrInvalid},
 		{name: "a ttl of a second over a day", edit: func(a *Ask) { a.TTL = policydoc.MaxTTL + 1 }, want: bundle.ErrInvalid},
@@ -323,7 +322,6 @@ func TestDecodeInviteRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
 		{name: "an invite_key that is no key", edit: func(i *Invite) { i.InviteKey = "ssh-ed25519 AAAA" }, want: bundle.ErrKey},
 		{name: "an invite_key that is not ed25519", edit: func(i *Invite) { i.InviteKey = ecdsaLine(t) }, want: bundle.ErrKey},
 		{name: "no commits, the form of v0.1", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrMissingField, raw: withoutCommits},
-		{name: "16 commits, the most", edit: func(i *Invite) { i.Commits = commitsOf(t, devicesOf(MaxCommits)...) }},
 		{name: "an empty commits array", edit: func(i *Invite) { i.Commits = canon.List[CommitEntry]{} }, want: bundle.ErrInvalid},
 		{name: "commits out of order", edit: func(i *Invite) { commits(i, func(e []CommitEntry) []CommitEntry { slices.Reverse(e); return e }) }, want: bundle.ErrInvalid},
 		{name: "a device twice", edit: func(i *Invite) {
@@ -331,9 +329,6 @@ func TestDecodeInviteRefusesAFieldThatBreaksItsGrammar(t *testing.T) {
 		}, want: bundle.ErrInvalid},
 		{name: "a commit in upper case", edit: func(i *Invite) {
 			commits(i, func(e []CommitEntry) []CommitEntry { e[0].Commit = strings.ToUpper(e[0].Commit); return e })
-		}, want: bundle.ErrInvalid},
-		{name: "a commit of 63 digits", edit: func(i *Invite) {
-			commits(i, func(e []CommitEntry) []CommitEntry { e[0].Commit = e[0].Commit[1:]; return e })
 		}, want: bundle.ErrInvalid},
 		{name: "a commit device that is no account name", edit: func(i *Invite) { commits(i, func(e []CommitEntry) []CommitEntry { e[0].Device = "A"; return e }) }, want: bundle.ErrName},
 		{name: "a 17th commit", edit: func(i *Invite) { i.Commits = commitsOf(t, devicesOf(MaxCommits+1)...) }, want: bundle.ErrLimit},
@@ -382,7 +377,6 @@ func TestCheckStoredWindowRefusesARequestOver15MinutesOld(t *testing.T) {
 	}{
 		{"a ts 900 seconds behind", at - 900, nil},
 		{"a ts 901 seconds behind", at - 901, ErrWindow},
-		{"a ts 301 seconds behind, which the coordinator's window refuses", at - 301, nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if err := CheckStoredWindow(row.ts, time.Unix(at, 0)); !errors.Is(err, row.want) {

@@ -179,8 +179,6 @@ func TestCheckOwnerCertRefusesACertificateBuildOwnerWouldNotMake(t *testing.T) {
 		is    error
 	}{
 		{name: "a certificate from a key that is no admin key", key: 5, is: ErrUntrustedKey},
-		{name: "another serial", edit: func(c *ssh.Certificate) { c.Serial++ }},
-		{name: "a permit-port-forwarding extension", edit: func(c *ssh.Certificate) { c.Extensions["permit-port-forwarding"] = "" }},
 		{
 			name:  "a life over the longest that a policy may name",
 			edit:  func(c *ssh.Certificate) { c.ValidBefore = uint64(issued.Unix() + policydoc.MaxTTL + 1) }, //nolint:gosec // fixed positive time

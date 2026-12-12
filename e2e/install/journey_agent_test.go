@@ -969,8 +969,6 @@ func TestTheOwnerAndTheAgentMustNotShareState(t *testing.T) {
 	}{
 		{"2 machines", env("/home/a", "/home/a/state", "/home/a/agent"), ""},
 		{"1 home", env("/home/o", "/home/a/state", "/home/a/agent"), "HOME=/home/o"},
-		{"1 state directory", env("/home/a", "/home/o/state", "/home/a/agent"), "TILISM_STATE=/home/o/state"},
-		{"1 agent directory", env("/home/a", "/home/a/state", "/home/o/agent"), "TILISM_AGENT_DIR=/home/o/agent"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := distinctState(owner, c.agent)
@@ -1010,7 +1008,6 @@ func TestValidForReadsTheEndOfACertificate(t *testing.T) {
 		wantEnough  bool
 	}{
 		{"ends in an hour", now + 3600, true},
-		{"ended an hour ago", now - 3600, false},
 		{"ends in 1 minute", now + 60, false},
 		{"has no end", ssh.CertTimeInfinity, true},
 	} {

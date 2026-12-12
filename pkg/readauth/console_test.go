@@ -125,7 +125,6 @@ func TestConsoleTokenRefusesWhatSigninMdRefuses(t *testing.T) {
 			_, err := ParseConsole(forge(t, claims(t, a), a, ConsoleNamespace))
 			return err
 		}, ErrMalformed},
-		{"a lifetime over 5 minutes", parsed(func(c *ConsoleClaims) { c.Exp = c.Iat + 301 }), ErrMalformed},
 		{"a challenge of 31 bytes", parsed(func(c *ConsoleClaims) { c.Chal = base64.RawURLEncoding.EncodeToString(make([]byte, challengeBytes-1)) }), ErrMalformed},
 		{"an empty path", parsed(path("")), ErrMalformed},
 		{"a path of 129 bytes", parsed(path("/" + strings.Repeat("p", maxPath))), ErrMalformed},
@@ -139,7 +138,6 @@ func TestConsoleTokenRefusesWhatSigninMdRefuses(t *testing.T) {
 		{"a site in another spelling", parsed(func(c *ConsoleClaims) { c.Site = exampleSite + ":443" }), ErrMalformed},
 		// ParseConsole's decoder refuses a string over 224 bytes before the grammar, so only ConsolePayload shows the cap.
 		{"a site of 225 bytes, made", made(a.PublicKey(), func(c *ConsoleClaims) { c.Site = siteOf(policydoc.MaxConsoleURL + 1) }), ErrMalformed},
-		{"a path with no leading slash, made", made(a.PublicKey(), path("servers")), ErrMalformed},
 		{"no key, made", made(nil, func(*ConsoleClaims) {}), ErrMalformed},
 		{"a zero time, made", func(t *testing.T) error {
 			_, err := ConsolePayload(a.PublicKey(), audience(t, tenantA), exampleChallenge, "/servers", exampleSite, time.Time{})

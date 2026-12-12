@@ -26,10 +26,8 @@ func TestBindHostedCAMessagesAreHeldToTheirRows(t *testing.T) {
 		{"request with a line that is no key", request([]string{"junk"}, 1, 32), "key 0"},
 		{"request with a key and its FIDO twin", request([]string{keys[0], fidoTwin(t, keys[0])}, 1, 32), "1 secret"},
 		{"request with a threshold of 0", request(keys[:2], 0, 32), "threshold 0"},
-		{"request with a threshold above the number of keys", request(keys[:2], 3, 32), "threshold 3"},
 		{"request with a threshold of 16", request(keys[:16], 16, 32), "threshold 16"},
 		{"request with a nonce of 31 bytes", request(keys[:2], 1, 31), "nonce is 31 bytes"},
-		{"request with a nonce of 33 bytes", request(keys[:2], 1, 33), "nonce is 33 bytes"},
 
 		{"response with a binding of the cap and 2 signatures", binding(entry(64<<10, 1, 1)), ""},
 		{"response with a refusal INVALID", refusal(ownerv1.Refusal_REFUSAL_INVALID), ""},

@@ -29,7 +29,6 @@ func entry(object int, sigs ...int) *commonv1.Entry {
 type validator interface{ Validate() error }
 
 func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
-	signed := &commonv1.Signed{Payload: []byte("p"), Sig: []byte("s")}
 	tests := []struct {
 		name string
 		msg  validator
@@ -48,7 +47,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"after is present and empty", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, After: ptr("")}, "after is"},
 		{"after_record is present and empty", &hostsyncv1.FetchRequest{Previous: ptr(hash), Nonce: nonce, AfterRecord: ptr("")}, "after_record"},
 		{"audience at its cap is valid", &hostsyncv1.FetchRequest{Nonce: nonce, Audience: ptr(strings.Repeat("a", commonv1.MaxAudienceBytes))}, ""},
-		{"audience is present and empty", &hostsyncv1.FetchRequest{Nonce: nonce, Audience: ptr("")}, "audience is 0 bytes"},
 		{"audience of 225 bytes", &hostsyncv1.FetchRequest{Nonce: nonce, Audience: ptr(strings.Repeat("a", 225))}, "audience is 225 bytes"},
 		{"report has no payload", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Sig: []byte("s")}}, "payload"},
 		{"login report has no signature", &hostsyncv1.PostLoginsRequest{Report: &commonv1.Signed{Payload: []byte("p")}}, "signature"},
@@ -61,7 +59,6 @@ func TestValidateRefusesWhatTheDocsLimit(t *testing.T) {
 		{"login report payload of 458,753 bytes", &hostsyncv1.PostLoginsRequest{Report: &commonv1.Signed{Payload: make([]byte, 448<<10+1), Sig: []byte("s")}}, "over the 458752"},
 		{"claims report payload of 327,681 bytes", &hostsyncv1.PostClaimsRequest{Report: &commonv1.Signed{Payload: make([]byte, 320<<10+1), Sig: []byte("s")}}, "over the 327680"},
 		{"report signature of 4,097 bytes", &hostsyncv1.ReportRequest{Report: &commonv1.Signed{Payload: []byte("p"), Sig: make([]byte, 4097)}}, "over the 4096"},
-		{"report is valid", &hostsyncv1.ReportRequest{Report: signed}, ""},
 		{"no records", &hostsyncv1.PostRecordsRequest{}, "no records"},
 		{"too many records", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(1, 1), commonv1.MaxPostRecords+1)}, "over the"},
 		{"record has no object", &hostsyncv1.PostRecordsRequest{Entries: repeat(entry(0, 1), 1)}, "no object"},

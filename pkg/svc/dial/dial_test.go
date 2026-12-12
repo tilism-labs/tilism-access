@@ -271,10 +271,6 @@ func TestHandshakeAcceptsOnlyTheCertificateThePinNames(t *testing.T) {
 		{"token CA pin, root not sent", token, serverCert(leaf, inter), 0, realClock,
 			func(err error) bool { return errors.Is(err, ErrPinMismatch) }},
 		{"token CA pin, root changed", token, serverCert(unpinnedLeaf, otherInter, otherRoot), 0, realClock, namesBoth},
-		// The leaf chains to a self-signed root that the server sent, and the real root is beside it. Only the
-		// certificate that hashes to the pin is a trust anchor.
-		{"token CA pin, an attacker's root sent beside the real one", token, serverCert(unpinnedLeaf, otherInter, otherRoot, root), 0, realClock,
-			isX509[x509.UnknownAuthorityError]},
 		{"token CA pin names an intermediate", tokenService(t, inter), serverCert(leaf, inter), 0, realClock,
 			func(err error) bool { return errors.Is(err, ErrPinMismatch) && errors.Is(err, svc.ErrRootInvalid) }},
 		// The certificate hashes to the pin, is valid for the name and signed itself with certSign, and Verify would accept

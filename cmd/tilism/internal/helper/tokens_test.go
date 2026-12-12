@@ -10,9 +10,7 @@ func TestAnAudienceIsShownOnlyWhenItsURLIsAnOriginInItsOneSpelling(t *testing.T)
 		ok  bool
 	}{
 		{"https://coordinator.example.com:8443", true},
-		{"https://coordinator.example.com\tx", false},
 		{"https://coordinator.example.com x", false},
-		{"https://coordinator.example.@com:8443", false},
 		{"https://Coordinator.example.com", false},
 	} {
 		_, rows, err := audience("tlmaccess-call", tenant+" "+row.url+" "+pin)

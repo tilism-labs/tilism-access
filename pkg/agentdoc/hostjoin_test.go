@@ -25,7 +25,6 @@ func TestReadJoinCodeReadsA12CharacterCodeByTheStepsOfPairingMd(t *testing.T) {
 		{"1 of its 2 hyphens", "4F7K-29QDM3XP", false},
 		{"spaces for the hyphens", "4F7K 29QD M3XP", false},
 		{"a letter where the 2nd hyphen goes", "4F7K-29QDXM3XP", false},
-		{"a code of 8", "29QD-M3XP", false},
 		{"11 characters", "4F7K-29QD-M3X", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {

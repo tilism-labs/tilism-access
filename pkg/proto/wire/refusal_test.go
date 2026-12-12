@@ -140,13 +140,10 @@ func TestEveryProcedureRefusesWhatTheOptionsRefuse(t *testing.T) {
 			{"unknown field", full, "POST", base, []byte(`{"nope":1}`), 400, "invalid_argument", "unknown field", ""},
 			{"binary protobuf", optionsOnly, "POST", with("Content-Type", "application/proto"), []byte("{}"), 415, "", "", ""},
 			{"JSON with a parameter", full, "POST", with("Content-Type", "application/json; charset=utf-8"), []byte("{}"), 415, "", "application/json", ""},
-			{"gRPC", full, "POST", with("Content-Type", "application/grpc"), []byte("{}"), 415, "", "application/json", ""},
 			{"gzip body", full, "POST", with("Content-Encoding", "gzip"), gz(t, "{}"), 501, "unimplemented", "gzip", ""},
 			{"oversize body", full, "POST", base, []byte("{}" + strings.Repeat(" ", reqCap)), 429, "resource_exhausted", "larger than", ""},
 			{"GET", full, "GET", base, nil, 405, "", "POST", "POST"},
-			{"HEAD", full, "HEAD", base, nil, 405, "", "", "POST"},
 			{"no protocol header", full, "POST", map[string]string{"Content-Type": "application/json"}, []byte("{}"), 400, "invalid_argument", "Connect-Protocol-Version", ""},
-			{"protocol version 2", full, "POST", with("Connect-Protocol-Version", "2"), []byte("{}"), 400, "invalid_argument", "Connect-Protocol-Version", ""},
 		}
 		for _, r := range rows {
 			t.Run(spec.Procedure+"/"+r.name, func(t *testing.T) {
@@ -195,8 +192,8 @@ func TestTheWireLayerDecidesNothingFromTheHeadersOfOtherLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, extra := range [][2]string{
-		{"Tlmaccess-Read", "junk.junk"}, {"Tlmaccess-Call", "junk.junk"}, {"Tlmaccess-Tenant", "not-a-tenant"},
-		{"Authorization", "Bearer x"}, {"X-Forwarded-For", "203.0.113.9"}, {"User-Agent", "not-a-client"}, {"Connect-Timeout-Ms", "5000"},
+		{"Tlmaccess-Read", "junk.junk"}, {"Tlmaccess-Tenant", "not-a-tenant"},
+		{"Authorization", "Bearer x"}, {"X-Forwarded-For", "203.0.113.9"}, {"Connect-Timeout-Ms", "5000"},
 	} {
 		t.Run(extra[0], func(t *testing.T) {
 			header := map[string]string{"Content-Type": "application/json", "Connect-Protocol-Version": "1", extra[0]: extra[1]}

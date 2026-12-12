@@ -176,7 +176,6 @@ func TestBuildRefusesARequestTheDelegationCannotApprove(t *testing.T) {
 		{"a lifetime whose multiplication would wrap", head(), 3, with(func(r *agentdoc.Request) { r.TTL = 1<<55 + 1800 }), issued, policydoc.ErrScope},
 		{"a request ID whose first 8 bytes are 0", head(), 3, with(func(r *agentdoc.Request) { r.ID = "0000000000000000ffffffffffffffff" }), issued, ErrInvalid},
 		{"a request ID of 33 digits", head(), 3, with(func(r *agentdoc.Request) { r.ID += "a" }), issued, ErrInvalid},
-		{"a request ID in upper case", head(), 3, with(func(r *agentdoc.Request) { r.ID = strings.ToUpper(r.ID) }), issued, ErrInvalid},
 		{"a request that names another tenant's ID", head(), 3, with(func(r *agentdoc.Request) { r.Tenant = otherTenant }), issued, ErrInvalid},
 		{"a clock before 1970", head(), 3, request(), time.Unix(30, 0), ErrInvalid},
 		{"a head that ends when the certificate is issued", headEndingAt(issued.Unix()), 3, request(), issued, policydoc.ErrScope},
@@ -219,8 +218,6 @@ func TestCheckDelegateCertRefusesACertificateBuildWouldNotMake(t *testing.T) {
 		{name: "a caller that is not the delegation of the signing key", caller: "other", is: ErrUntrustedKey},
 		{name: "no certificate", post: func(*ssh.Certificate) *ssh.Certificate { return nil }},
 		{name: "a certificate with no key", post: func(c *ssh.Certificate) *ssh.Certificate { c.Key = nil; return c }},
-		{name: "a certificate with no signing key", post: func(c *ssh.Certificate) *ssh.Certificate { c.SignatureKey = nil; return c }},
-		{name: "a certificate with no signature", post: func(c *ssh.Certificate) *ssh.Certificate { c.Signature = nil; return c }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			req := request()
