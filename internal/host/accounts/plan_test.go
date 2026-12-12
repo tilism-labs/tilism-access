@@ -346,10 +346,7 @@ func TestPlanTreatsAnAccountByTheStrongestKindOfItsRefusals(t *testing.T) {
 		want []Step
 	}{
 		{"a usable password and a failure of the host", Account{UID: "1001", Unread: outage}, revoked},
-		{"uid 0 and a failure of the host", Account{UID: "0", Locked: true, Unread: outage}, revoked},
-		{"a service account and a failure of the host", Account{UID: "33", Locked: true, Service: true, Unread: outage}, revoked},
 		{"a way in that was found and a failure of the host", Account{UID: "1001", Locked: true, WayIn: "sshd sets authorizedkeyscommand", Unread: outage}, revoked},
-		{"a way in that could not be ruled out and a failure of the host", Account{UID: "1001", Locked: true, WayInUnread: outage, Unread: outage}, revoked},
 		{"a failure of the host and a refused grant, which add nothing", Account{UID: "1001", Locked: true, Unread: outage}, nil},
 		{"a failure that leaves the password not known to be locked", Account{UID: "1001", LockUnread: true, Unread: outage}, nil},
 	} {

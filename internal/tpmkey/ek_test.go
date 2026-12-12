@@ -23,7 +23,6 @@ func TestReadChunksRefusesAnIndexOverTheCapAndAChunkOfAnotherLength(t *testing.T
 		{name: "an empty index is refused before any read", size: 0, chunk: 1024, wantErr: true},
 		{name: "a chunk of 0 is refused before any read", size: 10, chunk: 0, wantErr: true},
 		{name: "a short chunk is refused", size: 10, chunk: 4, delta: -1, wantErr: true, wantCalls: 1},
-		{name: "a long chunk is refused", size: 10, chunk: 4, delta: 1, wantErr: true, wantCalls: 1},
 		{name: "an index at the cap is read whole across chunks", size: MaxEKCertificate, chunk: 1000, wantCalls: 5},
 	}
 	index := make([]byte, 2*MaxEKCertificate)

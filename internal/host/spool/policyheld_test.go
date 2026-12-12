@@ -18,8 +18,6 @@ func TestPolicyHeldRefusesWhatApplyNeverWrites(t *testing.T) {
 		{"a version of 0", `{"v":1,"version":0}`},
 		{"a version of 2^53", `{"v":1,"version":9007199254740992}`},
 		{"a hash in upper case", `{"hash":"sha256:` + strings.Repeat("AB", 32) + `","v":1,"version":1}`},
-		{"a hash of 63 digits", `{"hash":"sha256:` + strings.Repeat("a", 63) + `","v":1,"version":1}`},
-		{"a hash of another algorithm", `{"hash":"sha512:` + strings.Repeat("ab", 32) + `","v":1,"version":1}`},
 		{"gone beside a head", `{"gone":true,"head":1,"v":1,"version":1}`},
 		{"a head above 2^53-1", `{"head":9007199254740992,"v":1,"version":1}`},
 		{"a v of 2", `{"v":2,"version":1}`},

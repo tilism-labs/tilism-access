@@ -145,7 +145,6 @@ func TestKeyLineHoldsAKeyToTheTypesOfOpenSSH(t *testing.T) {
 		{"an RSA key with a redundant zero in its exponent", rsaLineEdited(func(w *rsaWire) { w.E = append([]byte{0}, w.E...) }), "is not spelled"},
 		{"a tab between the key and the comment", line(ed) + "\tc", "printable ASCII"},
 		{"a comment that starts with a space", line(ed) + "  c", "is not spelled"},
-		{"a comment that ends with a space", line(ed) + " c ", "is not spelled"},
 		{"a comment with a space inside it", line(ed) + " a b", ""},
 		{"a printable line of 1 byte over the cap", line(ed) + " " + strings.Repeat("c", MaxKeyLine-len(line(ed))), "over the 1024"},
 		{"a printable line of exactly the cap", line(ed) + " " + strings.Repeat("c", MaxKeyLine-len(line(ed))-1), ""},

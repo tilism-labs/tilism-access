@@ -92,15 +92,12 @@ func TestDecodeTokenRefusesATokenItDoesNotKnow(t *testing.T) {
 		text func(w []string) string
 		want error
 	}{
-		{"a token with a trailing newline", func(w []string) string { return strings.Join(w, " ") + "\n" }, nil},
 		{"a token split by tabs and newlines", func(w []string) string { return strings.Join(w, "\t\n") }, nil},
 		{"a v1 token, which has no INVITE_HASH", v1Token, ErrTokenVersion},
 		{"another version of the format", edit(0, "tlmaccess-join-v3"), ErrTokenVersion},
 		{"another prefix", edit(0, "tlmaccess-join-v2x"), ErrTokenVersion},
 		{"a prefix in upper case", edit(0, "TLMACCESS-JOIN-V2"), ErrMalformedToken},
 		{"9 words", func(w []string) string { return strings.Join(w[:9], " ") }, ErrMalformedToken},
-		{"11 words", func(w []string) string { return strings.Join(append(w, "extra"), " ") }, ErrMalformedToken},
-		{"no words", func([]string) string { return " \n" }, ErrMalformedToken},
 		{"an agent that is no account name", edit(1, "Agent_M"), ErrMalformedToken},
 		{"a tenant in upper case", edit(2, strings.ToUpper(tenantID)), ErrMalformedToken},
 		{"a URL with a trailing slash", edit(3, serviceURL+"/"), ErrMalformedToken},

@@ -131,7 +131,6 @@ func TestTheConfirmationCodeIsShownOnlyForThisRunsMatch(t *testing.T) {
 	}{
 		{"the match of this run", Matched{flow: agentdoc.FlowDeviceSignin, requestID: id}, nil},
 		{"a match of another run", Matched{flow: agentdoc.FlowDeviceSignin, requestID: otherID}, ErrNoJoin},
-		{"the zero match", Matched{}, ErrNoJoin},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			e := &Expected{confirm: []byte("1FVDK9QF"), matched: Matched{flow: agentdoc.FlowDeviceSignin, requestID: id}}

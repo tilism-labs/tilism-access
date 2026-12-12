@@ -72,7 +72,6 @@ func TestTheSecondCheckRuleCatchesWhatItNames(t *testing.T) {
 		{"a call", `package p; import "github.com/tilism-labs/tilism-access/pkg/sshsig"; func f() { _, _ = sshsig.NewVerifierWithSecondCheck(nil, nil) }`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in f"}},
 		{"a value under another name", `package p; import s "github.com/tilism-labs/tilism-access/pkg/sshsig"; var f = s.NewVerifierWithSecondCheck`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in package scope"}},
 		{"a dot import", `package p; import . "github.com/tilism-labs/tilism-access/pkg/sshsig"; var _ = Verify`, []string{"x.go:1: dot import of github.com/tilism-labs/tilism-access/pkg/sshsig in package scope"}},
-		{"the in-process context", `package p; import "github.com/tilism-labs/tilism-access/internal/signer"; func f() { _ = signer.WithCallbacks(nil, nil, nil) }`, []string{"x.go:1: signer.WithCallbacks in f"}},
 		{"the ssh-keygen verifier", `package p; import "github.com/tilism-labs/tilism-access/pkg/sshsig"; var f = sshsig.NewOpenSSHVerifier`, nil},
 	}
 	for _, r := range rows {

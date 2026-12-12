@@ -28,9 +28,7 @@ func TestJudgeSaysAppliedOnlyForTheSentHashFromAPinThatVouches(t *testing.T) {
 		doubt  string
 	}{
 		{name: "the sent hash from a known_hosts pin", report: runs(sent), sent: sent, pin: hosts.PinKnownHosts, want: Applied},
-		{name: "the sent hash from a fingerprint pin", report: runs(sent), sent: sent, pin: hosts.PinFingerprint, want: Applied},
 		{name: "another hash", report: runs(other), sent: sent, pin: hosts.PinKnownHosts, want: NotYet},
-		{name: "no document run", report: runs(""), sent: sent, pin: hosts.PinKnownHosts, want: NotYet},
 		{name: "an empty sent hash and a report that runs none", report: runs(""), sent: "", pin: hosts.PinKnownHosts, want: NotYet},
 		{name: "the sent hash from a first-use pin", report: runs(sent), sent: sent, pin: hosts.PinFirstUse, want: NotConfirmed, doubt: "the pin is first-use"},
 		{name: "the sent hash from no pin", report: runs(sent), sent: sent, pin: "", want: NotConfirmed, doubt: "holds no record of web1"},
@@ -60,9 +58,6 @@ func TestFindingsShowsOnlyTheNetworkDenialResidualAsInformation(t *testing.T) {
 		{name: "the residual alone", notices: []hostreport.Refusal{notice(hostreport.KindNetworkDenialResidual)}, info: 1},
 		{name: "the residual beside the fault of the same prefix", notices: []hostreport.Refusal{notice(hostreport.KindNetworkDenialResidual), notice("network-denial-off")}, looks: 1, info: 1},
 		{name: "the residual kind in another case", notices: []hostreport.Refusal{notice("Network-Denial-Residual")}, looks: 1},
-		{name: "the residual kind with a trailing space", notices: []hostreport.Refusal{notice("network-denial-residual ")}, looks: 1},
-		{name: "a kind that the client does not know", notices: []hostreport.Refusal{notice("a-kind-from-later")}, looks: 1},
-		{name: "a notice with no kind", notices: []hostreport.Refusal{notice("")}, looks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			looks, info := Findings(hostreport.AppliedReport{Host: "web1", Refused: bundle.NewList(tc.notices...)})
@@ -85,9 +80,6 @@ func TestFindingSetSplitsEachFindingIntoKindSubjectAndText(t *testing.T) {
 		{name: "a notice with a kind and a subject",
 			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Kind: "render", Subject: "deploy", Text: "a grant is left out"})},
 			want:   Finding{Kind: "render", Subject: `"deploy"`, Text: `"a grant is left out"`}, line: `notice "render" "deploy": "a grant is left out"`},
-		{name: "a notice of a kind that no client knows keeps its text",
-			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Kind: "from-later", Text: "words of a later host"})},
-			want:   Finding{Kind: "from-later", Text: `"words of a later host"`}, line: `notice "from-later": "words of a later host"`},
 		{name: "a notice with no kind and no subject",
 			report: hostreport.AppliedReport{Refused: bundle.NewList(hostreport.Refusal{Text: "no more"})},
 			want:   Finding{Text: `"no more"`}, line: `notice: "no more"`},

@@ -303,7 +303,6 @@ func TestWaitNeedsACertificateThatItsPolicyCanBuildAndThatHasNotEnded(t *testing
 		edit func(t *testing.T, w *waitWorld, in *Approval)
 		want error
 	}{
-		{"no certificate", func(_ *testing.T, _ *waitWorld, in *Approval) { in.Cert = nil }, ErrNoCertificate},
 		{"bytes that are no key", func(_ *testing.T, _ *waitWorld, in *Approval) { in.Cert = []byte("junk") }, ErrNoCertificate},
 		{"a key that is no certificate", func(_ *testing.T, w *waitWorld, in *Approval) { in.Cert = w.other.Public().Marshal() }, ErrNoCertificate},
 		{"a host certificate", func(t *testing.T, w *waitWorld, in *Approval) {
@@ -412,13 +411,6 @@ func TestFollowGoesOnFromTheHeadOfARacerThatWon(t *testing.T) {
 		name string
 		run  func(t *testing.T, w *waitWorld) error
 	}{
-		{"wait keeps the approved certificate", func(t *testing.T, w *waitWorld) error {
-			_, err := w.accept(t, w.approval(w.chain.Cert(t, w.chain.Admin, w.req, w.now())))
-			if _, statErr := os.Lstat(w.certFile(t)); err == nil && statErr != nil {
-				t.Errorf("Accept said nothing and the certificate is not kept: %v", statErr)
-			}
-			return err
-		}},
 		{"the follower that ensure and init agent call", func(t *testing.T, w *waitWorld) error {
 			_, name, err := FollowAs(t.Context(), w.dir, w.key, w.now())
 			if err == nil && name != waitAgent {

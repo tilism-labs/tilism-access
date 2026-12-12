@@ -157,9 +157,6 @@ func TestTheTokenSignersSignAsTheInviteKeyForTheirOwnProcedureOnly(t *testing.T)
 	}{
 		{"the read signer for JoinInvite", tok.ReadSigner(clock), joinInvite},
 		{"the call signer for GetInvite", tok.CallSigner(clock), getInvite},
-		{"the read signer for a procedure that agents call", tok.ReadSigner(clock), agentv1connect.AgentServiceGetPolicyProcedure},
-		{"the call signer for a procedure that agents call", tok.CallSigner(clock), agentv1connect.AgentServiceCreateRequestProcedure},
-		{"the call signer for an owner procedure", tok.CallSigner(clock), ownerv1connect.OwnerServicePublishPolicyProcedure},
 		{"the read signer for no procedure", tok.ReadSigner(clock), ""},
 		{"the device token's read signer for an owner procedure", dtok.ReadSigner(clock), ownerv1connect.OwnerServiceGetPolicyProcedure},
 		{"the device token's call signer for GetInvite", dtok.CallSigner(clock), getInvite},

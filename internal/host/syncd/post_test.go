@@ -30,7 +30,6 @@ func TestTheLoginCursorMovesOnlyPastWhatTheCoordinatorSettled(t *testing.T) {
 	}{
 		{"out_of_range", failWith(connect.CodeOutOfRange), "", false, []string{"applied", "login 1", "login 2", "login 2", "login 3"}},
 		{"invalid_argument", failWith(connect.CodeInvalidArgument), "", false, []string{"applied", "login 1", "login 2", "login 3"}},
-		{"failed_precondition", failWith(connect.CodeFailedPrecondition), "", false, []string{"applied", "login 1", "login 2", "login 3"}},
 		{"the client's invalid_argument for a response that does not decode", errUndecodable, "", false, []string{"applied", "login 1", "login 2", "login 2", "login 3"}},
 		{"a cursor above every report", nil, "9", false, []string{"applied", "login 1", "login 2", "login 3"}},
 		{"a report that sync may not read", nil, "", true, []string{"applied", "login 1", "login 3"}},

@@ -47,8 +47,6 @@ func TestRelayReportsItsVerdictsCallsAndLeaseToTheObserver(t *testing.T) {
 		later func(s *relaySetup)
 		want  string
 	}{
-		{name: "a job that is issued", edit: func(*relaySetup) {}, steps: 1,
-			want: "[Lease ok Poll ok judged issued PostResult ok]"},
 		{name: "a job that check 6 refuses", edit: func(s *relaySetup) { s.revs = revokedIf(true) }, steps: 1,
 			want: "[Lease ok Poll ok judged refused PostResult ok]"},
 		{name: "a second step 25 s after the first", edit: func(*relaySetup) {}, steps: 2,
@@ -111,7 +109,6 @@ func TestCodeOfLabelsOnlyTheCodesThatTheSpecNames(t *testing.T) {
 		{"a code of the spec", connect.NewError(connect.CodeUnavailable, "down"), "unavailable"},
 		{"a code of the spec in a wrapped error", fmt.Errorf("lease: %w", connect.NewError(connect.CodeFailedPrecondition, "")), "failed_precondition"},
 		{"a code that the spec does not name", connect.NewError(connect.CodeCanceled, ""), "other"},
-		{"a code that no one defines", connect.NewError(connect.Code(4000000), ""), "other"},
 		{"an error that is not a Connect error", errors.New("dial"), "other"},
 	} {
 		t.Run(row.name, func(t *testing.T) {

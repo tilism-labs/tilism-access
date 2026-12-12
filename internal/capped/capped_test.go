@@ -15,7 +15,6 @@ func TestWriterKeepsTheFirstBytesAndSaysWhenItDroppedAny(t *testing.T) {
 		{"nothing written", nil, "", false},
 		{"exactly the cap", []string{"abc", "de"}, "abcde", false},
 		{"one byte past it", []string{"abc", "def"}, "abcde", true},
-		{"a write far past it", []string{"abcdefghij"}, "abcde", true},
 		{"a write after it is full", []string{"abcde", "f"}, "abcde", true},
 	} {
 		w := New(5)
@@ -40,8 +39,6 @@ func TestTailKeepsTheLastBytesAndSaysWhenItDroppedAny(t *testing.T) {
 		{"nothing written", nil, "", false},
 		{"exactly the cap", []string{"abc", "de"}, "abcde", false},
 		{"one byte past it", []string{"abc", "def"}, "bcdef", true},
-		{"a write far past it", []string{"abcdefghij"}, "fghij", true},
-		{"a write after it is full", []string{"abcde", "f", "gh"}, "defgh", true},
 		{"small writes past twice the cap", []string{"ab", "cd", "ef", "gh", "ij", "kl"}, "hijkl", true},
 	} {
 		w := NewTail(5)

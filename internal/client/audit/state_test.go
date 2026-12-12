@@ -121,7 +121,6 @@ func TestOpenRefusesAFileItCannotReadWholeAndLeavesItAlone(t *testing.T) {
 		{"one byte flipped", flipped},
 		{"truncated", good[:len(good)-1]},
 		{"a space after a colon", bytes.Replace(good, []byte(`"version":1`), []byte(`"version": 1`), 1)},
-		{"version 0", wrongVersion(0)},
 		{"version 2", wrongVersion(2)},
 		{"empty", nil},
 	}

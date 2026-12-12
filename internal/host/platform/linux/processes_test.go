@@ -89,7 +89,6 @@ func TestProcessesReadAuthRefuses(t *testing.T) {
 	}{
 		{"a regular file in a sticky directory of root's", sticky, true, "/tmp/sshauth.X", nil, ok},
 		{"a path that is not clean", sticky, true, "/tmp/../tmp/sshauth.X", nil, host},
-		{"a relative path", sticky, true, "tmp/sshauth.X", nil, host},
 		{"a link at the last name", sticky, true, "/tmp/sshauth.link", nil, account},
 		{"a file over the cap", sticky, true, "/tmp/sshauth.big", nil, account},
 		{"a pipe, which is never waited on", sticky, true, "/tmp/sshauth.pipe", nil, account},

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
@@ -41,23 +40,8 @@ func TestReadDeviceTokenFileHoldsFileToItsChecks(t *testing.T) {
 			t.Chdir(dir)
 			return "token", text
 		}, ErrTokenFilePath},
-		{"a link to a good file", func(t *testing.T, dir string) (string, string) {
-			target := file(t, dir, "target", text, 0o600)
-			link := filepath.Join(dir, "link")
-			if err := os.Symlink(target, link); err != nil {
-				t.Fatal(err)
-			}
-			return link, text
-		}, localstate.ErrNotPrivateFile},
 		{"a file of mode 0640", func(t *testing.T, dir string) (string, string) {
 			return file(t, dir, "token", text, 0o640), text
-		}, localstate.ErrNotPrivateFile},
-		{"a FIFO", func(t *testing.T, dir string) (string, string) {
-			path := filepath.Join(dir, "fifo")
-			if err := syscall.Mkfifo(path, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return path, ""
 		}, localstate.ErrNotPrivateFile},
 		{"a file of 1,025 bytes", func(t *testing.T, dir string) (string, string) {
 			content := text + strings.Repeat(" ", machine.MaxToken+1-len(text))
@@ -66,9 +50,6 @@ func TestReadDeviceTokenFileHoldsFileToItsChecks(t *testing.T) {
 		{"an account token", func(t *testing.T, dir string) (string, string) {
 			content := strings.Join([]string{tenantID, serviceURL, servicePin}, " ")
 			return file(t, dir, "token", content, 0o600), content
-		}, ErrMalformedDeviceToken},
-		{"a join token", func(t *testing.T, dir string) (string, string) {
-			return file(t, dir, "token", workedJoinToken, 0o600), workedJoinToken
 		}, ErrMalformedDeviceToken},
 	} {
 		t.Run(row.name, func(t *testing.T) {

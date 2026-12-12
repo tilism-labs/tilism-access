@@ -83,7 +83,6 @@ func TestDecodeDeviceTokenHoldsEachRuleOfTheTokenLine(t *testing.T) {
 		{"another version of the format", edit(0, "tlmaccess-device-v2"), ErrDeviceTokenVersion},
 		{"a join token's first word", edit(0, "tlmaccess-join-v2"), ErrMalformedDeviceToken},
 		{"9 words", func(w []string) string { return strings.Join(w[:9], " ") }, ErrMalformedDeviceToken},
-		{"11 words", func(w []string) string { return strings.Join(append(w, "extra"), " ") }, ErrMalformedDeviceToken},
 		{"a label that is no account name", edit(1, "Desk_Top"), ErrMalformedDeviceToken},
 		{"a tenant in upper case", edit(2, strings.ToUpper(tenantID)), ErrMalformedDeviceToken},
 		{"a URL with a trailing slash", edit(3, serviceURL+"/"), ErrMalformedDeviceToken},

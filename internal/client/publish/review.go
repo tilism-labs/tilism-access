@@ -103,25 +103,6 @@ func (p Publisher) retireDropped(ctx context.Context, paths localstate.Paths, s 
 	}
 }
 
-// reviewWaiting reports whether the review would wait at `choice` or `posting`, running its steps with nothing posted or
-// signed. It saves s when it raises the grants floor, so the caller MUST hold the owner lock and pass the state that it read
-// under it.
-func (p Publisher) reviewWaiting(ctx context.Context, paths localstate.Paths, s *keys.State) (bool, error) {
-	owed, err := loadOwed(paths.Owner, p.maxOwed())
-	if err != nil || len(owed.Owed) == 0 {
-		return false, err
-	}
-	r, err := p.openRetireRevocation(ctx, paths, s)
-	if err != nil {
-		return false, err
-	}
-	rv, err := r.examine(ctx, paths, owed, reviewInput{})
-	if err != nil {
-		return false, err
-	}
-	return len(rv.offered(false)) > 0 || rv.posting(), nil
-}
-
 // reviewDrops is 1 run of the review under the owner lock. The shown set is written before anything is signed, so a write
 // that fails signs nothing, and a drop leaves the file only on a run that passes [review.done].
 func (p Publisher) reviewDrops(ctx context.Context, paths localstate.Paths, s *keys.State, in reviewInput) (ReviewDoc, error) {

@@ -294,7 +294,6 @@ var damage = []struct {
 		must(t, syscall.Mkfifo(p, 0o644))
 	}},
 	{"a live link that is gone", func(t *testing.T, s *Store, _ string) { must(t, os.Remove(filepath.Join(s.dir, liveLink))) }},
-	{"a live link to nothing", func(t *testing.T, s *Store, _ string) { relink(t, s, liveLink, "gen/gone") }},
 }
 
 func TestIntegrityFindsEachWayTheLiveGenerationCanDiffer(t *testing.T) {

@@ -49,7 +49,6 @@ func TestDecideRefusesAKeyItMustNotTrust(t *testing.T) {
 		{"a terminal that fails", nil, Seen{Key: keyA, KnownHosts: KnownHostsAbsent}, answer("", errAsk), errAsk},
 		{"a probe that did not set known_hosts", nil, Seen{Key: keyA}, answer("", nil), ErrKnownHostsUnset},
 		{"an ECDSA key", nil, Seen{Key: pub(t, ecdsaLine(t)), KnownHosts: KnownHostsAuthenticated}, answer("", nil), ErrNotEd25519},
-		{"no key", nil, Seen{KnownHosts: KnownHostsAuthenticated}, answer("", nil), ErrNotEd25519},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

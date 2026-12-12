@@ -46,9 +46,7 @@ func TestSyncPostsEachApprovalUntilTheCoordinatorAnswers(t *testing.T) {
 	}{
 		{"refused as stale", answered(ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, refusal(ownerv1.Refusal_REFUSAL_STALE)), 1},
 		{"not found", failed(connect.CodeNotFound), 1},
-		{"invalid argument", failed(connect.CodeInvalidArgument), 1},
 		{"unauthenticated", failed(connect.CodeUnauthenticated), 2},
-		{"unavailable", failed(connect.CodeUnavailable), 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

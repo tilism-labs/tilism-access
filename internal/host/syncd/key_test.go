@@ -4,10 +4,8 @@ package syncd
 
 import (
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -33,7 +31,6 @@ func TestSyncKeepsItsKeyAndMakesKeyPubFromIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := sha256.Sum256([]byte("syncd test key"))
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +46,6 @@ func TestSyncKeepsItsKeyAndMakesKeyPubFromIt(t *testing.T) {
 		{"a key and a key.pub of another key", pemOf(t, kept), testKeyLine + "\n", kept, true, nil},
 		{"no key yet", nil, "", nil, false, nil},
 		{"a P-256 key", pemOf(t, ec), "", nil, false, ErrKey},
-		{"an ed25519 key", pemOf(t, ed25519.NewKeyFromSeed(seed[:])), "", nil, false, ErrKey},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

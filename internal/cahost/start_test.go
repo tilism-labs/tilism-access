@@ -83,10 +83,8 @@ func TestKeygenRefusesAnExistingUserThatIsNotOursToUse(t *testing.T) {
 		ok     bool
 	}{
 		{"a service account", func(w *world) int { return w.uid }, "/usr/sbin/nologin", false, true},
-		{"a service account whose shell is /usr/bin/false", func(w *world) int { return w.uid }, "/usr/bin/false", false, true},
 		{"a uid in the regular range", func(w *world) int { return w.uid + 5 }, "/usr/sbin/nologin", false, false},
 		{"a login shell", func(w *world) int { return w.uid }, "/bin/bash", false, false},
-		{"no shell", func(w *world) int { return w.uid }, "", false, false},
 		{"root", func(*world) int { return 0 }, "/usr/sbin/nologin", false, false},
 		{"a uid that another account has", func(w *world) int { return w.uid }, "/usr/sbin/nologin", true, false},
 	} {

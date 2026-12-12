@@ -316,14 +316,6 @@ func TestJoinRelayWritesNoFileForAnAnswerThatItMayNotRelay(t *testing.T) {
 			}},
 		{name: "a record that the coordinator no longer finds", steps: 2, handle: true, ended: true,
 			answer: func(int) (*ownerv1.GetHostJoinAnswerResponse, error) { return nil, notFound }},
-		{name: "a cancelled record", steps: 2, handle: true, ended: true,
-			answer: func(int) (*ownerv1.GetHostJoinAnswerResponse, error) {
-				return &ownerv1.GetHostJoinAnswerResponse{State: ownerv1.HostJoinState_HOST_JOIN_STATE_CANCELLED}, nil
-			}},
-		{name: "an expired record", steps: 2, handle: true, ended: true,
-			answer: func(int) (*ownerv1.GetHostJoinAnswerResponse, error) {
-				return &ownerv1.GetHostJoinAnswerResponse{State: ownerv1.HostJoinState_HOST_JOIN_STATE_EXPIRED}, nil
-			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

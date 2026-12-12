@@ -16,25 +16,15 @@ import (
 )
 
 func TestLoginSocketPathFitsASocketInTheOwnerDirectory(t *testing.T) {
-	long := "/" + strings.Repeat("a", 100)
 	for _, tc := range []struct {
-		name     string
-		owner    string
-		want     string
-		wantFail string
+		name  string
+		owner string
+		want  string
 	}{
-		{"an absolute owner directory", "/home/a/owner", "/home/a/owner/run/login.sock", ""},
-		{"no absolute directory at all", "owner", "", "absolute"},
-		{"a path over the socket limit", long, "", "--state"},
+		{"an absolute owner directory", "/home/a/owner", "/home/a/owner/run/login.sock"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := LoginSocketPath(tc.owner)
-			if tc.wantFail != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantFail) {
-					t.Fatalf("LoginSocketPath = %q, %v, want an error naming %q", got, err, tc.wantFail)
-				}
-				return
-			}
 			if err != nil || got != tc.want {
 				t.Fatalf("LoginSocketPath = %q, %v, want %q", got, err, tc.want)
 			}

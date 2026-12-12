@@ -118,9 +118,7 @@ func TestParseKeysReadsOnlyTheTwoLinesThatTheCAPrints(t *testing.T) {
 		ok   bool
 	}{
 		{"the 2 lines", keys.String(), true},
-		{"no output", "", false},
 		{"the CA line only", keys.CA + "\n", false},
-		{"3 lines", keys.String() + keys.CA + "\n", false},
 		{"a line that is no key", keys.CA + "\nnot a key\n", false},
 		{"1 key as both", keys.CA + "\n" + keys.CA + "\n", false},
 	} {

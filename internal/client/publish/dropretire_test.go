@@ -217,20 +217,6 @@ func (dw *dropWorld) reviewer(answers string, change []func(*Publisher)) Publish
 	return p
 }
 
-func (dw *dropWorld) waits(t *testing.T) bool {
-	t.Helper()
-	p := dw.publisher()
-	var waiting bool
-	if err := p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
-		var err error
-		waiting, err = p.reviewWaiting(t.Context(), paths, s)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return waiting
-}
-
 func (dw *dropWorld) owed(t *testing.T) owedRetires {
 	t.Helper()
 	f, err := loadOwed(dw.paths.Owner, maxOwedFile)

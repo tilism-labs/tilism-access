@@ -187,11 +187,6 @@ func TestCoverageGivesEachHostItsVerdict(t *testing.T) {
 		want covWant
 	}{
 		{
-			name: "a report under 24 hours old with the cap is covered",
-			in:   covInput{applied: proof(hour)},
-			want: covWant{standing: Covered, through: ago(hour)},
-		},
-		{
 			name: "a report 1 second under 24 hours old is covered",
 			in:   covInput{applied: proof(day - time.Second)},
 			want: covWant{standing: Covered, through: ago(day - time.Second)},

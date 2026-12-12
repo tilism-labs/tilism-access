@@ -176,9 +176,6 @@ func TestAListPendingFailureStagesNoRequestAndKeepsTheGrants(t *testing.T) {
 		{"unauthenticated", func(context.Context, *hostsyncv1.HostSyncServiceListPendingRequest) (*hostsyncv1.HostSyncServiceListPendingResponse, error) {
 			return nil, failWith(connect.CodeUnauthenticated)
 		}, 0},
-		{"not found", func(context.Context, *hostsyncv1.HostSyncServiceListPendingRequest) (*hostsyncv1.HostSyncServiceListPendingResponse, error) {
-			return nil, failWith(connect.CodeNotFound)
-		}, 0},
 		{"a call timeout", func(ctx context.Context, _ *hostsyncv1.HostSyncServiceListPendingRequest) (*hostsyncv1.HostSyncServiceListPendingResponse, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()

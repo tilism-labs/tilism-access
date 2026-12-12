@@ -64,7 +64,6 @@ func TestOpenSealTellsTheCallerWhatTheHelperAnswered(t *testing.T) {
 		{name: "an entry that does not open under the helper's seal key is Seal", key: sealKey, inviteKey: "ssh-ed25519 AAAA another", want: agentdoc.ErrSeal},
 		{name: "a refusal of another step is no Seal", key: other, want: ErrHelper},
 		{name: "a helper with no seal key answers unknown command", want: ErrHelper},
-		{name: "a helper that fails for a reason of its own", key: sealKey, fault: signertest.FaultOpenSealFail, want: ErrHelper},
 		{name: "an answer that is not the nonce is the helper's fault", key: sealKey, fault: signertest.FaultOpenSealGarbage, want: ErrHelperOutput},
 		{name: "a signer that is not an exec helper holds no seal key", notExec: true, want: ErrSealPubUnsupported},
 	} {

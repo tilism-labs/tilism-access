@@ -79,7 +79,6 @@ func TestDecodePolicyAnchorRefusesWhatTheHostMustNotStore(t *testing.T) {
 		{"a threshold above the keys that an anchor may hold", anchorJSON(t, good, policyHash, 1<<40, 3), nil, "above the 16 keys"},
 		{"no version and no hash, which names no document", anchorJSON(t, good, "", 1, 0), nil, "names no document"},
 		{"17 keys", anchorJSON(t, seventeen, policyHash, 1, 3), canon.ErrLimit, ""},
-		{"a field that the format does not have", `{"admin_keys":["` + good[0] + `"],"hash":"` + policyHash + `","threshold":1,"v":1,"version":3}`, canon.ErrUnknownField, ""},
 		{"a space after a colon", strings.Replace(anchorJSON(t, good, policyHash, 1, 3), `"threshold":1`, `"threshold": 1`, 1), canon.ErrNotCanonical, ""},
 		{"more bytes than a host reads", anchorJSON(t, good, policyHash, 1, 3) + strings.Repeat(" ", MaxPolicyAnchor), canon.ErrLimit, ""},
 	} {

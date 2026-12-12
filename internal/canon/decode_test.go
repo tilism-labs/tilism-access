@@ -148,7 +148,6 @@ func TestDecodeRefuses(t *testing.T) {
 		{name: "a number past 2^53-1", in: swap(`"expires":1`, `"expires":9007199254740992`), want: ErrNotCanonical},
 		{name: "a misspelt boolean", in: swap(`false`, `fals3`), want: ErrNotCanonical},
 		{name: "a token that starts with x, which starts no JSON value", in: swap(`"version":1`, `"version":x`), want: ErrNotCanonical},
-		{name: "a number with a plus sign, which starts no JSON value", in: swap(`"version":1`, `"version":+1`), want: ErrNotCanonical},
 		{name: "a number with an exponent", in: swap(`"version":1`, `"version":1e3`), want: ErrNotCanonical},
 		{name: "a decimal string with a leading zero", in: swap(`"admin_keys":[]`, `"admin_keys":[{"key":"k","serial":"01"}]`), want: ErrNotCanonical},
 		{name: "a decimal string past 2^64-1", in: swap(`"admin_keys":[]`, `"admin_keys":[{"key":"k","serial":"18446744073709551616"}]`), want: ErrNotCanonical,

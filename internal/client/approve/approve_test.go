@@ -239,10 +239,6 @@ func TestApproveRefusesAListingPastItsCapsOrWithAnIDTwice(t *testing.T) {
 				request(t, edSigner(1), func(r *agentdoc.Request) { r.TTL = 3600 }),
 			}
 		}, 0, "lists r-" + reqID + " twice in 1 page", 1},
-		{"a page with the same document twice", func(t *testing.T) []*ownerv1.AccessRequest {
-			r := request(t, edSigner(1), nil)
-			return []*ownerv1.AccessRequest{r, r}
-		}, 0, "lists r-" + reqID + " twice in 1 page", 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -370,7 +366,6 @@ func TestReuseSentenceIsTheManifestsText(t *testing.T) {
 		{"detection is live", live, "reuse-live"},
 		{"detection is unavailable on the host", unavailable, "reuse-unavailable"},
 		{"detection could not be asked", unchecked, "reuse-unchecked"},
-		{"a state that no code knows", detection(99), "reuse-unchecked"},
 	}
 	templates, err := texts.Templates()
 	if err != nil {

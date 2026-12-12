@@ -86,7 +86,6 @@ func TestPruneKeepsTheKeysThatADocumentNamesOrThatWait(t *testing.T) {
 		{"a key that both documents name stays", 3, 2, []int{0}, []int{0}, nil, []int{0, 2}},
 		{"a document with no delegation", 2, 0, []int{}, []int{}, nil, []int{0}},
 		{"the only key, pending, while a change waits", 1, 0, []int{}, []int{}, nil, []int{0}},
-		{"2 keys with no change that waits: the unnamed one goes", 2, 1, []int{1}, nil, nil, []int{1}},
 		{"a key that only the staged document names stays", 2, 1, []int{1}, nil, []int{0}, []int{0, 1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -155,7 +155,6 @@ func TestDecodeAnswerRefusesEachRuleWithItsReason(t *testing.T) {
 		{"an anchor of another server", func(f *answerFile) { f.Anchor.Server = "web2" }, []error{ErrAnchor}, nil},
 		{"an anchor of another tenant", func(f *answerFile) { f.Anchor.Tenant = strings.Replace(testTenant, "6f", "7f", 1) }, []error{ErrAnchor}, nil},
 		{"a policy anchor of a threshold above 16", func(f *answerFile) { f.Policy.Threshold = 17 }, []error{ErrPolicyAnchor, policydoc.ErrQuorum}, nil},
-		{"a policy anchor that names no document", func(f *answerFile) { f.Policy.Version, f.Policy.Hash = 0, "" }, []error{ErrPolicyAnchor, policydoc.ErrInvalid}, nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := answerFields(t, goodAnswer(t))

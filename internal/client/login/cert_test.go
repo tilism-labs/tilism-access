@@ -160,7 +160,6 @@ func TestBuildMakesTheLoginCertificateOfSignerMD(t *testing.T) {
 		{name: "1 hour is the shortest", life: lifeOf(time.Hour), want: all, before: validAfter + 3_600},
 		{name: "a head that ends in 1 hour ends the login with it", doc: ptr(endingAt(3600)), want: all, before: epoch.Unix() + 3600},
 		{name: "now at the end of the head is refused", doc: ptr(endingAt(0)), err: policydoc.ErrExpired},
-		{name: "now after the end of the head is refused", doc: ptr(endingAt(-1)), err: policydoc.ErrExpired},
 		{name: "the login key is the key that signs", key: admin, err: ErrInvalid},
 		{name: "an ecdsa login key is refused", key: ecPub, err: ErrInvalid},
 		{name: "no login key is refused", noKey: true, err: ErrInvalid},

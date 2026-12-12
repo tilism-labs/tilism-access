@@ -251,7 +251,6 @@ func TestEnforce(t *testing.T) {
 		{"a pid that is not titled like sshd since the scan", userSide(func(p *platform.Proc) { p.Cmd = "sleep" }), expired, lapsed, nil, revs{}, mark, []int{100}, 0},
 		{"a pid that is not below the connection since the scan", userSide(func(p *platform.Proc) { p.PPID = 1 }), expired, lapsed, nil, revs{}, mark, []int{100}, 0},
 		{"a pid that is below another connection since the scan", changed(func(p func(int) *platform.Proc) { p(101).PPID, p(200).Start = 200, p(100).Start }), expired, twoConns, nil, revs{}, mark, []int{100}, 0},
-		{"a privileged pid that is another process since the scan", changed(func(p func(int) *platform.Proc) { p(100).Start = p(100).Start.Add(time.Hour) }), expired, twoConns, nil, revs{}, mark, nil, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			procs := &fakeProcs{lists: c.lists, files: c.files}

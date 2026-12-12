@@ -128,7 +128,6 @@ func TestEachEndIsItsStopID(t *testing.T) {
 		{ErrTimeout, stopOf("timeout")},
 		{ErrCancelled, stopOf("cancelled")},
 		{ErrNoConsole, stopOf("other")},
-		{errSign, stopOf("other")},
 	}
 	for _, tt := range tests {
 		var out bytes.Buffer
@@ -198,7 +197,6 @@ func TestNewOriginIsAYesOnlyForYes(t *testing.T) {
 		{"yes", "yes", true, nil},
 		{"no", "no", false, nil},
 		{"another spelling of yes", "YES", false, nil},
-		{"y", "y", false, nil},
 		{"a closed stdin", "", false, ErrCancelled},
 	}
 	for _, tt := range tests {

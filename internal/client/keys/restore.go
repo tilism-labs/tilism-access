@@ -15,18 +15,17 @@ const (
 	RestoreAgents     = "agents"
 	RestoreCA         = "ca"
 	RestoreBreakGlass = "break-glass"
-	RestoreReview     = "review"
 )
 
-// maxChecklistItems is the most items that the checklist names of 1 policy: 1 for each name that the decoder lets a policy hold
-// (4096 servers, 16 admin keys, 256 agents and 64 delegations), and 1 for each of the 3 items that have none. It bounds
-// [State.Dismissed] and [RemovalWalk.Items].
-const maxChecklistItems = 4096 + 16 + 256 + 64 + 3
+// maxChecklistItems is the most items the checklist names of 1 policy: 1 for each name the decoder lets a policy hold (4096
+// servers, 16 admin keys, 256 agents and 64 delegations) and 2 items with none. Status writes no walk larger than this, so its
+// saves are never refused for their size.
+const maxChecklistItems = 4096 + 16 + 256 + 64 + 2
 
 var ErrRestoreItem = errors.New("that is no item of the checklist of what a removal took away")
 
-// RestoreItemNamed reports whether the items of id have a name: those of a server, a device and an agent do, while the CA, the
-// break-glass key and the review are 1 each.
+// RestoreItemNamed reports whether the items of id have a name: the ones of a server, a device and an agent do, and the CA and the
+// break-glass key are 1 each. It is false for an id that is no item's.
 func RestoreItemNamed(id string) bool {
 	return slices.Contains([]string{RestoreServers, RestoreDevices, RestoreAgents}, id)
 }
@@ -35,8 +34,8 @@ func RestoreItemNamed(id string) bool {
 // for an item with no name. The error wraps [ErrRestoreItem].
 func CheckRestoreItem(id, name string) error {
 	switch {
-	case !slices.Contains([]string{RestoreServers, RestoreDevices, RestoreAgents, RestoreCA, RestoreBreakGlass, RestoreReview}, id):
-		return fmt.Errorf("%q is no id of the checklist, which has servers, devices, agents, ca, break-glass and review: %w", id, ErrRestoreItem)
+	case !slices.Contains([]string{RestoreServers, RestoreDevices, RestoreAgents, RestoreCA, RestoreBreakGlass}, id):
+		return fmt.Errorf("%q is no id of the checklist, which has servers, devices, agents, ca and break-glass: %w", id, ErrRestoreItem)
 	case !RestoreItemNamed(id) && name != "":
 		return fmt.Errorf("the item %s has no name, so %q names none: %w", id, name, ErrRestoreItem)
 	case RestoreItemNamed(id) && name == "":

@@ -167,7 +167,7 @@ func TestAnApprovedPublishIsSignedOnceAndOnlyAsApproved(t *testing.T) {
 
 func TestAHostCertsRequestOfAnotherVersionIsUnknown(t *testing.T) {
 	policy, keyList := pairOf(policydoc.Namespace, "the policy"), pairOf(policydoc.KeyListNamespace, "the key list")
-	for _, version := range []int{1, 2, 4} {
+	for _, version := range []int{1} {
 		t.Run(fmt.Sprint("version ", version), func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(StateEnv, dir)

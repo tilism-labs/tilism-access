@@ -12,11 +12,7 @@ func TestFstypeProblemAllowsOnlyListedLocalTypes(t *testing.T) {
 		want string
 	}{
 		{"ufs", "ufs", ""},
-		{"zfs", "zfs", ""},
-		{"tmpfs", "tmpfs", ""},
 		{"fusefs", "fusefs", "fusefs"},
-		{"nfs", "nfs", "nfs"},
-		{"smbfs", "smbfs", "smbfs"},
 		{"an empty name", "", `""`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

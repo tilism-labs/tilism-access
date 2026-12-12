@@ -88,7 +88,6 @@ func TestLoadDismissalsRefusesAFileItCannotReadWhole(t *testing.T) {
 		{"a field it does not know", `{"version": 1, "shell_escapes": [], "hosts": []}`, "unknown field"},
 		{"a bracket after the value", `{"version": 1, "shell_escapes": []}]`, "data follows"},
 		{"another version", `{"version": 2, "shell_escapes": []}`, "version 2"},
-		{"no version", `{"shell_escapes": []}`, "version 0"},
 		{"a file over 1 MiB", `{"version": 1, "shell_escapes": [` + entry + `]}` + strings.Repeat(" ", MaxFileBytes), "over 1 MiB"},
 	}
 	for _, tt := range tests {

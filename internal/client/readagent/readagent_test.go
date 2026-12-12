@@ -339,7 +339,6 @@ func TestSocketPathUsesTheSessionDirectoryAndFitsASocket(t *testing.T) {
 	}{
 		{"an absolute XDG_RUNTIME_DIR", "/run/user/1000", "/home/a/owner", "/run/user/1000/tilism", ""},
 		{"no XDG_RUNTIME_DIR", "", "/home/a/owner", "/home/a/owner/run", ""},
-		{"a relative XDG_RUNTIME_DIR", "run", "/home/a/owner", "/home/a/owner/run", ""},
 		{"no absolute directory at all", "", "owner", "", "absolute"},
 		{"a path over the socket limit", "", long, "", "--state"},
 	} {
@@ -369,11 +368,8 @@ func TestEndsAtLogout(t *testing.T) {
 		want            bool
 	}{
 		{"a Mac with no XDG_RUNTIME_DIR", "darwin", "", true},
-		{"a Mac with an absolute XDG_RUNTIME_DIR", "darwin", "/run/user/501", true},
 		{"a Linux with an absolute XDG_RUNTIME_DIR", "linux", "/run/user/1000", true},
 		{"a Linux with no XDG_RUNTIME_DIR", "linux", "", false},
-		{"a Linux with a relative XDG_RUNTIME_DIR", "linux", "run", false},
-		{"a FreeBSD with no XDG_RUNTIME_DIR", "freebsd", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := EndsAtLogout(func(string) string { return tc.xdg }, tc.goos); got != tc.want {

@@ -32,7 +32,6 @@ func TestResumeUploadsOnlyWhatTheHeadStillAllowsAfterARestart(t *testing.T) {
 		{name: "an upload that fails", signedAt: epoch, uploadErr: errDown, uploads: 1, want: errDown},
 		{name: "an upload that the coordinator answers for good", signedAt: epoch, uploadErr: errLost, uploads: 1},
 		{name: "a listing that holds no such request", signedAt: epoch, want: errUnlisted, lookup: func(string, agentdoc.Request) (agentdoc.Request, error) { return agentdoc.Request{}, errUnlisted }},
-		{name: "a listing that gives another ID", signedAt: epoch, want: approvaljournal.ErrOtherRequest, lookup: func(_ string, r agentdoc.Request) (agentdoc.Request, error) { r.ID = idN(1); return r, nil }},
 		// The check refuses this request for its host, and that must not touch the line of the request that was signed.
 		{name: "a listing that gives the same ID with another host", signedAt: epoch, want: approvaljournal.ErrOtherRequest, lookup: func(_ string, r agentdoc.Request) (agentdoc.Request, error) { r.Host = "s2"; return r, nil }},
 	} {

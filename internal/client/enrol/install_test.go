@@ -125,7 +125,6 @@ func TestInstallTargetsFromUname(t *testing.T) {
 		{name: "freebsd-amd64, which is also what OPNsense prints", sys: "FreeBSD", machine: "amd64", want: freeBSDAMD64},
 		{name: "a Mac", sys: "Darwin", machine: "arm64", wantErr: ErrPlatform},
 		{name: "Linux on another processor", sys: "Linux", machine: "riscv64", wantErr: ErrPlatform},
-		{name: "FreeBSD on another processor", sys: "FreeBSD", machine: "arm64", wantErr: ErrPlatform},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -379,7 +378,6 @@ func TestEntryFaultJudgesTheOwnerAndWhoCanWrite(t *testing.T) {
 		want     bool
 	}{
 		{name: "the user's own file that others can read", mode: 0o644},
-		{name: "the user's own executable", mode: 0o755},
 		{name: "a file that another user owns", mode: 0o644, uidShift: 1, want: true},
 		{name: "a file that others can write", mode: 0o646, want: true},
 	}

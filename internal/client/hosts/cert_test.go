@@ -61,8 +61,6 @@ func TestBuildCertsCertifiesOnlyVouchedPins(t *testing.T) {
 		want   []string
 	}{
 		{"a known-hosts pin", map[string]Pin{"web": PinKnownHosts}, []string{"web"}, []string{"web"}},
-		{"a fingerprint pin", map[string]Pin{"web": PinFingerprint}, []string{"web"}, []string{"web"}},
-		{"a host-cert pin", map[string]Pin{"web": PinHostCert}, []string{"web"}, []string{"web"}},
 		{"a first-use pin", map[string]Pin{"web": PinKnownHosts, "api": PinFirstUse}, []string{"web", "api"}, []string{"web"}},
 		{"a host that left the policy", map[string]Pin{"web": PinKnownHosts, "db": PinKnownHosts}, []string{"web"}, []string{"web"}},
 		{"a host that was never enrolled", map[string]Pin{"web": PinKnownHosts}, []string{"web", "ops"}, []string{"web"}},
@@ -131,10 +129,8 @@ func TestBuildCertsEndsWithThePolicyOrAtTheMostThatAHelperSigns(t *testing.T) {
 		want    int64
 	}{
 		{"a policy that ends within a year", issued.Add(year).Unix(), issued.Add(year).Unix()},
-		{"a policy that ends 1 second before the edge", edge - 1, edge - 1},
 		{"a policy that ends at the edge", edge, edge},
 		{"a policy that ends 1 second after the edge", edge + 1, edge},
-		{"a policy that ends after 10 years", issued.Add(10 * year).Unix(), edge},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

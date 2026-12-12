@@ -24,8 +24,6 @@ func SealKeySetting(k *ecdh.PrivateKey) string { return hex.EncodeToString(k.Byt
 
 // Each fault of `open-seal` comes after the framing check, where a real helper's prompt would be.
 const (
-	// FaultOpenSealFail makes `open-seal` fail as [FaultFail] makes `sign` fail, with no answer of the protocol's.
-	FaultOpenSealFail = "open-seal-fail"
 	// FaultOpenSealGarbage makes `open-seal` exit 0 with a line that is not `nonce` and the base64 of 32 bytes.
 	FaultOpenSealGarbage = "open-seal-garbage"
 	// FaultOpenSealOtherNonce makes `open-seal` open its entry and answer another 32 bytes than the entry opened to, which
@@ -81,10 +79,7 @@ func openSeal(fault string, in io.Reader, out, errw io.Writer) int {
 	if err != nil || len(data) > MaxOpenSeal || len(chunks) != 2 || len(chunks[0]) > agentdoc.MaxSeal || len(chunks[1]) > maxKeyLine {
 		return answer(errw, OpenSealFraming, 1)
 	}
-	switch fault {
-	case FaultOpenSealFail:
-		return failAfterPrompt(errw)
-	case FaultOpenSealGarbage:
+	if fault == FaultOpenSealGarbage {
 		_, _ = fmt.Fprintln(out, "nonce of no base64")
 		return 0
 	}

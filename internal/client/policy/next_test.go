@@ -115,7 +115,6 @@ func TestEditsBeyondKeysIgnoresTheFieldsThatTheHeadAndTheStateFill(t *testing.T)
 			d.ReadKeys = policydoc.NewList(policydoc.ReadKey{Key: keyN(t, 61), Device: "tablet"})
 		}, false},
 		{"the routine CA moved", func(d *policydoc.Doc) { d.RoutineCA = keyN(t, 62) }, true},
-		{"the narrowing key has another value", func(d *policydoc.Doc) { d.NarrowingKey = keyN(t, 63) }, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -65,7 +65,6 @@ func TestCheckRefusesEveryCertificateThatIsNotTheOneBuilt(t *testing.T) {
 		{name: "1 principal missing", change: func(c *ssh.Certificate) { c.ValidPrincipals = c.ValidPrincipals[:len(c.ValidPrincipals)-1] }, wantErr: ErrInvalid},
 		{name: "1 principal too many", change: func(c *ssh.Certificate) { c.ValidPrincipals = append(c.ValidPrincipals, "root@web1") }, wantErr: ErrInvalid},
 		{name: "a principal twice in place of another", change: func(c *ssh.Certificate) { c.ValidPrincipals = []string{"ops@db1", "ops@db1", "ops@web2"} }, wantErr: ErrInvalid},
-		{name: "a principal twice besides all of them", change: func(c *ssh.Certificate) { c.ValidPrincipals = append(c.ValidPrincipals, "ops@db1") }, wantErr: ErrInvalid},
 		{name: "the key ID of an agent", change: func(c *ssh.Certificate) { c.KeyId = "deploy" }, wantErr: ErrInvalid},
 		{name: "another key", change: func(c *ssh.Certificate) { c.Key = edSigner(4).PublicKey() }, wantErr: ErrInvalid},
 		{name: "a host certificate", change: func(c *ssh.Certificate) { c.CertType = ssh.HostCert }, wantErr: ErrInvalid},

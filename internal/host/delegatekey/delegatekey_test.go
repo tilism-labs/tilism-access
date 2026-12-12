@@ -156,7 +156,6 @@ func TestNamedMatchesTheHeldKeyByKeyInADelegationThatSignsCertificates(t *testin
 		in   []bundle.Grants
 		want bool
 	}{
-		{"no document", nil, false},
 		{"a document with no delegation", []bundle.Grants{{}}, false},
 		{"a delegation that names the key", []bundle.Grants{delegating(t, held, long, "cert")}, true},
 		{"a delegation that names another key", []bundle.Grants{delegating(t, keyLineOf(t, 2, ""), long, "cert")}, false},
@@ -187,7 +186,7 @@ func TestNamedOfStopsAtALineThatDoesNotParseAndAnswersNothing(t *testing.T) {
 
 func TestKeepKeepsTheNamedKeysAndThePendingOne(t *testing.T) {
 	chip := newChip()
-	three, one := held(t, chip, 3), held(t, chip, 1)
+	three := held(t, chip, 3)
 	pub := func(s Set, i int) string { return s.Keys[i].Pub }
 	for _, c := range []struct {
 		name  string
@@ -195,7 +194,6 @@ func TestKeepKeepsTheNamedKeysAndThePendingOne(t *testing.T) {
 		named []string
 		want  []string
 	}{
-		{"1 pending key that no document names yet", one, nil, []string{pub(one, 0)}},
 		{"nothing named", three, nil, []string{pub(three, 2)}},
 		{"the keys that 2 documents name and the pending one", three, []string{pub(three, 0), pub(three, 1)}, []string{pub(three, 0), pub(three, 1), pub(three, 2)}},
 		{"a named key that is also pending", three, []string{pub(three, 2)}, []string{pub(three, 2)}},

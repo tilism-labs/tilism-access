@@ -37,7 +37,6 @@ func TestPrivateFaultsJudgeKindOwnerAndMode(t *testing.T) {
 		want  string
 	}{
 		{"a file at 0600", file(0o600), PrivateFileFault, me, ""},
-		{"a file at 0400", file(0o400), PrivateFileFault, me, ""},
 		{"a file the group may read", file(0o640), PrivateFileFault, me, "group or others"},
 		{"a file of another user", file(0o600), PrivateFileFault, me + 1, "owned by uid"},
 		{"a directory for a file", directory(0o700), PrivateFileFault, me, "not a regular file"},

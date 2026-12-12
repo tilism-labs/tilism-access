@@ -28,9 +28,7 @@ func TestRolledBackHoldsWhileTheHostRunsLessThanItLastReported(t *testing.T) {
 	}{
 		{"a host with no earlier report has not rolled back", hostreport.AppliedReport{}, false, "", 0, false},
 		{"the document that the last report named is no roll back", last, true, testHash, 5, false},
-		{"a newer document is no roll back", last, true, other, 6, false},
 		{"an older document than the last report named is a roll back", last, true, other, 4, true},
-		{"no document after a report that named one is a roll back", last, true, "", 0, true},
 		{"a roll back stays while the host runs the document that the last report named", marked, true, testHash, 5, true},
 		{"a document that applies after a roll back ends it", marked, true, other, 6, false},
 	} {

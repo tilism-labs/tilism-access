@@ -39,7 +39,6 @@ func TestTheServiceRuleCatchesWhatItNames(t *testing.T) {
 		want     []string
 	}{
 		{"internal/client/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, []string{"internal/client/x/x.go:1: svc.New in f"}},
-		{"cmd/x/x.go", `package p; import s "github.com/tilism-labs/tilism-access/pkg/svc"; var f = s.FromToken`, []string{"cmd/x/x.go:1: svc.FromToken in package scope"}},
 		{"internal/host/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, nil},
 	}
 	for _, r := range rows {

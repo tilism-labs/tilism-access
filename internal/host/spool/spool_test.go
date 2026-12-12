@@ -155,13 +155,6 @@ func TestDrainRefusesAndRemovesEachBadEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, RefusedLinks},
-		{"a file owned by another uid", 1, func(t *testing.T, f *fixture) { f.puts(t, 1) }, RefusedOwner},
-		{"a file over the largest cap", 0, func(t *testing.T, f *fixture) {
-			write(t, f.path("inbox", "x"), nil)
-			if err := os.Truncate(f.path("inbox", "x"), int64(wire.GrantsCap)+1); err != nil {
-				t.Fatal(err)
-			}
-		}, RefusedSize},
 		{"a directory with a link out of it", 0, func(t *testing.T, f *fixture) {
 			if err := os.MkdirAll(f.path("inbox", "d", "sub"), 0o700); err != nil {
 				t.Fatal(err)

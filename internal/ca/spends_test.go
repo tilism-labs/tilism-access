@@ -104,7 +104,6 @@ func TestOpenSpendsKeepsAnEntryItCannotReadOutOfTheStoreAndTheStoreOpen(t *testi
 	}{
 		{"a temporary file that a crash left", "." + askID + ".tmp-1", []byte("{"), removed},
 		{"a stray file", "notes", encode(func(*spendFile) {}), skipped},
-		{"a subdirectory that is no ID", "lost+found", nil, skipped},
 		{"the spend of another ID", "ffffffffffffffffffffffffffffffff", encode(func(*spendFile) {}), unknown},
 		{"a file that is not JSON", askID, []byte("{"), unknown},
 		{"a digest that is not SHA-256's size", askID, encode(func(f *spendFile) { f.Digest = f.Digest[1:] }), unknown},

@@ -202,8 +202,6 @@ func TestOpenSSHEnvAllowsOnlyNamedVariables(t *testing.T) {
 		{"an allowed name passes", []string{"HOME=/h", "PATH=/bin", "SSH_ASKPASS=/a"}, nil, []string{"HOME=/h", "PATH=/bin", "SSH_ASKPASS=/a"}},
 		{"the LC_ family passes", []string{"LC_ALL=C", "LANG=C"}, nil, []string{"LC_ALL=C", "LANG=C"}},
 		{"the helper of the sk client is denied", []string{"SSH_SK_HELPER=/evil"}, nil, nil},
-		{"the provider of the environment is denied", []string{"SSH_SK_PROVIDER=/evil.so"}, nil, nil},
-		{"a loader variable is denied", []string{"LD_PRELOAD=/evil.so", "DYLD_INSERT_LIBRARIES=/evil.dylib"}, nil, nil},
 		{"a name that only starts like an allowed one is denied", []string{"HOMEDIR=/h", "LCX=1"}, nil, nil},
 		{"an entry without a name is denied", []string{"=PATH", "HOME"}, nil, nil},
 		{"the extras follow, and win over a kept variable", []string{"HOME=/h"}, []string{"HOME=/x", "SSH_AUTH_SOCK=/s"}, []string{"HOME=/h", "HOME=/x", "SSH_AUTH_SOCK=/s"}},

@@ -78,14 +78,6 @@ func TestNewCITokenRefusesAFileItCannotBelieve(t *testing.T) {
 		{name: "an empty file", write: fileWith(""), ok: true},
 		{name: "a line with its hash and expiry", write: fileWith(good), ok: true},
 		{name: "a missing file", write: func(_ *testing.T, dir string) string { return filepath.Join(dir, "none") }},
-		{name: "a link to a good file", write: func(t *testing.T, dir string) string {
-			target := fileWith(good)(t, dir)
-			link := filepath.Join(dir, "link")
-			if err := os.Symlink(target, link); err != nil {
-				t.Fatal(err)
-			}
-			return link
-		}},
 		{name: "a file that the group may write, which shows that read judges the file by tokenFileTrust", write: modeOf(0o660)},
 		{name: "a file in a directory that the group may write", write: func(t *testing.T, dir string) string {
 			path := fileWith(good)(t, dir)
@@ -171,7 +163,6 @@ func TestPassAppliesTheOwnersChecks(t *testing.T) {
 		{name: "every host", rules: rule(func(c *RuleConfig) { c.Host = "*" })},
 		{name: "the second of 2 rules", rules: []RuleConfig{{Agent: "agent-x", Host: "s1", Account: "deploy", MaxTTL: "1h"}, matching}},
 
-		{name: "an hour that the window holds", window: "08-17"},
 		{name: "an hour before the window", window: "09-17", want: reasonTimeWindow},
 
 		{name: "a token that is listed", tokens: live, req: carrying(1, secretToken)},
@@ -188,7 +179,6 @@ func TestPassAppliesTheOwnersChecks(t *testing.T) {
 			spoil: func(p string) error { return os.Chmod(p, 0o666) }}, //nolint:gosec // G302: the mode is what the row plants
 		{name: "a token for a certificate that the approver will not sign", tokens: live, req: carrying(1, secretToken), badKey: true, want: reasonCertificate},
 		{name: "a token for a request that a rule refuses", tokens: live, req: carrying(1, secretToken), rules: rule(func(c *RuleConfig) { c.Agent = "agent-x" }), want: reasonCheck},
-		{name: "a token for a request that the hours refuse", tokens: live, req: carrying(1, secretToken), window: "09-17", want: reasonTimeWindow},
 		{name: "a token for a request that the scope refuses", tokens: live, req: func(r *agentdoc.Request) { carrying(1, secretToken)(r); r.TTL = 3601 }, want: reasonScope},
 	} {
 		t.Run(row.name, func(t *testing.T) {

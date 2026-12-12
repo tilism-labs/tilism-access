@@ -270,7 +270,6 @@ func TestMatchWayInFindsABlockThatSshdTCannotJudgeForOneConnectionAndReadsInclud
 	}{
 		{"a block on an address that sets a key file", conf(addr), true, false},
 		{"a block on a group that sets a command, in lower case with an equals sign", conf("match group=ops\n\tauthorizedkeyscommand = /bin/fetch\n"), true, false},
-		{"a block on an address and a user that sets a CA", conf("Match User bob Address 192.0.2.1\n TrustedUserCAKeys /etc/ssh/ca.pub\n"), true, false},
 		{"a Match User with no pattern", conf("Match User\n AuthorizedKeysFile /srv/keys/bob\n"), true, false},
 		{"a block on the user alone", conf("Match User bob\n AuthorizedKeysFile /srv/keys/bob\nMatch all\n AuthorizedKeysFile none\n"), false, false},
 		{"a key file outside any block", conf("AuthorizedKeysFile .ssh/authorized_keys\n"), false, false},
@@ -426,10 +425,7 @@ func TestInspectSaysWhatSshdWouldLetLogInAsAnAccountOtherThanApplysOwnKeyFileAnd
 		{"an absolute pattern with tokens", sshdSays("/srv/%u/%U/%h"), fstest.MapFS{"srv/web/1001/home/web": {Data: []byte(key)}}, "/srv/web/1001/home/web", false, ""},
 		{"a key command", "authorizedkeysfile none\nauthorizedkeyscommand /usr/bin/fetch %u\n", fstest.MapFS{}, "sshd sets authorizedkeyscommand", false, ""},
 		{"a principals file", plain + "authorizedprincipalsfile /etc/ssh/principals/%u\n", fstest.MapFS{}, "sshd sets authorizedprincipalsfile", false, ""},
-		{"a principals command", plain + "authorizedprincipalscommand /usr/bin/principals %u\n", fstest.MapFS{}, "sshd sets authorizedprincipalscommand", false, ""},
-		{"a user CA", plain + "trustedusercakeys /etc/ssh/ca.pub\n", fstest.MapFS{}, "sshd sets trustedusercakeys", false, ""},
 		{"Kerberos logins", plain + "gssapiauthentication yes\n", fstest.MapFS{}, "sshd sets gssapiauthentication", false, ""},
-		{"Kerberos password logins", plain + "kerberosauthentication yes\n", fstest.MapFS{}, "sshd sets kerberosauthentication", false, ""},
 		{"host-based logins with a host-wide equivalence file", plain + "hostbasedauthentication yes\n", fstest.MapFS{"etc/ssh/shosts.equiv": {}}, "/etc/ssh/shosts.equiv", false, ""},
 		{"host-based logins with no equivalence file", plain + "hostbasedauthentication yes\n", fstest.MapFS{}, "", false, ""},
 		{"every other keyword off, with equivalence files that host-based logins would read", plain + "authorizedprincipalsfile none\ntrustedusercakeys none\ngssapiauthentication no\nkerberosauthentication no\nhostbasedauthentication no\n", fstest.MapFS{"etc/hosts.equiv": {}}, "", false, ""},

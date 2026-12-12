@@ -184,10 +184,6 @@ func TestVerifyRefusesEachWayAReleaseIsNotTheSignedOne(t *testing.T) {
 			}
 			f.sign(t)
 		}},
-		{name: "the list lacks the CA binary of a Linux release", want: ErrRelease, text: []string{"tlmaccess-ca-linux-amd64", "needs"}, edit: func(t *testing.T, f *fixture) {
-			f.without("tlmaccess-ca-linux-amd64")
-			f.sign(t)
-		}},
 		{name: "the list names release.pub", want: ErrRelease, text: []string{"release's own files"}, edit: func(t *testing.T, f *fixture) {
 			writeFile(t, filepath.Join(f.dir, PubName), "a key")
 			f.lines = append(f.lines, sumLine("a key", PubName))

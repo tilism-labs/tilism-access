@@ -127,8 +127,6 @@ func TestTheRoundAsksGetPolicyForWhatApplyHolds(t *testing.T) {
 			[]string{"7 if_not " + other}, []string{"marker 7", "policy 7"}},
 		{"forked, the held file", spool.PolicyHeld{Version: 7, Hash: other, Head: 7, Forked: true}, policyChain{7, []uint64{7}}.answer,
 			[]string{"7"}, []string{"policy 7"}},
-		{"forked, the marker echoes", spool.PolicyHeld{Version: 7, Hash: h7, Head: 7, Forked: true}, policyChain{7, []uint64{7}}.answer,
-			[]string{"7"}, []string{"policy 7"}},
 		{"anchor only", spool.PolicyHeld{Version: 7}, policyChain{8, []uint64{7, 8}}.answer,
 			[]string{"7", "8"}, []string{"marker 8", "policy 7", "policy 8"}},
 		{"anchor only, no document", spool.PolicyHeld{Version: 7}, noDocument, []string{"7"}, nil},

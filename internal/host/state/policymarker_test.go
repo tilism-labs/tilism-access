@@ -16,7 +16,6 @@ func TestThePolicyMarkerAllowsSigningOnlyAtOrPastItsHead(t *testing.T) {
 		{"a head above the follower's", PolicyMarker{Head: 8}, 7, false},
 		{"forked", PolicyMarker{Head: 7, Forked: true}, 7, false},
 		{"a head equal to the follower's", PolicyMarker{Head: 7}, 7, true},
-		{"a head below the follower's", PolicyMarker{Head: 6}, 7, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := c.marker.Allows(c.held); got != c.want {

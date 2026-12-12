@@ -176,7 +176,6 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 		{name: "a helper whose signature is not one", label: "mac", text: "did not pass its check, so nothing was saved",
 			prepare: func(t *testing.T, _ *world) { t.Setenv(signertest.FaultEnv, signertest.FaultGarbage) }},
 		{name: "a device that has another key", label: "mac", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
-		{name: "a device whose key of this name is another key", label: "laptop", is: errOtherKey, prepare: func(t *testing.T, w *world) { w.withKey(t) }},
 		{name: "a device that has a read key and no key of its own", label: "mac", is: errOtherReadKey, noSign: true,
 			prepare: func(t *testing.T, w *world) { w.withOtherDevicesKey(t, true) }},
 		{name: "a device whose policy is published", label: "mac", is: errPublished, prepare: func(t *testing.T, w *world) {

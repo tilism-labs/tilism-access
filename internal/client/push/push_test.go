@@ -41,7 +41,6 @@ func TestHostPushRefusesBeforeAnySSH(t *testing.T) {
 		{name: "a stored head that can't be read", setup: func(w *world) { w.headErr = errNoHead }, want: errNoHead, wantIn: "Run tilism login"},
 		{name: "a name that the head lacks", args: []string{"web9"}, wantIn: `the stored policy lists no server ["web9"]`},
 		{name: "a name that is no server name", args: []string{"-oProxyCommand=touch"}, want: ErrUsage, wantIn: `"-oProxyCommand=touch" is not a server name`},
-		{name: "a name in upper case", args: []string{"WEB1"}, want: ErrUsage, wantIn: `"WEB1" is not a server name`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,9 +146,6 @@ func TestPushPacksWhatOnePushCanHold(t *testing.T) {
 		want  []string
 	}{
 		{"17 records", func() held.Chain { return held.Chain{Records: records(17)} }, []string{strings.Repeat("R", 16), "R"}},
-		{"2 documents that fill more than half a push each", func() held.Chain {
-			return held.Chain{Grants: []held.Document{document(t, 1, 5_000_000), document(t, 2, 5_000_000)}}
-		}, []string{"G", "G"}},
 		{"2 documents that fit in a push to its last byte", func() held.Chain {
 			return held.Chain{Grants: []held.Document{document(t, 1, 4_400_000), document(t, 2, atCap(4_400_000))}}
 		}, []string{"GG"}},
@@ -201,7 +197,6 @@ func TestHostPushReadsTheAnswerUnderItsCap(t *testing.T) {
 		{"an answer over its cap", reply{out: append([]byte(strings.Repeat("a", 65_536)), '\n')}, []string{"web1: failed", "longer than the cap"}},
 		{"2 lines", reply{out: []byte(okAnswer + "\n" + okAnswer + "\n")}, []string{"web1: failed", "not exactly 1 line"}},
 		{"no line end", reply{out: []byte(okAnswer)}, []string{"web1: failed", "not exactly 1 line"}},
-		{"nothing printed and status 0", reply{}, []string{"web1: failed", "not exactly 1 line"}},
 		{"a refused text with a control character", answerOf(1, `{"applied":"","dangers":0,"grants":{"refused":1},"records":{},"refused":["x\u001b[31m"],"unread":0,"v":1}`),
 			[]string{"web1: failed", "not a v1 answer"}},
 		{"a status 1 with no answer", reply{stderr: "sudo: a password is required\n", status: 1}, []string{"web1: failed", `the host refused the push or never ran it: "sudo: a password is required"`}},

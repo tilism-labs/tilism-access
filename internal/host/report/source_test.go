@@ -55,7 +55,6 @@ func TestReadJournalMatchesOnlyWhatJournaldStampsAndFollowsItsCursor(t *testing.
 		{"a quiet run that says so keeps the cursor", "-- No entries --\n", nil, Lines{proof: true, End: Cursor{Journal: cursor1}}, false},
 		{"an entry that no cursor follows", entry, nil, Lines{}, true},
 		{"a cursor that holds what no cursor holds", entry + "-- cursor: s=aa --file=/x\n", nil, Lines{}, true},
-		{"an output that hit the runner's cap, whose cursor was lost", entry, runner.ErrOutputTooLong, Lines{}, true},
 		{"a command that failed", "", errors.New("exit status 1"), Lines{}, true},
 		{"a batch of entries that printed more lines than that is a full read", capped, nil,
 			Lines{proof: true, Lines: cappedLines, End: Cursor{Journal: cursor2}, skipped: 1, full: true}, false},

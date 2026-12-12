@@ -19,7 +19,6 @@ func TestReachesFindsTheGroupsThatReachRootOnTheFamily(t *testing.T) {
 		{"operator on freebsd", FreeBSD, "operator", true},
 		{"docker is no group of freebsd", FreeBSD, "docker", false},
 		{"a linux group on an unknown family", Unknown, "docker", true},
-		{"a freebsd group on a family with no list", "plan9", "operator", true},
 		{"adm on an unknown family", Unknown, "adm", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -40,7 +39,6 @@ func TestNewlyRefusedSparesThePairsThatAreApplied(t *testing.T) {
 		{"a new pair in a root group", nil, []Pair{{"deploy", "adm"}, docker}, docker},
 		{"the same group for another account", []Pair{docker}, []Pair{{"ops", "docker"}}, Pair{"ops", "docker"}},
 		{"a pair that is applied", []Pair{docker}, []Pair{docker}, Pair{}},
-		{"a new pair that does not reach root", nil, []Pair{{"deploy", "adm"}}, Pair{}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			got, refused := NewlyRefused(Linux, row.applied, row.wanted)

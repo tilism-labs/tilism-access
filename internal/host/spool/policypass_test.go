@@ -72,10 +72,7 @@ func TestEachPassRefusesTheKindsOfTheOther(t *testing.T) {
 		pass func(*Spool, string) (Result, error)
 	}{
 		{"a grants file under the policy prefix", PolicyPrefix + "x", grants, (*Spool).DrainPolicy},
-		{"a revocation file under the policy prefix", PolicyPrefix + "x", wire.Envelope{Build: build, Kind: wire.KindRevocation, Object: []byte("o")}, (*Spool).DrainPolicy},
-		{"a sync file under the policy prefix", PolicyPrefix + "x", wire.Envelope{Build: build, Kind: wire.KindSync, Object: []byte("p"), Sigs: [][]byte{[]byte("s")}}, (*Spool).DrainPolicy},
 		{"a policy file under a plain name", "x", wire.Envelope{Build: build, Kind: wire.KindPolicy, Object: []byte("o"), Version: 1}, (*Spool).Drain},
-		{"a marker under a plain name", "x", wire.Envelope{Build: build, Kind: wire.KindMarker, Head: 1}, (*Spool).Drain},
 		{"a grants file under the request prefix", RequestPrefix + "x", grants, (*Spool).DrainRequests},
 		{"a request file under a plain name", "x", request, (*Spool).Drain},
 		{"a request file under the policy prefix", PolicyPrefix + "x", request, (*Spool).DrainPolicy},

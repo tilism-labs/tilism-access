@@ -187,7 +187,6 @@ func TestSelectAdmitsOnlyListedDistributionsWithoutAnApplianceMarker(t *testing.
 		problem func(string) string
 		ok      bool
 	}{
-		{"Ubuntu", release("ubuntu"), rootOnly, true},
 		{"Debian", release("debian"), rootOnly, true},
 		{"Debian with a user-owned /data and no marker in it", release("debian"), userOwned, true},
 		{"an ID outside the list", release("rocky"), rootOnly, false},

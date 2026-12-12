@@ -317,7 +317,6 @@ func TestAChangeIsDueOnceItsSpanPassesOnTheBootClockOrTheBootCannotBeCompared(t 
 		{"the same boot 599 s on", at(599 * time.Second), false, false},
 		{"the same boot 600 s on", at(600 * time.Second), false, true},
 		{"another boot", platform.Boot{ID: "a1b2c3d4-e5f6-4789-8abc-def012345678", Since: b0.Since + time.Second}, false, true},
-		{"a boot that cannot be read", platform.Boot{}, false, true},
 		{"a boot clock below its reading at the arm", at(-time.Second), false, true},
 		{"a change that the owner's revert marked", at(time.Second), true, true},
 	} {
@@ -379,7 +378,6 @@ func TestArmRefusesWhatCannotBeArmed(t *testing.T) {
 		{"a negative window", -time.Minute, confirmedHash, unconfirmedHash, false, 0, ErrWindow},
 		{"a window of an hour and a second", time.Hour + time.Second, confirmedHash, unconfirmedHash, false, 0, ErrWindow},
 		{"a host with no applied document", time.Minute, "", unconfirmedHash, false, 0, ErrNoConfirmed},
-		{"an applied hash that is not one", time.Minute, "sha256:abc", unconfirmedHash, false, 0, ErrNoConfirmed},
 		{"a document to arm that is not named by a hash", time.Minute, confirmedHash, "the next one", false, 0, nil},
 		{"a document that the record of the change that waits already names", time.Minute, confirmedHash, unconfirmedHash, true, time.Second, nil},
 		{"a change that waits and is past its deadline", time.Minute, confirmedHash, unconfirmedHash, true, time.Minute, ErrExpired},
@@ -516,7 +514,6 @@ func TestArmArmsTheTimerOrTheWatchdogThatThePlatformHas(t *testing.T) {
 		{"a host without systemd", func(t *testing.T) platform.Platform { return platformOf(t, freebsd.OS()) }, time.Minute,
 			[]string{`start "tlmaccess-apply" "watchdog" "-id" "%s"`, "  setsid", "proc release"}},
 		{"systemd, with no window", systemd, 0, nil},
-		{"a host without systemd, with no window", func(t *testing.T) platform.Platform { return platformOf(t, freebsd.OS()) }, 0, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.plat(t))

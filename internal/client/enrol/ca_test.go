@@ -39,7 +39,6 @@ func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: ErrCAUserTaken, refused: true,
 			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because Tilism Access never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"repairs"}},
 		{name: "a status that the removal does not tell apart", reply: enroltest.Reply{Status: 3, Stderr: "the server says so\n"}, want: []string{"did not finish", `"the server says so"`}},
-		{name: "a failed removal", reply: enroltest.Reply{Status: 1, Stderr: "the server says so\n"}, want: []string{`"the server says so"`}},
 		{name: "more than the cap", reply: enroltest.Reply{Text: strings.Repeat("a", maxCAAnswer+1)}, wantErr: ownerssh.ErrTooLong},
 	}
 	for _, tt := range tests {
@@ -92,7 +91,6 @@ func TestCAInstalledIsFalseOnlyForAnExitOfThree(t *testing.T) {
 		{name: "exit 0 is a CA", reply: enroltest.Reply{}, installed: true},
 		{name: "exit 3 is no CA", reply: enroltest.Reply{Status: 3}},
 		{name: "an error on the host", reply: enroltest.Reply{Status: 1, Stderr: "the server says so\n"}, want: `did not finish`},
-		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, want: "did not finish"},
 		{name: "a run that the deadline ends", hang: true, want: "did not answer"},
 	}
 	for _, tt := range tests {

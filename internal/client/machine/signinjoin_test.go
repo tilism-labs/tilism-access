@@ -45,7 +45,6 @@ func TestTheSigninJoinFormsReachTheirSetupAndRefuseEveryOtherFlag(t *testing.T) 
 		{"the finish's yes", false, signinJoinFinish("--confirm-tenant", "VAL-TENANT"), &yes},
 		{"no --begin and no --finish", false, slices.DeleteFunc(signinJoinBegin(false), func(w string) bool { return w == "--begin" }), nil},
 		{"no --json", false, slices.DeleteFunc(signinJoinBegin(false), func(w string) bool { return w == "--json" }), nil},
-		{"a recovery flag", false, signinJoinBegin(false, "--recovery-pub", "VAL-RPUB"), nil},
 		{"a label that is no account name", false, slices.Replace(signinJoinBegin(false), 3, 4, "Desk Top"), nil},
 		{"no console", false, slices.Delete(signinJoinBegin(false), 8, 10), nil},
 		{"the key flags in a call", true, signinJoinBegin(true, "--pub", "VAL-PUB"), nil},

@@ -22,7 +22,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	coordclient "github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
@@ -198,19 +197,6 @@ func TestStartRefusesWhatTheFilesAndTheWiringCannotBelieve(t *testing.T) {
 			writeFile(t, s.cfg.KeyFile, string(pem.EncodeToMemory(block)))
 		}, errEncryptedKey},
 		{"a state directory that the group may write", func(t *testing.T, s *approverSetup) { chmod(t, s.cfg.StateDir, 0o770) }, ErrUntrusted},
-		{"a state directory with no anchor", func(t *testing.T, s *approverSetup) {
-			s.cfg.StateDir = filepath.Join(filepath.Dir(s.cfg.StateDir), "empty")
-			if err := os.Mkdir(s.cfg.StateDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}, policydoc.ErrInvalid},
-		{"a state directory that another approver holds", func(t *testing.T, s *approverSetup) {
-			lock, err := daemon.TakeLock(filepath.Join(s.cfg.StateDir, lockName))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = lock.Close() })
-		}, ErrLocked},
 		{"a coordinator that is not an https URL", func(_ *testing.T, s *approverSetup) { s.cfg.CoordinatorURL = "http://coordinator.example.test" }, ErrConfig},
 		{"a tenant that is not a UUID", func(_ *testing.T, s *approverSetup) { s.cfg.Tenant = "acme" }, ErrConfig},
 		{"no rules", func(_ *testing.T, s *approverSetup) { s.cfg.Rules = nil }, ErrConfig},

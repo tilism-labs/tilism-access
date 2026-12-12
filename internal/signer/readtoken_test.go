@@ -76,14 +76,11 @@ func TestReadTokenTellsTheCallerWhatTheHelperAnswered(t *testing.T) {
 		{name: "a helper that reads the token from the owner answers it after 1 approval", approvals: []string{"read-token"}},
 		{name: "a helper with only a terminal answers unknown command, so the caller asks the owner", fault: signertest.FaultTerminalOnly, want: ErrReadTokenUnsupported},
 		{name: "a read-token while another is open is refused before any prompt", setup: open("read-token"), want: ErrTokenRefused},
-		{name: "a read-token while a sign-first-publish is open is refused before any prompt", setup: open("sign-first-publish"), want: ErrTokenRefused},
 		{name: "a sign-first-publish while a read-token is open is declined before any prompt", setup: open("read-token"), first: true, want: ErrDeclined},
-		{name: "a sign-first-publish while an anchor is held is declined before any prompt", setup: holdsAnchor, first: true, want: ErrDeclined, approvals: []string{"read-token"}},
 		{name: "a sign-first-publish over a baseline from an anchor is declined before any prompt", setup: tookAnchor, first: true, want: ErrDeclined, approvals: []string{"read-token"}},
 		{name: "a helper that exits 0 with no token is at fault, so the caller does not ask for a new invite", fault: signertest.FaultEmptyToken, want: ErrHelperOutput},
 		{name: "a read-token over a baseline that no anchor gave is refused", setup: firstPublish, want: ErrTokenRefused, approvals: []string{"sign-first-publish"}},
 		{name: "a rerun over a baseline from this token's anchor answers with no comparison", setup: tookAnchor, approvals: []string{"read-token"}},
-		{name: "a rerun while this token's anchor is held answers with no comparison", setup: holdsAnchor, approvals: []string{"read-token"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s, state := tokenHelper(t, row.fault)

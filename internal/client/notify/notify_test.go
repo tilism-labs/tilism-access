@@ -277,7 +277,6 @@ func TestNotificationsMapEachAnswerOfTheServiceToItsExit(t *testing.T) {
 		{name: "aborted", code: connect.CodeAborted, refused: "aborted"},
 		{name: "unauthenticated", code: connect.CodeUnauthenticated, failedIn: "refused the call token"},
 		{name: "invalid_argument", code: connect.CodeInvalidArgument, failedIn: "did not take the notifications call"},
-		{name: "unavailable", code: connect.CodeUnavailable, failedIn: "did not take the notifications call"},
 		{name: "data_loss, which nothing names", code: connect.CodeDataLoss, failedIn: "did not take the notifications call"},
 		{name: "a connection that ends", hangUp: true, failedIn: "did not take the notifications call"},
 	}

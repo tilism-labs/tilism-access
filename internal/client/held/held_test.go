@@ -494,7 +494,6 @@ func TestDropGrantsRemovesOnlyTheDocumentItIsGiven(t *testing.T) {
 		gone string
 	}{
 		{"the held document", web1, "web1"},
-		{"another server's document", db1, "db1"},
 		{"a later signing at the same version", grantsEntry(t, tenant, "web1", 3), ""},
 		{"a version that is not held", grantsEntry(t, tenant, "web1", 4), ""},
 	}

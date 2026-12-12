@@ -2188,9 +2188,6 @@ The rules, each of which holds for version 2:
           owner's answer that a lost device was taken, so status prints no item for a break-glass key that the head
           kept, and the app shows that warning at the removal from `drops.kept_break_glass` (`init --recover --json`,
           rule 13).
-       6. `review`: `name` is null, and the item is there from the build of `tilism key review --json` (P5b) while that
-          form names an open record of the review after a drop. "Your lost Mac changed some access before you removed
-          it. Review it.", and the way on is `tilism key review`.
 
        The app shows "Set up N things again…" with N the count of items, the words of each with its way on, which on
        the Mac includes the Terminal steps and on the iPhone says that the step needs a Mac, and "Don't need it",
@@ -2478,7 +2475,7 @@ has no document to print, and a call from the iPhone app (`TilismCall`) runs it.
 
 1. Exit 0 is an item that is dismissed, and so is an item that this device dismissed already, so a rerun is harmless.
    Its line on stdout is for a terminal, and the app ignores it.
-2. Exit 2 is a form that breaks its rule: an ID that is not 1 of the 6 ids of `restore`, a NAME given for an item whose
+2. Exit 2 is a form that breaks its rule: an ID that is not 1 of the 5 ids of `restore`, a NAME given for an item whose
    `name` is null or missing for one whose `name` is set, a NAME that is not a server name, label, agent name or
    delegation ID by spec/policydoc.md's "Grammars", or a flag such as `--json`.
 3. Exit 75 is as for `pending --json`: another tilism command holds the lock, nothing was done, and the app tries again.

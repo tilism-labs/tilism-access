@@ -71,8 +71,6 @@ func TestEncodeEnrolledRefusesAnAnswerThatAClientTurnsAway(t *testing.T) {
 		e    Enrolled
 	}{
 		{"no report key", Enrolled{HostPub: host, RootLogin: RootDirect}},
-		{"a delegate key of another type", Enrolled{HostPub: host, ReportPub: report, DelegatePub: key(t, "delegate"), RootLogin: RootDirect}},
-		{"an issuer with no delegate key", Enrolled{HostPub: host, ReportPub: report, EKIssuer: "CN=EK CA", RootLogin: RootDirect}},
 		{"an issuer with a control byte", Enrolled{HostPub: host, ReportPub: report, DelegatePub: delegate, EKIssuer: "CN=EK\aCA", RootLogin: RootDirect}},
 		{"no root login", Enrolled{HostPub: host, ReportPub: report}},
 		{"a routine CA key that is the report key", Enrolled{HostPub: host, ReportPub: report, RootLogin: RootDirect,

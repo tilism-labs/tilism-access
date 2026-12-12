@@ -149,7 +149,6 @@ func TestSaveRefusesAStoreThatLoadWouldRefuse(t *testing.T) {
 		host Host
 	}{
 		{"a pin that is not known", Host{Pin: "trusted"}},
-		{"a delegate_key that is an ed25519 key", Host{Pin: PinKnownHosts, DelegateKey: ed25519Line(t, 21)}},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

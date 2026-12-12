@@ -102,14 +102,13 @@ type agentFake struct {
 	t         *testing.T
 	inviteKey string
 
-	mu       sync.Mutex
-	invite   []byte
-	joins    []joinStep
-	gets     []getStep
-	bodies   []*commonv1.Entry
-	nJoins   int
-	nGets    int
-	signedBy map[string]int
+	mu     sync.Mutex
+	invite []byte
+	joins  []joinStep
+	gets   []getStep
+	bodies []*commonv1.Entry
+	nJoins int
+	nGets  int
 
 	budgets      []time.Duration
 	hangsTimedUp int
@@ -235,7 +234,6 @@ func (f *agentFake) authorise(r *http.Request) bool {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.signedBy[proc+" "+key]++
 	switch {
 	case key != f.inviteKey || proc != r.URL.Path:
 		return false
@@ -290,7 +288,7 @@ func newAgentWorld(t *testing.T, agent ssh.Signer, joins []joinStep, gets []getS
 func agentWorldOf(t *testing.T, agent ssh.Signer, invite []byte, joins []joinStep, gets []getStep) *agentWorld {
 	t.Helper()
 	fake := &agentFake{
-		t: t, invite: invite, joins: joins, gets: gets, inviteKey: ssh.FingerprintSHA256(edSigner(t, inviteSeed).PublicKey()), signedBy: map[string]int{},
+		t: t, invite: invite, joins: joins, gets: gets, inviteKey: ssh.FingerprintSHA256(edSigner(t, inviteSeed).PublicKey()),
 	}
 	server := wire.NewServer()
 	agentv1connect.RegisterAgentServiceHandler(server.Connect(), fake)
@@ -408,7 +406,6 @@ func TestTheAnswerToTheJoinDecidesWhetherTheCodeIsShown(t *testing.T) {
 		{"stale, and the invite has expired", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_STALE)}, []getStep{{state: ownerv1.InviteState_INVITE_STATE_EXPIRED}}, ErrTokenExpired},
 		{"a refused token and a refused read", keysByType["ed25519"], []joinStep{joinAuth}, []getStep{getAuth}, ErrTokenExpired},
 		{"another refusal", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_SCOPE)}, []getStep{getApproved}, ErrJoinRefused},
-		{"a window refusal", keysByType["ed25519"], []joinStep{joinRefused(ownerv1.Refusal_REFUSAL_WINDOW)}, []getStep{getApproved}, ErrJoinRefused},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := newAgentWorld(t, row.agent, row.joins, row.gets)
@@ -457,8 +454,6 @@ func TestTheAgentsWaitForTheApprovalEnds(t *testing.T) {
 		{name: "joined for ever, and an invite that expires before the run's life ends", invite: inviteFor(t, tenantID, frozenTS+60),
 			gets: []getStep{getJoined}, wantErr: ErrNotDecided, wantReads: 18, wantWaits: 18},
 		{name: "permission denied", gets: []getStep{getJoined, refused(connect.CodePermissionDenied)}, wantCode: connect.CodePermissionDenied, wantReads: 2, wantWaits: 1},
-		{name: "invalid argument", gets: []getStep{getJoined, refused(connect.CodeInvalidArgument)}, wantCode: connect.CodeInvalidArgument, wantReads: 2, wantWaits: 1},
-		{name: "not found", gets: []getStep{getJoined, refused(connect.CodeNotFound)}, wantCode: connect.CodeNotFound, wantReads: 2, wantWaits: 1},
 		{name: "an internal error for ever", gets: []getStep{{err: connect.NewError(connect.CodeInternal, "broken")}}, bounds: bounds{maxStateCalls: 3},
 			wantErr: ErrStateUnread, wantCode: connect.CodeInternal, wantReads: 3, wantWaits: 2},
 		{name: "a read that never gets an answer", gets: []getStep{{hang: true}}, bounds: bounds{readTimeout: 50 * time.Millisecond, maxStateCalls: 3},

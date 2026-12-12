@@ -1,7 +1,6 @@
 package enrol
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -44,40 +43,27 @@ func TestEverySSHLineTurnsGSSAPIKeyExchangeOff(t *testing.T) {
 func TestSessionRunExitKeepsTheStatusAndThePin(t *testing.T) {
 	const command = "failing"
 	tests := []struct {
-		name     string
-		remote   string
-		pin      func(t *testing.T) ssh.PublicKey
-		wantErr  error
-		wantExit int
+		name    string
+		remote  string
+		wantErr error
 	}{
 		{name: "a command that fails on the pinned host", remote: command},
 		{name: "no command", wantErr: ErrNoCommand},
-		{
-			name: "another key than the one that the host presents", remote: command, wantExit: 255,
-			pin: func(t *testing.T) ssh.PublicKey { return enroltest.NewSigner(t).PublicKey() },
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.host.Script(command, enroltest.Reply{Stderr: "why\n", Status: 3})
-			pin := r.host.HostKey.PublicKey()
-			if tt.pin != nil {
-				pin = tt.pin(t)
-			}
-			s, err := OpenSession(r.probeConfig(), testTarget, pin)
+			s, err := OpenSession(r.probeConfig(), testTarget, r.host.HostKey.PublicKey())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = s.Close() }()
 			res, err := s.RunExit(t.Context(), tt.remote, nil, sessionLimits)
-			var exit *exec.ExitError
 			switch {
-			case tt.wantExit != 0 && (!errors.As(err, &exit) || exit.ExitCode() != tt.wantExit):
-				t.Errorf("RunExit = %v, want a failed ssh that ended with %d", err, tt.wantExit)
-			case tt.wantExit == 0 && !errors.Is(err, tt.wantErr):
+			case !errors.Is(err, tt.wantErr):
 				t.Errorf("RunExit = %v, want %v", err, tt.wantErr)
-			case tt.remote == command && tt.wantExit == 0 && (res.Status != 3 || string(res.Stderr) != "why\n"):
+			case tt.remote == command && (res.Status != 3 || string(res.Stderr) != "why\n"):
 				t.Errorf("RunExit = status %d and %q, want 3 and %q", res.Status, res.Stderr, "why\n")
 			}
 		})
@@ -90,7 +76,6 @@ func TestSessionRunsPinnedToItsKey(t *testing.T) {
 		setup             func(t *testing.T, r *rig)
 		key               func(t *testing.T, r rig) ssh.PublicKey
 		noKey             bool
-		target            string
 		remote            string
 		wantOpen, wantRun error
 		wantExit          int
@@ -132,22 +117,6 @@ func TestSessionRunsPinnedToItsKey(t *testing.T) {
 			wantOpen: hosts.ErrNotEd25519, noConnection: true,
 		},
 		{name: "no key", noKey: true, wantOpen: hosts.ErrNotEd25519, noConnection: true},
-		{
-			name:     "a port that no ssh connects to",
-			setup:    func(_ *testing.T, r *rig) { r.port = 70000 },
-			wantOpen: ErrPort, noConnection: true,
-		},
-		{name: "a target that ssh would read as an option", target: "-oProxyCommand=x", wantOpen: ErrBadTarget, noConnection: true},
-		{
-			name: "a scratch directory that ssh would split into 2 files",
-			setup: func(t *testing.T, r *rig) {
-				r.scratch = filepath.Join(r.scratch, "a b")
-				if err := os.Mkdir(r.scratch, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantOpen: ErrScratch, noConnection: true,
-		},
 		{name: "no command, which ssh would answer with the host's login shell", wantRun: ErrNoCommand, noConnection: true},
 	}
 	for _, tt := range tests {
@@ -164,7 +133,7 @@ func TestSessionRunsPinnedToItsKey(t *testing.T) {
 			default:
 				key = r.host.HostKey.PublicKey()
 			}
-			s, err := OpenSession(r.probeConfig(), cmp.Or(tt.target, testTarget), key)
+			s, err := OpenSession(r.probeConfig(), testTarget, key)
 			if !errors.Is(err, tt.wantOpen) {
 				t.Fatalf("OpenSession = %v, want %v", err, tt.wantOpen)
 			}

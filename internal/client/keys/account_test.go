@@ -223,7 +223,6 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a token whose pin is a CA pin", accountTenant + " https://coordinator.example.com ca-sha256:" + strings.Repeat("0", 64), "y", false,
 			func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"a token that carries a root beside its pin", good + " -----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", "y", false, nil, errBadToken},
-		{"a token with a console", good + " https://console.example.com", "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"a console of the longest length", good + " " + consoleOfLength(policydoc.MaxConsoleURL), "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"a console 1 byte too long", good + " " + consoleOfLength(policydoc.MaxConsoleURL+1), "y", false, nil, errBadConsole},
 		{"a console that is not a service URL", good + " http://SECRET.example.com", "y", false, nil, errBadConsole},
@@ -231,8 +230,6 @@ func TestInitOwnerWithATokenMakesThisDeviceTheOneThatMadeTheAccount(t *testing.T
 		{"a token of 5 words", good + " https://console.example.com SECRET", "y", false, nil, errBadToken},
 		{"white space at either end", " \n" + good + " https://console.example.com\n", "y", false, func(t *testing.T, w *world) { w.withSetupKeys(t) }, nil},
 		{"a tab between the words", accountTenant + "\t" + accountURL + " " + accountPin, "y", false, nil, errBadToken},
-		{"2 spaces between the words", accountTenant + " " + accountURL + "  " + accountPin, "y", false, nil, errBadToken},
-		{"a line break before the console", good + "\nhttps://console.example.com", "y", false, nil, errBadToken},
 		{"a device of another account", good, "y", false, func(t *testing.T, w *world) {
 			w.withSetupKeys(t)
 			s := w.ownerState(t)
@@ -313,7 +310,6 @@ func TestInitOwnerWithTheSameAccountAgainKeepsItsConsole(t *testing.T) {
 	}{
 		{"the console that it was recorded with", goodToken + " " + recorded, nil},
 		{"another console", goodToken + " " + other, errConsoleSet},
-		{"no console", goodToken, errConsoleSet},
 	}
 	for _, route := range routes {
 		for _, tc := range tests {

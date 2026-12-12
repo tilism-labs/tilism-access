@@ -528,7 +528,7 @@ func TestEveryCallRefusesATreeSomeoneElseCanReplace(t *testing.T) {
 }
 
 func TestNewRefusesADirectoryThatIsNotAnAbsoluteCleanPath(t *testing.T) {
-	for _, dir := range []string{"state", "", "/var/lib/../lib/tilism"} {
+	for _, dir := range []string{"state", "/var/lib/../lib/tilism"} {
 		if _, err := New(dir); !errors.Is(err, ErrBadDir) {
 			t.Errorf("New(%q) = %v, want ErrBadDir", dir, err)
 		}

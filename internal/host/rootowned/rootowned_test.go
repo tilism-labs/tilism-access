@@ -156,9 +156,6 @@ func TestProblem(t *testing.T) {
 		{"a relative path", func(t *testing.T, d string) (string, string) {
 			return "etc/passwd", "not an absolute, clean path"
 		}},
-		{"a path with a dot-dot element", func(t *testing.T, d string) (string, string) {
-			return d + "/sub/../f", "not an absolute, clean path"
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

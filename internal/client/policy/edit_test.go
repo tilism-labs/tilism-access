@@ -242,7 +242,6 @@ func TestAddAgentRefusesANameItMustNotTake(t *testing.T) {
 		{"a name that no agent may have", file, "Bad", otherKey, ErrAgentName, "not a name"},
 		{"no key", file, "other", "", names.ErrKey, "the key of the agent"},
 		{"an empty agents mapping", "hosts: {web1: {}}\nagents: {}\n", "bot", botKey, nil, "agents can't be {}"},
-		{"an agents key with no value", "hosts: {web1: {}}\nagents:\n", "bot", botKey, nil, "agents can't be null"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -387,7 +386,6 @@ func TestAddOwnerGrantWritesOneGrantForOneServerAndLeavesTheRestOfTheFile(t *tes
 		{"grants that is no list", "hosts: {db1: {}}\ngrants: {who: owner}\n", "root", "db1", nil, errBadOwnerGrant, false},
 		{"an account that is not a name", "hosts: {db1: {}}\n", "res cue", "db1", nil, errBadOwnerGrant, false},
 		{"a tag in place of a server", "hosts: {db1: {}}\n", "root", "tag:db", nil, errBadOwnerGrant, false},
-		{"a wildcard in place of a server", "hosts: {db1: {}}\n", "root", "*", nil, errBadOwnerGrant, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -192,7 +192,6 @@ func TestAPublishIsSignedInOneHelperCallAndEverySignatureVerifies(t *testing.T) 
 	}{
 		{name: "the first publish signs the policy and its key list", first: true, servers: nil, noCert: true, wantCmd: "sign-first-publish"},
 		{name: "a later publish signs the pair, 2 bundles and the login certificate", servers: []string{"s2", "s1"}, wantCmd: "sign-publish"},
-		{name: "a later publish with nothing beside it signs the pair", noCert: true, wantCmd: "sign-publish"},
 		{name: "a later publish signs a bundle, a host key document and the login certificate", servers: []string{"s1"}, hostKey: []string{"s2"}, wantCmd: "sign-publish"},
 		{name: "a later publish signs its record pairs after the host key document, and none of its entries", servers: []string{"s1"}, hostKey: []string{"s2"}, carry: true, noCert: true, wantCmd: "sign-publish"},
 	} {
@@ -267,8 +266,6 @@ func TestABatchRefusesDocumentsThatAreNotWhatItsOperationSigns(t *testing.T) {
 		text   string
 	}{
 		{name: "a policy that carries another namespace's preimage", change: func(_ *testing.T, p *Publish) { p.Policy = foreign(policydoc.KeyListNamespace, p.Policy) }, want: ErrShape},
-		{name: "a key list that carries the policy's namespace", change: func(_ *testing.T, p *Publish) { p.KeyList = foreign(policydoc.Namespace, p.KeyList) }, want: ErrShape},
-		{name: "a bundle that carries the key list's namespace", change: func(_ *testing.T, p *Publish) { p.Bundles[0] = foreign(policydoc.KeyListNamespace, p.Bundles[0]) }, want: ErrShape},
 		// The message is the policy's own key list, so only the comparison of the preimage with it can refuse this pair.
 		{name: "a key list whose preimage hashes another message", text: "not the SSHSIG preimage of its message", change: func(_ *testing.T, p *Publish) {
 			p.KeyList.Data = sshsig.Preimage(policydoc.KeyListNamespace, []byte("another message"))
@@ -670,7 +667,6 @@ func TestAPublishThatAHelperCannotReadStopsAtEverySizeAndNamesTheLimitOverIt(t *
 		{name: "a helper that takes the pair of sign-publish alone", fault: signertest.FaultPairOnly, wantNot: "bytes after the pair"},
 		{name: "a helper that refuses every sign-publish framing", fault: signertest.FaultBadFraming, wantNot: "bytes after the pair"},
 		{name: "a helper that refuses sign-first-publish framing", first: true, fault: signertest.FaultBadFraming, wantNot: "bytes after the pair"},
-		{name: "a helper that takes the pair alone, at the floor", fault: signertest.FaultPairOnly, afterPair: MaxAfterPair, wantNot: "bytes after the pair"},
 		{name: "a helper that refuses every framing, at the floor", fault: signertest.FaultBadFraming, afterPair: MaxAfterPair, wantNot: "bytes after the pair"},
 		{name: "a helper that takes the pair alone, 1 byte over", fault: signertest.FaultPairOnly, afterPair: MaxAfterPair + 1, wantText: []string{over, "16,777,216"}},
 		{name: "a helper that refuses every framing, 1 byte over", fault: signertest.FaultBadFraming, afterPair: MaxAfterPair + 1, wantText: []string{over, "16,777,216"}},

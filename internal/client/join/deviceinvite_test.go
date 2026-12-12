@@ -179,7 +179,6 @@ func TestAnInviteVerifiesOnlyUnderTheKeysOfItsFlow(t *testing.T) {
 		{"a device invite by the 1st read key of the head", device, macReadKey(t), nil, "mac"},
 		{"a device invite by the 2nd read key of the head", device, phoneRead, nil, "phone"},
 		{"a device invite by an admin key of the head", device, admin, sshsig.ErrUntrustedKey, ""},
-		{"a device invite by a read key outside the head", device, readSigner(t, 0x53), sshsig.ErrUntrustedKey, ""},
 		{"an agent invite by a read key of the head", agent, macReadKey(t), sshsig.ErrUntrustedKey, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

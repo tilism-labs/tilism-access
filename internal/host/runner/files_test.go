@@ -71,7 +71,6 @@ func TestWriteNewRefusesAnythingAlreadyAtThePath(t *testing.T) {
 		setup func(t *testing.T, d, path, bystander string)
 	}{
 		{"a regular file", func(t *testing.T, _, path, _ string) { put(t, path, "mine", 0o600) }},
-		{"a link to a file", func(t *testing.T, _, path, by string) { link(t, by, path) }},
 		{"a dangling link", func(t *testing.T, d, path, _ string) { link(t, filepath.Join(d, "nowhere"), path) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {

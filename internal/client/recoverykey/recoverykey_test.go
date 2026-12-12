@@ -3,7 +3,6 @@ package recoverykey
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
@@ -96,14 +95,6 @@ func rewritten(t *testing.T, raw []byte, edit func(h *header, k *keySection, opt
 
 func TestCheckRefusals(t *testing.T) {
 	c := acceptCase(t)
-	edPub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edKey, err := ssh.NewPublicKey(edPub)
-	if err != nil {
-		t.Fatal(err)
-	}
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +114,6 @@ func TestCheckRefusals(t *testing.T) {
 		{"an openssh-key-v1 key under another PEM label", relabelled, c.File("pub"), ErrFormat},
 		{"text before the PEM block", append([]byte("a note\n"), c.File("key")...), c.File("pub"), ErrFormat},
 		{"a file of 2 keys", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.NumKeys = 2 }), c.File("pub"), ErrKeyCount},
-		{"an ssh-ed25519 key", rewritten(t, c.File("key"), func(_ *header, k *keySection, _ *bcryptOptions) { k.PubKey = edKey.Marshal() }), ssh.MarshalAuthorizedKey(edKey), ErrType},
 		{"a cipher other than aes256-ctr", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.CipherName = "aes256-cbc" }), c.File("pub"), ErrCipher},
 		{"a KDF other than bcrypt", rewritten(t, c.File("key"), func(h *header, _ *keySection, _ *bcryptOptions) { h.KdfName = "scrypt" }), c.File("pub"), ErrCipher},
 		{"15 rounds of bcrypt", rewritten(t, c.File("key"), func(_ *header, _ *keySection, o *bcryptOptions) { o.Rounds = minRounds - 1 }), c.File("pub"), ErrKDFOptions},

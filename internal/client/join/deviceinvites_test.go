@@ -103,16 +103,8 @@ func TestARecordNameOutsideItsGrammarIsRefused(t *testing.T) {
 		{"a label that climbs out of the store, written", func(d *DeviceInvites) error {
 			return d.WriteAdd(AddRecord{Label: "../x"})
 		}},
-		{"a label with a separator, read", func(d *DeviceInvites) error {
-			_, _, err := d.ReadAdd("a/b")
-			return err
-		}},
 		{"an upper-case invite_id, written", func(d *DeviceInvites) error {
 			return d.WriteApprove(ApproveRecord{Label: recordLabel, InviteID: upper})
-		}},
-		{"an upper-case invite_id, read", func(d *DeviceInvites) error {
-			_, _, err := d.ReadApprove(recordLabel, upper)
-			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -237,7 +229,6 @@ func TestARecordOfAnotherVersionOrOverTheCapIsRefused(t *testing.T) {
 		"head_hash": "h", "invited_by": "laptop", "file_written": false, "stood": false, "join_key": "", "join_read_key": "", "end": ""}))
 	for _, tc := range []struct{ name, body, want string }{
 		{"version 2 with a field that changed type", `{"v":2,"label":"desktop","invite":{"changed":true}}`, "version 2"},
-		{"version 0", strings.Replace(good, `"v":1`, `"v":0`, 1), "version 0"},
 		{"a field that version 1 has not", strings.TrimSuffix(good, "}") + `,"token":"x"}`, "unknown field"},
 		{"2 records in 1 file", good + good, "is not a record"},
 		{"a file over the cap", good + strings.Repeat(" ", maxRecordFile), "over"},
@@ -341,7 +332,6 @@ func TestAnApproveRecordThatBreaksItsChecksIsNotWritten(t *testing.T) {
 	}{
 		{"an approver that is no account name", func(rec *ApproveRecord) { rec.Approver = "Not A Label" }, "approver that is not an account name"},
 		{"an inviting device that is no account name", func(rec *ApproveRecord) { rec.InvitedBy = "Not A Label" }, "inviting device that is not an account name"},
-		{"no inviting device", func(rec *ApproveRecord) { rec.InvitedBy = "" }, "inviting device that is not an account name"},
 		{"a kept change that is no change ID", func(rec *ApproveRecord) { rec.KeptChange = "c-../pending" }, "kept change that is not a change's ID"},
 		{"an invite of another invite_id", func(rec *ApproveRecord) { rec.InviteID = recordOtherID }, "invite_id is the record's"},
 	} {

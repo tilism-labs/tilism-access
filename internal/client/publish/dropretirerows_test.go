@@ -519,8 +519,8 @@ func TestAReviewStaysOpenUntilTheHostReportsADocumentWithoutTheKey(t *testing.T)
 		dw := newDropWorld(t)
 		dw.drop(t)
 		dw.follow(t)
-		if err := dw.retire(t, ""); err != nil || len(dw.owed(t).Owed) != 2 || dw.waits(t) {
-			t.Fatalf("the review = %v and the device owes %+v, want both drops owed while web1 has not reported, and no restore item for hosts alone", err, dw.owed(t).Owed)
+		if err := dw.retire(t, ""); err != nil || len(dw.owed(t).Owed) != 2 {
+			t.Fatalf("the review = %v and the device owes %+v, want both drops owed while web1 has not reported", err, dw.owed(t).Owed)
 		}
 		dw.serveHead(t)
 		if err := dw.retire(t, ""); err != nil || len(dw.owed(t).Owed) != 0 {
@@ -534,9 +534,6 @@ func TestAReviewStaysOpenUntilTheHostReportsADocumentWithoutTheKey(t *testing.T)
 		dw.drop(t)
 		dw.follow(t)
 		dw.serveHead(t)
-		if !dw.waits(t) {
-			t.Error("the restore item's test says that the review waits for nothing, want the choice of the offered record")
-		}
 		doc, err := dw.reviewJSON(t, ReviewAnswer{})
 		if err != nil || len(doc.Reviews) != 0 || len(dw.owed(t).Owed) != 2 {
 			t.Errorf("the review = %+v, %v and the device owes %+v, want no review open and both drops owed", doc, err, dw.owed(t).Owed)

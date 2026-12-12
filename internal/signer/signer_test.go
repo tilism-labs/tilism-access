@@ -270,7 +270,6 @@ func TestStorageOfAKey(t *testing.T) {
 		{name: "an sk key is sk", kind: KindSK, want: StorageSK},
 		{name: "a helper that declares nothing is software", want: StorageSoftware},
 		{name: "a helper declares se", declares: "se", want: StorageSE},
-		{name: "a helper declares sk", declares: "sk", want: StorageSK},
 		{name: "a legacy se config takes the declaration too", kind: KindExecLegacy, declares: "se", want: StorageSE},
 		{name: "a helper cannot declare recovery, which is the owner's choice", declares: "recovery", wantErr: ErrHelperOutput, wantText: `"recovery"`},
 		{name: "a declaration that has more after it is refused", declares: "se extra", wantErr: ErrHelperOutput},

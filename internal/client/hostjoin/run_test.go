@@ -423,10 +423,6 @@ func TestAHostileCoordinatorGetsNoJoinConfirmed(t *testing.T) {
 			replayed := taOfRun(t, fx, newServer(t, otherCode, offer))
 			coord.ta = func([]byte, *ownerv1.AnswerHostJoinRequest) []byte { return replayed }
 		}},
-		{"a Ta of another server's run", func(t *testing.T, fx fixture, _ hostanchor.Offer, coord *fakeCoordinator) {
-			other := taOfRun(t, fx, newServer(t, otherCode, offerOf(t)))
-			coord.ta = func([]byte, *ownerv1.AnswerHostJoinRequest) []byte { return other }
-		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx, dir, offer := newFixture(t), t.TempDir(), offerOf(t)

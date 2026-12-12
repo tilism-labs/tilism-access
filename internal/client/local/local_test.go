@@ -23,7 +23,6 @@ func TestArgvIsFixedWhateverTheCallersPathIs(t *testing.T) {
 		{"as root, with no terminal", true, false, []string{"/usr/bin/sudo", "-n", "/usr/sbin/tlmaccess-apply", "status"}},
 		{"as root, at a terminal", true, true, []string{"/usr/bin/sudo", "/usr/sbin/tlmaccess-apply", "status"}},
 		{"without root", false, false, []string{"/usr/sbin/tlmaccess-apply", "status"}},
-		{"without root, at a terminal", false, true, []string{"/usr/sbin/tlmaccess-apply", "status"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var got []string

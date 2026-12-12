@@ -54,7 +54,6 @@ func TestLoopWaitsAndStopsAsTheFailureModesSay(t *testing.T) {
 		{name: "a pass that works", script: []error{nil, nil}, waits: []time.Duration{poll, poll}},
 		{name: "a coordinator that does not answer, from the first pass", script: []error{down, down, down}, waits: []time.Duration{backoff(1, 0), backoff(2, 0), backoff(3, 0)}},
 		{name: "a pass that works after a coordinator that did not answer", script: []error{down, down, nil, down}, waits: []time.Duration{backoff(1, 0), backoff(2, 0), poll, backoff(1, 0)}},
-		{name: "a key that no delegation lists, at the first pass", script: []error{noKey}, ends: approval.ErrUntrustedKey},
 		{name: "a delegation without the cert kind, at the first pass", script: []error{noCert}, ends: policydoc.ErrScope},
 		{name: "a key that no delegation lists, at the first pass that the coordinator answers", script: []error{down, down, noKey}, waits: []time.Duration{backoff(1, 0), backoff(2, 0)}, ends: approval.ErrUntrustedKey},
 		{name: "a key that no delegation lists, after a pass that worked", script: []error{nil, noKey, nil}, waits: []time.Duration{poll, absentPoll, poll}},

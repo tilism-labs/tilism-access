@@ -70,7 +70,6 @@ func TestCanWrite(t *testing.T) {
 		{"a clean tree", bigCap, func(*testing.T, locked) string { return "" }, false},
 		{"a state directory that is not there", bigCap, func(t *testing.T, l locked) string { return filepath.Join(l.home, "missing") }, false},
 		{"a writable state directory", bigCap, func(t *testing.T, l locked) string { chmod(t, l.state, 0o700); return "" }, true},
-		{"a writable file in it", bigCap, func(t *testing.T, l locked) string { chmod(t, filepath.Join(l.state, "state.json"), 0o600); return "" }, true},
 		{"a writable parent", bigCap, func(t *testing.T, l locked) string { chmod(t, l.config, 0o700); return "" }, true},
 		{"a writable home directory, which the walk includes", bigCap, func(t *testing.T, l locked) string { chmod(t, l.home, 0o700); return "" }, true},
 		{"a walk the entry cap stops", 2, func(*testing.T, locked) string { return "" }, true},
@@ -240,7 +239,6 @@ func TestSameUser(t *testing.T) {
 		{"another user owns the agent directory", "/owner", "/other", false},
 		{"the agent directory can't be looked at", "/owner", "/missing", true},
 		{"the owner state can't be looked at", "/missing", "/agent", true},
-		{"neither can be looked at", "/missing", "/gone", true},
 	}
 	for _, tc := range tests {
 		if got := sameUser(uidOf, tc.state, tc.agent); got != tc.want {

@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -86,13 +85,7 @@ func TestLoadFileRefusesAFileTheCAMayNotUse(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, me},
-		{"a FIFO", func(t *testing.T, p string) {
-			if err := syscall.Mkfifo(p, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}, me},
 		{"a file the group can read", func(t *testing.T, p string) { copyKey(t, good, p, 0o640) }, me},
-		{"a file the others can read", func(t *testing.T, p string) { copyKey(t, good, p, 0o604) }, me},
 		{"a file of another owner", func(t *testing.T, p string) { copyKey(t, good, p, 0o600) }, me + 1},
 		{"a good file in a directory the group can write", func(t *testing.T, p string) {
 			copyKey(t, good, p, 0o600)

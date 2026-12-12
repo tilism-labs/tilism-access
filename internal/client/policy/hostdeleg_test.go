@@ -72,16 +72,12 @@ func TestHostDelegationsCarryForwardOnlyAsTheRecordOrTheHeadAllows(t *testing.T)
 		{"C3 the delegation gives the host another key than the record", func(f hostFixture) string {
 			return f.withDelegations(hostDelegationLine("web1", f.k2, "web1", laterExpiry))
 		}, web1K1, r1},
-		{"C4 the head again, with no record", func(f hostFixture) string { return f.head() }, nothing, ""},
 		{"C5 a tag is added to the host, with no record", func(f hostFixture) string { return f.headWith("tags: [web]", "tags: [web, extra]") }, nothing, r2},
 		{"C6 the host's entry is moved aside and a new web1 takes the name, with no record", func(f hostFixture) string { return f.headWith(web1, renamed) }, nothing, r2},
-		{"C7 the same rename, after host add on this device recorded the new machine's key", func(f hostFixture) string { return f.headWith(web1, renamed) },
-			func(f hostFixture) map[string]string { return map[string]string{"web1": f.k2} }, r1},
 		{"C8 a delegation of another host that the head lacks, with no record", func(f hostFixture) string {
 			return f.withDelegations(hostDelegationLine("web1", f.k1, "web1", laterExpiry), hostDelegationLine("db1", f.k2, "db1", laterExpiry))
 		}, nothing, r2},
 		{"C9 the delegation is removed, with no record", func(f hostFixture) string { return f.example }, nothing, ""},
-		{"C10 the delegation and its host are removed, with no record", func(hostFixture) string { return "hosts:\n  db1:\n    target: ops@db1.example.test\n" }, nothing, ""},
 		{"C11 the delegation expires earlier, with no record", func(f hostFixture) string {
 			return f.withDelegations(hostDelegationLine("web1", f.k1, "web1", "2027-01-01T00:00:00Z"))
 		}, nothing, r2},

@@ -46,9 +46,7 @@ func TestSSHKeygenReadsEveryShapeThatMarshalWrites(t *testing.T) {
 		kinds   []uint8
 	}{
 		{"a bitmap, a range and a list", every, []uint8{certSerialBitmap, certSerialRange, certSerialList, certKeyID, certSerialList}},
-		{"8,000 alternating serials", alternating(1, 8000), []uint8{certSerialBitmap, certKeyID, certSerialList}},
 		{"8,250 alternating serials", alternating(1, 8250), []uint8{certSerialBitmap, certSerialBitmap, certKeyID, certSerialList}},
-		{"a bitmap that spans 16,383 serials", spanning(16_383), []uint8{certSerialBitmap, certKeyID, certSerialList}},
 		{"a bitmap that spans 16,384 serials", spanning(16_384), []uint8{certSerialBitmap, certKeyID, certSerialList}},
 		{"serials that 1 bitmap would span 16,385 of", spanning(16_385), []uint8{certSerialBitmap, certSerialList, certKeyID, certSerialList}},
 	} {

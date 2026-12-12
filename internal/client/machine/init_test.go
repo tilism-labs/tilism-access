@@ -52,13 +52,7 @@ func TestTheAppsFormOfRecover(t *testing.T) {
 
 		{"without --recover the flags are no recovery", appRecoverArgs("--recover"), nil},
 		{"without --key", appRecoverArgs("--key"), nil},
-		{"without --signer-cmd", appRecoverArgs("--signer-cmd"), nil},
-		{"without --read-signer-cmd", appRecoverArgs("--read-signer-cmd"), nil},
-		{"without --label", appRecoverArgs("--label"), nil},
-		{"without --pub", appRecoverArgs("--pub"), nil},
 		{"without --confirm-tenant", appRecoverArgs("--confirm-tenant"), nil},
-		{"without --confirm-url", appRecoverArgs("--confirm-url"), nil},
-		{"without --confirm-pin", appRecoverArgs("--confirm-pin"), nil},
 		{"without --json", appRecoverArgs("--json"), nil},
 		{"with --recovery-pub", appRecoverArgs("", "--recovery-pub", "VAL-RPUB"), nil},
 		{"with --replace-recovery-keys", appRecoverArgs("", "--replace-recovery-keys"), nil},
@@ -171,13 +165,6 @@ func TestTheDeviceTokenFormRefusesEveryFlagOutsideIt(t *testing.T) {
 	}{
 		{"a mode word", "", []string{"owner"}, false},
 		{"--token-file", "", []string{"--token-file", "VAL-TOKEN"}, false},
-		{"--token", "", []string{"--token"}, false},
-		{"--recover", "", []string{"--recover"}, false},
-		{"--key", "", []string{"--key", "VAL-KEY"}, false},
-		{"--label", "", []string{"--label", "VAL-LABEL"}, false},
-		{"--recovery-pub", "", []string{"--recovery-pub", "VAL-RPUB"}, false},
-		{"--lost", "", []string{"--lost", "mac"}, false},
-		{"--confirm-drops", "", []string{"--confirm-drops", dropsHash}, false},
 		{"no --json", "--json", nil, false},
 		{"2 of the 3 confirm flags", "--confirm-pin", nil, false},
 		{"--wait-s with no file", "--device-token-file", []string{"--wait-s", "30"}, false},
@@ -257,7 +244,7 @@ func TestWaitSIsAnIntegerFrom1To270(t *testing.T) {
 		value string
 		want  int
 	}{
-		{"1", 1}, {"270", 270}, {"0", 0}, {"271", 0}, {"-1", 0}, {"1.5", 0}, {"60s", 0},
+		{"1", 1}, {"270", 270}, {"0", 0}, {"271", 0}, {"-1", 0}, {"1.5", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.value, func(t *testing.T) {

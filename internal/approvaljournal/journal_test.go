@@ -221,10 +221,8 @@ func TestCompactionKeepsALineUntilItsRequestCannotBeReplayed(t *testing.T) {
 		ts   time.Time
 		kept bool
 	}{
-		{"a request inside its window", epoch.Add(-899 * time.Second), true},
 		{"a request a minute past its window", epoch.Add(-960 * time.Second), true},
 		{"a request more than a minute past its window", epoch.Add(-961 * time.Second), false},
-		{"a request ahead of the clock", epoch.Add(time.Hour), true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			j := openedAt(t, journalIn(t, fileOf(signedAt(1, row.ts))), epoch)

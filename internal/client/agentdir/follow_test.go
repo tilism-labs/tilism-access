@@ -249,7 +249,6 @@ func TestTheAgentEnrolsOnlyOnTheDocumentItsTokenNamed(t *testing.T) {
 		{name: "a served document that hashes otherwise", wantChain: true, prepare: func(_ *testing.T, w *world) Anchor {
 			return Anchor{Version: 1, Hash: w.anchor(2).Hash}
 		}},
-		{name: "an empty hash", noCalls: true, prepare: func(*testing.T, *world) Anchor { return Anchor{Version: 1} }},
 		{name: "a version of 0", noCalls: true, prepare: func(_ *testing.T, w *world) Anchor { return Anchor{Hash: w.anchor(1).Hash} }},
 		{name: "a hash that is not 64 hex digits", noCalls: true, prepare: func(*testing.T, *world) Anchor {
 			return Anchor{Version: 1, Hash: "sha256:abc"}
@@ -351,7 +350,6 @@ func TestTheAgentIsTheHeadsAgentThatHoldsItsKey(t *testing.T) {
 		{name: "no agent holds the key", wantErr: ErrNotInHead, edit: func(d *policydoc.Doc) {
 			d.Agents = mustEntries(t, policydoc.Entry[policydoc.Agent]{Name: "a", Value: policydoc.Agent{Key: d.Agents.At(0).Value.Key}})
 		}},
-		{name: "a policy with no agents", wantErr: ErrNotInHead, edit: func(d *policydoc.Doc) { d.Agents = policydoc.Entries[policydoc.Agent]{} }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

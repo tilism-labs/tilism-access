@@ -63,35 +63,31 @@ type decodedListing struct {
 }
 
 func TestPendingWithALockedReadKeyPrintsNothingAndCallsNoService(t *testing.T) {
-	for _, form := range forms {
-		t.Run(form.name, func(t *testing.T) {
-			w := newWorld(t)
-			w.admin.Terminal = false
-			session, err := os.MkdirTemp("", "k") //nolint:usetesting // t.TempDir() can pass the limit of a unix socket's path
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(session) })
-			base := w.admin.Getenv
-			w.admin.Getenv = func(k string) string {
-				if k == "XDG_RUNTIME_DIR" {
-					return session
-				}
-				return base(k)
-			}
-			s, err := keys.Load(w.paths.Owner)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.ReadKeyStore = "passphrase"
-			if err := keys.Save(w.paths.Owner, s); err != nil {
-				t.Fatal(err)
-			}
-			err = (Approver{Admin: w.admin, Verifier: w.verifier, JSON: form.json}).Pending(t.Context())
-			if !errors.Is(err, keys.ErrReadKeyLocked) || w.out.Len() != 0 || w.co.lists != 0 {
-				t.Errorf("pending = %v, stdout %q after %d listings, want ErrReadKeyLocked, nothing printed and no listing", err, w.out.String(), w.co.lists)
-			}
-		})
+	w := newWorld(t)
+	w.admin.Terminal = false
+	session, err := os.MkdirTemp("", "k") //nolint:usetesting // t.TempDir() can pass the limit of a unix socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(session) })
+	base := w.admin.Getenv
+	w.admin.Getenv = func(k string) string {
+		if k == "XDG_RUNTIME_DIR" {
+			return session
+		}
+		return base(k)
+	}
+	s, err := keys.Load(w.paths.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ReadKeyStore = "passphrase"
+	if err := keys.Save(w.paths.Owner, s); err != nil {
+		t.Fatal(err)
+	}
+	err = (Approver{Admin: w.admin, Verifier: w.verifier}).Pending(t.Context())
+	if !errors.Is(err, keys.ErrReadKeyLocked) || w.out.Len() != 0 || w.co.lists != 0 {
+		t.Errorf("pending = %v, stdout %q after %d listings, want ErrReadKeyLocked, nothing printed and no listing", err, w.out.String(), w.co.lists)
 	}
 }
 

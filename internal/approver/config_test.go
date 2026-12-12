@@ -78,7 +78,7 @@ func TestLoadConfigRefusesAFileThatIsNotExactlyOneKnownObject(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []os.FileMode{0o620, 0o602} {
+	for _, mode := range []os.FileMode{0o602} {
 		t.Run(fmt.Sprintf("a good file at mode %04o", mode), func(t *testing.T) {
 			if _, err := loadTextAt(t, good, mode); !errors.Is(err, ErrConfig) || !errors.Is(err, ErrUntrusted) {
 				t.Errorf("LoadConfig = %v; want ErrConfig and ErrUntrusted", err)

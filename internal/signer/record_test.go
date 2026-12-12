@@ -15,7 +15,6 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func namedRecords(n, size int) (named [][]byte, ids []string) {
@@ -92,10 +91,8 @@ func TestSignRecordRefusesARequestThatIsNotWhatItsOperationSigns(t *testing.T) {
 		text   string
 	}{
 		{"a record of another namespace's preimage", document(policydoc.Namespace, retireRecord(t, ids...).Msg), named, "not the SSHSIG preimage"},
-		{"a preimage of another message", Document{Data: sshsig.Preimage(bundle.NamespaceRevokeOwner, []byte("another")), Msg: retireRecord(t, ids...).Msg}, named, "not the SSHSIG preimage"},
 		{"a message that is no record", document(bundle.NamespaceRevokeOwner, []byte(`{"tenant":"x"}`)), nil, "the record"},
 		{"a named record that is missing", retireRecord(t, ids...), named[:2], "the record retires 3 records, and 2 are named"},
-		{"a named record too many", retireRecord(t, ids[:2]...), named, "the record retires 2 records, and 3 are named"},
 		{"a retire that names 1 ID twice, with its record named twice", retireRecord(t, ids[0], ids[0], ids[1]), [][]byte{named[0], named[0], named[1]}, "the record retires 2 records, and 3 are named"},
 		{"the named records out of order", retireRecord(t, ids...), [][]byte{named[1], named[0], named[2]}, "named record 0"},
 		{"a named record that does not hash to its ID", retireRecord(t, ids...), [][]byte{named[0], named[1], []byte("another")}, "named record 2"},

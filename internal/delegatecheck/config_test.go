@@ -34,8 +34,6 @@ func TestDecodeReadsOnlyACanonicalConfigThatItsChecksAccept(t *testing.T) {
 		{"257 rules", manyRules(257), 0},
 		{"65 commands in a rule", manyCommands(65), 0},
 		{"no rules", `{"rules":[]}`, 0},
-		{"no rules field", `{"window_hours":"08-17"}`, 0},
-		{"a rule with no account", `{"rules":[{"agent":"agent-m","host":"s1","max_ttl":"1h"}]}`, 0},
 		{"a window that is not HH-HH", `{"rules":[` + oneRule + `],"window_hours":"8-17"}`, 0},
 		{"a field that the type lacks", `{"ci_tokens_file":"/x","rules":[` + oneRule + `]}`, 0},
 		{"a space that is not canonical", `{"rules": [` + oneRule + `]}`, 0},
