@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"fmt"
@@ -15,8 +15,8 @@ const (
 	// siteConfig is read before tilism's drop-in (10-tlmaccess.conf), and its Match block ends with the file. A block
 	// appended to the main config after the Include could not override the drop-in, since sshd keeps the first value of an
 	// option.
-	siteConfig    = "/etc/ssh/sshd_config.d/00-t1-site.conf"
-	lockAccount   = "t1lock"
+	siteConfig    = "/etc/ssh/sshd_config.d/00-integration-sshd-site.conf"
+	lockAccount   = "sshdlock"
 	exitRunFailed = 1
 )
 
@@ -39,7 +39,7 @@ func (h *host) algorithmsKeyword() string {
 	return "PubkeyAcceptedAlgorithms"
 }
 
-func TestT1AWideningThatTheHostsSshdWouldShutTheOwnerOutOfIsRefusedBeforeItsSwap(t *testing.T) {
+func TestIntegrationSshdAWideningThatTheHostsSshdWouldShutTheOwnerOutOfIsRefusedBeforeItsSwap(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		const harmless = "X11Forwarding no"

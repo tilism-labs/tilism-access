@@ -1,6 +1,6 @@
-// Package vm boots disposable QEMU guests for the T3 tests on a network that reaches nothing, so a build installed in a guest,
-// and a lockout that it causes, touch nothing outside it. The test logs in through a second sshd that the build never
-// configures, so a lockout of the owner does not cut the test off.
+// Package vm boots the disposable guests of the e2e-vm tests: a pinned cloud image under QEMU with KVM, in a container, on a
+// network that reaches nothing. The test logs in to a second sshd that the build never configures, so a lockout of the owner
+// does not cut it off.
 package vm
 
 import (
@@ -116,7 +116,7 @@ func randomID() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("vm: guest ID: %w", err)
 	}
-	return "t3-" + hex.EncodeToString(b), nil
+	return "e2e-vm-" + hex.EncodeToString(b), nil
 }
 
 func (g *Guest) waitUntilUp(ctx context.Context) error {

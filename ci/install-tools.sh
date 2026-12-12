@@ -28,7 +28,7 @@ proto_dir=${2:-$(cd "$(dirname "$0")" && pwd)/proto}
 log() { printf 'install-tools: %s\n' "$*" >&2; }
 
 # ssh-keygen and sshd are test oracles (ssh-keygen -Y verify, sshd -t), so their exact build matters. So does sudo, which
-# the T2 tests read as the oracle for what a sudoers rule grants (`sudo -l -U`).
+# the integration-root tests read as the oracle for what a sudoers rule grants (`sudo -l -U`).
 log "apt: OpenSSH ${OPENSSH_VERSION} and sudo ${SUDO_VERSION} from snapshot ${DEBIAN_SNAPSHOT}"
 rm -f /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list
 cat > /etc/apt/sources.list.d/snapshot.sources <<SRC

@@ -3,7 +3,7 @@
 # package is left out only when nothing it can reach changed, so a PR that edits one package runs that package, its
 # importers, and the packages whose tests read Go source by path (see SOURCE_READER_PATTERN). Pushes to main, the
 # nightly and the release tag run every package, and `make test` calls this script only when TEST_SKIP_UNREACHED is
-# set, which only a PR's t0 does. The reason for each decision goes to stderr, so a red main can be traced to the PR
+# set, which only a PR's check does. The reason for each decision goes to stderr, so a red main can be traced to the PR
 # that skipped the package. `make test` runs it inside the build container after `make download`, because only the
 # container has go, git and the module cache. The checkout fetched main as refs/remotes/origin/main.
 #

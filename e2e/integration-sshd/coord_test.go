@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"context"
@@ -20,7 +20,7 @@ CREATE ROLE tlmaccess_migrate LOGIN BYPASSRLS IN ROLE tlmaccess_owner;
 CREATE ROLE tlmaccess_app LOGIN;
 `
 
-func TestT1CoordinatorStarterReachesPostgresAndRemovesIt(t *testing.T) {
+func TestIntegrationSshdCoordinatorStarterReachesPostgresAndRemovesIt(t *testing.T) {
 	citier.Require(t)
 	l := labFor(t)
 	var postgres string

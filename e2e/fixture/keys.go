@@ -1,6 +1,5 @@
-// Package fixture makes what a T1 or T3 test hands to a real host: the owner's keys, the enrolment anchor, the first grants
-// document, the inbox envelope and the login certificates. Every key is made fresh for the test, and the package never
-// reads testvectors/keys.
+// Package fixture makes what an integration-sshd or e2e-vm test hands to a real host: keys, the enrolment anchor, grants, envelopes and
+// certificates. Every key is made fresh for the test, and the package never reads testvectors/keys.
 package fixture
 
 import (
@@ -140,7 +139,7 @@ func unix(t time.Time) uint64 { return uint64(t.Unix()) } //nolint:gosec // G115
 // is valid from 5 minutes before now to an hour after, with serial 0 and no extensions.
 func Certificate(ca ssh.Signer, principal string, now time.Time, opts ...CertOption) (Login, error) {
 	s := certSpec{cert: &ssh.Certificate{
-		KeyId:           "t1-" + principal,
+		KeyId:           "integration-sshd-" + principal,
 		CertType:        ssh.UserCert,
 		ValidPrincipals: []string{principal},
 		ValidAfter:      unix(now.Add(-skew)),

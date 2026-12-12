@@ -84,7 +84,7 @@ func connectionScope(t table, top platform.Proc) (unit, cgroup string, ok bool) 
 }
 
 // ScopeKillArgv is the program and arguments that kill every process of the session scope unit, such as session-5.scope.
-// It is exported so that the test that runs a real logind runs the argv that Enforce does.
+// It is exported so that the integration-sshd row runs the argv that Enforce does.
 func ScopeKillArgv(unit string) []string {
 	return []string{"systemctl", "kill", "--signal=SIGKILL", unit}
 }

@@ -1,4 +1,4 @@
-package t3
+package e2evm
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func guestOutput(t *testing.T, g *vm.Guest, argv ...string) string {
 
 // An upgrade replaces the CA's binary, and a running CA keeps the old one, so install.sh restarts it. A CA that its owner
 // stopped stays stopped.
-func TestT3AnInstallRestartsACAThatRunsAndLeavesOneThatIsStopped(t *testing.T) {
+func TestE2eVMAnInstallRestartsACAThatRunsAndLeavesOneThatIsStopped(t *testing.T) {
 	citier.Require(t)
 	g := startGuest(t)
 	installBuild(t, g)

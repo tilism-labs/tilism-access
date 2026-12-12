@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"bytes"
@@ -26,7 +26,7 @@ func (r *rig) requireRecordCopy(record fixture.Document) {
 	}
 }
 
-func TestT1APushLandsADocumentAndARecordWithTheCoordinatorDown(t *testing.T) {
+func TestIntegrationSshdAPushLandsADocumentAndARecordWithTheCoordinatorDown(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		principal := r.principal("rt")

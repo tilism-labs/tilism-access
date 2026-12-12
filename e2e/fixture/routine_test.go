@@ -19,7 +19,7 @@ func TestRoutineLoginIsTheCertificateThatTheRoutineCheckAccepts(t *testing.T) {
 		{name: "both options", from: "192.0.2.0/24", command: "/bin/echo routine-forced"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r, err := issueRoutine(ca, "t1-web", now, c.from, c.command)
+			r, err := issueRoutine(ca, "integration-sshd-web", now, c.from, c.command)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,4 +1,4 @@
-package t3
+package e2evm
 
 import (
 	"context"
@@ -34,7 +34,7 @@ const (
 	timerWait     = 90 * time.Second
 )
 
-func TestT3TheUnitsThatInstallUnitsWroteRunAsDesignedUnderPID1(t *testing.T) {
+func TestE2eVMTheUnitsThatInstallUnitsWroteRunAsDesignedUnderPID1(t *testing.T) {
 	citier.Require(t)
 	g := startGuest(t)
 	waitPastTheBootPoint(t, g)

@@ -9,8 +9,8 @@ import (
 
 const (
 	EnvCoordinatorBin = "COORDINATOR_BIN"
-	// EnvRequire set to "1" turns a journey's skip into a failure, so a missing coordinator fails the floor suite. Any other
-	// non-empty value fails the test, so that a typo such as "true" does not leave the skip in place.
+	// EnvRequire turns a journey's skip into a failure when it is "1". Any other non-empty value fails the test, because a typo such
+	// as "true" must not leave the skip in place.
 	EnvRequire = "TLA_REQUIRE_COORDINATOR"
 )
 

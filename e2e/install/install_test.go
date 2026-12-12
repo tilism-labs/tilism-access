@@ -1,7 +1,7 @@
 //go:build unix
 
-// Package install is the install test of the host service on a systemd Debian or Ubuntu host (tier T3), run as root in a
-// disposable VM. It never runs in a container, because the units need systemd as PID 1.
+// Package install is the install test of the host service on a systemd Debian or Ubuntu host: the release's own install.sh and uninstall.sh run as
+// root in a disposable VM. It never runs in a container, because the units need systemd as PID 1.
 package install
 
 import (
@@ -62,7 +62,7 @@ var (
 	recordFor  = baseDir + "/state/readme-inode"
 )
 
-func TestT3InstallOnDebian(t *testing.T) {
+func TestE2eVMInstallOnDebian(t *testing.T) {
 	citier.Require(t)
 	if os.Geteuid() != 0 {
 		t.Fatal("this test installs a service, so it runs as root, in a VM")

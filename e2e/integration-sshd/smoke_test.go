@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/citier"
 )
 
-func TestT1TheOwnersAdminCertificateLogsInAfterTheFirstDocument(t *testing.T) {
+func TestIntegrationSshdTheOwnersAdminCertificateLogsInAfterTheFirstDocument(t *testing.T) {
 	citier.Require(t)
 	for _, row := range rowsToRun(t) {
 		t.Run(row.Service, func(t *testing.T) {

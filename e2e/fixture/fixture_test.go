@@ -16,14 +16,14 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
-// The T1 run reaches a real host only on the runner VM, so this holds each fixture to the host's own readers: a fixture
-// that none accepts would otherwise fail only there, after the images are built.
+// The integration-sshd run reaches a real host only on the runner VM, so this holds each fixture to the host's own
+// readers: a fixture that none accepts would otherwise fail only there, after the images are built.
 func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 	admin, err := NewSigner()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const server = "t1-web"
+	const server = "integration-sshd-web"
 	now := time.Now()
 
 	raw, err := Anchor(server, admin.PublicKey())
@@ -84,7 +84,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 	}
 
 	routine, delegate, revoked := mustSigner(t), mustSigner(t), mustKey(t)
-	const root = "t1root"
+	const root = "sshdroot"
 	edits := []Edit{RoutineCA(routine.PublicKey()), RootAccount(root), AdminPrincipals(root, Principal(root, server)),
 		RoutinePrincipals(Account, Principal("deploy", server)), Delegated(Account, "dev", Principal("ci", server)),
 		AddDelegation("dev", PolicyDelegation(server, delegate.PublicKey(), now.Add(2*time.Hour), Account)),
@@ -131,7 +131,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 		}
 	}
 
-	rec, err := Revocation(server, admin, now, RevokeSerial(routine.PublicKey(), 8), RevokeID(routine.PublicKey(), "t1-revoked"), RevokeKey(revoked.PublicKey()))
+	rec, err := Revocation(server, admin, now, RevokeSerial(routine.PublicKey(), 8), RevokeID(routine.PublicKey(), "integration-sshd-revoked"), RevokeKey(revoked.PublicKey()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 		t.Fatalf("the record does not parse: %v", err)
 	}
 	if r, _ := recDraft.DraftRevocation(); r.Add.Len() != 3 || r.Scope != "server:"+server || r.Role != "owner" || r.Tenant != Tenant {
-		t.Errorf("the record is %+v, want 3 entries for %s from the owner of the T1 tenant", r, server)
+		t.Errorf("the record is %+v, want 3 entries for %s from the owner of the integration-sshd tenant", r, server)
 	}
 	recEntry, err := InboxEntry("v-test@0123abcd", rec)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 	}
 
 	window := [2]time.Time{now.Add(-time.Hour), now.Add(-time.Minute)}
-	opts := []CertOption{Serial(7), KeyID("t1-seven"), Subject(revoked), Window(window[0], window[1]), Permit(PermitPty, PermitPortForwarding)}
+	opts := []CertOption{Serial(7), KeyID("integration-sshd-seven"), Subject(revoked), Window(window[0], window[1]), Permit(PermitPty, PermitPortForwarding)}
 	tuned, err := Certificate(routine, Principal(Account, server), now, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("the certificate does not parse as one: %v", err)
 	}
-	if tunedCert.Serial != 7 || tunedCert.KeyId != "t1-seven" || !bytes.Equal(tunedCert.Key.Marshal(), revoked.PublicKey().Marshal()) ||
+	if tunedCert.Serial != 7 || tunedCert.KeyId != "integration-sshd-seven" || !bytes.Equal(tunedCert.Key.Marshal(), revoked.PublicKey().Marshal()) ||
 		tunedCert.ValidAfter != unix(window[0]) || tunedCert.ValidBefore != unix(window[1]) ||
 		len(tunedCert.Extensions) != 2 || !bytes.Equal(tunedCert.SignatureKey.Marshal(), routine.PublicKey().Marshal()) {
 		t.Errorf("the certificate is %+v, want the serial, ID, key, window and extensions of its options, signed by the routine CA", tunedCert)
@@ -180,7 +180,7 @@ func TestTheFixturesAreWhatTheHostReads(t *testing.T) {
 // A role may not name the break-glass account, so the second configuration's cannot be the owner's role account.
 func TestBreakGlassBuildsBothConfigurations(t *testing.T) {
 	admin, bg := mustSigner(t), mustSigner(t)
-	const server, root, account = "t1-web", "t1root", "t1owner"
+	const server, root, account = "integration-sshd-web", "sshdroot", "sshdowner"
 	for _, c := range []struct {
 		name  string
 		edits []Edit

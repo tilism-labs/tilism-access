@@ -1,6 +1,5 @@
-// Package coordfake is the 1 fake coordinator that the tests of e2e/coord and its T1 row share: a real process that takes
-// the coordinator's command line, in the mode that COORDFAKE_MODE names. Import it from _test.go files only, because it
-// links "testing".
+// Package coordfake is the fake coordinator that the tests of e2e/coord share. Import it from _test.go files only, because it links
+// "testing".
 package coordfake
 
 import (

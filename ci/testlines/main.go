@@ -1,7 +1,6 @@
-// Command testlines reads `go test -json` on stdin and writes go test's plain output plus the TLA-TESTFAIL and
-// TLA-TESTPKG lines that the flake collector reads. The exit status is 1 only when stdin cannot be read, holds a line
-// that is not a test2json event, or stdout cannot be written. The status of go test decides whether the tests passed,
-// so the caller must keep it (set -o pipefail).
+// Command testlines reads `go test -json` on stdin and writes the output that go test prints without -json, plus the
+// TLA-TESTFAIL and TLA-TESTPKG lines that the flake collector reads. It exits 1 only when stdin cannot be read or
+// parsed or stdout cannot be written, so the caller must keep the status of go test (set -o pipefail).
 package main
 
 import (
@@ -25,8 +24,8 @@ const (
 	// RUN" and "PASS".
 	frameOutput = "frame"
 
-	// heldCap bounds the memory a package's held lines take: the text of each line plus lineOverhead, and not the bytes
-	// of -json that went in.
+	// heldCap is the most bytes of 1 package's output that are held until it ends. It bounds the text of each line plus
+	// lineOverhead, and not the bytes of -json that went in.
 	heldCap = 20 << 20
 )
 

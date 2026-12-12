@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by ci/test-pkgs.sh and ci/check-needed.sh, which decide what a PR's t0 can skip from the files its diff
+# Sourced by ci/test-pkgs.sh and ci/check-needed.sh, which decide what a PR's check can skip from the files its diff
 # changes. It holds what both need: the diff against the merge base with main, and the answer that a failure gives.
 # It sets no shell option, so the script that sources it sets `set -euo pipefail` first. The checkout fetched main as
 # refs/remotes/origin/main.

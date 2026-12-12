@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"bytes"
@@ -111,7 +111,7 @@ func (h *host) loginAs(name string, l fixture.Login, verbose bool, opts ...sessi
 	for _, o := range opts {
 		o(&s)
 	}
-	key := "/root/t1-" + name
+	key := "/root/integration-sshd-" + name
 	files := []lab.File{{Path: key, Data: l.Key, Mode: 0o600}}
 	if len(l.Cert) > 0 {
 		files = append(files, lab.File{Path: key + "-cert.pub", Data: l.Cert, Mode: 0o644})

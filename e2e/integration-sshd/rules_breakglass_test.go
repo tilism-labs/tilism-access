@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"testing"
@@ -8,9 +8,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/citier"
 )
 
-const breakGlassOwner = "t1owner"
+const breakGlassOwner = "sshdowner"
 
-func TestT1WithNoNetworkTheOwnerAndTheBreakGlassKeysLogIn(t *testing.T) {
+func TestIntegrationSshdWithNoNetworkTheOwnerAndTheBreakGlassKeysLogIn(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		if res := r.try(lab.Cmd{Argv: []string{"getent", "hosts", "example.com"}}); res.Exit == 0 {
@@ -25,7 +25,7 @@ func TestT1WithNoNetworkTheOwnerAndTheBreakGlassKeysLogIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		emergency, stranger := fixture.Login{Key: keyFile}, fixture.Login{Key: strangerFile}
-		const root = "t1root"
+		const root = "sshdroot"
 		owner := loginCase{name: "owner", ca: r.admin, principal: r.principal(fixture.Account), exit: exitLogin}
 		keys := func(account string) {
 			r.requireLogin("emergency-"+account, emergency, exitLogin, asAccount(account))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: ci/check-needed.sh licences
 # Prints "true" when the checked-out commit differs from main in something that can change that check's result, and
-# "false" when it cannot. `make t0` runs it on a PR (TEST_SKIP_UNREACHED set) and skips a check only on "false". Pushes
+# "false" when it cannot. `make check` runs it on a PR (TEST_SKIP_UNREACHED set) and skips a check only on "false". Pushes
 # to main, the nightly and the release tag run every check, which also catches what a rule here misses. The reason goes
 # to stderr, so a red main can be traced to the PR that skipped the check. It needs only git and runs on the host. The
 # checkout fetched main as refs/remotes/origin/main.

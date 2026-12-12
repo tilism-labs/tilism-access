@@ -1,4 +1,4 @@
-package t3
+package e2evm
 
 import (
 	"context"
@@ -23,9 +23,9 @@ import (
 )
 
 var (
-	guestOS    = flag.String("t3.os", "", "the guest OS to boot, as make t3 passes it: debian-13 or ubuntu-24.04")
-	fixtureDir = flag.String("t3.fixture", "", "directory that e2e/install/mkfixture wrote, with the release to install")
-	imageDir   = flag.String("t3.images", "/var/lib/tla-ci/os-images", "directory that holds the pinned guest images, named <sha256>.qcow2")
+	guestOS    = flag.String("e2e-vm.os", "", "the guest OS to boot, as make e2e-vm passes it: debian-13 or ubuntu-24.04")
+	fixtureDir = flag.String("e2e-vm.fixture", "", "directory that e2e/install/mkfixture wrote, with the release to install")
+	imageDir   = flag.String("e2e-vm.images", "/var/lib/tla-ci/os-images", "directory that holds the pinned guest images, named <sha256>.qcow2")
 )
 
 const (
@@ -55,7 +55,7 @@ var sharedImage = sync.OnceValues(func() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), bootBudget)
 	defer cancel()
-	return img.Fetch(ctx, *imageDir, filepath.Join(os.TempDir(), "t3-images"))
+	return img.Fetch(ctx, *imageDir, filepath.Join(os.TempDir(), "e2e-vm-images"))
 })
 
 func startGuest(t *testing.T) *vm.Guest {
@@ -152,7 +152,7 @@ func requireApplied(t *testing.T, h drive.Host, hash string) {
 func installBuild(t *testing.T, g *vm.Guest) drive.Host {
 	t.Helper()
 	if *fixtureDir == "" {
-		t.Fatal("no -t3.fixture: pass the directory that e2e/install/mkfixture wrote, as make t3 does")
+		t.Fatal("no -e2e-vm.fixture: pass the directory that e2e/install/mkfixture wrote, as make e2e-vm does")
 	}
 	fx, err := testrelease.OpenFixture(*fixtureDir)
 	if err != nil {
@@ -194,7 +194,7 @@ func releaseFiles(t *testing.T, dir string) []lab.File {
 }
 
 func serverName() string {
-	return "t3-" + strings.ReplaceAll(*guestOS, ".", "-")
+	return "e2e-vm-" + strings.ReplaceAll(*guestOS, ".", "-")
 }
 
 func signer(t *testing.T) ssh.Signer {

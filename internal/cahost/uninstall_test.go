@@ -23,7 +23,7 @@ func TestAnUninstallWhileApplyHoldsItsLockRunsOnlyAsApplysOwnChild(t *testing.T)
 		{"as apply's own child", ApplyHoldsLock, nil, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			w.running()
 			must(t, os.MkdirAll(filepath.Dir(w.l.Record), 0o700))
 			must(t, os.WriteFile(w.l.Record, []byte("{}"), 0o600))
@@ -52,7 +52,7 @@ func TestUninstallStopsTheUnitFirstAndARerunFinishesWhatAFailureLeft(t *testing.
 		{"userdel fails", "userdel", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			w.running()
 			must(t, os.MkdirAll(filepath.Dir(w.l.Record), 0o700))
 			must(t, os.WriteFile(w.l.Record, []byte("{}"), 0o600))
@@ -102,7 +102,7 @@ func TestUninstallOnAReadOnlyOldLayoutPassesOnlyWhenItsDirectoryIsGone(t *testin
 		{"an old layout's key", true, syscall.EROFS},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			w.running()
 			if row.legacy {
 				must(t, os.MkdirAll(w.l.LegacyStateDir, 0o700))
@@ -124,7 +124,7 @@ func TestUninstallOnAReadOnlyOldLayoutPassesOnlyWhenItsDirectoryIsGone(t *testin
 }
 
 func TestUninstallRemovesNothingWhenTheStateDirectoryIsALink(t *testing.T) {
-	w := newT0World(t)
+	w := newCheckWorld(t)
 	w.running()
 	kept := w.l.StateDir + ".kept"
 	must(t, os.Rename(w.l.StateDir, kept))
@@ -139,7 +139,7 @@ func TestUninstallRemovesNothingWhenTheStateDirectoryIsALink(t *testing.T) {
 }
 
 func TestUninstallRemovesNothingWhenTheAccountIsNotAServiceAccount(t *testing.T) {
-	w := newT0World(t)
+	w := newCheckWorld(t)
 	w.running()
 	w.write(w.l.Passwd, "root:x:0:0:root:/root:/bin/bash\n"+fmtAccount(w.uid, w.gid, "/bin/bash"), 0o644)
 	w.calls = nil

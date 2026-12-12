@@ -85,7 +85,7 @@ const treeScript = `set -eu
 find "$@" -exec stat -c '%n %F %U:%G %a %i' {} +
 find "$@" -type f -exec sha256sum {} +`
 
-func TestT1InstallWithoutSystemd(t *testing.T) {
+func TestIntegrationSshdInstallWithoutSystemd(t *testing.T) {
 	citier.Require(t)
 	exe, err := os.Executable()
 	if err != nil {
@@ -324,8 +324,8 @@ func (s *sysvSuite) refusesAHostWhereApplyOrLoggingFails(t *testing.T) {
 			t.Fatalf("stopping after %q, because the cases after it need a host with nothing installed", r.name)
 		}
 	}
-	// The init script's stop does not wait for syslogd to exit, so a start right after it can find the old daemon alive
-	// and start nothing. Each poll starts syslogd again while none runs, which is a no-op once one does.
+	// The init script's stop does not wait for syslogd to exit, so a start right after it can find the old daemon still alive and
+	// start nothing. Each poll starts syslogd again while none runs, which is a no-op once one does.
 	s.host.at(t).waitFor("the syslog socket is back", "sh", "-c", "ps -C syslogd >/dev/null || /etc/init.d/busybox-syslogd start; test -S /dev/log")
 }
 

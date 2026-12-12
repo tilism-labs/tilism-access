@@ -1,4 +1,4 @@
-package t3
+package e2evm
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/citier"
 )
 
-func TestT3TheOwnersAdminCertificateLogsInAfterInstallAndTheFirstDocument(t *testing.T) {
+func TestE2eVMTheOwnersAdminCertificateLogsInAfterInstallAndTheFirstDocument(t *testing.T) {
 	citier.Require(t)
 	g := startGuest(t)
 	h := installBuild(t, g)
@@ -82,7 +82,7 @@ func TestT3TheOwnersAdminCertificateLogsInAfterInstallAndTheFirstDocument(t *tes
 	})
 }
 
-func TestT3TheGuestReachesNothingOutsideItsVM(t *testing.T) {
+func TestE2eVMTheGuestReachesNothingOutsideItsVM(t *testing.T) {
 	citier.Require(t)
 	g := startGuest(t)
 	connect := func(host string, port int) []string {

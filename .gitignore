@@ -12,5 +12,5 @@ coverage.*
 /.cache/
 
 # The default scratch directory of e2e/coord, which a test binary that was killed leaves behind in its working directory:
-# the package directory under go test, and the checkout root under make t1 and make floor
+# the package directory under go test, and the checkout root under make integration-sshd and make e2e-journeys
 coord-scratch-*/

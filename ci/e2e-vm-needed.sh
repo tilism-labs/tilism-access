@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Prints "yes" when the checked-out commit differs from main in a path that T2 or T3 can see, and "no" otherwise. T2 and
-# T3 are the costly tiers, each on a thrown-away VM, and they test the host side: the host packages and the CA, the
-# tlmaccess-* binaries, the packaging, and T3's own tests. A change elsewhere cannot alter their result, and T0 still
+# Prints "yes" when the checked-out commit differs from main in a path that integration-root or e2e-vm can see, and "no" otherwise. integration-root and
+# e2e-vm are the costly tiers, each on a thrown-away VM, and they test the host side: the host packages and the CA, the
+# tlmaccess-* binaries, the packaging, and e2e-vm's own tests. A change elsewhere cannot alter their result, and check still
 # runs on it. The workflow runs it after its checkout, which fetched main as refs/remotes/origin/main.
 #
-# The paths are ci/t3-inputs, read as ci/t1-needed.sh reads ci/t1-inputs: a line ending in / is a directory prefix and any
-# other line is a file. It holds every in-repo package that T2 and T3 build from, and what
+# The paths are ci/e2e-vm-inputs, read as ci/integration-sshd-needed.sh reads ci/integration-sshd-inputs: a line ending in / is a directory prefix and any
+# other line is a file. It holds every in-repo package that integration-root and e2e-vm build from, and what
 # changes how they build or run (the CI directory, the workflows, the Makefile and the module files). A new import
 # needs an edit to the list. On top of the list, every directory that holds a TestRoot test counts, found at
 # run time in both the base and the checked-out tree, so that a new root test is run without an edit to the list, and a
-# deleted one still counts as a change. A T3-relevant change outside both goes unseen until the nightly run.
+# deleted one still counts as a change. An e2e-vm-relevant change outside both goes unseen until the nightly run.
 #
 # A git failure stops the script, so the step that runs it can fail or fall back to "yes", and never to a silent "no".
 # --no-renames lists a renamed file under both names, so a file moved out of a listed path still counts.
@@ -50,7 +50,7 @@ while IFS= read -r f && [[ $needed == no ]]; do
 			needed=yes
 			break
 		fi
-	done <"$here/t3-inputs"
+	done <"$here/e2e-vm-inputs"
 	for d in "${root_dirs[@]}"; do
 		if [[ $(dir_of "$f") == "$d" ]]; then
 			needed=yes

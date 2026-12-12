@@ -29,7 +29,7 @@ const (
 	ownerTarget  = "deploy@" + ownerHost
 )
 
-func TestT1HostAddInstallsOverSsh(t *testing.T) {
+func TestIntegrationSshdHostAddInstallsOverSsh(t *testing.T) {
 	citier.Require(t)
 	exe, err := os.Executable()
 	if err != nil {

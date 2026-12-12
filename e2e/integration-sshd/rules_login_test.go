@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"fmt"
@@ -20,7 +20,7 @@ const (
 	exitRefused = 255
 )
 
-func TestT1ACertificateThatHasExpiredIsRefused(t *testing.T) {
+func TestIntegrationSshdACertificateThatHasExpiredIsRefused(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		r.land()
@@ -35,7 +35,7 @@ func TestT1ACertificateThatHasExpiredIsRefused(t *testing.T) {
 
 // The bare account name comes first, because a line without principals= makes sshd compare the certificate's principal with the
 // account name, which refuses the principal case too.
-func TestT1ACertificateForTheBareAccountNameIsRefused(t *testing.T) {
+func TestIntegrationSshdACertificateForTheBareAccountNameIsRefused(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		r.land()
@@ -46,7 +46,7 @@ func TestT1ACertificateForTheBareAccountNameIsRefused(t *testing.T) {
 	})
 }
 
-func TestT1ACertificateFromAKeyThatIsNotTheRoutineCAIsRefused(t *testing.T) {
+func TestIntegrationSshdACertificateFromAKeyThatIsNotTheRoutineCAIsRefused(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		principal := r.principal("rt")
@@ -58,7 +58,7 @@ func TestT1ACertificateFromAKeyThatIsNotTheRoutineCAIsRefused(t *testing.T) {
 	})
 }
 
-func TestT1ARoutineAndBoundedLinesTurnOnATerminalAndNoForwarding(t *testing.T) {
+func TestIntegrationSshdARoutineAndBoundedLinesTurnOnATerminalAndNoForwarding(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		owner, routine, bounded := r.principal(fixture.Account), r.principal("rt"), r.principal("bd")
@@ -82,7 +82,7 @@ const (
 	expirySlack      = 15 * time.Second
 )
 
-func TestT1ADelegatedPrincipalIsRefusedAfterItsExpiryTime(t *testing.T) {
+func TestIntegrationSshdADelegatedPrincipalIsRefusedAfterItsExpiryTime(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		principal := r.principal("deploy")

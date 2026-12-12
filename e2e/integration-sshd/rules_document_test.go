@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"slices"
@@ -20,7 +20,7 @@ func krlSerials() []uint64 {
 	return append(s, 5000, 900_000)
 }
 
-func TestT1TheRevocationListLoadsInEveryVersionsSshd(t *testing.T) {
+func TestIntegrationSshdTheRevocationListLoadsInEveryVersionsSshd(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		principal := r.principal("rt")
@@ -29,7 +29,7 @@ func TestT1TheRevocationListLoadsInEveryVersionsSshd(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.land(fixture.RoutineCA(r.routine.PublicKey()), fixture.RoutinePrincipals(fixture.Account, principal))
-		targets := []bundle.Target{fixture.RevokeKey(revoked.PublicKey()), fixture.RevokeID(r.routine.PublicKey(), "t1-revoked")}
+		targets := []bundle.Target{fixture.RevokeKey(revoked.PublicKey()), fixture.RevokeID(r.routine.PublicKey(), "integration-sshd-revoked")}
 		for _, s := range krlSerials() {
 			targets = append(targets, fixture.RevokeSerial(r.routine.PublicKey(), s))
 		}
@@ -38,18 +38,18 @@ func TestT1TheRevocationListLoadsInEveryVersionsSshd(t *testing.T) {
 			return loginCase{name: name, ca: r.routine, principal: principal, exit: exit, opts: []fixture.CertOption{fixture.Serial(n)}}
 		}
 		r.requireLogins(
-			loginCase{name: "other", ca: r.routine, principal: principal, exit: exitLogin, opts: []fixture.CertOption{fixture.KeyID("t1-other")}},
+			loginCase{name: "other", ca: r.routine, principal: principal, exit: exitLogin, opts: []fixture.CertOption{fixture.KeyID("integration-sshd-other")}},
 			serial("keptinbitmap", 150, exitLogin),
 			serial("bitmap", 151, exitRefused),
 			serial("range", 1050, exitRefused),
 			serial("list", 900_000, exitRefused),
-			loginCase{name: "revokedid", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.KeyID("t1-revoked")}},
+			loginCase{name: "revokedid", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.KeyID("integration-sshd-revoked")}},
 			loginCase{name: "revokedbyhash", ca: r.routine, principal: principal, exit: exitRefused, opts: []fixture.CertOption{fixture.Subject(revoked)}},
 		)
 	})
 }
 
-func TestT1ADroppedPrincipalIsRefusedAfterANarrowedDocument(t *testing.T) {
+func TestIntegrationSshdADroppedPrincipalIsRefusedAfterANarrowedDocument(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		deploy, ci := r.principal("deploy"), r.principal("ci")
@@ -67,10 +67,10 @@ func TestT1ADroppedPrincipalIsRefusedAfterANarrowedDocument(t *testing.T) {
 
 // The root account takes certificates from an admin or delegate key only. A second document that gives it a routine principal
 // or a routine bounded line is refused at Parse, and a vendor-held routine CA is left out of its line at render.
-func TestT1TheRootAccountTakesNoRoutineLine(t *testing.T) {
+func TestIntegrationSshdTheRootAccountTakesNoRoutineLine(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
-		const root = "t1root"
+		const root = "sshdroot"
 		principal := r.principal(root)
 		v1 := []fixture.Edit{fixture.RoutineCA(r.routine.PublicKey()), fixture.RootAccount(root), fixture.AdminPrincipals(root, principal)}
 		first := r.land(v1...)

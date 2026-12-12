@@ -12,7 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
 )
 
-func newT0World(t *testing.T) *world {
+func newCheckWorld(t *testing.T) *world {
 	t.Helper()
 	return newWorld(t, t.TempDir(), os.Geteuid(), os.Getegid(), true)
 }
@@ -62,7 +62,7 @@ func TestKeygenRefusesAMachineThatCantRunACAAndWritesNothing(t *testing.T) {
 		{"a path of the layout with a space", func(w *world) { w.l.StateDir += " x" }, errLayout},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			row.set(w)
 			if k, err := w.keygen(); !errors.Is(err, row.want) || k.Held() {
 				t.Errorf("Keygen = %v, %v; want %v and no pair", k.Held(), err, row.want)
@@ -115,7 +115,7 @@ func TestKeygenOfAKeyThatFailsMakesNoFileKeyInItsPlace(t *testing.T) {
 		{"a TPM key that the chip refuses", func(t *testing.T) error { return exitError(t, ExitKeyLost) }, ErrKeyLost},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			w.fail["keys"] = row.fail(t)
 			if k, err := w.keygen(); !errors.Is(err, row.want) || k.Held() {
 				t.Errorf("Keygen = %v, %v; want %v and no pair", k.Held(), err, row.want)
@@ -180,7 +180,7 @@ func TestStartRefusesAPairThatIsNotTheOneTheServerReported(t *testing.T) {
 func TestAStartWhoseUnitFailsLeavesNoConfigAndARerunStarts(t *testing.T) {
 	for _, step := range []string{"systemctl enable", "systemctl restart"} {
 		t.Run(step, func(t *testing.T) {
-			w := newT0World(t)
+			w := newCheckWorld(t)
 			if _, err := w.keygen(); err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +200,7 @@ func TestAStartWhoseUnitFailsLeavesNoConfigAndARerunStarts(t *testing.T) {
 }
 
 func TestStopKeepsThePairAndAStartAfterItRunsTheSameKeys(t *testing.T) {
-	w := newT0World(t)
+	w := newCheckWorld(t)
 	w.running()
 	before := w.keyBytes()
 	w.calls = nil
@@ -219,7 +219,7 @@ func TestStopKeepsThePairAndAStartAfterItRunsTheSameKeys(t *testing.T) {
 }
 
 func TestInstalledIsTheConfigAlone(t *testing.T) {
-	w := newT0World(t)
+	w := newCheckWorld(t)
 	for _, step := range []struct {
 		name string
 		do   func()

@@ -13,9 +13,9 @@ import (
 
 const homeProbeDir = "probe"
 
-// Home is a new, short, private (0700) directory for the home of a [Tilism] child, which keeps unix sockets there. It is
-// never under the shared temporary directory, because the verifier that a child runs in its home refuses a scratch directory
-// with a group- or world-writable ancestor.
+// Home is a new, short, private (0700) directory for the home of a [Tilism] child, removed when the test ends. It is never
+// under the shared temporary directory, because the verifier a tilism child runs refuses a scratch directory with a group- or
+// world-writable ancestor.
 func Home(t testing.TB) string {
 	t.Helper()
 	base, err := homeBase(os.Getenv, os.UserHomeDir)

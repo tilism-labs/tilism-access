@@ -1,6 +1,6 @@
-// Command rootcheck echoes piped `go test -json` output and exits non-zero when any test skipped, any test or package
-// failed, or no test with the prefix passed. A skip fails because a test that did not run proves nothing. Only a skip that
-// names a test counts, since packages without a test of the prefix report nameless skips.
+// Command rootcheck judges `go test -json` output piped in by the integration targets. It echoes the output, then exits non-zero when any test skipped, when any
+// test or package failed, or when no test with the prefix passed. A skip fails because a test that did not run proves nothing, and only a skip that names a test
+// counts.
 package main
 
 import (

@@ -598,5 +598,5 @@ writes nothing unless every container answered.
 The generator only adds. It adds the cases a manifest lacks, and it fills a version missing from a case's `openssh` map,
 so a rerun on a complete corpus changes nothing, even for ECDSA, whose signatures differ on every run. To regenerate a
 case, delete it from the manifest and run `make vectors`, and the diff shows the change. To add a version, add its
-Dockerfile, compose service and table row, and run it. CI never runs the generator: `make t0` runs the harnesses on the
+Dockerfile, compose service and table row, and run it. CI never runs the generator: `make check` runs the harnesses on the
 checked-in corpus, which needs no container and no network.

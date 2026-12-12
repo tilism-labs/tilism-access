@@ -1,6 +1,5 @@
-// Package images holds the Dockerfiles of the T1 rows and the files they copy: 1 image for each row's OpenSSH version,
-// which runs its real sshd under the init that the distribution ships. The Alpine image is the exception: no row runs it,
-// and the lab's network tests do.
+// Package images holds the Dockerfiles of the integration-sshd rows and the files they copy, 1 image per row running that version's
+// real sshd under its distribution's init. The files are embedded so that the test binary on the runner VM carries what it builds from.
 package images
 
 import "embed"

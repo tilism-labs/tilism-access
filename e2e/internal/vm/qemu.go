@@ -72,7 +72,7 @@ func startContainer(ctx context.Context, tag, name, workDir, baseDir string) err
 	if err != nil {
 		return err
 	}
-	args := append(containerLimits(workDir, baseDir), "-d", "--name", name, "--label", lab.Label+"=t3",
+	args := append(containerLimits(workDir, baseDir), "-d", "--name", name, "--label", lab.Label+"=e2e-vm",
 		"--network", "none", "--device", kvmDevice, "--group-add", gid, "--memory", containerMemory, tag)
 	if _, err := docker(ctx, append([]string{"run"}, append(args, qemuArgs()...)...)...); err != nil {
 		return fmt.Errorf("vm: start QEMU: %w", err)

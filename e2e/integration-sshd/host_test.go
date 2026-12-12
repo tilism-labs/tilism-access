@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"context"
@@ -17,9 +17,9 @@ import (
 	"github.com/tilism-labs/tilism-access/testvectors"
 )
 
-// applyBinary is the tlmaccess-apply that every container runs. A test that needs it without the flag fails, since a
-// skip would hide a run that tested nothing.
-var applyBinary = flag.String("t1.apply", "", "path of the tlmaccess-apply binary to copy into each container")
+// applyBinary is the tlmaccess-apply that every container runs. A test that needs it without the flag fails, since a skip would
+// hide a run that tested nothing.
+var applyBinary = flag.String("integration-sshd.apply", "", "path of the tlmaccess-apply binary to copy into each container")
 
 const (
 	applyDst = packaging.LinuxSbin + "/tlmaccess-apply"
@@ -67,7 +67,7 @@ func startHost(t *testing.T, row testvectors.Version) *host {
 	if err != nil {
 		t.Fatalf("%s: %v", row.Service, err)
 	}
-	h := &host{t: t, c: c, row: row, traits: rowTraits[row.Service], server: "t1-" + strings.ReplaceAll(row.Service, ".", "-")}
+	h := &host{t: t, c: c, row: row, traits: rowTraits[row.Service], server: "integration-sshd-" + strings.ReplaceAll(row.Service, ".", "-")}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), commandTimeout)
 		defer cancel()
@@ -100,7 +100,7 @@ func (h *host) logf(format string, a ...any) {
 func readApply(t *testing.T) []byte {
 	t.Helper()
 	if *applyBinary == "" {
-		t.Fatal("no -t1.apply: pass the path of the tlmaccess-apply binary, as make t1 does")
+		t.Fatal("no -integration-sshd.apply: pass the path of the tlmaccess-apply binary, as make integration-sshd does")
 	}
 	b, err := os.ReadFile(*applyBinary)
 	if err != nil {

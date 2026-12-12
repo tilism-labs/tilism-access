@@ -38,8 +38,8 @@ type Coordinator struct {
 	Recovery         []ssh.PublicKey
 }
 
-// Anchor is the enrolment anchor that `tilism host add` sends to `tlmaccess-apply enroll`, with a coordinator that
-// cannot be reached.
+// Anchor is the enrolment anchor that `tilism host add` sends to `tlmaccess-apply enroll`: server, the integration-sshd tenant, the 1
+// admin key that signs the first document, and a coordinator that cannot be reached.
 func Anchor(server string, admin ssh.PublicKey) ([]byte, error) {
 	return AnchorAt(Coordinator{Tenant: Tenant, URL: coordinatorURL, Pin: coordinatorPin}, server, admin)
 }

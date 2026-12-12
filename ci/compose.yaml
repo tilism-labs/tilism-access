@@ -1,5 +1,5 @@
 # Runs the build image against the work tree. The Makefile wraps this with a project name derived from the checkout's
-# path, so each checkout gets its own image and its own build caches, and CI runs the same `make t0` on a fresh VM. The
+# path, so each checkout gets its own image and its own build caches, and CI runs the same `make check` on a fresh VM. The
 # module caches are 1 per user (see the volumes at the end), and `make clean` removes what a checkout owns.
 #
 # The source is mounted read-only for everything except `make fmt`, `make generate`, `make shell-write` and `make get`.
@@ -94,7 +94,7 @@ services:
       - ..:/src
       - ../.git:/src/.git:ro
       - gomod:/cache/gomod
-  # Only `make t2` uses this service: the TestRoot* tests (testing tier T2), which run as uid 0. It keeps the build
+  # Only `make integration-root` uses this service: the TestRoot* tests (testing tier integration-root), which run as uid 0. It keeps the build
   # service's isolation (no network, a read-only tree, a root filesystem that is read-only outside /etc, /home, /tmp and
   # /scratch, no-new-privileges, the same limits) and changes the user and what a root process may do. The capabilities
   # are the ones the root tests use, not the whole default set and not `privileged`, so a test that needs another one
@@ -119,8 +119,8 @@ services:
     <<: *build
     user: "0:0"
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID]
-    hostname: tla-t2
-    extra_hosts: ["tla-t2:127.0.0.1"]
+    hostname: tla-integration-root
+    extra_hosts: ["tla-integration-root:127.0.0.1"]
     tmpfs:
       - /tmp:exec,mode=1777,size=4g
       - /home:mode=0755,size=64m
@@ -136,11 +136,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
-  # Only `make t1` uses this service. It builds tlmaccess-apply, the T1 test binary, test2json and rootcheck, and writes them
+  # Only `make integration-sshd` uses this service. It builds tlmaccess-apply, the integration-sshd test binary, test2json and rootcheck, and writes them
   # to dist/e2e, which the runner VM then runs: the test binary drives Docker, which this image must not have. It is the
   # build service with 1 writable bind, a directory outside /src that the Makefile makes first, so that it is the caller's
   # and not one that Docker made as root. With create_host_path off, compose fails on a host that lacks it. It reads the
-  # module cache only, as build does, because `make t1` fills it with download first.
+  # module cache only, as build does, because `make integration-sshd` fills it with download first.
   e2e-build:
     <<: *build
     volumes:

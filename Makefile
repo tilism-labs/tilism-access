@@ -15,7 +15,7 @@ export TLA_SHARED_VOLUMES := true
 export TLA_GOMOD_VOLUME := $(SHARED)-gomod
 CREATE_SHARED := docker volume create $(TLA_GOMOD_VOLUME)
 endif
-# --build, unless `make t0` has built the images itself (see t0 below) and empties it for its checks.
+# --build, unless `make check` has built the images itself (see check below) and empties it for its checks.
 BUILD ?= --build
 ifeq ($(TILISM_BUILD_IMAGE),)
 RUN := $(COMPOSE) run $(BUILD) --rm build
@@ -24,8 +24,8 @@ RUN_DOWNLOAD := $(COMPOSE) run $(BUILD) --rm download
 RUN_GET := $(COMPOSE) run $(BUILD) --rm get
 RUN_ROOT := $(COMPOSE) run $(BUILD) --rm root
 RUN_E2E := $(COMPOSE) run $(BUILD) --rm e2e-build
-# The services that t0's checks run, which all build the same Dockerfile.
-BUILD_T0_IMAGES := $(COMPOSE) build build download get write
+# The services that check's checks run, which all build the same Dockerfile.
+BUILD_CHECK_IMAGES := $(COMPOSE) build build download get write
 else
 RUN :=
 RUN_WRITE :=
@@ -33,7 +33,7 @@ RUN_DOWNLOAD :=
 RUN_GET :=
 RUN_ROOT :=
 RUN_E2E :=
-BUILD_T0_IMAGES :=
+BUILD_CHECK_IMAGES :=
 CREATE_SHARED :=
 endif
 
@@ -44,14 +44,14 @@ PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64
 # packages that it links to a short list. Only its packages build for these, since a host binary never runs there.
 CLI_PLATFORMS := darwin/arm64
 
-# How long each fuzz target runs. t0 doesn't fuzz: the checked-in seed corpus runs in every `make test`, and the
-# nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew t0 by each target.
+# How long each fuzz target runs. check doesn't fuzz: the checked-in seed corpus runs in every `make test`, and the
+# nightly fuzz workflow on main runs `make fuzz FUZZTIME=2m`. A short PR run found little and grew check by each target.
 FUZZTIME ?= 30s
 
-.PHONY: t0 t1 t2 t3 floor floor-build clean shared-volumes download offline tidy lint proto test test-heavy memtest stress fuzz cross vuln licences cache-isolation anyuid generate fmt get image shell shell-write vectors
+.PHONY: check integration-sshd integration-root e2e-vm e2e-journeys e2e-journeys-build clean shared-volumes download offline tidy lint proto test stress memtest repeat fuzz cross vuln licences cache-isolation anyuid generate fmt get image shell shell-write vectors
 
-## t0: everything a PR must pass before merge (testing tier T0)
-# The checks are independent, so a sub-make runs them T0_JOBS at a time, after download has run alone. Output is kept
+## check: everything a PR must pass before merge
+# The checks are independent, so a sub-make runs them CHECK_JOBS at a time, after download has run alone. Output is kept
 # per target so that a failure reads as one block, and the longest targets come first so that none starts last.
 # They share the module and build caches, which Go and golangci-lint lock per entry, and each `compose run` gets its
 # own container name.
@@ -62,37 +62,37 @@ FUZZTIME ?= 30s
 # that run together must peak under about 3.5 GiB. Measured on 4 CPUs with warm caches, as the containers' anonymous
 # and tmpfs memory, the checks peaked at test 2,183 MiB, lint 1,742 (with a cold lint cache and GOMEMLIMIT
 # unset; see LINT_GOMEMLIMIT), vuln 1,320, cross 647, and 540 or less for the rest. The test has grown since: on
-# 2026-11-27 it ran alone for the last 14 minutes of a t0 and took the guest to 3,464 MiB, most of it
+# 2026-11-27 it ran alone for the last 14 minutes of a check and took the guest to 3,464 MiB, most of it
 # internal/client/publish's race binary, which peaks at about 2 GiB by itself (#1821).
 # 3 jobs ran as fast as 2, and the other checks one after another take about 440 s, less than the test alone, so 2 jobs
-# cost no time and leave at most 1 of them beside the test. T0_TEST_GOGC=25 makes the collector keep the heap, and the
+# cost no time and leave at most 1 of them beside the test. CHECK_TEST_GOGC=25 makes the collector keep the heap, and the
 # race detector's shadow of it, small: in 2 runs the test peaked at 1,398 and 1,472 MiB instead of 2,183, and took about
 # 18% longer.
-T0_JOBS ?= 2
-T0_TEST_GOGC ?= 25
-# T0_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
+CHECK_JOBS ?= 2
+CHECK_TEST_GOGC ?= 25
+# CHECK_TEST_SHORT runs the test check with -short, so the heavy tests wait for the nightly and the release gate (see
 # TEST_SHORT).
-T0_TEST_SHORT ?= 1
-# T0_TEST_NORACE lists the packages that t0 tests without -race (see TEST_NORACE). internal/client/publish needs about
+CHECK_TEST_SHORT ?= 1
+# CHECK_TEST_NORACE lists the packages that check tests without -race (see TEST_NORACE). internal/client/publish needs about
 # 3,900 CPU-seconds under the detector, which timed out its 30 minutes on a 4-CPU job VM that the other checks share (#1856),
-# and it takes a few minutes without it. test-heavy leaves the list empty, so the nightly run still races it.
-T0_TEST_NORACE ?= ./internal/client/publish
-# A PR's t0 (TEST_SKIP_UNREACHED set, see test below) skips licences when ci/check-needed.sh says that the diff cannot
+# and it takes a few minutes without it. stress leaves the list empty, so the nightly run still races it.
+CHECK_TEST_NORACE ?= ./internal/client/publish
+# A PR's check (TEST_SKIP_UNREACHED set, see test below) skips licences when ci/check-needed.sh says that the diff cannot
 # reach it. The script runs here, when make reads this file, because the recipe needs its answer to choose the targets,
-# and only for `make t0` itself, not for the sub-makes that t0 starts. It prints each decision and reason to the log,
+# and only for `make check` itself, not for the sub-makes that check starts. It prints each decision and reason to the log,
 # and anything but "false" leaves the check in. Pushes to main, the nightly and manual runs leave the variable empty
 # and run every check. vuln is never skipped: govulncheck takes about 3 s, and any .go change can make a known
 # vulnerability reachable.
-T0_SKIPPABLE := licences
-ifneq ($(and $(filter t0,$(MAKECMDGOALS)),$(TEST_SKIP_UNREACHED)),)
-T0_SKIPPED := $(foreach c,$(T0_SKIPPABLE),$(if $(filter false,$(shell bash ci/check-needed.sh $(c))),$(c)))
+CHECK_SKIPPABLE := licences
+ifneq ($(and $(filter check,$(MAKECMDGOALS)),$(TEST_SKIP_UNREACHED)),)
+CHECK_SKIPPED := $(foreach c,$(CHECK_SKIPPABLE),$(if $(filter false,$(shell bash ci/check-needed.sh $(c))),$(c)))
 endif
-T0_CHECKS := test cross vuln lint cache-isolation anyuid licences tidy proto offline
-t0:
-	$(BUILD_T0_IMAGES)
-	$(MAKE) -j$(T0_JOBS) --output-sync=target BUILD= TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT=$(T0_TEST_SHORT) TEST_NORACE=$(T0_TEST_NORACE) $(filter-out $(T0_SKIPPED),$(T0_CHECKS))
+CHECK_CHECKS := test cross vuln lint cache-isolation anyuid licences tidy proto offline
+check:
+	$(BUILD_CHECK_IMAGES)
+	$(MAKE) -j$(CHECK_JOBS) --output-sync=target BUILD= TEST_GOGC=$(CHECK_TEST_GOGC) TEST_SHORT=$(CHECK_TEST_SHORT) TEST_NORACE=$(CHECK_TEST_NORACE) $(filter-out $(CHECK_SKIPPED),$(CHECK_CHECKS))
 
-## t2: run the TestRoot* tests as root in a container, and fail on any skip (testing tier T2)
+## integration-root: run the TestRoot* tests as root in a container, and fail on any skip (testing tier integration-root)
 # Only a tla-ci runner whose Docker daemon is rootless may run it, because the root service lets a test act as root with
 # a capability set that a developer machine should not hand to project code. Under a rootless daemon that root is the
 # runner user's own uid, so the capabilities reach nothing of the host's. The host checks come before any container
@@ -101,61 +101,61 @@ t0:
 # match any option that merely mentions it. The marker file is the second check, and citier.Require looks for it again
 # inside. Piping loses go test's exit status, so ci/rootcheck fails on a failed package and on a run with no root test.
 # A root test that needs a mount, a sysctl or real root on the host does not belong here, because a rootless daemon
-# cannot give it any of those: it belongs in T3, which runs in a disposable VM.
+# cannot give it any of those: it belongs in e2e-vm, which runs in a disposable VM.
 # Only the packages that hold a TestRoot test are built and run, because -race over every package costs minutes that
 # compile code with no root test in it. The container finds them at run time, so a new root test needs no edit here:
 # go list gives each package of this module its import path and directory, and a package counts when a _test.go file
 # in its directory has a line that starts with `func TestRoot`. That leaves out a nested module, which `./...` also
 # skips. An empty list stops the run here, before go test could fall back to the package in the working directory.
 RUNNER_MARKER := /etc/tla-ci/marker
-t2:
-	@test -f "$(RUNNER_MARKER)" || { echo "make t2 stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner has it"; exit 1; }
-	@docker info --format '{{json .SecurityOptions}}' | jq -e 'index("name=rootless") != null' >/dev/null || { echo "make t2 stops: the Docker daemon at DOCKER_HOST=$${DOCKER_HOST:-(unset)} does not list name=rootless in its security options, and T2 runs only against a rootless daemon"; exit 1; }
+integration-root:
+	@test -f "$(RUNNER_MARKER)" || { echo "make integration-root stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner has it"; exit 1; }
+	@docker info --format '{{json .SecurityOptions}}' | jq -e 'index("name=rootless") != null' >/dev/null || { echo "make integration-root stops: the Docker daemon at DOCKER_HOST=$${DOCKER_HOST:-(unset)} does not list name=rootless in its security options, and integration-root runs only against a rootless daemon"; exit 1; }
 	$(MAKE) download
-	$(RUN_ROOT) sh -c 'pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./... | while read -r p d; do grep -qs "^func TestRoot" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make t2 stops: no package holds a TestRoot test"; exit 1; }; echo "T2 runs:" $$pkgs; go test -race -count=1 -json -run "^TestRoot" $$pkgs | go run ./ci/rootcheck'
+	$(RUN_ROOT) sh -c 'pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./... | while read -r p d; do grep -qs "^func TestRoot" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make integration-root stops: no package holds a TestRoot test"; exit 1; }; echo "integration-root runs:" $$pkgs; go test -race -count=1 -json -run "^TestRoot" $$pkgs | go run ./ci/rootcheck'
 
-## t1: run each OpenSSH row's real sshd under its init in a container, and the sysvinit install, and fail on any skip (testing tier T1)
+## integration-sshd: run each OpenSSH row's real sshd under its init in a container, and the sysvinit install, and fail on any skip (testing tier integration-sshd)
 # Only a tla-ci runner VM may run it, so it checks for the runner marker and a virtual machine before any build or
-# container. The TestT1* tests drive Docker, which the build image must not have, so the image only builds what the VM
+# container. The TestIntegrationSshd* tests drive Docker, which the build image must not have, so the image only builds what the VM
 # runs: the e2e-build service puts tlmaccess-apply, the 2 test binaries, test2json and rootcheck in dist/e2e, and the VM
 # runs the test binaries as the caller. dist/e2e is made here first, so that it is the caller's and not a directory that
 # Docker made as root. The install test (e2e/install) finds its fixture, the signed releases that mkfixture builds,
 # in its own binary's directory, so that directory is made empty (mkfixture refuses any other) and the binary goes in
-# it after the fixture. Only its TestT1* test runs here: TestT3InstallOnDebian installs on the machine it runs on, as
+# it after the fixture. Only its TestIntegrationSshd* test runs here: TestE2eVMInstallOnDebian installs on the machine it runs on, as
 # root, under systemd as PID 1, which only a scratch VM gives it, and the job's account is neither. test2json turns
-# a binary's output into the JSON that go test -json prints, and ci/rootcheck judges it as for t2: a pipe loses the
+# a binary's output into the JSON that go test -json prints, and ci/rootcheck judges it as for integration-root: a pipe loses the
 # binary's own exit status, but test2json reports a failed exit as a failed package. Each binary has its own pipe, so
 # that 1 package cannot satisfy rootcheck's need of a passed test for the other.
-t1:
-	@test -f "$(RUNNER_MARKER)" || { echo "make t1 stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner VM has it"; exit 1; }
-	@systemd-detect-virt --vm -q || { echo "make t1 stops: systemd-detect-virt --vm reports no virtual machine, and T1 runs only in one"; exit 1; }
+integration-sshd:
+	@test -f "$(RUNNER_MARKER)" || { echo "make integration-sshd stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner VM has it"; exit 1; }
+	@systemd-detect-virt --vm -q || { echo "make integration-sshd stops: systemd-detect-virt --vm reports no virtual machine, and integration-sshd runs only in one"; exit 1; }
 	$(MAKE) download
 	mkdir -p dist/e2e
-	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go build -o /dist/e2e/tlmaccess-apply ./cmd/tlmaccess-apply && go test -c -o /dist/e2e/t1.test ./e2e/t1 && rm -rf /dist/e2e/install && go run ./e2e/install/mkfixture /dist/e2e/install && go test -c -o /dist/e2e/install/install.test ./e2e/install && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
-	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/t1 dist/e2e/t1.test -test.v=test2json -test.run '^TestT1' -test.count=1 -test.timeout=35m -t1.apply=dist/e2e/tlmaccess-apply | dist/e2e/rootcheck -prefix TestT1
-	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/install dist/e2e/install/install.test -test.v=test2json -test.run '^TestT1' -test.count=1 -test.timeout=35m | dist/e2e/rootcheck -prefix TestT1
+	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go build -o /dist/e2e/tlmaccess-apply ./cmd/tlmaccess-apply && go test -c -o /dist/e2e/integration-sshd.test ./e2e/integration-sshd && rm -rf /dist/e2e/install && go run ./e2e/install/mkfixture /dist/e2e/install && go test -c -o /dist/e2e/install/install.test ./e2e/install && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
+	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/integration-sshd dist/e2e/integration-sshd.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m -integration-sshd.apply=dist/e2e/tlmaccess-apply | dist/e2e/rootcheck -prefix TestIntegrationSshd
+	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/install dist/e2e/install/install.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m | dist/e2e/rootcheck -prefix TestIntegrationSshd
 
-## t3: boot a disposable VM for each TestT3 test, install the build in it and log the owner in, and fail on any skip (testing tier T3)
-# Only a tla-ci runner VM that has KVM may run it, so it makes the 2 host checks of t1 above and a third, for /dev/kvm, before any
+## e2e-vm: boot a disposable VM for each TestE2eVM test, install the build in it and log the owner in, and fail on any skip (testing tier e2e-vm)
+# Only a tla-ci runner VM that has KVM may run it, so it makes the 2 host checks of integration-sshd above and a third, for /dev/kvm, before any
 # build or container. The tests drive Docker and ssh, which the build image must not have, so the image only builds what the VM
 # runs: the release that each guest installs (e2e/install/mkfixture signs it with a key made for the run, and its binaries
 # pin that key), the test binary, test2json and rootcheck, all in dist/e2e. The fixture directory is removed first, because
-# mkfixture refuses a directory that holds anything. TMPDIR is dist/t3, which the tests make their directories in, so that a
+# mkfixture refuses a directory that holds anything. TMPDIR is dist/e2e-vm, which the tests make their directories in, so that a
 # guest's overlay, seed and key sit on the job's disk and never in /tmp, which is memory. OS names the guest, and ImageFor in
-# e2e/internal/vm names the image that it pins. A skip, a failure or a run with no TestT3 test fails the job, as in t1.
+# e2e/internal/vm names the image that it pins. A skip, a failure or a run with no TestE2eVM test fails the job, as in integration-sshd.
 OS ?= debian-13
-t3:
-	@test -f "$(RUNNER_MARKER)" || { echo "make t3 stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner VM has it"; exit 1; }
-	@systemd-detect-virt --vm -q || { echo "make t3 stops: systemd-detect-virt --vm reports no virtual machine, and T3 runs only in one"; exit 1; }
-	@test -c /dev/kvm || { echo "make t3 stops: /dev/kvm is missing, and a T3 guest runs under KVM"; exit 1; }
+e2e-vm:
+	@test -f "$(RUNNER_MARKER)" || { echo "make e2e-vm stops: $(RUNNER_MARKER) is missing, and only a tla-ci runner VM has it"; exit 1; }
+	@systemd-detect-virt --vm -q || { echo "make e2e-vm stops: systemd-detect-virt --vm reports no virtual machine, and e2e-vm runs only in one"; exit 1; }
+	@test -c /dev/kvm || { echo "make e2e-vm stops: /dev/kvm is missing, and an e2e-vm guest runs under KVM"; exit 1; }
 	$(MAKE) download
-	rm -rf dist/e2e/t3-fixture dist/t3
-	mkdir -p dist/e2e dist/t3
-	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go run ./e2e/install/mkfixture /dist/e2e/t3-fixture && go test -c -o /dist/e2e/t3.test ./e2e/t3 && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
-	TMPDIR=$(CURDIR)/dist/t3 dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/t3 dist/e2e/t3.test -test.v=test2json -test.run '^TestT3' -test.count=1 -test.timeout=30m -t3.os=$(OS) -t3.fixture=dist/e2e/t3-fixture | dist/e2e/rootcheck -prefix TestT3
+	rm -rf dist/e2e/e2e-vm-fixture dist/e2e-vm
+	mkdir -p dist/e2e dist/e2e-vm
+	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go run ./e2e/install/mkfixture /dist/e2e/e2e-vm-fixture && go test -c -o /dist/e2e/e2e-vm.test ./e2e/e2e-vm && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
+	TMPDIR=$(CURDIR)/dist/e2e-vm dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/e2e-vm dist/e2e/e2e-vm.test -test.v=test2json -test.run '^TestE2eVM' -test.count=1 -test.timeout=30m -e2e-vm.os=$(OS) -e2e-vm.fixture=dist/e2e/e2e-vm-fixture | dist/e2e/rootcheck -prefix TestE2eVM
 
-## floor: run every journey (a TestJourney test under e2e) against COORDINATOR_BIN, and fail on any skip
-# The open floor suite, which access-coordinator runs from .open/access on every pin bump and nightly (#313, #759): make floor
+## e2e-journeys: run every journey (a TestJourney test under e2e) against COORDINATOR_BIN, and fail on any skip
+# The open e2e-journeys suite, which access-coordinator runs from .open/access on every pin bump and nightly (#313, #759): make e2e-journeys
 # COORDINATOR_BIN=/path/to/tlmaccess-coordinator COORDINATOR_ROLES_SQL=/path/to/access-coordinator/deploy/postgres/roles.sql.
 # It stops before any build when either file is missing. The roles file is the coordinator's own, which e2e/coord's Start runs in
 # Postgres before migrate (Options.RolesSQL), so it comes from the checkout that built the binary. The build image builds what
@@ -163,24 +163,24 @@ t3:
 # with -tilism, whose tilism pins the key that signs the fixture's releases, so that a journey's host add installs v1 the
 # way a shipped tilism installs a real release. The journeys drive Docker, a pseudo-terminal and the coordinator, so they run
 # on the caller's machine, which must be Linux on amd64 (testrelease's target). TLA_REQUIRE_COORDINATOR=1 turns a journey's
-# skip for a missing variable into a failure, and rootcheck fails the run on any other skip, as in t1.
+# skip for a missing variable into a failure, and rootcheck fails the run on any other skip, as in integration-sshd.
 # The journeys start privileged sshd containers, so the run needs a throwaway rootful VM. The first line stops it anywhere
-# without the tla-ci runner marker, which is what access-coordinator's own floor target checks before it calls this one,
-# so its CI job needs no change. make floor-build makes the binaries on any machine and runs none of them.
-floor:
-	@test -f "$(RUNNER_MARKER)" || { echo "make floor stops: $(RUNNER_MARKER) is missing, and the journeys start privileged containers that only a throwaway tla-ci runner VM may run; use make floor-build to build them without running them"; exit 1; }
-	@test -n "$(COORDINATOR_BIN)" || { echo "make floor stops: set COORDINATOR_BIN to the tlmaccess-coordinator binary that the journeys run against"; exit 2; }
-	@test -f "$(COORDINATOR_BIN)" && test -x "$(COORDINATOR_BIN)" || { echo "make floor stops: COORDINATOR_BIN=$(COORDINATOR_BIN) is not an executable file"; exit 2; }
-	@test -f "$(COORDINATOR_ROLES_SQL)" || { echo "make floor stops: set COORDINATOR_ROLES_SQL to the coordinator's deploy/postgres/roles.sql, which the journeys' Postgres runs"; exit 2; }
-	$(MAKE) floor-build
-	set -e; for b in dist/e2e/floor/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TILISM_BIN="$(CURDIR)/dist/e2e/floor/fixture/tilism" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/floor/fixture" dist/e2e/floor/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/floor/rootcheck -prefix TestJourney; done
+# without the tla-ci runner marker, which is what access-coordinator's own e2e-journeys target checks before it calls this one,
+# so its CI job needs no change. make e2e-journeys-build makes the binaries on any machine and runs none of them.
+e2e-journeys:
+	@test -f "$(RUNNER_MARKER)" || { echo "make e2e-journeys stops: $(RUNNER_MARKER) is missing, and the journeys start privileged containers that only a throwaway tla-ci runner VM may run; use make e2e-journeys-build to build them without running them"; exit 1; }
+	@test -n "$(COORDINATOR_BIN)" || { echo "make e2e-journeys stops: set COORDINATOR_BIN to the tlmaccess-coordinator binary that the journeys run against"; exit 2; }
+	@test -f "$(COORDINATOR_BIN)" && test -x "$(COORDINATOR_BIN)" || { echo "make e2e-journeys stops: COORDINATOR_BIN=$(COORDINATOR_BIN) is not an executable file"; exit 2; }
+	@test -f "$(COORDINATOR_ROLES_SQL)" || { echo "make e2e-journeys stops: set COORDINATOR_ROLES_SQL to the coordinator's deploy/postgres/roles.sql, which the journeys' Postgres runs"; exit 2; }
+	$(MAKE) e2e-journeys-build
+	set -e; for b in dist/e2e/journeys/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TILISM_BIN="$(CURDIR)/dist/e2e/journeys/fixture/tilism" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/journeys/fixture" dist/e2e/journeys/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/journeys/rootcheck -prefix TestJourney; done
 
-## floor-build: build what make floor runs into dist/e2e/floor, on any machine, and run none of it
-floor-build:
+## e2e-journeys-build: build what make e2e-journeys runs into dist/e2e/journeys, on any machine, and run none of it
+e2e-journeys-build:
 	$(MAKE) download
-	rm -rf dist/e2e/floor
-	mkdir -p dist/e2e/floor
-	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./e2e/... | while read -r p d; do grep -qs "^func TestJourney" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make floor-build stops: no package under e2e holds a TestJourney test"; exit 1; }; echo "floor runs:" $$pkgs; for p in $$pkgs; do go test -c -o "/dist/e2e/floor/$$(echo "$$p" | tr / _).test" "$$p" || exit 1; done && go run ./e2e/install/mkfixture -tilism /dist/e2e/floor/fixture && go build -o /dist/e2e/floor/test2json cmd/test2json && go build -o /dist/e2e/floor/rootcheck ./ci/rootcheck'
+	rm -rf dist/e2e/journeys
+	mkdir -p dist/e2e/journeys
+	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./e2e/... | while read -r p d; do grep -qs "^func TestJourney" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make e2e-journeys-build stops: no package under e2e holds a TestJourney test"; exit 1; }; echo "e2e-journeys runs:" $$pkgs; for p in $$pkgs; do go test -c -o "/dist/e2e/journeys/$$(echo "$$p" | tr / _).test" "$$p" || exit 1; done && go run ./e2e/install/mkfixture -tilism /dist/e2e/journeys/fixture && go build -o /dist/e2e/journeys/test2json cmd/test2json && go build -o /dist/e2e/journeys/rootcheck ./ci/rootcheck'
 
 ## clean: remove this checkout's containers and volumes; run it before deleting the clone
 # Compose names every volume after the checkout's project, and nothing removes them when the directory goes, so they pile
@@ -214,7 +214,7 @@ tidy: | download
 
 ## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go
 # LINT_GOMEMLIMIT is the Go runtime's soft memory limit for golangci-lint, which halves lint's peak beside the test (see
-# t0's budget). Measured by docker stats, which counts more than t0's anonymous and tmpfs figures, a run of ./... on 4
+# check's budget). Measured by docker stats, which counts more than check's anonymous and tmpfs figures, a run of ./... on 4
 # CPUs with a cold lint cache peaked at 2,300 MiB with GOMEMLIMIT unset and at 1,141 MiB with 1 GiB. The limit is soft, so
 # a lint that needs more runs slower and does not fail. It is set here and not in ci/compose.yaml so that it caps lint
 # alone and not the tests.
@@ -224,28 +224,28 @@ lint: | download
 	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tilism/...
 
 ## test: run every package's tests, or only the packages that ci/test-pkgs.sh says the diff can reach when TEST_SKIP_UNREACHED is set
-# Most of a PR's diff is a few packages, so a PR's t0 sets TEST_SKIP_UNREACHED. Pushes to main and manual runs leave it
+# Most of a PR's diff is a few packages, so a PR's check sets TEST_SKIP_UNREACHED. Pushes to main and manual runs leave it
 # empty and run every package. The script prints "./..." when it cannot decide, and an empty or failed answer runs every
 # package too, so only a list that it printed can leave one out.
 # TEST_TIMEOUT is per package. internal/client/publish took 1,075 s under -race on a loaded CI runner (#1509), near a
 # 20-minute bound, and no test in it takes over 30 s alone, so none moves behind the heavy gate. 30 minutes leaves the
-# package room under t0's 45-minute job timeout, and a slow runner then fails no package with no test at fault (#1024
-# tracks the package's run time). t0 runs the package without -race (T0_TEST_NORACE), and the nightly runs it under -race.
+# package room under check's 45-minute job timeout, and a slow runner then fails no package with no test at fault (#1024
+# tracks the package's run time). check runs the package without -race (CHECK_TEST_NORACE), and the nightly runs it under -race.
 TEST_SKIP_UNREACHED ?=
 TEST_TIMEOUT ?= 30m
 # TEST_GOGC is the garbage collector's GOGC for the build and the test binaries. Empty leaves Go's default of 100, which
-# is fastest on a developer machine; t0 sets it (see T0_TEST_GOGC).
+# is fastest on a developer machine; check sets it (see CHECK_TEST_GOGC).
 TEST_GOGC ?=
 # TEST_SHORT, when set, passes -short, which skips the heavy tests: a test that takes
-# over 30 s alone, and any memory, load or soak test. t0 sets it (see T0_TEST_SHORT), so a PR does not wait for them.
-# They run through test-heavy in nightly.yml's heavy job. Release prep dispatches that workflow on the candidate commit
+# over 30 s alone, and any memory, load or soak test. check sets it (see CHECK_TEST_SHORT), so a PR does not wait for them.
+# They run through stress in nightly.yml's stress job. Release prep dispatches that workflow on the candidate commit
 # before it tags, and waits for the run to finish, so that a tag is not cut on a commit whose heavy tests have not
 # passed. The `v*` tag push runs the workflow again after the tag exists, which makes that run a check and not the
 # gate. Release prep is not written yet; it is a release-only item.
 TEST_SHORT ?=
 # TEST_NORACE lists packages that run without -race, as go list takes them. The detector costs about 10 times the CPU in a
-# package that signs and verifies P-384 in most of its tests, and t0 sets it for internal/client/publish (see T0_TEST_NORACE),
-# whose race run the nightly's test-heavy keeps. A listed path that no package matches fails the recipe.
+# package that signs and verifies P-384 in most of its tests, and check sets it for internal/client/publish (see CHECK_TEST_NORACE),
+# whose race run the nightly's stress keeps. A listed path that no package matches fails the recipe.
 TEST_NORACE ?=
 # go test -json goes through ci/testlines, which prints go test's own output, 1 TLA-TESTFAIL line per failed test that
 # has no failed subtest and 1 TLA-TESTPKG line per package, for the flake collector (tilism/access#1677; the contract is
@@ -253,15 +253,15 @@ TEST_NORACE ?=
 # without pipefail the pipe would end with testlines' status and hide a failed test. With it the status is go test's, or
 # testlines' when that fails, and testlines fails only on input that is not go test -json or a pipe it can't read or
 # write. GOGC goes to go test alone,
-# so that testlines' build does not run under t0's small-heap setting.
+# so that testlines' build does not run under check's small-heap setting.
 test: | download
 	$(RUN) bash -c 'set -eo pipefail; pkgs=./...; if [ -n "$$1" ]; then pkgs=$$(bash ci/test-pkgs.sh) || pkgs=; pkgs=$${pkgs:-./...}; fi; norace=; if [ -n "$$2" ]; then norace=$$(go list $$2); fi; all=$$(go list $$pkgs); raced=$$(grep -vxFf <(echo "$$norace") <<<"$$all" || true); plain=$$(grep -xFf <(echo "$$norace") <<<"$$all" || true); gotest() { env $(if $(TEST_GOGC),GOGC=$(TEST_GOGC)) go test -json $(if $(TEST_SHORT),-short) -count=1 -timeout=$(TEST_TIMEOUT) "$$@"; }; { s=0; test -z "$$raced" || gotest -race $$raced || s=1; test -z "$$plain" || gotest $$plain || s=1; exit $$s; } | go run ./ci/testlines' bash '$(TEST_SKIP_UNREACHED)' '$(TEST_NORACE)'
 
-## test-heavy: run every test, the heavy ones included, with t0's memory settings (nightly.yml's heavy job)
-# A one-job CI VM has 4,608 MiB, so this takes the collector setting that t0 gives the test (T0_TEST_GOGC) and the same
+## stress: run every test, the heavy ones included, with check's memory settings (nightly.yml's stress job)
+# A one-job CI VM has 4,608 MiB, so this takes the collector setting that check gives the test (CHECK_TEST_GOGC) and the same
 # TEST_TIMEOUT, and leaves TEST_SHORT empty. It is a target so that the workflow does not copy those values.
-test-heavy:
-	$(MAKE) TEST_GOGC=$(T0_TEST_GOGC) TEST_SHORT= test
+stress:
+	$(MAKE) TEST_GOGC=$(CHECK_TEST_GOGC) TEST_SHORT= test
 
 ## memtest: run the memory tests that skip under the race detector, 1 at a time, without it
 # MEMTESTS lists each as package:test. Apply's revocation pass at full rooms took 736 s under -race on the CI host and took
@@ -277,16 +277,16 @@ MEMTESTS := internal/host/apply:TestTheRevocationPassAtFullRoomsStaysWithinApply
 memtest: | download
 	$(RUN) sh -c 'for m in $(MEMTESTS); do p=$${m%%:*} t=$${m#*:}; out=$$(go test -v -count=1 -timeout=9m -run "^$$t\$$" ./$$p/ 2>&1); status=$$?; printf "%s\n" "$$out"; test $$status -eq 0 || exit $$status; printf "%s\n" "$$out" | grep -q "^--- PASS: $$t " || { echo "make memtest stops: $$t did not run and pass"; exit 1; }; done'
 
-## stress: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
+## repeat: run the tests matching TESTS in PKGS COUNT times under -race, in the build container
 # Repeat tests here and not with plain go test on the host: a test whose guard a plant has broken runs with the
 # reach of wherever it runs, and the container limits that to the container.
-# Example: make stress PKGS=./pkg/bundle TESTS=TestParse. Make expands TESTS first, so write an anchor as $$ (TESTS='^TestA$$').
-# TESTFLAGS adds go test flags, for example TESTFLAGS='-json -short' to time each test of a package under t0's -short.
+# Example: make repeat PKGS=./pkg/bundle TESTS=TestParse. Make expands TESTS first, so write an anchor as $$ (TESTS='^TestA$$').
+# TESTFLAGS adds go test flags, for example TESTFLAGS='-json -short' to time each test of a package under check's -short.
 PKGS ?= ./...
 TESTS ?= .
 COUNT ?= 100
 TESTFLAGS ?=
-stress: | download
+repeat: | download
 	$(RUN) go test -race $(TESTFLAGS) -count=$(COUNT) -run '$(TESTS)' $(PKGS)
 
 ## fuzz: run every Fuzz function in the module for FUZZTIME each
@@ -361,7 +361,7 @@ shell-write: | shared-volumes
 ## vectors: add the cases the shared corpus lacks, with the real ssh-keygen of each pinned OpenSSH version
 # Unlike the targets above it runs on the host and needs Go and Docker there, because it starts the containers of
 # testvectors/gen/compose.yaml, which the build image cannot do and must not be able to. It never runs in CI, whose
-# t0 runs the harnesses on the checked-in corpus. Rerunning it on a complete corpus changes nothing.
+# check runs the harnesses on the checked-in corpus. Rerunning it on a complete corpus changes nothing.
 vectors:
 	go run ./testvectors/gen
 

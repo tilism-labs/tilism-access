@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"regexp"
@@ -13,8 +13,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/sessions"
 )
 
-// The row runs [sessions.ScopeKillArgv] and not Enforce, because Enforce kills only a scope whose cgroup path starts at
-// user.slice, and a T1 container's sessions start in system.slice/docker-<id>.scope.
+// The row runs [sessions.ScopeKillArgv] on the scope of a real login and not Enforce, because Enforce kills only a scope whose cgroup path
+// starts at user.slice, and an integration-sshd container's sessions start in system.slice/docker-<id>.scope.
 
 const (
 	// detachedChild starts a sleep in a session of its own, with its input and outputs closed so that the login ends
@@ -26,7 +26,7 @@ const (
 
 var sessionScope = regexp.MustCompile(`(?m)^0::(?:/.*)?/user\.slice/user-[0-9]+\.slice/(session-c?[0-9]+\.scope)$`)
 
-func TestT1ARealScopeKillEndsTheSetsidChildOfASession(t *testing.T) {
+func TestIntegrationSshdARealScopeKillEndsTheSetsidChildOfASession(t *testing.T) {
 	citier.Require(t)
 	eachRowWhere(t, func(tr traits) bool { return !tr.noPAM }, func(t *testing.T, r *rig) {
 		r.land()

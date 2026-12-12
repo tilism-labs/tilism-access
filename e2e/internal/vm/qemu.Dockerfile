@@ -1,4 +1,4 @@
-# The QEMU that boots a T3 guest, with the 2 tools that prepare its disks, qemu-img for the throwaway overlay of the base
+# The QEMU that boots an e2e-vm guest, with the 2 tools that prepare its disks, qemu-img for the throwaway overlay of the base
 # image and xorriso for the NoCloud seed, and nc, which carries ssh to the forward of the guest's sshd inside the container. The base is the one that testvectors/gen/images/debian-13.Dockerfile pins, and the
 # sources are a fixed snapshot.debian.org timestamp, so the packages and everything they link against are the same on any
 # build date. seabios and ipxe-qemu are the firmware and the network ROMs that qemu-system-x86 only recommends.

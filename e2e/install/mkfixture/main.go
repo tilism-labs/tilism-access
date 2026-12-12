@@ -1,6 +1,6 @@
 // Command mkfixture writes the fixture of the install test to a directory that must be empty or not yet exist: the
-// releases v1 and v2, built from the working directory's module, and the keys that sign them. With -tilism it also writes
-// DIR/tilism, a tilism CLI that pins the fixture's release key.
+// releases v1 and v2 and the keys that sign them. With -tilism it also writes DIR/tilism, a tilism CLI that pins the
+// fixture's release key.
 package main
 
 import (

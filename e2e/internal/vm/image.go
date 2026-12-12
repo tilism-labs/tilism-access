@@ -30,8 +30,8 @@ type Image struct {
 	SHA256 string
 }
 
-// ImageFor is the pinned image of the guest OS that make t3 names, and an error for an OS the harness has none for. A
-// guest's OpenSSH must be 8.4 or later, the floor of a host.
+// ImageFor is the pinned image of the guest OS that make e2e-vm names, and an error for an OS the harness has none for.
+// Ubuntu prunes old release directories, so a nightly that can't fetch the image is the sign to pin a newer one.
 func ImageFor(name string) (Image, error) {
 	switch name {
 	case "debian-13":
@@ -45,7 +45,7 @@ func ImageFor(name string) (Image, error) {
 			SHA256: "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94",
 		}, nil
 	}
-	return Image{}, fmt.Errorf("vm: no guest image is pinned for the OS %q (make t3 OS=debian-13 or OS=ubuntu-24.04)", name)
+	return Image{}, fmt.Errorf("vm: no guest image is pinned for the OS %q (make e2e-vm OS=debian-13 or OS=ubuntu-24.04)", name)
 }
 
 // CheckHash returns [ErrImageHash] unless the SHA-256 of the file at path is want, in lower-case hex. It stands between a

@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/citier"
 )
 
-// The rows of the lab's network are not parallel: [lab.Lab.Sweep] in the last one removes every container of the run, so it must not
-// overlap a row that has a container up.
+// The rows of the lab's network are not parallel: [lab.Lab.Sweep] in the last one removes every container of the run, so it must not overlap a row that
+// has a container up.
 const networkService = "alpine-3.24"
 
 func networkImage(t *testing.T) (*lab.Lab, string) {
@@ -52,7 +52,7 @@ func execIn(t *testing.T, c *lab.Container, argv ...string) lab.Result {
 	return res
 }
 
-func TestT1ContainersOnALabNetworkReachEachOtherByNameAndTheVMGatewayAndNothingBeyond(t *testing.T) {
+func TestIntegrationSshdContainersOnALabNetworkReachEachOtherByNameAndTheVMGatewayAndNothingBeyond(t *testing.T) {
 	citier.Require(t)
 	l, tag := networkImage(t)
 	n, err := l.Network(t.Context())
@@ -130,7 +130,7 @@ func ownAddress(t *testing.T, c *lab.Container) netip.Addr {
 	return p.Addr()
 }
 
-func TestT1RunKeepsTheImagesEntrypointAndTakesTheEnvironmentAndMemoryLimit(t *testing.T) {
+func TestIntegrationSshdRunKeepsTheImagesEntrypointAndTakesTheEnvironmentAndMemoryLimit(t *testing.T) {
 	citier.Require(t)
 	l, tag := networkImage(t)
 	c, err := l.Run(t.Context(), l.Name(t.Name()), tag, lab.Env("TILISM_E2E_VAR=value"), lab.Memory("256m"))
@@ -154,7 +154,7 @@ func TestT1RunKeepsTheImagesEntrypointAndTakesTheEnvironmentAndMemoryLimit(t *te
 	}
 }
 
-func TestT1SweepRemovesTheLabNetwork(t *testing.T) {
+func TestIntegrationSshdSweepRemovesTheLabNetwork(t *testing.T) {
 	citier.Require(t)
 	l, tag := networkImage(t)
 	n, err := l.Network(t.Context())

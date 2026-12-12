@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"fmt"
@@ -23,7 +23,7 @@ var rowTraits = map[string]traits{
 
 // rowsEnv names the rows that a run covers, as a comma-separated list of services of rowNames. Unset or empty, the run
 // covers every row.
-const rowsEnv = "T1_ROWS"
+const rowsEnv = "INTEGRATION_SSHD_ROWS"
 
 // selectRows is the rows of all that spec names, in their order. An empty spec is every row, and a name that is not a row
 // of all is an error, so that a renamed row stops a run instead of leaving it with fewer rows.
@@ -53,7 +53,7 @@ func selectRows(all []testvectors.Version, spec string) ([]testvectors.Version, 
 	return out, nil
 }
 
-func t1Rows() ([]testvectors.Version, error) {
+func integrationSshdRows() ([]testvectors.Version, error) {
 	all, err := testvectors.Versions()
 	if err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func t1Rows() ([]testvectors.Version, error) {
 
 func rowsToRun(t *testing.T) []testvectors.Version {
 	t.Helper()
-	all, err := t1Rows()
+	all, err := integrationSshdRows()
 	if err != nil {
 		t.Fatal(err)
 	}

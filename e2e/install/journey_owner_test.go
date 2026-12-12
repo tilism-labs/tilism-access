@@ -125,7 +125,7 @@ func newOwnerJourney(t *testing.T, coordinatorBin string) *ownerJourney {
 		into *string
 	}{{envTilismBin, &in.tilismBin}, {envReleaseDir, &in.fixtureDir}, {envRolesSQL, &in.rolesSQL}} {
 		if *v.into = os.Getenv(v.name); *v.into == "" {
-			t.Fatalf("%s is not set, and the owner journey needs it (make floor sets all 3)", v.name)
+			t.Fatalf("%s is not set, and the owner journey needs it (make e2e-journeys sets all 3)", v.name)
 		}
 	}
 	j := newJourneyBase(t, in)

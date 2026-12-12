@@ -1,5 +1,5 @@
-// Package drive runs the verbs of tlmaccess-apply on a host that a test owns, over a container exec in T1 or an ssh
-// session in T3. It starts nothing by itself: the caller gives it the [Runner] of a host that is up.
+// Package drive runs the verbs of tlmaccess-apply on a host that a test owns, over a container exec or an ssh session. The package starts
+// nothing by itself: the caller gives it the [Runner] of a host that is up.
 package drive
 
 import (

@@ -64,8 +64,8 @@ var swept = []struct{ list, remove []string }{
 	{[]string{"network", "ls", "-q"}, []string{"network", "rm"}},
 }
 
-// Sweep removes every container and network on the daemon that carries the label, including those of any live run, so a
-// daemon belongs to 1 run at a time. A run that Go killed never reaches its t.Cleanup, and nothing else removes what it
+// Sweep removes every container and network on the daemon that carries the label, whatever its value, including those of any live
+// run, so a daemon belongs to 1 run at a time. A run that Go killed never reaches its t.Cleanup, and nothing else removes what it
 // started.
 func (l *Lab) Sweep(ctx context.Context) error {
 	for _, kind := range swept {

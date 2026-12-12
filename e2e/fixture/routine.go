@@ -103,7 +103,7 @@ func routineHead(ca, admin, agent ssh.PublicKey, server string, now time.Time, f
 	}
 	doc := policydoc.Doc{
 		Tenant: Tenant, Version: 1, Expires: now.Add(lifespan).Unix(),
-		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(admin), Label: "t1", Kind: "software"}),
+		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(admin), Label: "integration-sshd", Kind: "software"}),
 		AdminThreshold: 1,
 		RoutineCA:      keyLine(ca), RoutineCAOperator: names.OperatorCustomer,
 		Hosts: hosts, Agents: agents, Roles: roles,

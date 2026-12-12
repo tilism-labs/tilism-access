@@ -1,4 +1,4 @@
-package t1
+package integrationsshd
 
 import (
 	"slices"
@@ -17,7 +17,7 @@ const (
 	loopback       = "127.0.0.0/8"
 )
 
-func TestT1ARoutineCertificateRunsOnlyItsForcedCommandAndOnlyFromItsSourceAddress(t *testing.T) {
+func TestIntegrationSshdARoutineCertificateRunsOnlyItsForcedCommandAndOnlyFromItsSourceAddress(t *testing.T) {
 	citier.Require(t)
 	eachEnrollingRow(t, func(t *testing.T, r *rig) {
 		r.land(fixture.RoutineCA(r.routine.PublicKey()), fixture.RoutinePrincipals(fixture.Account, r.principal(fixture.RoutineAccount)))
@@ -48,7 +48,7 @@ func (r *rig) routineLogin(from, command string) fixture.Login {
 
 func (h *host) requireListing(l fixture.Login, critical, extensions []string) {
 	h.t.Helper()
-	const path = "/root/t1-listing-cert.pub"
+	const path = "/root/integration-sshd-listing-cert.pub"
 	h.put(lab.File{Path: path, Data: l.Cert, Mode: 0o644})
 	listing := string(h.must(lab.Cmd{Argv: []string{"ssh-keygen", "-L", "-f", path}}))
 	var gotCritical, gotExtensions []string

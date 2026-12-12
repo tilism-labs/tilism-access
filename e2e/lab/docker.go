@@ -1,5 +1,5 @@
-// Package lab drives Docker for the T1 tests: it builds the image of each row, starts a container for a test, and runs
-// commands in it. Every command is a fixed argv passed to [exec.CommandContext], so no shell reads any of it.
+// Package lab drives Docker for the integration-sshd tests. Every command is a fixed argv passed to [exec.CommandContext], so no
+// shell reads any of it, and what a killed run left carries a label that the next run's [Lab.Sweep] removes.
 package lab
 
 import (
