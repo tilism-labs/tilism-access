@@ -2,7 +2,6 @@ package cakey
 
 import (
 	"bytes"
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,31 +10,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/names"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
 )
-
-const helperEnv = "TILISM_CAKEY_TEST_HELPER"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) == "1" {
-		args := os.Args[1:]
-		if i := slices.Index(args, "--"); i >= 0 {
-			args = args[i+1:]
-		}
-		os.Exit(signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr))
-	}
-	os.Exit(m.Run())
-}
 
 var me = os.Geteuid()
 
@@ -235,36 +218,5 @@ func TestCreateNeverReplacesAnExistingKeyFile(t *testing.T) {
 				t.Fatalf("the existing file now holds %q, %v", got, err)
 			}
 		})
-	}
-}
-
-// An exec key with no pinned public key is refused before any helper runs, because the first key a helper answers would
-// become the CA's.
-func TestLoadExecRefusesAnUnpinnedKey(t *testing.T) {
-	_, err := LoadExec(t.Context(), []string{"/nonexistent/helper"}, "")
-	if !errors.Is(err, ErrUnpinned) {
-		t.Fatalf("LoadExec = %v, want ErrUnpinned", err)
-	}
-}
-
-func TestLoadExecSignsACertificateUnderThePinnedKey(t *testing.T) {
-	t.Setenv(helperEnv, "1")
-	t.Setenv("GORACE", "atexit_sleep_ms=0")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	s, err := LoadExec(ctx, []string{os.Args[0], "--"}, signertest.Pub())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !sameKey(s.PublicKey(), signertest.PublicKey()) {
-		t.Fatal("the signer is not the pinned key")
-	}
-	cert := &ssh.Certificate{Key: s.PublicKey(), CertType: ssh.UserCert, ValidPrincipals: []string{"ops@host.example"}, ValidBefore: ssh.CertTimeInfinity}
-	if err := cert.SignCert(rand.Reader, s); err != nil {
-		t.Fatal(err)
-	}
-	checker := &ssh.CertChecker{IsUserAuthority: func(auth ssh.PublicKey) bool { return sameKey(auth, signertest.PublicKey()) }}
-	if err := checker.CheckCert("ops@host.example", cert); err != nil {
-		t.Fatalf("the certificate does not verify under the pinned key: %v", err)
 	}
 }

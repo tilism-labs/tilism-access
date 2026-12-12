@@ -1,6 +1,5 @@
-// Package cakey holds the routine CA's keys at rest, 1 constructor per way of keeping one, each returning an [ssh.Signer]. A key file is read only
-// if it is a regular file, opened without following a link, owned by the CA user with no access for the group or others, in a directory no one else
-// can write; creation never replaces a file.
+// Package cakey holds the routine CA's keys at rest, in a file or the TPM, each returned as an [ssh.Signer]. A key file is read only if it is a
+// regular file opened without following a link, owned by the CA user, with no access for the group or others.
 package cakey
 
 import (
