@@ -16,11 +16,18 @@ var (
 	// joinTokenLine matches a line that starts with the first word of any version of the join token, so that a build that
 	// prints another version's token fails with [join.ErrTokenVersion] and not as output with no token.
 	joinTokenLine = regexp.MustCompile(`(?m)^tlmaccess-join-v\S* [^\n]*`)
-	// pairingLine is the line of [join.PairingLine], with the code as its 1 group and the owner device after it. The
-	// code's own form is checked by [pairingCode], so that a malformed code is told from no line.
-	pairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Type it on \S+ to approve this agent\.$`)
-	// requestLine is a line that holds a request ID alone, as `tilism request` prints it. The same ID repeated inside a
-	// sentence of its error is no line of its own.
+	// deviceTokenLine is joinTokenLine for the device token, which `tilism device add` prints in a terminal.
+	deviceTokenLine = regexp.MustCompile(`(?m)^tlmaccess-device-v\S* [^\n]*`)
+	// agentPairingLine is the line that shows a pairing code, [join.PairingLine] of an agent, with the code as its 1 group and the
+	// owner device that it is typed on after it. The code's own form is checked by [pairingCode], so that a malformed code is
+	// told from no line.
+	agentPairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Type it on \S+ to approve this agent\.$`)
+	// devicePairingLine is agentPairingLine for a new owner device, whose line ends in "this device" (internal/client/publish,
+	// devicejointerminal.go). Each parser reads only its own line, so that a journey that runs both never takes the code of one
+	// for the other.
+	devicePairingLine = regexp.MustCompile(`(?m)^Your pairing code is ([^\s.]*)\. Type it on \S+ to approve this device\.$`)
+	// requestLine is a line that holds a request ID alone, which is how `tilism request` prints it. The same ID is repeated
+	// inside a sentence of its error, which is no line of its own.
 	requestLine = regexp.MustCompile(`(?m)^(r-\S*)$`)
 	// pairingCode is a pairing code as the agent shows it: 8 characters of upper-case Crockford base32, with a hyphen
 	// after the 4th.
@@ -43,10 +50,35 @@ func ParseJoinToken(output []byte) (string, error) {
 	return line, nil
 }
 
-// ParseInviteCode is the pairing code that `tilism init agent` showed in output, which must hold exactly 1 line of
-// [join.PairingLine], as shown, hyphen included, which is how the owner types it. It checks the code's spelling.
+// ParseDeviceToken is [ParseJoinToken] for the device token that `tilism device add` printed in output, checked with
+// [join.DecodeDeviceToken].
+func ParseDeviceToken(output []byte) (string, error) {
+	line, err := match(output, deviceTokenLine, "device token", 0)
+	if err != nil {
+		return "", err
+	}
+	tok, err := join.DecodeDeviceToken(line)
+	if err != nil {
+		return "", fmt.Errorf("journey: the device token in the output is refused: %w", err)
+	}
+	tok.Forget()
+	return line, nil
+}
+
+// ParseInviteCode is the pairing code that `tilism init agent` showed in output, which holds exactly 1 pairing code line of an
+// agent, as it is shown, hyphen included, which is how the owner types it. It checks the code's spelling.
 func ParseInviteCode(output []byte) (string, error) {
-	code, err := match(output, pairingLine, "pairing code line", 1)
+	return parsePairingCode(output, agentPairingLine)
+}
+
+// ParseDevicePairingCode is [ParseInviteCode] for the pairing code that a new owner device's `tilism init --token-file` showed.
+func ParseDevicePairingCode(output []byte) (string, error) {
+	return parsePairingCode(output, devicePairingLine)
+}
+
+// parsePairingCode is the code of the 1 line of output that line matches, with its spelling checked.
+func parsePairingCode(output []byte, line *regexp.Regexp) (string, error) {
+	code, err := match(output, line, "pairing code line", 1)
 	if err != nil {
 		return "", err
 	}

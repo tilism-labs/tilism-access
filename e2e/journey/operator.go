@@ -56,6 +56,12 @@ func WriteJoinToken(path, token string) error {
 	return writePrivate(path, "join token", token+"\n")
 }
 
+// WriteDeviceToken is [WriteJoinToken] for a device token, which [ParseDeviceToken] took from the owner's output and which
+// `tilism init --token-file` takes on the new device.
+func WriteDeviceToken(path, token string) error {
+	return writePrivate(path, "device token", token+"\n")
+}
+
 // writePrivate writes content to a new file at path with mode 0600, and refuses a path that exists. what names the content in
 // an error, which never repeats content, because content is a secret.
 func writePrivate(path, what, content string) error {

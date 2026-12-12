@@ -24,6 +24,9 @@ var parseToken = strings.Join([]string{
 	"sha256:abababababababababababababababababababababababababababababababab",
 }, " ")
 
+// parseDeviceToken is a device token: the words of a join token after its own first word (join.DecodeDeviceToken).
+var parseDeviceToken = strings.Replace(parseToken, "tlmaccess-join-v2", "tlmaccess-device-v1", 1)
+
 func TestWriteTokenWritesThe3WordsOnceAndForOwnerOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "account.token")
 	acct := keys.Account{Tenant: testTenant, URL: testURL, Pin: testPin}
@@ -45,22 +48,33 @@ func TestWriteTokenWritesThe3WordsOnceAndForOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestWriteJoinTokenWritesItOnceAndForOwnerOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "join.token")
-	if err := WriteJoinToken(path, parseToken); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path) //nolint:gosec // G304: a file that the test made
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != parseToken+"\n" {
-		t.Errorf("token file has %d bytes, want the token and a line end", len(got))
-	}
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("token file mode: %v, %v, want 0600", fi, err)
-	}
-	if err := WriteJoinToken(path, parseToken); err == nil || strings.Contains(err.Error(), parseSeed) {
-		t.Errorf("a second WriteJoinToken returned %v, want a refusal that holds no token", err)
+func TestWriteJoinAndDeviceTokensWriteItOnceAndForOwnerOnly(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		write func(path, token string) error
+		token string
+	}{
+		{"a join token", WriteJoinToken, parseToken},
+		{"a device token", WriteDeviceToken, parseDeviceToken},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "join.token")
+			if err := c.write(path, c.token); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path) //nolint:gosec // G304: a file that the test made
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != c.token+"\n" {
+				t.Errorf("token file has %d bytes, want the token and a line end", len(got))
+			}
+			if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("token file mode: %v, %v, want 0600", fi, err)
+			}
+			if err := c.write(path, c.token); err == nil || strings.Contains(err.Error(), parseSeed) {
+				t.Errorf("a second write returned %v, want a refusal that holds no token", err)
+			}
+		})
 	}
 }

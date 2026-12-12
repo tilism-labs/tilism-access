@@ -28,6 +28,7 @@ import (
 	"github.com/tilism-labs/tilism-access/e2e/lab"
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
+	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
 )
@@ -106,6 +107,7 @@ type ownerJourney struct {
 	bootstrap     string
 	bootstrapLine []byte
 	anchor        journey.Anchor
+	account       keys.Account
 
 	// recoveryMu guards recovery: a step that outlasted its deadline keeps running while OnFail reports the failure, and
 	// both redact.
@@ -132,6 +134,18 @@ func newOwnerJourney(t *testing.T, coordinatorBin string) *ownerJourney {
 	j.startHost()
 	j.startOwner()
 	return j
+}
+
+// requiredInputs are a journey's inputs, each read through [journey.Required], so that 1 function decides whether a missing
+// input skips. They are read in this order, so that the 1 that is named is always the first that is missing.
+func requiredInputs(t *testing.T) journeyInputs {
+	t.Helper()
+	var in journeyInputs
+	in.coordinatorBin = journey.CoordinatorBinary(t)
+	in.rolesSQL = journey.Required(t, envRolesSQL)
+	in.tilismBin = journey.Required(t, envTilismBin)
+	in.fixtureDir = journey.Required(t, envReleaseDir)
+	return in
 }
 
 func newJourneyBase(t *testing.T, in journeyInputs) *ownerJourney {
@@ -211,16 +225,25 @@ func holderSocketsFit(home string) error {
 	return nil
 }
 
-// useTilism makes the journey's tilism, which redacts the recovery passphrase and any join token from every error that quotes
-// its output.
+// useTilism makes the journey's own tilism ([ownerJourney.newTilism]).
 func (j *ownerJourney) useTilism(bin, home string, extra ...string) error {
-	tl, err := journey.NewTilism(bin, home, extra...)
+	tl, err := j.newTilism(bin, home, extra...)
 	if err != nil {
 		return err
 	}
-	tl.Redact = j.redact
 	j.tilism = tl
 	return nil
+}
+
+// newTilism is a tilism of an owner device of the journey, which redacts the recovery passphrase and any join or device token
+// from every error that quotes its output. It is the 1 place that builds one, so that every device of a journey is built alike.
+func (j *ownerJourney) newTilism(bin, home string, extra ...string) (*journey.Tilism, error) {
+	tl, err := journey.NewTilism(bin, home, extra...)
+	if err != nil {
+		return nil, err
+	}
+	tl.Redact = j.redact
+	return tl, nil
 }
 
 func (j *ownerJourney) startHost() {
@@ -330,14 +353,16 @@ func removeHolderSockets(stateDir string) {
 	}
 }
 
-func (j *ownerJourney) secrets() []journey.Rule {
+func (j *ownerJourney) secretsFor(d ownerDevice) []journey.Rule {
 	rules := []journey.Rule{
 		journey.Typed(promptReadOpen, journeyPassphrase),
 		journey.Typed(promptReadNew, journeyPassphrase),
 		journey.Typed(promptReadAgain, journeyPassphrase),
 		journey.Typed(promptKeyFileNew, journeyPassphrase),
 		journey.Typed(promptAgain, journeyPassphrase),
-		journey.Typed(promptOwnerKey, journeyPassphrase),
+	}
+	if d.keyFile != "" {
+		rules = append(rules, journey.Typed("/keys/"+d.keyFile+": ", journeyPassphrase))
 	}
 	for _, prompt := range promptRecoveryKeys {
 		rules = append(rules, journey.Rule{Prompt: prompt, Reply: func(seen []byte) (string, error) {
@@ -374,14 +399,14 @@ func (j *ownerJourney) remember(seen []byte) string {
 	return j.recovery
 }
 
-// redact replaces the recovery passphrase and every join token in text with a marker, and every text that holds tilism's output
+// redact replaces the recovery passphrase and every join or device token in text with a marker, and every text that holds tilism's output
 // and goes to a failure message must pass through it. It learns the passphrase from text itself, so a run that ends between the
 // notice and its question is redacted too.
 func (j *ownerJourney) redact(text string) string {
 	if recovery := j.remember([]byte(text)); recovery != "" {
 		text = strings.ReplaceAll(text, recovery, "[recovery passphrase]")
 	}
-	return redactJoinToken(text)
+	return redactTokens(text)
 }
 
 // tailOf redacts the secrets before it cuts the output, so that a cut inside one leaves no part of it.
@@ -393,8 +418,26 @@ func tailOf(tl *journey.Tilism, output []byte) string {
 	return tail([]byte(text))
 }
 
+// ownerDevice is 1 owner device of a journey: its tilism, the tilism child's home, and keyFile, the label of the admin key file
+// that it made itself, whose passphrase is [journeyPassphrase], or "" for a device whose only admin key is a recovery key.
+type ownerDevice struct {
+	tilism  *journey.Tilism
+	home    string
+	keyFile string
+}
+
+// self is the device of the owner journey's own tilism, which init owner sets up with the owner key.
+func (j *ownerJourney) self() ownerDevice {
+	return ownerDevice{tilism: j.tilism, home: j.home, keyFile: journeyOwnerLabel}
+}
+
 func (j *ownerJourney) run(ctx context.Context, want int, contains []string, rules []journey.Rule, args ...string) (journey.Result, error) {
-	return runTilism(ctx, j.tilism, want, contains, append(rules, j.secrets()...), args...)
+	return j.runOn(ctx, j.self(), want, contains, rules, args...)
+}
+
+// runOn is [ownerJourney.run] on the owner device d.
+func (j *ownerJourney) runOn(ctx context.Context, d ownerDevice, want int, contains []string, rules []journey.Rule, args ...string) (journey.Result, error) {
+	return runTilism(ctx, d.tilism, want, contains, append(rules, j.secretsFor(d)...), args...)
 }
 
 // runTilism runs tl under the bound of 1 run and expects the exit code want and each text of contains in the output. A failure
@@ -447,6 +490,7 @@ func (j *ownerJourney) takeAccount(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	j.account = acct
 	token := filepath.Join(j.scratch, "account.token")
 	if err := journey.WriteToken(token, acct); err != nil {
 		return err
@@ -480,53 +524,99 @@ func (j *ownerJourney) hostAdd(ctx context.Context) error {
 }
 
 func (h *sysvHost) fingerprint(ctx context.Context) (string, error) {
-	line, err := h.read(ctx, "/etc/ssh/ssh_host_ed25519_key.pub")
+	key, err := h.hostKey(ctx)
 	if err != nil {
 		return "", err
-	}
-	key, _, _, _, err := ssh.ParseAuthorizedKey(line)
-	if err != nil {
-		return "", fmt.Errorf("the server's host key: %w", err)
 	}
 	return ssh.FingerprintSHA256(key), nil
 }
 
-func (j *ownerJourney) hostApplies(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, appliedTimeout)
-	defer cancel()
-	return j.tilism.WaitApplied(ctx, journeyHost)
+// hostKey is the server's ed25519 host key, read on the server.
+func (h *sysvHost) hostKey(ctx context.Context) (ssh.PublicKey, error) {
+	line, err := h.read(ctx, "/etc/ssh/ssh_host_ed25519_key.pub")
+	if err != nil {
+		return nil, err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey(line)
+	if err != nil {
+		return nil, fmt.Errorf("the server's host key: %w", err)
+	}
+	return key, nil
 }
 
-func (j *ownerJourney) login(ctx context.Context) error {
-	res, err := j.run(ctx, 0, []string{"Signed in to 1 servers until"}, nil, "login")
+func (j *ownerJourney) hostApplies(ctx context.Context) error { return hostAppliesFor(ctx, j.self()) }
+
+// hostAppliesFor waits until the status that the owner device d reads counts the host as applied at the version that d's head
+// expects of it.
+func hostAppliesFor(ctx context.Context, d ownerDevice) error {
+	ctx, cancel := context.WithTimeout(ctx, appliedTimeout)
+	defer cancel()
+	return d.tilism.WaitApplied(ctx, journeyHost)
+}
+
+func (j *ownerJourney) login(ctx context.Context) error { return j.loginOn(ctx, j.self()) }
+
+// loginOn is `tilism login` on the owner device d, which has to sign the owner certificate for the 1 server and leave no server
+// out of the ssh config.
+func (j *ownerJourney) loginOn(ctx context.Context, d ownerDevice) error {
+	res, err := j.runOn(ctx, d, 0, []string{"Signed in to 1 servers until"}, nil, "login")
 	if err != nil {
 		return err
 	}
 	if strings.Contains(string(res.Output), "Left out of your ssh config") {
-		return fmt.Errorf("login left a server out of the ssh config: %s", tailOf(j.tilism, res.Output))
+		return fmt.Errorf("login left a server out of the ssh config: %s", tailOf(d.tilism, res.Output))
 	}
 	return nil
 }
 
 func (j *ownerJourney) sshWithCertificate(ctx context.Context) error {
-	owner := journey.OwnerDir(j.home)
-	cert, err := readCertificate(filepath.Join(owner, filepath.FromSlash(localstate.LoginCertFile)))
+	_, err := j.sshWithCertificateOf(ctx, j.self())
+	return err
+}
+
+// sshWithCertificateOf is [ownerJourney.sshWithCertificate] from the owner device d, and returns the certificate that sshd
+// accepted.
+func (j *ownerJourney) sshWithCertificateOf(ctx context.Context, d ownerDevice) (*ssh.Certificate, error) {
+	return j.sshWithCertificateThrough(ctx, d, ownerSSHConfig(d))
+}
+
+// sshWithCertificateThrough is [ownerJourney.sshWithCertificateOf] through the ssh config at config, for a device whose
+// own config has no block for the server.
+func (j *ownerJourney) sshWithCertificateThrough(ctx context.Context, d ownerDevice, config string) (*ssh.Certificate, error) {
+	cert, err := readCertificate(ownerCertPath(d))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, stepRunTimeout)
 	defer cancel()
-	// The environment holds no SSH_AUTH_SOCK, so that no agent can offer the first-contact key. HOME is the tilism child's,
-	// because the `ensure` that the config runs finds its mode file through it.
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + j.home}
-	got, err := sshAs(ctx, env, filepath.Join(owner, "ssh", "config"), journeyHost)
+	got, err := sshAs(ctx, ownerSSHEnv(d), config, journeyHost)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if got != journeyAccount {
-		return fmt.Errorf("ssh %s ran as %s, want %s", journeyHost, canon.Quote([]byte(got)), journeyAccount)
+		return nil, fmt.Errorf("ssh %s ran as %s, want %s", journeyHost, canon.Quote([]byte(got)), journeyAccount)
 	}
-	return j.host.requireAcceptedCertificate(ctx, journeyAccount, cert)
+	if err := j.host.requireAcceptedCertificate(ctx, journeyAccount, cert); err != nil {
+		return nil, err
+	}
+	return cert, nil
+}
+
+// ownerSSHEnv is the environment of the owner's own ssh on the device d. It holds no SSH_AUTH_SOCK, so that no agent can offer
+// the first-contact key. HOME is the tilism child's, as an owner's shell always has it, because the `ensure` that the config runs
+// finds its mode file through it (localstate.Resolve), --state or not.
+func ownerSSHEnv(d ownerDevice) []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + d.home}
+}
+
+// ownerSSHConfig is the ssh config that `tilism login` writes on the device d.
+func ownerSSHConfig(d ownerDevice) string {
+	return filepath.Join(journey.OwnerDir(d.home), "ssh", "config")
+}
+
+// ownerCertPath is the file of the owner certificate that `tilism login` signs on the device d.
+func ownerCertPath(d ownerDevice) string {
+	return filepath.Join(journey.OwnerDir(d.home), filepath.FromSlash(localstate.LoginCertFile))
 }
 
 func readCertificate(path string) (*ssh.Certificate, error) {

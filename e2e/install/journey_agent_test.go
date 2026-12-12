@@ -68,9 +68,14 @@ const (
 // redacted before this pattern is updated.
 var joinTokenText = regexp.MustCompile(`tlmaccess-join-v\S* [^\r\n]*`)
 
-// redactJoinToken is text with every join token replaced by a marker. A token is a secret that works once, and `agent add`
-// shows it, so no failure message may hold it.
-func redactJoinToken(text string) string { return joinTokenText.ReplaceAllString(text, "[join token]") }
+// deviceTokenText is joinTokenText for the device token (internal/client/join, devicetoken.go).
+var deviceTokenText = regexp.MustCompile(`tlmaccess-device-v\S* [^\r\n]*`)
+
+// redactTokens is text with every join token, an agent's or a new owner device's, replaced by a marker. A token is a secret
+// that works once, and `agent add` and `device add` show it in the output, so no failure message may hold it.
+func redactTokens(text string) string {
+	return deviceTokenText.ReplaceAllString(joinTokenText.ReplaceAllString(text, "[join token]"), "[device token]")
+}
 
 func TestJourneyAgent(t *testing.T) {
 	j := newAgentJourney(t)
@@ -111,12 +116,7 @@ type agentJourney struct {
 
 func newAgentJourney(t *testing.T) *agentJourney {
 	t.Helper()
-	var in journeyInputs
-	in.coordinatorBin = journey.CoordinatorBinary(t)
-	in.rolesSQL = journey.Required(t, envRolesSQL)
-	in.tilismBin = journey.Required(t, envTilismBin)
-	in.fixtureDir = journey.Required(t, envReleaseDir)
-	j := &agentJourney{ownerJourney: newJourneyBase(t, in)}
+	j := &agentJourney{ownerJourney: newJourneyBase(t, requiredInputs(t))}
 	agentHome := journey.Home(t)
 	if err := holderSocketsFit(agentHome); err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func (j *agentJourney) useAgentTilism(bin, home, askpass string) error {
 	if err != nil {
 		return err
 	}
-	tl.Redact = redactJoinToken
+	tl.Redact = redactTokens
 	j.agent = tl
 	return nil
 }
@@ -223,16 +223,18 @@ func (j *agentJourney) runAgent(ctx context.Context, want int, contains []string
 
 func (j *agentJourney) agentDir() string { return envValue(j.agent.Environ(), "TILISM_AGENT_DIR") }
 
-// hostAddWeb and hostAddCA are `host add` with the server's fingerprint, which pins its key and confirms the pin in 1 run.
-func (j *agentJourney) hostAddWeb(ctx context.Context) error {
+// hostAddWeb is [ownerJourney.hostAddPinned] for web1, which every journey of the owner that enrols web1 runs.
+func (j *ownerJourney) hostAddWeb(ctx context.Context) error {
 	return j.hostAddPinned(ctx, journeyHost, j.host, j.address)
 }
 
+// hostAddCA is [ownerJourney.hostAddPinned] for ca1, the agent journey's routine CA.
 func (j *agentJourney) hostAddCA(ctx context.Context) error {
 	return j.hostAddPinned(ctx, caHostName, j.ca, j.caAddress)
 }
 
-func (j *agentJourney) hostAddPinned(ctx context.Context, name string, server *sysvHost, address string) error {
+// hostAddPinned is `host add name` with the server's fingerprint, which pins its key and confirms the pin in 1 run.
+func (j *ownerJourney) hostAddPinned(ctx context.Context, name string, server *sysvHost, address string) error {
 	fingerprint, err := server.fingerprint(ctx)
 	if err != nil {
 		return err
@@ -359,7 +361,7 @@ func awaitCode(ctx context.Context, codes <-chan string) (string, error) {
 	case code := <-codes:
 		return code, nil
 	case <-time.After(codeWait):
-		return "", fmt.Errorf("the agent showed no pairing code in %s", codeWait)
+		return "", fmt.Errorf("the joining machine showed no pairing code in %s", codeWait)
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -584,15 +586,21 @@ func (j *agentJourney) hostHoldsRevocation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := j.host.c.Put(ctx, lab.File{Path: agentKeyOnHost, Data: line, Mode: 0o644}); err != nil {
+	return j.host.waitKRLHolds(ctx, line, agentKeyOnHost, "the agent's key")
+}
+
+// waitKRLHolds puts the key line on web1 at onHost and waits, for up to [appliedTimeout], until the KRL that sshd -T
+// names revokes it by `ssh-keygen -Q`. what names the key in the error of a wait that ends without it.
+func (h *sysvHost) waitKRLHolds(ctx context.Context, line []byte, onHost, what string) error {
+	if err := h.c.Put(ctx, lab.File{Path: onHost, Data: line, Mode: 0o644}); err != nil {
 		return err
 	}
-	krl, err := j.host.revokedKeysFile(ctx)
+	krl, err := h.revokedKeysFile(ctx)
 	if err != nil {
 		return err
 	}
 	for deadline := time.Now().Add(appliedTimeout); ; {
-		res, err := j.host.c.Exec(ctx, lab.Cmd{Argv: []string{"ssh-keygen", "-Q", "-f", krl, agentKeyOnHost}})
+		res, err := h.c.Exec(ctx, lab.Cmd{Argv: []string{"ssh-keygen", "-Q", "-f", krl, onHost}})
 		if err != nil {
 			return err
 		}
@@ -604,8 +612,8 @@ func (j *agentJourney) hostHoldsRevocation(ctx context.Context) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("web1's KRL %s did not hold the agent's key in %s, and ssh-keygen -Q exited %d and said %s",
-				krl, appliedTimeout, res.Exit, tail([]byte(strings.TrimSpace(res.Combined()))))
+			return fmt.Errorf("web1's KRL %s did not hold %s in %s, and ssh-keygen -Q exited %d and said %s",
+				krl, what, appliedTimeout, res.Exit, tail([]byte(strings.TrimSpace(res.Combined()))))
 		}
 		if err := sleep(ctx, pollEvery); err != nil {
 			return err
@@ -688,11 +696,21 @@ func (j *agentJourney) hostRefusesRevokedCertificates(ctx context.Context) error
 
 const sshRefused = 255
 
-// requireRefused needs the ssh to end in exit 255 and web1's sshd to have logged, since the ssh began, the line that proof
-// describes, because ssh ends in 255 for any failure. The lines are counted before the ssh, and a line that was there already
-// is no proof.
+// requireRefused is the agent's ssh by login, which [requireSSHRefused] holds to proof, with what `ensure` left when it fails.
 func (j *agentJourney) requireRefused(ctx context.Context, login agentLogin, proof refusalProof) error {
-	cert, err := readCertificate(login.certPath)
+	if err := requireSSHRefused(ctx, j.agent.Environ(), sshconfig.ConfigPath(j.agentDir()), login.target, login.certPath, proof, login.options...); err != nil {
+		return fmt.Errorf("%w%s", err, j.ensureFailure())
+	}
+	return nil
+}
+
+// requireSSHRefused is `ssh -F config` with options to target and the environment env, which has to end in exit 255 while the certificate in
+// the file at certPath, which the config logs in with, is valid for at least [minValidity], and then web1's sshd has to have
+// logged, since the ssh began, the line that proof describes. That line is what ties the refusal to its cause, because ssh ends
+// in 255 for any failure to connect or to authenticate. The lines are counted before the ssh, and a line that was there already
+// is no proof.
+func requireSSHRefused(ctx context.Context, env []string, config, target, certPath string, proof refusalProof, options ...string) error {
+	cert, err := readCertificate(certPath)
 	if err != nil {
 		return err
 	}
@@ -706,16 +724,13 @@ func (j *agentJourney) requireRefused(ctx context.Context, login agentLogin, pro
 		return err
 	}
 	var exit *exec.ExitError
-	switch _, err := sshAs(ctx, j.agent.Environ(), sshconfig.ConfigPath(j.agentDir()), login.target, login.options...); {
+	switch _, err := sshAs(ctx, env, config, target, options...); {
 	case err == nil:
 		return fmt.Errorf("ssh logged in, and the certificate has to be refused for %s", proof.cause)
 	case !errors.As(err, &exit) || exit.ExitCode() != sshRefused:
-		return fmt.Errorf("ssh did not end in exit %d: %w%s", sshRefused, err, j.ensureFailure())
+		return fmt.Errorf("ssh did not end in exit %d: %w", sshRefused, err)
 	}
-	if err := requireRefusalLogged(ctx, cert, proof, len(before)); err != nil {
-		return fmt.Errorf("%w%s", err, j.ensureFailure())
-	}
-	return nil
+	return requireRefusalLogged(ctx, cert, proof, len(before))
 }
 
 // farFuture is a time in seconds since 1970, about 35,000 years on, that time.Time holds. A certificate with no end has
@@ -746,8 +761,15 @@ func (h *sysvHost) revokedByFile(fingerprint string) refusalProof {
 }
 
 func (h *sysvHost) droppedPrincipal(account string) refusalProof {
+	return h.failedCertificate(account, "the dropped principal")
+}
+
+// failedCertificate is the proof that sshd failed the login to account with the certificate of the login, which the
+// line names by its ID and serial, for a refusal whose cause the rest of the journey pins down. sshd logs the line at
+// VERBOSE (auth.c, auth_log) for every failed publickey query, whatever refused it.
+func (h *sysvHost) failedCertificate(account, cause string) refusalProof {
 	return refusalProof{
-		cause:  "the dropped principal",
+		cause:  cause,
 		logged: "failed login to " + account + " with the certificate",
 		lines: func(ctx context.Context, cert *ssh.Certificate) ([]string, error) {
 			return h.sshdLines(ctx, failedScript, "Failed publickey for "+account+" ", certIdentity(cert))
