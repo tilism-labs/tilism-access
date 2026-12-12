@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
@@ -166,17 +166,18 @@ func MethodEmail(s string) (string, bool) {
 	return s, true
 }
 
-// ValidEmail reports whether s is 3 to 254 bytes of printable ASCII from 0x21 to 0x7E other than `"` and `\`, with
-// exactly 1 "@" that is neither the first nor the last byte. An address outside it is left out of what a device shows or
-// signs, and not written another way.
+// ValidEmail reports whether s is an email: 3 to 254 bytes of printable ASCII from 0x21 to 0x7E other than `"` and `\`,
+// with exactly 1 "@" that is neither the first nor the last byte. It exports pkg/names' rule for the coordinator's
+// module, which can't import internal/.
 func ValidEmail(s string) bool { return names.ValidEmail(s) }
 
 // ValidGitHubLogin reports whether s is a GitHub login: 1 to 39 ASCII letters, digits and hyphens. Its 1 owner is
-// internal/names, as [ValidEmail]'s is.
+// pkg/names, as [ValidEmail]'s is.
 func ValidGitHubLogin(s string) bool { return names.ValidGitHubLogin(s) }
 
-// ValidIdentityDisplay reports whether s is how a sign-in identity of method is shown to its owner; an unknown method has
-// no display. Each grammar is printable ASCII, so a display that passes writes no control byte to a terminal.
+// ValidIdentityDisplay reports whether s is how a sign-in identity of method is shown to its owner: "@" and a GitHub
+// login for github, a passkey's label of pkg/names for passkey, and an email for apple and google. An unknown method
+// has no display. Each grammar is printable ASCII, so a display that passes writes no control byte to a terminal.
 func ValidIdentityDisplay(method, s string) bool {
 	switch names.DisplayOf(method) {
 	case names.DisplayLogin:

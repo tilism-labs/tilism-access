@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 var ErrRevocationCase = errors.New("testvectors: a revocation case breaks a rule of its family")

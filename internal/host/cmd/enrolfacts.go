@@ -15,7 +15,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/regfile"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
 	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // EnrolFacts are what the enrol answer says of the host besides its keys: how the owner reaches root, the account that

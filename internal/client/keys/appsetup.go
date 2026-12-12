@@ -10,8 +10,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the Tilism Access app, so nothing was saved. Run tilism init owner with --signer-cmd, --read-signer-cmd, --label and --pub, or in a terminal")

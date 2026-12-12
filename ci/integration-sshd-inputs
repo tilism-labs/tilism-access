@@ -69,7 +69,6 @@ internal/host/
 internal/hostanchor/
 internal/hostanswer/
 internal/hostcert/
-internal/names/
 internal/nonettest/
 internal/ownerwarn/
 internal/release/
@@ -88,6 +87,7 @@ pkg/auditlog/
 pkg/bundle/
 pkg/hostedca/
 pkg/hostreport/
+pkg/names/
 pkg/policydoc/
 pkg/proto/agent/v1/
 pkg/proto/agent/v1/agentv1connect/

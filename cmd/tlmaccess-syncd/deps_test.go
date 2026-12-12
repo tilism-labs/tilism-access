@@ -19,7 +19,6 @@ var internalAllowed = map[string]string{
 	"internal/host/rootowned/internal/seam": "rootowned's own uid set",
 	"internal/host/syncd":                   "sync itself",
 	"internal/canon":                        "the strict canonical JSON decoder and encoder",
-	"internal/names":                        "the grammars of names and key lines",
 	"internal/capped":                       "the bounded output buffer that pkg/sshsig links",
 	"internal/flock":                        "the unlock before close of the spool's sync lock, which opens and runs nothing",
 	"internal/sigdoc":                       "the size check and decode of a signed document, which pkg/bundle links",

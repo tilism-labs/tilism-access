@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // PackNarrowing splits entries into narrowing records, in request order, each filled up to the byte cap of a narrowing record. The coordinator and the CLI both call it,

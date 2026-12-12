@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"

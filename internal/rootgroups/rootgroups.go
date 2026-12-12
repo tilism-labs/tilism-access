@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // Family is the OS family of a host. Anything other than [Linux] and [FreeBSD] is judged as [Unknown].

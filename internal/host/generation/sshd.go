@@ -12,7 +12,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	tlnames "github.com/tilism-labs/tilism-access/internal/names"
+	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const maxReason = 200

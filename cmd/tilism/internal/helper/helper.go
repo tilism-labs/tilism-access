@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // Verifier is the app's second check of 1 signature, which answers as TilismJudge does: 0 good, 1 refused, 2 no verdict.

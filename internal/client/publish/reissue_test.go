@@ -16,10 +16,10 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )

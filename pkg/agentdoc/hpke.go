@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // SealInfo is the HPKE info of every entry of a seal, its domain-separation label, so that no namespace or other label

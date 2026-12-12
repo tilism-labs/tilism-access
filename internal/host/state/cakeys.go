@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // caKeysName holds the public half of the server's routine CA pair and its last fault, which runs read from here so that no

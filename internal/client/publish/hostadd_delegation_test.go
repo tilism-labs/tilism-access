@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const listedIssuer = "CN=Infineon OPTIGA(TM) RSA Manufacturing CA 034,O=Infineon Technologies AG,C=DE"

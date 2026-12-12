@@ -18,7 +18,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/nss"
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 type Runner interface {

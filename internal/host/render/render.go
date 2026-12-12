@@ -14,8 +14,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/host/krl"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const (

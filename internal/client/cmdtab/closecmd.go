@@ -9,8 +9,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/closure"
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const closeVersion = 1

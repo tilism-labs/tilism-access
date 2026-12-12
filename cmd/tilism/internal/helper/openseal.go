@@ -4,9 +4,9 @@ import (
 	"crypto/ecdh"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // open-seal takes 2 calls, because the seal key's agreement is made where the key is held, outside Go. Both run every

@@ -13,9 +13,9 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // ErrUsage marks a refusal that exits 2, because the command line or the answer was wrong and not the machine.

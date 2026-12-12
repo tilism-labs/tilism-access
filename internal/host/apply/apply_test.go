@@ -23,9 +23,9 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/state"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 type docs struct{ first, wider, wider2, narrower, mixed, routineFirst, endsLater verify.Signed }

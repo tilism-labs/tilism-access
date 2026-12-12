@@ -10,8 +10,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const tenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"

@@ -12,7 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/hosts"
 	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 var ErrNoCommand = errors.New("enrol: a session runs a command, and was given none")

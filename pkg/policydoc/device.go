@@ -1,8 +1,8 @@
 package policydoc
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // CheckDeviceRoom says whether the head has room for a new device that goes by label. A head with [bundle.MaxAdminKeys]

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 //go:embed profiles/auto.json

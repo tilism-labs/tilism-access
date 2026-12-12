@@ -9,7 +9,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // HoldLoginKey makes sure that the login holder at dir/run/login.sock holds the agent key that agent.json records and no other,

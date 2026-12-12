@@ -11,8 +11,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
 	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // caHostHandler is `tilism ca host SERVER [--no-tpm] [--json]`, an adapter over [publish.Publisher.HostCA] and

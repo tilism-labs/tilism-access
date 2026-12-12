@@ -8,8 +8,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 var errRetireScope = errors.New("a retire is posted for the whole tenant only")

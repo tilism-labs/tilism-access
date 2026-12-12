@@ -17,8 +17,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/render"
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	tlnames "github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // reloadMarker is a file of the Store's directory that says sshd has not been told about the live generation yet.

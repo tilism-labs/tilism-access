@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const (

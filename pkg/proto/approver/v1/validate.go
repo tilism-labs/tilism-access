@@ -3,7 +3,7 @@ package approverv1
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
 )

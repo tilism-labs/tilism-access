@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/tty"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // skSigner signs with a non-resident FIDO2 security key through a private, short-lived ssh-agent, so Sign works for raw

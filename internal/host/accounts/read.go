@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // homeBase is where useradd and pw put a new account's home unless the host's own defaults say otherwise, so a host

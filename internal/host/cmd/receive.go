@@ -14,8 +14,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/spool/pushanswer"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // tallyOf counts each object in exactly 1 field, so one that t holds nowhere never reached a verdict and counts as

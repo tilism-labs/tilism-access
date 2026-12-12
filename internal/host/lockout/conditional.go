@@ -3,7 +3,7 @@ package lockout
 import (
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // harmless are the lowercase keywords that a Match block may set for some connections only without changing whether a key

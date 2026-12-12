@@ -8,8 +8,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // The key handlers are adapters: each hands the keys package its plain arguments and gives a wrong command line the exit code 2.

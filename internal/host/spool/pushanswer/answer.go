@@ -1,6 +1,6 @@
 // Package pushanswer is the line that receive prints when it has judged a push: the [Answer] that the host writes and
-// [Decode], which reads it back. It is apart from package wire because it needs internal/names and pkg/hostreport, which
-// link net, and the spool holds its dependency list to no network package.
+// [Decode], which reads it back. It is apart from package wire because it needs pkg/names and pkg/hostreport, which link
+// net, and the spool holds its dependency list to no network package.
 package pushanswer
 
 import (
@@ -9,8 +9,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // MaxAnswer is the most bytes that an answer has, its LF included.

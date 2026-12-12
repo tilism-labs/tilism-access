@@ -8,8 +8,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // Run is what the owner's device knows of the run that a binding answers: the tenant of its verified head, the anchor of

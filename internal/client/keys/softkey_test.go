@@ -11,8 +11,8 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 func TestNewPassphraseIsAskedAgainOnceAfterAShortOrDifferentAnswer(t *testing.T) {

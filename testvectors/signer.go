@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 var ErrSignerCase = errors.New("testvectors: a signer case breaks a rule of its family")

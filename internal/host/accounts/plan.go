@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // The refusals of plan. A caller tests them with errors.Is; the kind of a refusal (refusalKind) is decided by judge

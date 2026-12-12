@@ -6,8 +6,8 @@ import (
 	"slices"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // recordLimits hold a record of every pair that a grants document of the largest size can ask for, and no more.

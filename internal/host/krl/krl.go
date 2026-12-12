@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // MaxBitmapSpan is the most serials that 1 bitmap subsection spans, from its offset to its highest bit. OpenSSH refuses a

@@ -32,8 +32,8 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/runner"
 	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
 	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	tlnames "github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 func pub(n byte) ssh.PublicKey {

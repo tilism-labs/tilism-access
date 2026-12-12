@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 func TestReachesFindsTheGroupsThatReachRootOnTheFamily(t *testing.T) {

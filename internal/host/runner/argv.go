@@ -9,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	tlnames "github.com/tilism-labs/tilism-access/internal/names"
+	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // A shape says which argument lists a listed program may run with, since a name alone does not bound what a tool does.

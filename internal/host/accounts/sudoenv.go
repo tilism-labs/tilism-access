@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // defaultsFor is why the Defaults lines leave out every command of account ("" if they do not), naming the file and line. Lines that bind to nothing or to a user list that may hold the account count

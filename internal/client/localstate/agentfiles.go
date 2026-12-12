@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // The files that the agent's commands keep in the agent directory. Each name that goes into a file name is held to its

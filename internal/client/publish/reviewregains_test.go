@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 func regainsByRetire(t *testing.T, doc []byte) map[string]string {

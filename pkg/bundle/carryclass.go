@@ -1,7 +1,7 @@
 package bundle
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // A scope reads each value of an entry only by asking whether a set of its document holds it, so 2 entries that differ only in

@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	tlinux "github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	tlnames "github.com/tilism-labs/tilism-access/internal/names"
+	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // program is a program root may run, with the argument lists it may run with, and a new entry or form needs a security

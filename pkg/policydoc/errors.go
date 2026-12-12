@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // Contract failures, tested with errors.Is. A refusal about a field is a [FieldError], read with errors.As for the field's path,

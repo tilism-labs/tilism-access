@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 const warning = "Everything is deleted at once and can't be undone. Each sign-in identity becomes free for a new sign-up. " +

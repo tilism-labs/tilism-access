@@ -3,7 +3,7 @@ package bundle
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/names"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 func TestRevokesCertMatchesEachEntryKindUnderTheCertificatesCAOnly(t *testing.T) {

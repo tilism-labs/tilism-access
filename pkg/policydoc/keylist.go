@@ -6,8 +6,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/names"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/pkg/names"
 )
 
 // KeyListNamespace is the SSHSIG namespace of a key list. A list is signed in a namespace of its own so that a policy
