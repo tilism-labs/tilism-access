@@ -55,8 +55,8 @@ func TestStatusJSONNamesAnUnfinishedRecoveryFromTheStateAlone(t *testing.T) {
 				}
 			}
 			err = statusWith(t.Context(), c, nil)
-			if want := compact(t, prefix+tc.want+suffix); exitCode(err, false) != ExitDone || out.String() != want {
-				t.Errorf("status --json = %d (%v), stdout\n%s\nwant 0 and\n%s", exitCode(err, false), err, out.String(), want)
+			if want := compact(t, prefix+tc.want+suffix); exitCode(err) != ExitDone || out.String() != want {
+				t.Errorf("status --json = %d (%v), stdout\n%s\nwant 0 and\n%s", exitCode(err), err, out.String(), want)
 			}
 		})
 	}

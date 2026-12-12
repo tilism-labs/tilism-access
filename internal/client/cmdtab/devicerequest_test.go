@@ -43,7 +43,7 @@ func TestDeviceApproveRequestJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			var out bytes.Buffer
 			c := &Call{Args: []string{"phone"}, Stdout: &out, flags: map[string][]string{"json": nil, "request-id": {id}}}
 			err := requestApproveJSONWith(t.Context(), c, func(context.Context, publish.RequestArgs) (publish.RequestResult, error) { return tc.result, nil })
-			if exitCode(err, false) != tc.exit || out.String() != examples[2+i] {
+			if exitCode(err) != tc.exit || out.String() != examples[2+i] {
 				t.Errorf("device approve --request-id --json returned %v and printed\n%s\nwant exit %d and\n%s", err, out.String(), tc.exit, examples[2+i])
 			}
 		})

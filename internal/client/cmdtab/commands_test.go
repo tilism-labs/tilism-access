@@ -3,10 +3,6 @@ package cmdtab
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"reflect"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -112,39 +108,6 @@ func TestHelpPutsTheMachinesModesFirst(t *testing.T) {
 	}
 }
 
-func TestMCPToolsAreExactlyTheFourAgentTools(t *testing.T) {
-	var names, handlers []string
-	for _, tool := range Commands().Tools() {
-		names = append(names, tool.Name)
-		handlers = append(handlers, handlerKey(t, tool.Handler))
-	}
-	slices.Sort(names)
-	if want := []string{"access_request", "access_status", "access_test", "access_wait"}; !slices.Equal(names, want) {
-		t.Fatalf("MCP tools = %q, want %q", names, want)
-	}
-	for _, e := range Commands() {
-		if e.MCP != nil {
-			handlers = append(handlers, handlerKey(t, e.Handler))
-		}
-	}
-	slices.Sort(handlers)
-	if len(slices.Compact(slices.Clone(handlers))) != len(handlers) {
-		t.Errorf("a tool shares its handler with another tool or with its command: %q", handlers)
-	}
-}
-
-// handlerKey names h so that 2 handlers are the same exactly when their keys are, and runs none that is real. Stubs that
-// [notBuilt] made share 1 code address, so a stub, found by ".notBuilt." in its function's name, is told apart by what it
-// says.
-func handlerKey(t *testing.T, h Handler) string {
-	t.Helper()
-	addr := reflect.ValueOf(h).Pointer()
-	if fn := runtime.FuncForPC(addr); fn != nil && strings.Contains(fn.Name(), ".notBuilt.") {
-		return errText(h(t.Context(), &Call{}))
-	}
-	return fmt.Sprintf("%#x", addr)
-}
-
 func TestTableIsWellFormed(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range Commands() {
@@ -157,14 +120,6 @@ func TestTableIsWellFormed(t *testing.T) {
 				t.Errorf("%q redefines the global flag --%s", e.Name, f.Name)
 			}
 		}
-	}
-}
-
-func TestACommandThatIsNotBuiltExitsOneAndSaysSo(t *testing.T) {
-	var out, errOut bytes.Buffer
-	code := Dispatch(t.Context(), Commands(), Env{Stdout: &out, Stderr: &errOut}, []string{"host", "list"})
-	if code != ExitFailed || errOut.String() != "tilism: host list is not built yet\n" || out.Len() != 0 {
-		t.Errorf("host list = %d, stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
 }
 

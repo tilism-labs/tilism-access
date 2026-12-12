@@ -787,7 +787,7 @@ func (c compiled) keptSizes() []int {
 
 func (p Publisher) waits(id string, doc policydoc.Doc, missing int, unsigned []string, then string) error {
 	return p.keptFor(id, doc, fmt.Sprintf("needs %d more of your admin keys. Admin keys that have not signed it: %s", missing, strings.Join(unsigned, ", ")),
-		"To gather the other signatures, export it with tilism change export, which is not built yet.", then)
+		"This release can't carry the change to another device to sign.", then)
 }
 
 // incomplete tells the owner what the change id waits for and returns the error that ends the publish when what signers

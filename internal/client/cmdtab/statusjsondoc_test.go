@@ -78,7 +78,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 				}
 			}
 			err := statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, nil })
-			if code := exitCode(err, false); code != tc.code || out.String() != examples[i] {
+			if code := exitCode(err); code != tc.code || out.String() != examples[i] {
 				t.Errorf("status --json printed (exit %d, %v)\n%s\nand the example of cmd/tilism/JSON.md is\n%s", code, err, out.String(), examples[i])
 			}
 		})

@@ -22,7 +22,7 @@ const coveredDoc = `{"v":1,"id":"` + ownerChangeID + `","changes":[],"policy":nu
 
 const headMovedDoc = `{"v":1,"id":"` + ownerChangeID + `","changes":[],"policy":null,"posted_to":[],"refused":[],"waiting_for":["head-moved"],"end":null,"stop":null,"covered_by":null}` + "\n"
 
-func exitOf(err error) int { return exitCode(err, false) }
+func exitOf(err error) int { return exitCode(err) }
 
 func TestOwnerChangeCommandsPrintTheirDocumentAndExitByRule2(t *testing.T) {
 	examples := jsondoctest.Examples(t, ownerChangeSection)

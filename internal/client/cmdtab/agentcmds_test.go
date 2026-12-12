@@ -65,7 +65,7 @@ func TestAgentAddExitCodes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := exitCode(agentAddExit(tc.err), false); got != tc.want {
+			if got := exitCode(agentAddExit(tc.err)); got != tc.want {
 				t.Errorf("exit code = %d, want %d", got, tc.want)
 			}
 		})

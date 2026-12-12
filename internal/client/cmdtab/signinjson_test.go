@@ -74,7 +74,7 @@ func (sc signinCall) run(t *testing.T, command string, forms signinForms) (code 
 	default:
 		err = signinProvidersJSON(ctx, c, forms, false)
 	}
-	return exitCode(err, false), out.String(), errText(err)
+	return exitCode(err), out.String(), errText(err)
 }
 
 func privateCodeFile(t *testing.T, text string, mode os.FileMode) string {

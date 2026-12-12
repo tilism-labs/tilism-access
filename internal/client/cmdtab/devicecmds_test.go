@@ -142,7 +142,7 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			var out bytes.Buffer
 			c := &Call{Args: []string{"desktop"}, Stdout: &out, flags: map[string][]string{"json": nil, "token-out": {"/app/device.token"}}}
 			err := deviceAddJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) { return tc.result, nil })
-			if exitCode(err, false) != tc.exit || errText(err) != tc.line || out.String() != examples[i] {
+			if exitCode(err) != tc.exit || errText(err) != tc.line || out.String() != examples[i] {
 				t.Errorf("device add --json returned %v and printed\n%s\nwant exit %d, the line %q and\n%s", err, out.String(), tc.exit, tc.line, examples[i])
 			}
 		})
@@ -174,7 +174,7 @@ func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			var out bytes.Buffer
 			c := &Call{Args: []string{"desktop"}, Stdout: &out, flags: map[string][]string{"json": nil}}
 			err := deviceApproveJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) { return tc.result, nil })
-			if exitCode(err, false) != ExitLook || out.String() != examples[i] {
+			if exitCode(err) != ExitLook || out.String() != examples[i] {
 				t.Errorf("device approve --json returned %v and printed\n%s\nwant exit %d and\n%s", err, out.String(), ExitLook, examples[i])
 			}
 		})
@@ -198,7 +198,7 @@ func TestADeviceAddThatJoinedAfterARefusalPrintsTheRefusalAtExit0(t *testing.T) 
 	err := deviceAddJSONWith(t.Context(), c, func(context.Context, publish.DeviceArgs) (publish.DeviceResult, error) {
 		return publish.DeviceResult{Label: "desktop", End: publish.DeviceEndJoined, Refusal: refusal}, nil
 	})
-	if exitCode(err, false) != ExitDone || errText(err) != refusal.Error() {
+	if exitCode(err) != ExitDone || errText(err) != refusal.Error() {
 		t.Errorf("device add --json returned %v, want exit %d and the line %q", err, ExitDone, refusal)
 	}
 }

@@ -52,7 +52,7 @@ func TestHostJoinJSONMatchesTheExampleOfJSONMd(t *testing.T) {
 	var out bytes.Buffer
 	c := &Call{Args: []string{"db2"}, Stdout: &out, flags: map[string][]string{"json": nil}}
 	err = hostJoinJSONWith(t.Context(), c, func(context.Context, publish.JoinArgs) (publish.JoinResult, error) { return res, nil })
-	if exitCode(err, false) != ExitLook || out.String() != examples[0] {
+	if exitCode(err) != ExitLook || out.String() != examples[0] {
 		t.Errorf("host join --json returned %v and printed\n%s\nwant exit %d and\n%s", err, out.String(), ExitLook, examples[0])
 	}
 }
@@ -124,7 +124,7 @@ func TestHostJoinExitsByRule10(t *testing.T) {
 			}
 			c := &Call{Args: args, Stdout: &out, flags: tc.flags}
 			err := hostJoinJSONWith(t.Context(), c, func(context.Context, publish.JoinArgs) (publish.JoinResult, error) { return tc.res, nil })
-			if exitCode(err, false) != tc.exit || errText(err) != tc.line || out.Len() == 0 {
+			if exitCode(err) != tc.exit || errText(err) != tc.line || out.Len() == 0 {
 				t.Errorf("host join --json returned %v and printed %q, want exit %d, the line %q and a document", err, out.String(), tc.exit, tc.line)
 			}
 		})

@@ -105,7 +105,7 @@ func TestSigninBlockCommandsRefuseAFormThatIsNotTheirsBeforeTheyRead(t *testing.
 			var out bytes.Buffer
 			ran := 0
 			err := tc.do(&Call{Args: tc.args, Stdout: &out, flags: tc.flags, repeated: tc.repeated}, &ran)
-			if code := exitCode(err, false); code != tc.wantExit || out.Len() != 0 || err == nil || !strings.Contains(err.Error(), tc.want) {
+			if code := exitCode(err); code != tc.wantExit || out.Len() != 0 || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("exit %d with the error %v and stdout %q, want exit %d, no stdout and %q", code, err, out.String(), tc.wantExit, tc.want)
 			}
 			if ran != tc.runs {

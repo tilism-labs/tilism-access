@@ -68,7 +68,7 @@ func TestNotifyExitTellsAnAnswerThatChangedNothingFromAFailure(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := notifyExit(tc.err)
-			if got := exitCode(err, false); got != tc.code || errText(err) != errText(tc.err) {
+			if got := exitCode(err); got != tc.code || errText(err) != errText(tc.err) {
 				t.Errorf("exit code = %d with the text %q, want %d and %q", got, errText(err), tc.code, errText(tc.err))
 			}
 		})

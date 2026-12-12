@@ -76,7 +76,7 @@ func TestACAMoveEndsWithNoDocumentWhenTheRunNeverStarted(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			if code := exitCode(endCAMove(&out, nil, tc.err), false); code != tc.code || out.Len() != 0 {
+			if code := exitCode(endCAMove(&out, nil, tc.err)); code != tc.code || out.Len() != 0 {
 				t.Errorf("exit %d with stdout %q, want %d and none", code, out.String(), tc.code)
 			}
 		})

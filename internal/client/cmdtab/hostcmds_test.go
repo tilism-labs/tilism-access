@@ -81,7 +81,7 @@ func TestOwnerEditExitCodes(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ownerEditExit(tc.err)
-			if got := exitCode(err, false); got != tc.want || errText(err) != tc.text {
+			if got := exitCode(err); got != tc.want || errText(err) != tc.text {
 				t.Errorf("exit code = %d with the text %q, want %d and %q", got, errText(err), tc.want, tc.text)
 			}
 		})
@@ -104,7 +104,7 @@ func TestHostPushExitCodes(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := hostPushExit(tc.err)
-			if got := exitCode(err, false); got != tc.want || errText(err) != tc.text {
+			if got := exitCode(err); got != tc.want || errText(err) != tc.text {
 				t.Errorf("exit code = %d with the text %q, want %d and %q", got, errText(err), tc.want, tc.text)
 			}
 		})
@@ -150,7 +150,7 @@ func TestHostAddExitCodes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := exitCode(hostAddExit(tc.err), false); got != tc.want {
+			if got := exitCode(hostAddExit(tc.err)); got != tc.want {
 				t.Errorf("exit code = %d, want %d", got, tc.want)
 			}
 		})

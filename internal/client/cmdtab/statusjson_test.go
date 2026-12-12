@@ -104,7 +104,7 @@ func runStatusJSON(t *testing.T, s publish.Status, readErr error) (code int, std
 	c := statusCall(t, machine.Stored{machine.Owner: machine.Done}, &out, &out)
 	c.flags = map[string][]string{"json": nil}
 	err = statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return s, readErr })
-	return exitCode(err, false), out.String(), err
+	return exitCode(err), out.String(), err
 }
 
 func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
@@ -262,7 +262,7 @@ func TestStatusJSONExits(t *testing.T) {
 				}
 			}
 			err := statusWith(t.Context(), c, read)
-			if code := exitCode(err, false); code != tc.code || out.String() != compactOrNone(t, tc.stdout) || !strings.Contains(errText(err), tc.says) || (tc.says != "" && strings.Contains(errText(err), "\n")) {
+			if code := exitCode(err); code != tc.code || out.String() != compactOrNone(t, tc.stdout) || !strings.Contains(errText(err), tc.says) || (tc.says != "" && strings.Contains(errText(err), "\n")) {
 				t.Errorf("status --json = %d (%v), stdout %q, want %d, stdout %q and an error that says %q in 1 line", code, err, out.String(), tc.code, tc.stdout, tc.says)
 			}
 		})
@@ -345,7 +345,7 @@ func TestStatusEndsAtTheRemovedStopOnlyForARemoval(t *testing.T) {
 				if tc.removed && form.json {
 					wantOut = removedDoc
 				}
-				if code := exitCode(err, false); code != ExitFailed || out.String() != wantOut || (errText(err) == coordinator.ErrRemoved.Error()) != tc.removed {
+				if code := exitCode(err); code != ExitFailed || out.String() != wantOut || (errText(err) == coordinator.ErrRemoved.Error()) != tc.removed {
 					t.Errorf("status = %d (%v), stdout %q, want exit 1, stdout %q and the removed line only for a removal", code, err, out.String(), wantOut)
 				}
 			})

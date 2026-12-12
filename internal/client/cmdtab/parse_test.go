@@ -32,7 +32,6 @@ func fakeTable() Table {
 		{Name: "grp two", Sets: Owner, Summary: "the second", Handler: ok},
 		{Name: "wait3", Handler: exit(ExitLook, errors.New("2 items need a look. Run tilism pending."))},
 		{Name: "wait9", Handler: exit(9, nil)},
-		{Name: "tool9", ToolExit: true, Handler: exit(9, nil)},
 		{Name: "boom", Handler: func(context.Context, *Call) error { return errors.New("it broke. Try again") }},
 		{Name: "locked", Handler: exit(ExitFailed, fmt.Errorf("approve: %w", keys.ErrReadKeyLocked))},
 	}
@@ -124,7 +123,6 @@ func TestDispatchPrintsHelpAndMapsErrorsToExitCodes(t *testing.T) {
 		{"a plain error exits 1 with the tilism prefix", []string{"boom"}, ExitFailed, "", "tilism: it broke. Try again"},
 		{"a code outside 0 to 6 becomes 1", []string{"wait9"}, ExitFailed, "", ""},
 		{"a locked read key is 77 whatever code wraps it", []string{"locked"}, ExitLocked, "", "tilism key unlock"},
-		{"a tool's own codes pass through", []string{"tool9"}, 9, "", ""},
 		{"help exit-codes", []string{"help", "exit-codes"}, 0, "expired", ""},
 		{"help exit-codes lists the locked key", []string{"help", "exit-codes"}, 0, "77  this device's read key is locked", ""},
 	}

@@ -75,12 +75,6 @@ const (
 // Handler runs a command. A nil error is exit 0, and an *ExitError chooses the code.
 type Handler func(ctx context.Context, c *Call) error
 
-// Tool is an MCP tool bound to a handler of its own, never to the command's whole handler.
-type Tool struct {
-	Name    string
-	Handler Handler
-}
-
 type Entry struct {
 	Name    string
 	Sets    Set
@@ -89,11 +83,8 @@ type Entry struct {
 	Flags   []Flag
 	Output  string
 	Example string
-	MCP     *Tool
 	Hidden  bool
 	Raw     Raw
-	// ToolExit lets the handler choose any exit code, because hook returns its tool's. Other commands are held to 0 to 6.
-	ToolExit bool
 	// InCall lets a call into the app ([signer.InProcess]) run the command, which Dispatch refuses for every other one. A
 	// call has no process of its own, so mark a command only when no use of the process on its path is left that is not
 	// allowed as not reached.
@@ -236,7 +227,7 @@ func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 	if msg := strings.TrimSpace(errText(err)); msg != "" {
 		reportError(env.Stderr, runtime.GOOS, msg, env.Terminal)
 	}
-	return exitCode(err, p.entry.ToolExit)
+	return exitCode(err)
 }
 
 // callRefusal is why a call into the app ([signer.InProcess]) does not run what p holds, or nil when it runs it. A call
@@ -308,7 +299,7 @@ func (t Table) answerHelp(env Env, p *parsed) (code int, asked bool) {
 
 // exitCode is the one place that turns a handler's error into a code. A busy lock is [ExitBusy] and a locked read key is
 // [ExitLocked] whatever wraps them, so an adapter's ExitError can't hide them, and both promise that nothing was done.
-func exitCode(err error, anyCode bool) int {
+func exitCode(err error) int {
 	if err == nil {
 		return ExitDone
 	}
@@ -319,7 +310,7 @@ func exitCode(err error, anyCode bool) int {
 		return ExitLocked
 	}
 	var xe *ExitError
-	if errors.As(err, &xe) && (anyCode || slices.ContainsFunc(exitCodes(), func(c exitInfo) bool { return c.code == xe.Code })) {
+	if errors.As(err, &xe) && slices.ContainsFunc(exitCodes(), func(c exitInfo) bool { return c.code == xe.Code }) {
 		return xe.Code
 	}
 	return ExitFailed
@@ -340,16 +331,6 @@ func (e *Entry) allFlags() []Flag {
 }
 
 func say(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
-
-func (t Table) Tools() []Tool {
-	var tools []Tool
-	for _, e := range t {
-		if e.MCP != nil {
-			tools = append(tools, *e.MCP)
-		}
-	}
-	return tools
-}
 
 func (t Table) find(name string) *Entry {
 	for i := range t {

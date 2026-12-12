@@ -106,7 +106,7 @@ func TestAgentRevokeOfflineTakesTheOfflinePathAndOpensNoReadKey(t *testing.T) {
 
 func TestAHeldRevocationExits3WithItsOwnText(t *testing.T) {
 	err := lookAfterRecord(fmt.Errorf("the revocation is held here: %w", publish.ErrRecordHeld), `the agent "bot"`, "tilism publish")
-	if code := exitCode(err, false); code != ExitLook || errText(err) != "the revocation is held here: "+publish.ErrRecordHeld.Error() {
+	if code := exitCode(err); code != ExitLook || errText(err) != "the revocation is held here: "+publish.ErrRecordHeld.Error() {
 		t.Errorf("exit %d with the text %q, want exit %d and the error as it was", code, errText(err), ExitLook)
 	}
 }
@@ -143,7 +143,7 @@ func TestAgentRevokeThatFailsAfterItPostsExits3(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := lookAfterRecord(tc.err, `the agent "bot"`, `tilism agent revoke "bot" again, which posts the record again and publishes`)
-			if code := exitCode(err, false); code != tc.code {
+			if code := exitCode(err); code != tc.code {
 				t.Errorf("exit %d, want %d", code, tc.code)
 			}
 			if tc.says != "" && (!strings.Contains(errText(err), tc.says) || !strings.Contains(errText(err), "is posted")) {
@@ -172,7 +172,7 @@ func TestKeyRevokeThatFailsAfterItPostsExits3(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := lookAfterRecord(tc.err, `the key "laptop"`, keyRevokeNext("laptop", tc.err))
-			if code := exitCode(err, false); code != tc.code {
+			if code := exitCode(err); code != tc.code {
 				t.Errorf("exit %d, want %d", code, tc.code)
 			}
 			if tc.says != "" && (!strings.Contains(errText(err), tc.says) || !strings.Contains(errText(err), "is posted")) {

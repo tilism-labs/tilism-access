@@ -99,7 +99,7 @@ func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 			var out, errOut bytes.Buffer
 			c := statusCall(t, machine.Stored{machine.Owner: machine.Done}, &out, &errOut)
 			err := statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, tc.err })
-			if code := exitCode(err, false); code != tc.code || out.String() != tc.want {
+			if code := exitCode(err); code != tc.code || out.String() != tc.want {
 				t.Errorf("status = %d (%v), stdout %q, want %d and stdout %q", code, err, out.String(), tc.code, tc.want)
 			}
 		})

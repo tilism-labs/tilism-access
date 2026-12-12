@@ -54,7 +54,7 @@ const (
 	notePending    = "tlmaccess-apply: danger: this server's rollback is pending: sshd may still serve Tilism Access's drop-in, since its reload has not landed, and each run tries it again\n"
 	noteForeign    = "tlmaccess-apply: danger: this server's rollback is pending, since its drop-in path \"/etc/ssh/sshd_config.d/tilism.conf\" holds a file that Tilism Access did not write, " +
 		"which sshd may serve; once it is removed, run tlmaccess-apply rollback again\n"
-	noteNoReport = "tlmaccess-apply: status: this server has written no applied report yet; tilism local pull asks for one\n"
+	noteNoReport = "tlmaccess-apply: status: this server has written no applied report yet; sudo tlmaccess-apply pull asks for one\n"
 	noteSessions = "tlmaccess-apply: danger: the rollback landed, and a later step of its run failed, so sessions that a revocation ends may still be running\n"
 	sealed       = `{"payload":"e30=","sig":"AA=="}` + "\n"
 	sudoWarning  = "sudo: unable to resolve host web1: Name or service not known\n"
@@ -160,7 +160,7 @@ func TestLocalStatus(t *testing.T) {
 		{name: "a pending rollback with a foreign file at the drop-in path", replies: []hostReply{{stdout: running}, {stdout: sealed, stderr: noteForeign}}, code: ExitLook,
 			stdout: []string{`holds a file that Tilism Access did not write`, `/etc/ssh/sshd_config.d/tilism.conf`}, runs: [][]string{plain, asRoot}},
 		{name: "a host with no report", replies: []hostReply{{stdout: running}, {stderr: noteNoReport, exit: 1}}, code: ExitLook,
-			stdout: []string{`"tlmaccess-apply: status: this server has written no applied report yet; tilism local pull asks for one"`}, runs: [][]string{plain, asRoot}},
+			stdout: []string{`"tlmaccess-apply: status: this server has written no applied report yet; sudo tlmaccess-apply pull asks for one"`}, runs: [][]string{plain, asRoot}},
 		{name: "a sudo that refuses leaves the liveness line and says what the rest needs", replies: []hostReply{{stdout: running}, {stderr: "sudo: a password is required\n", exit: 1}},
 			code: ExitDone, stdout: []string{"running", "The rest needs root, through sudo."}, runs: [][]string{plain, asRoot}},
 		{name: "a host with no report behind a sudo warning is still a host with no report", replies: []hostReply{{stdout: running}, {stderr: sudoWarning + noteNoReport, exit: 1}}, code: ExitLook,
@@ -197,7 +197,7 @@ func TestLocalCommandsTakeNoArgument(t *testing.T) {
 		f := &fakeServer{t: t}
 		c := &Call{Args: []string{"web1"}, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}
 		err := handler(t.Context(), c, local.Runner{Exec: f.exec, GOOS: "linux"})
-		if exitCode(err, false) != ExitUsage || len(f.argvs) != 0 || !strings.Contains(errText(err), "takes no arguments") {
+		if exitCode(err) != ExitUsage || len(f.argvs) != 0 || !strings.Contains(errText(err), "takes no arguments") {
 			t.Errorf("local %s web1 gave %v with %d runs; want a usage error and none", name, err, len(f.argvs))
 		}
 	}
@@ -226,7 +226,7 @@ func runLocal(t *testing.T, f *fakeServer, c localRun, handler func(context.Cont
 
 func assertLocal(t *testing.T, c localRun, f *fakeServer, out, errOut string, err error) {
 	t.Helper()
-	if code := exitCode(err, false); code != c.code {
+	if code := exitCode(err); code != c.code {
 		t.Errorf("exit %d (%v), want %d\nstdout: %s\nstderr: %s", code, err, c.code, out, errOut)
 	}
 	for _, want := range c.stdout {

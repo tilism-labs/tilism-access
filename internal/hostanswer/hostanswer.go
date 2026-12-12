@@ -21,7 +21,7 @@ const (
 
 	// NoReport is what root's `tlmaccess-apply status` says on a server that has written no applied report yet, which the
 	// owner's tool reads as the server it is, and not as a failure.
-	NoReport = "this server has written no applied report yet; tilism local pull asks for one"
+	NoReport = "this server has written no applied report yet; sudo tlmaccess-apply pull asks for one"
 
 	// NoKRLListing is why a host whose ssh-keygen can't list a key revocation list is refused. Apply refuses the host's access
 	// rules with it, and `tilism host add` refuses to enrol the host with it, so the owner reads 1 sentence on both sides.

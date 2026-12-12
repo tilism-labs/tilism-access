@@ -192,7 +192,7 @@ func describeClosure(c *call, m message) (*decoded, error) {
 			}
 		}
 	}
-	lines := []string{"Close your account and delete everything in it",
+	lines := []string{"Close your account at the coordination service",
 		"Your policy holds " + counted(head.Hosts.Len(), "server", "servers"),
 		"Your policy holds " + counted(head.Agents.Len(), "agent", "agents"),
 		"Your policy holds " + counted(devices, "owner device", "owner devices")}

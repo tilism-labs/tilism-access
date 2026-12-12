@@ -80,7 +80,7 @@ func consoleJSON(ctx context.Context, c *Call, run consoleRun, path string) erro
 	defer cancel()
 	lines := console.NewLines(answers, c.Stdout, time.Now)
 	res, err := run(ctx, path, lines)
-	if code := exitCode(err, false); err != nil && !lines.Printed() && (code == ExitBusy || code == ExitLocked) {
+	if code := exitCode(err); err != nil && !lines.Printed() && (code == ExitBusy || code == ExitLocked) {
 		return err
 	}
 	if err = errors.Join(err, lines.End(res, err)); err != nil {

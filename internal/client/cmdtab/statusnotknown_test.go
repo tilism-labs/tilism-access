@@ -47,7 +47,7 @@ func TestStatusEndsAtTheNotKnownStopAndErasesNothing(t *testing.T) {
 			}
 			err = statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return publish.Status{}, readErr })
 			line := "--confirm-tenant " + testAccount.Tenant
-			if code := exitCode(err, false); code != ExitFailed || out.String() != wantOut || !coordinator.NotKnown(err) || !strings.Contains(errText(err), line) {
+			if code := exitCode(err); code != ExitFailed || out.String() != wantOut || !coordinator.NotKnown(err) || !strings.Contains(errText(err), line) {
 				t.Errorf("status = %d (%v), stdout %q, want exit 1, stdout %q and the not-known line with %q", code, err, out.String(), wantOut, line)
 			}
 			if after := treeOf(t, paths.Owner); !maps.Equal(before, after) {

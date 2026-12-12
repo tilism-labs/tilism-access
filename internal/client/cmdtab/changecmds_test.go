@@ -116,7 +116,7 @@ func TestAPublishThatKeptAChangeExits4(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := waitingExit(tc.err)
-			if code := exitCode(err, false); code != tc.code || (tc.code == ExitWaiting && errText(err) != "") {
+			if code := exitCode(err); code != tc.code || (tc.code == ExitWaiting && errText(err) != "") {
 				t.Errorf("waitingExit(%v) exits %d with the message %q, want %d and no message for exit 4", tc.err, code, errText(err), tc.code)
 			}
 		})

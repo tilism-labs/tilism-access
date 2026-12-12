@@ -117,7 +117,7 @@ func enroll(ctx context.Context, e Env, args []string) error {
 	}
 	switch err := h.report(ctx, key, e.Clock()); {
 	case errors.Is(err, spool.ErrNoFetcherKey):
-		note(e, "the first applied report waits for tlmaccess-syncd to make its key; tilism local pull writes it")
+		note(e, "the first applied report waits for tlmaccess-syncd to make its key; sudo tlmaccess-apply pull writes it")
 	case errors.Is(err, errNoReissue):
 	case err != nil:
 		return fmt.Errorf("the server is enrolled, and its first applied report was not written: %w", err)
