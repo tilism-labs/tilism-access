@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 func TestCheckRootGroupsJudgesEachHostByItsOwnFamilyAndRoles(t *testing.T) {

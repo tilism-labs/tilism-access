@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 func carryRowsJudged(t *testing.T) []signerRow {

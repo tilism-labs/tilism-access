@@ -6,9 +6,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive/archivetest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var testAnchorHash = policydoc.Hash([]byte("an anchor"))

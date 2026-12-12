@@ -17,14 +17,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/cakey"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/cakey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const tenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"

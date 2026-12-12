@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (
@@ -123,7 +123,7 @@ func foundAccount(resp *ownerv1.RedeemJoinCodeResponse) *signinJoinAccount {
 // the exit of a run that stops for the app.
 func (p Publisher) signinJoinStop(acct *signinJoinAccount, stop string, line error) error {
 	if line != nil {
-		say(p.Admin.Err, "tilism: %v\n", line)
+		say(p.Admin.Err, "tlmaccess: %v\n", line)
 	}
 	if err := jsondoc.Write(p.Admin.Out, signinJoinFinishDoc{V: 1, Account: acct, Stop: stop}); err != nil {
 		return err
@@ -144,7 +144,7 @@ func takeSigninJoinRun(owner string) (run signinJoinRun, found bool, err error) 
 	}
 	defer func() { _ = f.Close() }()
 	if err := decodeStrict(io.LimitReader(f, maxSigninRunFile), &run); err != nil || run.V != signinJoinRunVersion {
-		return signinJoinRun{}, false, fmt.Errorf("the sign-in join's run file %s is not one that tilism init --join-signin --begin wrote. Move it away", path)
+		return signinJoinRun{}, false, fmt.Errorf("the sign-in join's run file %s is not one that tlmaccess init --join-signin --begin wrote. Move it away", path)
 	}
 	if err := os.Remove(path); err != nil {
 		return signinJoinRun{}, false, fmt.Errorf("the sign-in join's run file could not be removed, so its code was not redeemed: %w", err)

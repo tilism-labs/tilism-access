@@ -6,8 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // SealInfo is the HPKE info of every entry of a seal, its domain-separation label, so that no namespace or other label

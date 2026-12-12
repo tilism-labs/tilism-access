@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/cryptobyte"
 	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
 )
 
 const idLen = 8

@@ -5,22 +5,22 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // checkHandler runs only the static tier, which --offline asks for, and --dismiss ROLE CMD runs no check. The exit code is 1
 // for an error, which wins, then 3 for a warning that is not dismissed, and 0 otherwise.
 func checkHandler(_ context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("check takes no arguments. Run tilism help check for its form")}
+		return &ExitError{ExitUsage, errors.New("check takes no arguments. Run tlmaccess help check for its form")}
 	}
 	dismiss := c.Values("dismiss")
 	if len(dismiss) == 0 && !c.Has("offline") {
-		return errors.New("the preflight tier is not built yet. Run tilism check --offline for the static tier")
+		return errors.New("the preflight tier is not built yet. Run tlmaccess check --offline for the static tier")
 	}
 	paths, state, err := c.adminFor().Owner()
 	if err != nil {
@@ -61,7 +61,7 @@ func checkHandler(_ context.Context, c *Call) error {
 	if failed {
 		return &ExitError{Code: ExitFailed}
 	}
-	say(c.Stdout, "%s has no errors. tilism publish also checks it against your published policy.\n", policy.FileName)
+	say(c.Stdout, "%s has no errors. tlmaccess publish also checks it against your published policy.\n", policy.FileName)
 	if warned {
 		return &ExitError{Code: ExitLook}
 	}
@@ -73,7 +73,7 @@ func checkHandler(_ context.Context, c *Call) error {
 // for.
 func publishHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("publish takes no arguments. Run tilism help publish for its form")}
+		return &ExitError{ExitUsage, errors.New("publish takes no arguments. Run tlmaccess help publish for its form")}
 	}
 	if err := machine.PhoneRecoveryFlagsRefusal(c.Has(publishRecoveryFlags[0]) || c.Has(publishRecoveryFlags[1]), signer.InProcess(ctx)); err != nil {
 		return &ExitError{ExitUsage, err}

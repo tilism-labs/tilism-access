@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
-// RemoveRetired is `tilism state remove-retired DIR` for a directory that a --fresh-state recovery retired. A bad path is a
+// RemoveRetired is `tlmaccess state remove-retired DIR` for a directory that a --fresh-state recovery retired. A bad path is a
 // [UsageError] before anything is read and a held lock is [localstate.ErrBusy], and under the locks dir is touched only through
 // 1 opened root, so a link put at its path is never deleted. Its keys outside dir are ended first, and a failure there deletes
 // nothing.
@@ -61,7 +61,7 @@ func (p Publisher) RemoveRetired(ctx context.Context, dir string) error {
 	})
 }
 
-// checkRetiredPath holds dir to the path rule of `tilism state remove-retired` and returns it cleaned: an absolute path that
+// checkRetiredPath holds dir to the path rule of `tlmaccess state remove-retired` and returns it cleaned: an absolute path that
 // names a directory that status lists beside owner. It judges the paths' text alone, so it follows no link.
 func checkRetiredPath(owner, dir string) (string, error) {
 	if !filepath.IsAbs(dir) {

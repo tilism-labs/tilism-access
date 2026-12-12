@@ -7,12 +7,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestAKeepThatFailedLeavesEachJudgedHostUnableToBeChecked(t *testing.T) {

@@ -10,17 +10,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 type review struct {

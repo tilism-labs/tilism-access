@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	approverv1 "github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (x *ReportRequest) Validate() error {

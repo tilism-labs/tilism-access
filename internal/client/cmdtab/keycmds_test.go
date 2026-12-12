@@ -18,13 +18,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func publicKeyLine(t *testing.T) string {
@@ -188,8 +188,8 @@ func TestKeyUnlockExitCodes(t *testing.T) {
 		says         string
 	}{
 		{name: "an argument", args: []string{"key", "unlock", "mac"}, code: ExitUsage, says: "key unlock takes no arguments"},
-		{name: "no way to ask", args: []string{"key", "unlock"}, code: ExitLocked, says: "tilism key unlock"},
-		{name: "no way to ask with --json", args: []string{"key", "unlock", "--json"}, code: ExitLocked, says: "tilism key unlock"},
+		{name: "no way to ask", args: []string{"key", "unlock"}, code: ExitLocked, says: "tlmaccess key unlock"},
+		{name: "no way to ask with --json", args: []string{"key", "unlock", "--json"}, code: ExitLocked, says: "tlmaccess key unlock"},
 		{name: "a cancelled askpass with --json is a stop", args: []string{"key", "unlock", "--json"}, askpassFails: true, code: ExitLook,
 			stdout: `{"v":1,"outcome":null,"until":null,"stop":"cancelled"}` + "\n", says: "askpass program that failed"},
 	}
@@ -249,11 +249,11 @@ func TestKeyListJSONOnAMachineWithNoKeysPrintsTheNotSetUpExample(t *testing.T) {
 	if code := Dispatch(t.Context(), Commands(), env, []string{"key", "list", "--json"}); code != ExitDone {
 		t.Fatalf("key list --json exited %d, stderr %q", code, errOut.String())
 	}
-	examples := jsondoctest.Examples(t, "`tilism key list --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess key list --json`")
 	if len(examples) != 2 {
 		t.Fatalf("the key list --json section holds %d json examples, want the full one and the not-set-up one", len(examples))
 	}
 	if out.String() != examples[1] || errOut.Len() != 0 {
-		t.Errorf("key list --json printed %q with stderr %q, want the second example of cmd/tilism/JSON.md, %q, and no stderr", out.String(), errOut.String(), examples[1])
+		t.Errorf("key list --json printed %q with stderr %q, want the second example of cmd/tlmaccess/JSON.md, %q, and no stderr", out.String(), errOut.String(), examples[1])
 	}
 }

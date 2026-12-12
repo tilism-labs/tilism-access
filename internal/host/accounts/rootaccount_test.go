@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 func TestTheRootAccountRefusalIsWhatPlanWouldRefuseOfTheAccount(t *testing.T) {

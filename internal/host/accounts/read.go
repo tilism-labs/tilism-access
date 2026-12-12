@@ -10,25 +10,25 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // homeBase is where useradd and pw put a new account's home unless the host's own defaults say otherwise, so a host
 // that moved it is not covered by ErrHomeExists.
 const homeBase = "home"
 
-// Record is what tilism remembers about earlier runs, kept by the caller. plan never reads a file for it.
+// Record is what tlmaccess remembers about earlier runs, kept by the caller. plan never reads a file for it.
 type Record struct {
 	// Applied is the (account, group) pairs of the applied grants document. A pair in it is never refused again, so a
 	// group that joins the root-group table later cannot make the host refuse its own applied state.
 	Applied []rootgroups.Pair `bundle:"applied,omitempty"`
-	// Ours is the memberships that tilism added to an account. Only these are ever taken back: a membership the account
-	// had before, or got by hand, is not tilism's to remove.
+	// Ours is the memberships that tlmaccess added to an account. Only these are ever taken back: a membership the account
+	// had before, or got by hand, is not tlmaccess's to remove.
 	Ours []rootgroups.Pair `bundle:"ours,omitempty"`
-	// Created is the accounts that tilism made. The caller adds an account to it before the step that creates it runs, so
-	// that a crash never leaves an account that tilism made and the record does not name.
+	// Created is the accounts that tlmaccess made. The caller adds an account to it before the step that creates it runs, so
+	// that a crash never leaves an account that tlmaccess made and the record does not name.
 	Created []string `bundle:"created,omitempty"`
 }
 

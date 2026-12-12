@@ -11,7 +11,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
 )
 
 const (

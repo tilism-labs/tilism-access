@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type recoveryKeys struct {

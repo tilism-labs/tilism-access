@@ -15,16 +15,16 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type deviceChain struct {
@@ -373,8 +373,8 @@ func TestAServiceRefusalIsPrintedOnlyAfterWaitS(t *testing.T) {
 	if doc := w.doc(t); doc.Retry == nil || *doc.Retry != RetryService || w.paused != 2*time.Second {
 		t.Errorf("the rerun waited %v and printed %s, want 2s and follow with retry service", w.paused, w.out.String())
 	}
-	if n := strings.Count(stderr.String(), "tilism: "); n != 1 {
-		t.Errorf("stderr holds %d tilism: lines, want 1", n)
+	if n := strings.Count(stderr.String(), "tlmaccess: "); n != 1 {
+		t.Errorf("stderr holds %d tlmaccess: lines, want 1", n)
 	}
 }
 
@@ -391,7 +391,7 @@ func TestAfterTheWaitEndsARetryableRefusalIsExpired(t *testing.T) {
 	if doc := w.doc(t); doc.End == nil || *doc.End != endExpired || !doc.JoinSent || doc.Retry != nil {
 		t.Errorf("the rerun printed %s, want the end expired with join_sent true", w.out.String())
 	}
-	if !strings.HasPrefix(stderr.String(), "tilism: ") {
+	if !strings.HasPrefix(stderr.String(), "tlmaccess: ") {
 		t.Errorf("stderr holds %q, want the refusal's reason", stderr.String())
 	}
 }

@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/signer/verifycode"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const verifyNamespace = "tlmaccess-test"

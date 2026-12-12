@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // ConfigOfSize is the densest canonical config file of exactly size bytes that holds to every cap of its tags, so that only the

@@ -29,7 +29,7 @@ func TestOwnerJourneyStopsAPassphraseThatIsAskedAgainAndAgain(t *testing.T) {
 		t.Skip("the journey's pseudo-terminal is made on Linux only")
 	}
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "tilism")
+	bin := filepath.Join(dir, "tlmaccess")
 	script := "#!/bin/sh\nwhile :; do printf '" + promptOwnerKey + "'; read p; done\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil { //nolint:gosec // G306: the script must be executable
 		t.Fatal(err)

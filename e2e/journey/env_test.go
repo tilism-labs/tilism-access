@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
 )
 
 func TestNewTilismRefusesAFakeInTheTestProcess(t *testing.T) {

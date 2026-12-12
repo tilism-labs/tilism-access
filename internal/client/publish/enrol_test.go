@@ -15,17 +15,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const enrolFile = "hosts: {web1: {}}\nroutine_sync_hours: 24\n"

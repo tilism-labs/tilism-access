@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func swap(t *testing.T, old, new string) []byte {

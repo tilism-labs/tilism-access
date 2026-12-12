@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
 )
 
 // LoadTPM loads the TPM key whose blob is at path, a file that passes [ReadPrivateFile] as the user uid's. A missing file is

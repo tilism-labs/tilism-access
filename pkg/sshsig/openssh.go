@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/capped"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
 )
 
 const (

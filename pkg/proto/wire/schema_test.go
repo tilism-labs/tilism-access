@@ -8,14 +8,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 
 	// Every service package is imported, so that the walkers below see its descriptors.
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	_ "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	_ "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	_ "github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1"
+	_ "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	_ "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
+	_ "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // zeroOK lists the numeric, boolean and enum fields without presence, with the reason that absent and zero mean the

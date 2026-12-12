@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const routineOnWeb1 = "{who: bot, as: deploy, on: web1}"

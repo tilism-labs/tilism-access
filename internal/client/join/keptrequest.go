@@ -10,8 +10,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // keptSuffix ends the name of a kept request, `<request_id>.kept`, which no pin, count, answer, way mark or record has.

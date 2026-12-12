@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 const (

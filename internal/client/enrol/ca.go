@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 var (
 	ErrCARefused  = errors.New("enrol: the server refused to remove the CA")
 	ErrCAPlatform = fmt.Errorf("%w: it is not Linux with systemd and tlmaccess-ca", ErrCARefused)
-	// ErrCAUserTaken is an account that is called tlmaccess-ca and that tilism did not make, which it never deletes.
+	// ErrCAUserTaken is an account that is called tlmaccess-ca and that tlmaccess did not make, which it never deletes.
 	ErrCAUserTaken = fmt.Errorf("%w: it has an account called tlmaccess-ca that is not a service account", ErrCARefused)
 )
 
@@ -82,9 +82,9 @@ func caRefusal(mode caMode, status int, server string) (advice string, refusal e
 	case mode == caInstalled:
 		return "", nil
 	case status == 4 || status == 127:
-		return fmt.Sprintf("Nothing was removed on %[1]s, because a CA runs only on a server that has Linux with systemd and the host release that carries tlmaccess-ca, and Tilism Access can't remove one from any other. If your policy names %[1]s as your routine CA and you think its key was stolen, run tilism ca host on another server now, because your servers trust the old key until a new CA is published", server), ErrCAPlatform
+		return fmt.Sprintf("Nothing was removed on %[1]s, because a CA runs only on a server that has Linux with systemd and the host release that carries tlmaccess-ca, and Tilism Access can't remove one from any other. If your policy names %[1]s as your routine CA and you think its key was stolen, run tlmaccess ca host on another server now, because your servers trust the old key until a new CA is published", server), ErrCAPlatform
 	case status == 5:
-		return fmt.Sprintf("Nothing was removed on %[1]s, because Tilism Access never deletes an account that it did not make. Rename or remove that account on %[1]s, and run tilism ca uninstall %[1]s again", server), ErrCAUserTaken
+		return fmt.Sprintf("Nothing was removed on %[1]s, because Tilism Access never deletes an account that it did not make. Rename or remove that account on %[1]s, and run tlmaccess ca uninstall %[1]s again", server), ErrCAUserTaken
 	}
 	return "", nil
 }

@@ -10,14 +10,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // UploadKeyDoc sends doc, signed as sig, to s as the owner of tenant and returns the record to keep only for a `STORED` or

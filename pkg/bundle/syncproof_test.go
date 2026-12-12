@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 func baseSyncProof() SyncProof {

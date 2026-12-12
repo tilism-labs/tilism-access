@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
 )
 
 //go:embed qemu.Dockerfile

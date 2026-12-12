@@ -1,6 +1,6 @@
 package approver
 
-import "github.com/tilism-labs/tilism-access/internal/delegatecheck"
+import "github.com/tilism-labs/tlmaccess/internal/delegatecheck"
 
 type (
 	Check      = delegatecheck.Check

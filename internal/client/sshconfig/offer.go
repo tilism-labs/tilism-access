@@ -10,15 +10,15 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // Result is how an [Offer] ended. The zero value is none of them, so a caller that tests for a result never takes an
 // error's missing result for one.
 type Result int
 
-// ResultManual covers every case in which tilism did not edit the file and printed the 2 lines for the owner to add.
+// ResultManual covers every case in which tlmaccess did not edit the file and printed the 2 lines for the owner to add.
 const (
 	ResultPresent Result = iota + 1
 	ResultAdded
@@ -33,10 +33,10 @@ const backupSuffix = ".tilism-backup"
 
 type OfferInput struct {
 	// Home is the home directory that the password database gives, which is where ssh reads ~/.ssh/config, and EnvHome is
-	// $HOME. When they differ, tilism might edit a file that ssh never reads.
+	// $HOME. When they differ, tlmaccess might edit a file that ssh never reads.
 	Home, EnvHome string
 	State         string
-	// Uid is the user that runs tilism, whose own files the offer edits and no one else's.
+	// Uid is the user that runs tlmaccess, whose own files the offer edits and no one else's.
 	Uid      int
 	Terminal bool
 	// Ask writes question, reads a yes or a no and returns it. An end of input is a no.

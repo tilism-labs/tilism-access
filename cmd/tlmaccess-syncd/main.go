@@ -12,9 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/syncd"
-	"github.com/tilism-labs/tilism-access/internal/version"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/syncd"
+	"github.com/tilism-labs/tlmaccess/internal/version"
 )
 
 const (

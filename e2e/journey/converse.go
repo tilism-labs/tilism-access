@@ -34,7 +34,7 @@ func Watch(text string, see func(seen []byte) error) Rule {
 	}}
 }
 
-// Converse runs tilism with args and answers its prompts by rules, as often as each appears, until the process ends. A prompt
+// Converse runs tlmaccess with args and answers its prompts by rules, as often as each appears, until the process ends. A prompt
 // that no rule knows is an error once the output has been silent after it for [promptIdle]. Where 2 prompts start at the same
 // place the first rule wins, so a longer prompt goes before its own prefix.
 func (t *Tilism) Converse(ctx context.Context, rules []Rule, args ...string) (Result, error) {

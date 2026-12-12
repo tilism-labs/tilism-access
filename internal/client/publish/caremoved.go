@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const caRemovedDir = "ca-removed"
@@ -28,9 +28,9 @@ const (
 	maxCARemovedKey  = 4 << 10
 )
 
-// ErrCARemoved is a report whose routine CA key or relay key is a key of the server's removal mark: `tilism ca uninstall`
+// ErrCARemoved is a report whose routine CA key or relay key is a key of the server's removal mark: `tlmaccess ca uninstall`
 // deleted that pair, and naming it again would put a key that was thought stolen back into the policy.
-var ErrCARemoved = errors.New("publish: the server's report names a routine CA key that tilism ca uninstall removed")
+var ErrCARemoved = errors.New("publish: the server's report names a routine CA key that tlmaccess ca uninstall removed")
 
 // caRemovedPath requires that server has passed [checkHostName] first, so it names 1 directory.
 func caRemovedPath(owner, server string) string { return filepath.Join(owner, caRemovedDir, server) }

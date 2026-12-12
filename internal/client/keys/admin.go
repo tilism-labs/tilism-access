@@ -13,13 +13,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // keyCheckNamespace is the SSHSIG namespace of a key check. Only the tool that makes a check reads its signature.
@@ -27,7 +27,7 @@ const keyCheckNamespace = "tlmaccess-key-check"
 
 const checkMessagePrefix = keyCheckNamespace + "\n"
 
-var errNoKeys = errors.New("this machine has no admin keys. To make it an owner device, run: tilism mode add owner")
+var errNoKeys = errors.New("this machine has no admin keys. To make it an owner device, run: tlmaccess mode add owner")
 
 // Admin is what the key commands and the owner setup work on. A command copies the Admin that [New] returns and fills
 // in the fields that belong to that command.
@@ -136,7 +136,7 @@ func (a Admin) openAsking(ctx context.Context, k Key, ask signer.Ask) (*gate.Gat
 	return g.WithConfig(k.Signer), pub, nil
 }
 
-var errNoSigner = errors.New("none of this device's admin keys can sign here: the others are another device's, or one that is being revoked, or a key that waits for your next publish and can't sign it. Run tilism mode add owner on a device that holds a key")
+var errNoSigner = errors.New("none of this device's admin keys can sign here: the others are another device's, or one that is being revoked, or a key that waits for your next publish and can't sign it. Run tlmaccess mode add owner on a device that holds a key")
 
 // SigningGate opens the gate over the first admin key that this device holds a signer for, that is not [Key.Staged] and not
 // being revoked, and only when there is none the recovery key. A staged key is in no published policy, so a policy it signs is

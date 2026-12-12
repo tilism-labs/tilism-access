@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/tty/ttytest"
+	"github.com/tilism-labs/tlmaccess/internal/tty/ttytest"
 )
 
 func TestTerminalAtIsTrueOnlyForAFileThatIsATerminal(t *testing.T) {

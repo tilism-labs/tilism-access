@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func hostedDoc(key int) policydoc.Doc {

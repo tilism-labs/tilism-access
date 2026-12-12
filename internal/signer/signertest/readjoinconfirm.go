@@ -9,14 +9,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // ConfirmEnv is the confirmation code that the owner gives the helper in `read-join-confirm`, for a test that stands in for
 // the owner; empty is an owner who cancels. A real helper never takes the code from its environment, an argument, a file or
-// stdin, because `tilism` names all of them.
+// stdin, because `tlmaccess` names all of them.
 const ConfirmEnv = "TILISM_SIGNERTEST_CONFIRM"
 
 const (
@@ -28,7 +28,7 @@ const (
 
 // readJoinConfirm is `read-join-confirm` with [ConfirmEnv] in place of the owner's surface, and without a state directory it
 // answers `unknown command`, as does [FaultTerminalOnly]. It computes no `confirm` and answers the owner's code as it is, so
-// a test of a differing code tests what `tilism` does with an answer that is not its own `confirm`.
+// a test of a differing code tests what `tlmaccess` does with an answer that is not its own `confirm`.
 func readJoinConfirm(fault string, in io.Reader, out, errw io.Writer) int {
 	st := stateFromEnv()
 	if st == "" || fault == FaultTerminalOnly {

@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
 )
 
 func TestAnUninstallWhileApplyHoldsItsLockRunsOnlyAsApplysOwnChild(t *testing.T) {

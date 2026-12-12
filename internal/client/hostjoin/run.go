@@ -15,17 +15,17 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/cpace"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/cpace"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 var (
@@ -101,7 +101,7 @@ type Owner interface {
 	EnrolVersion(ctx context.Context, head policydoc.Doc, server string) (uint64, error)
 }
 
-// Run is 1 run of `tilism host join`. Now is the device's clock.
+// Run is 1 run of `tlmaccess host join`. Now is the device's clock.
 type Run struct {
 	Owner       Owner
 	Coordinator Coordinator

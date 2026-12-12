@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/cmd"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/host/cmd"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 const etcDir = "/etc/tilism-access"

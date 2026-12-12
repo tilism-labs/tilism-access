@@ -13,15 +13,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var (

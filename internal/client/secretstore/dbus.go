@@ -11,7 +11,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/tilism-labs/tilism-access/internal/client/unixpeer"
+	"github.com/tilism-labs/tlmaccess/internal/client/unixpeer"
 )
 
 const (

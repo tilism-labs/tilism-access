@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/approve"
+	"github.com/tilism-labs/tlmaccess/internal/client/approve"
 )
 
-// approveHandler is `tilism approve`: a request's ID (r-…), and with --json an owner change's (o-…). A change's (c-…)
+// approveHandler is `tlmaccess approve`: a request's ID (r-…), and with --json an owner change's (o-…). A change's (c-…)
 // is a usage error.
 func approveHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("approve takes 1 ID, r- or o- and 32 hex digits. Run tilism help approve for its form")}
+		return &ExitError{ExitUsage, errors.New("approve takes 1 ID, r- or o- and 32 hex digits. Run tlmaccess help approve for its form")}
 	}
 	if isOwnerChangeID(c.Args[0]) {
 		return approveOwnerChangeHandler(ctx, c)
@@ -35,18 +35,18 @@ func approveExit(err error) error {
 	return err
 }
 
-// pendingHandler is `tilism pending`, whose --request ID and --no-follow come together and only with --json. Every other use
+// pendingHandler is `tlmaccess pending`, whose --request ID and --no-follow come together and only with --json. Every other use
 // of them is a usage error, before the lock is taken.
 func pendingHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("pending takes no arguments. Run tilism help pending for its form")}
+		return &ExitError{ExitUsage, errors.New("pending takes no arguments. Run tlmaccess help pending for its form")}
 	}
 	asked, noFollow := c.Values("request"), c.Has("no-follow")
 	if len(asked) == 0 && !noFollow {
 		return approve.Approver{Admin: c.adminFor(), JSON: c.Has("json")}.Pending(ctx)
 	}
 	if len(asked) == 0 || !noFollow || !c.Has("json") {
-		return &ExitError{ExitUsage, errors.New("pending takes --request ID and --no-follow together, with --json, and each only with the others. Run tilism help pending for its form")}
+		return &ExitError{ExitUsage, errors.New("pending takes --request ID and --no-follow together, with --json, and each only with the others. Run tlmaccess help pending for its form")}
 	}
 	id, err := approve.ParseID(asked[0])
 	if err != nil {
@@ -55,11 +55,11 @@ func pendingHandler(ctx context.Context, c *Call) error {
 	return approve.Approver{Admin: c.adminFor(), JSON: true}.PendingNoFollow(ctx, id)
 }
 
-// denyHandler is `tilism deny`: a request's ID (r-…), and with --json an owner change's (o-…). A change's ID (c-…) is
-// `tilism change cancel`, which takes no note.
+// denyHandler is `tlmaccess deny`: a request's ID (r-…), and with --json an owner change's (o-…). A change's ID (c-…) is
+// `tlmaccess change cancel`, which takes no note.
 func denyHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("deny takes 1 ID, r- or o- and 32 hex digits. Run tilism help deny for its form")}
+		return &ExitError{ExitUsage, errors.New("deny takes 1 ID, r- or o- and 32 hex digits. Run tlmaccess help deny for its form")}
 	}
 	if isOwnerChangeID(c.Args[0]) {
 		return denyOwnerChangeHandler(ctx, c)
@@ -70,7 +70,7 @@ func denyHandler(ctx context.Context, c *Call) error {
 	id, err := approve.ParseID(c.Args[0])
 	switch {
 	case errors.Is(err, approve.ErrChangeID) && len(c.Values("note")) > 0:
-		return &ExitError{ExitUsage, errors.New("denying a change (c-…) is tilism change cancel, which takes no note")}
+		return &ExitError{ExitUsage, errors.New("denying a change (c-…) is tlmaccess change cancel, which takes no note")}
 	case errors.Is(err, approve.ErrChangeID):
 		return c.handOff(ctx, "change cancel")
 	case err != nil:

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/journey"
+	"github.com/tilism-labs/tlmaccess/e2e/journey"
 )
 
 func TestOwnerJourneyFailuresDoNotPrintTheRecoveryPassphrase(t *testing.T) {
@@ -49,7 +49,7 @@ func TestOwnerJourneyFailuresDoNotPrintTheRecoveryPassphrase(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := filepath.Join(dir, "tilism")
+			bin := filepath.Join(dir, "tlmaccess")
 			if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+notice+c.after), 0o755); err != nil { //nolint:gosec // G306: the script must be executable
 				t.Fatal(err)
 			}

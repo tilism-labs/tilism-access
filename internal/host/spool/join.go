@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 // JoinHandleName and JoinAnswerName are the 2 inbox files of a server join, which no drain pass reads. A pass skips only

@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/signin"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/signin"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 const signinJSONVersion = 1

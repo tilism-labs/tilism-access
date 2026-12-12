@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/approve"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/approve"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func busyAdmin(getenv func(string) string) keys.Admin {
@@ -43,7 +43,7 @@ func TestDenyAndPendingReadTheirArguments(t *testing.T) {
 	}{
 		{"deny with no ID", []string{"deny"}, ExitUsage, "deny takes 1 ID", false},
 		{"deny of a change reaches the keys, as change cancel does", []string{"deny", "c-" + strings.Repeat("ab", 16)}, ExitFailed, "this machine has no admin keys", false},
-		{"deny of a change with a note", []string{"deny", "c-" + strings.Repeat("ab", 16), "--note", "no"}, ExitUsage, "tilism change cancel, which takes no note", false},
+		{"deny of a change with a note", []string{"deny", "c-" + strings.Repeat("ab", 16), "--note", "no"}, ExitUsage, "tlmaccess change cancel, which takes no note", false},
 		{"deny with a note", []string{"deny", id, "--note", "no"}, ExitFailed, "this machine has no admin keys", false},
 		{"pending with an argument", []string{"pending", id}, ExitUsage, "pending takes no arguments", false},
 		{"pending", []string{"pending"}, ExitFailed, "this machine has no admin keys", false},

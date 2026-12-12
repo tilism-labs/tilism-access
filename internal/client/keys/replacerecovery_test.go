@@ -10,15 +10,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
 )
 
 const newRecoveryPrefix = "another "
 
-// initNoHelpers runs `tilism init owner` with the flags in extra as the app runs it, with helper commands that name no program,
+// initNoHelpers runs `tlmaccess init owner` with the flags in extra as the app runs it, with helper commands that name no program,
 // so a form that runs either helper fails.
 func (w *world) initNoHelpers(t *testing.T, label, pubFile string, extra ...string) error {
 	t.Helper()
@@ -81,7 +81,7 @@ func TestInitOwnerReplaceRecoveryKeysMatchesJSONMd(t *testing.T) {
 			t.Fatalf("%s = %v, want the setup to wait for the account token", run.name, err)
 		}
 		if got := w.out.String(); got != replacement {
-			t.Errorf("%s printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", run.name, got, replacement)
+			t.Errorf("%s printed\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", run.name, got, replacement)
 		}
 		if wrote := !unwritten(statBefore, fileStat(t, stateFile)); wrote != run.writes {
 			t.Errorf("%s wrote state.json: %t, want %t", run.name, wrote, run.writes)

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegatekey"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // delegateKeysName holds the host's delegate keys as the TPM's wrapped blobs. Only a blob loads a key, so removing the file

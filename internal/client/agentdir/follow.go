@@ -10,13 +10,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -37,7 +37,7 @@ const (
 // that anything is broken.
 var ErrNotInHead = errors.New("agentdir: the owner's policy holds no agent with this agent's key. The owner has not approved this agent yet, or has revoked it")
 
-var errNoService = errors.New("agentdir: agent.json names no tenant and coordination service yet, so there is no policy to follow. Run tilism init agent")
+var errNoService = errors.New("agentdir: agent.json names no tenant and coordination service yet, so there is no policy to follow. Run tlmaccess init agent")
 
 // Follow brings the agent's follower to the newest head of its owner's policy and returns it verified. The caller holds the
 // agent lock, or the ensure lock for `ensure`, and a race lost to [followerstore.Store.Save]'s compare is retried once from the

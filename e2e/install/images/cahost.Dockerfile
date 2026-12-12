@@ -1,5 +1,5 @@
-# A Debian 13 server under systemd for `tilism ca host`, which refuses any host that does not run systemd. It has what a server
-# that `tilism host add` installs on has before the install: sudo, and an account that uses it without a password, which is how
+# A Debian 13 server under systemd for `tlmaccess ca host`, which refuses any host that does not run systemd. It has what a server
+# that `tlmaccess host add` installs on has before the install: sudo, and an account that uses it without a password, which is how
 # the owner's ssh gets root (the same account as hostadd.Dockerfile makes, with the same "*" password field and the same .ssh
 # directory of root's, where the test puts authorized_keys). The base, the snapshot and the OpenSSH version are those of
 # testvectors/gen/images/debian-13.Dockerfile. It builds from the distribution's image and not from sysvinit.Dockerfile, whose init is

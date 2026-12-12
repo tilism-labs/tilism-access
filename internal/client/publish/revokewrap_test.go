@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeedsIt(t *testing.T) {
@@ -30,7 +30,7 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 		{"the owner confirms the publish", func(*testing.T, *revokeWorld) {}, "y\n", "", false, false, false},
 		{"the owner refuses the publish", func(t *testing.T, w *revokeWorld) { w.helper.withoutBatches(t) }, "n\n", "restored", true, true, false},
 		{"the upload fails after the pair is signed", func(_ *testing.T, w *revokeWorld) { w.co.downPublish.Store(true) }, "y\n",
-			"tilism publish, which sends the saved pair, or says how to drop it with tilism change cancel", false, true, true},
+			"tlmaccess publish, which sends the saved pair, or says how to drop it with tlmaccess change cancel", false, true, true},
 		{"the head moves after an earlier publish kept its pair", func(t *testing.T, w *revokeWorld) {
 			w.writePolicy(t, strings.Replace(w.original, "  deploy: {account: deploy}\n", "  deploy: {account: deploy}\n  ops: {account: ops}\n", 1))
 			w.co.downPublish.Store(true)
@@ -41,7 +41,7 @@ func TestAnAgentRevocationThatIsNotPublishedLeavesPolicyYAMLAsTheNextPublishNeed
 			w.co.downPublish.Store(false)
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
 			w.writePolicy(t, w.original)
-		}, "y\n", "or says how to drop it with tilism change cancel when it can't be sent", false, true, true},
+		}, "y\n", "or says how to drop it with tlmaccess change cancel when it can't be sent", false, true, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

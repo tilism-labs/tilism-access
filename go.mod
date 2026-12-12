@@ -1,4 +1,4 @@
-module github.com/tilism-labs/tilism-access
+module github.com/tilism-labs/tlmaccess
 
 go 1.27.0
 

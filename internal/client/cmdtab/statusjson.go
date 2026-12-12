@@ -6,16 +6,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // statusVersion is the `v` of `status --json`. A change to a key, a type or a meaning of it is the next version.
@@ -176,7 +176,7 @@ type statusAccount struct {
 	Pin     string `json:"pin"`
 }
 
-// statusKept: ID is what `tilism change cancel` takes. Refused is nil for a pair that no refusal has reached.
+// statusKept: ID is what `tlmaccess change cancel` takes. Refused is nil for a pair that no refusal has reached.
 type statusKept struct {
 	ID      string  `json:"id"`
 	Version uint64  `json:"version"`

@@ -11,11 +11,11 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck/delegatechecktest"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck/delegatechecktest"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
 )
 
 func TestMain(m *testing.M) {

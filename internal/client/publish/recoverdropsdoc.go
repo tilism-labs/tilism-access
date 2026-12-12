@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // dropsFacts is the structured part of the drops object that the owner reads before the yes, which `key revoke --json`

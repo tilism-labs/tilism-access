@@ -3,9 +3,9 @@ package readauth
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // SignInMethodNamespace is the SSHSIG namespace of a sign-in method change document. Nothing else is signed in it, so

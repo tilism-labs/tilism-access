@@ -6,7 +6,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 // withholdAfter is how long past the first applied report that named a login report the device waits for it before it lists it

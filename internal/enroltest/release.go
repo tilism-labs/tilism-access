@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func ReleaseFiles(t release.Target) map[string]string {

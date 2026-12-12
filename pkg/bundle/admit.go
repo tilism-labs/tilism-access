@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // Record is a revocation record that [Admit] accepted: for this tenant and server, signed by the role it names,

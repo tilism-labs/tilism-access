@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/scan/scantest"
+	"github.com/tilism-labs/tlmaccess/internal/client/scan/scantest"
 )
 
 const smallHost = "=== meta hostname\n 77 65 62 31 0a\n=== end\n"

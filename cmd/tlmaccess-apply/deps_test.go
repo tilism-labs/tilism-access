@@ -3,17 +3,17 @@ package main
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/nonettest"
+	"github.com/tilism-labs/tlmaccess/internal/nonettest"
 )
 
 // tlmaccess-apply runs as root and must not be able to reach the network, so the binary, and every package that it
 // links, depends on no network client package.
 func TestTheBinaryImportsNoNetworkClientPackage(t *testing.T) {
-	nonettest.NoNetworkClientImports(t, "github.com/tilism-labs/tilism-access/cmd/tlmaccess-apply")
+	nonettest.NoNetworkClientImports(t, "github.com/tilism-labs/tlmaccess/cmd/tlmaccess-apply")
 }
 
 func TestTheBinaryLinksNothingOfTheOwnersToolAndNoDBusOrVarlinkClient(t *testing.T) {
-	nonettest.NoDependencyOn(t, "github.com/tilism-labs/tilism-access/cmd/tlmaccess-apply", "github.com/tilism-labs/tilism-access/internal/client",
+	nonettest.NoDependencyOn(t, "github.com/tilism-labs/tlmaccess/cmd/tlmaccess-apply", "github.com/tilism-labs/tlmaccess/internal/client",
 		"github.com/godbus", "github.com/coreos/go-systemd/dbus", "github.com/coreos/go-systemd/v22/dbus", "github.com/varlink")
 }
 

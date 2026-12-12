@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 func goodWords() []string {

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/lockout"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
 )
 
 // refusals are the errors that name a document refused before its swap: the lockout checks' 3 refusals and `sshd -t` exiting

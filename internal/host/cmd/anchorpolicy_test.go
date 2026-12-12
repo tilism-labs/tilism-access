@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var (

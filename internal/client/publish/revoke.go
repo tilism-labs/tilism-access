@@ -14,21 +14,21 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // errCapRefused is the coordination service's REFUSAL_CAP for a record: a limit that it keeps for the record is full, in
@@ -42,12 +42,12 @@ const maxRequestPages = 20
 var ErrSkippedUntilQuorum = errors.New("publish: the record is stored, and hosts skip its entry until a quorum signs it")
 
 // ErrPairWaits is wrapped by the error of a command that edits policy.yaml and publishes when its publish fails and a signed
-// pair is kept. policy.yaml then stays as edited, and the next step is tilism publish, never the command again.
+// pair is kept. policy.yaml then stays as edited, and the next step is tlmaccess publish, never the command again.
 var ErrPairWaits = errors.New("the signed policy may be saved as a signed pair")
 
 // SavedPairNext is the next step that the owner is told of a signed pair that a publish left kept. It is the 1 text of
 // every message that follows a failed agent revoke.
-const SavedPairNext = "tilism publish, which sends the saved pair, or says how to drop it with tilism change cancel when it can't be sent"
+const SavedPairNext = "tlmaccess publish, which sends the saved pair, or says how to drop it with tlmaccess change cancel when it can't be sent"
 
 // revocation is 1 run of a revoke command. An offline run has no service and no read key, and its head is the one that this
 // device stored.
@@ -130,7 +130,7 @@ func (p Publisher) openStoredRevocation(ctx context.Context, paths localstate.Pa
 }
 
 // ErrRecordHeld is a revocation that this device signed and holds, and that the coordination service has no verdict on.
-// `tilism host push` sends the record to the servers, and the next publish posts it. It is no failure and it is not done,
+// `tlmaccess host push` sends the record to the servers, and the next publish posts it. It is no failure and it is not done,
 // so the command ends in exit 3.
 var ErrRecordHeld = errors.New("publish: the revocation is held on this device")
 
@@ -145,7 +145,7 @@ func (h *heldRecord) Error() string {
 	if h.cause != nil {
 		text += fmt.Sprintf(" (%v)", h.cause)
 	}
-	return text + ". tilism host push delivers it to your servers now, and tilism publish sends it to the coordination service once it is back, then takes the agent out of the policy. " + h.tail
+	return text + ". tlmaccess host push delivers it to your servers now, and tlmaccess publish sends it to the coordination service once it is back, then takes the agent out of the policy. " + h.tail
 }
 
 func (h *heldRecord) Is(target error) bool { return target == ErrRecordHeld }
@@ -153,7 +153,7 @@ func (h *heldRecord) Is(target error) bool { return target == ErrRecordHeld }
 type notSent struct{ err error }
 
 func (n *notSent) Error() string {
-	return "the record is held on this device for tilism host push and the next tilism publish, and could not be sent to the coordination service: " + n.err.Error()
+	return "the record is held on this device for tlmaccess host push and the next tlmaccess publish, and could not be sent to the coordination service: " + n.err.Error()
 }
 
 func (n *notSent) Unwrap() error { return n.err }
@@ -161,10 +161,10 @@ func (n *notSent) Unwrap() error { return n.err }
 func (n *notSent) Is(target error) bool { return target == ErrRecordHeld }
 
 func offlineHint(name string) string {
-	return fmt.Sprintf("With the coordination service down, tilism agent revoke %s --offline signs it on this device, and tilism host push delivers it.", canon.Quote([]byte(name)))
+	return fmt.Sprintf("With the coordination service down, tlmaccess agent revoke %s --offline signs it on this device, and tlmaccess host push delivers it.", canon.Quote([]byte(name)))
 }
 
-// RevokeAgent is `tilism agent revoke NAME`: it posts an agent record signed by the read key, or an owner record for 1
+// RevokeAgent is `tlmaccess agent revoke NAME`: it posts an agent record signed by the read key, or an owner record for 1
 // touch when the agent role's room can't take it, then takes the agent out of policy.yaml and publishes. A failed publish
 // restores the file, but the revocation stands. A post with no verdict leaves the record held, only takes the agent out of
 // policy.yaml, and returns [ErrRecordHeld].
@@ -174,7 +174,7 @@ func (p Publisher) RevokeAgent(ctx context.Context, name string) error {
 	})
 }
 
-// RevokeAgentOffline is `tilism agent revoke NAME --offline`: it signs 1 owner record under the head that this device
+// RevokeAgentOffline is `tlmaccess agent revoke NAME --offline`: it signs 1 owner record under the head that this device
 // stored, with no call to the coordination service and no read key, and holds it. It never publishes, so once it signed
 // it ends in [ErrRecordHeld] after taking the agent out of policy.yaml.
 func (p Publisher) RevokeAgentOffline(ctx context.Context, name string) error {
@@ -270,7 +270,7 @@ func (r revocation) send(ctx context.Context, rec record, name, kind string) err
 	return nil
 }
 
-// keepRecord keeps rec for `tilism host push` ([held.KeepRecord]), and says whether it is held, which a keep whose prune
+// keepRecord keeps rec for `tlmaccess host push` ([held.KeepRecord]), and says whether it is held, which a keep whose prune
 // failed after the write is. err may be set for a record that is held.
 func (r revocation) keepRecord(rec record) (kept bool, err error) {
 	err = held.KeepRecord(r.owner, rec.entry)
@@ -434,7 +434,7 @@ func (r revocation) signAsOwner(ctx context.Context, named [][]byte) func(msg []
 }
 
 // post sends rec under a call token of the read key and refuses any verdict but stored or duplicate; a cap refusal wraps
-// [errCapRefused]. The record is kept for `tilism host push` first, so a service that is down still leaves it on this device,
+// [errCapRefused]. The record is kept for `tlmaccess host push` first, so a service that is down still leaves it on this device,
 // and a failed keep never stops the post. A post that gets no verdict is a [*notSent] when the record is held.
 func (r revocation) post(ctx context.Context, rec record) error {
 	kept, err := r.keepRecord(rec)
@@ -487,7 +487,7 @@ func (p Publisher) takeAgentOut(paths localstate.Paths, name string) string {
 	case errors.Is(err, errNothingToEdit):
 		return "policy.yaml needs no change."
 	case err != nil:
-		return fmt.Sprintf("%v. Take the agent out of %s by hand before the next tilism publish, with its grants and each scope.agents entry that names it, and delete a delegation whose scope.agents that empties, because a scope with no agent lets in every agent.", err, file)
+		return fmt.Sprintf("%v. Take the agent out of %s by hand before the next tlmaccess publish, with its grants and each scope.agents entry that names it, and delete a delegation whose scope.agents that empties, because a scope with no agent lets in every agent.", err, file)
 	}
 	// A kept change that waits is sent by the next publish, so the removal goes in the one after it. A file that can't be told
 	// to have one is treated as one that has.
@@ -504,7 +504,7 @@ func (p Publisher) agentRemoval(paths localstate.Paths, name, lead string) (edit
 	remove := func(old []byte) ([]byte, error) {
 		next, err := policy.RemoveAgent(old, name)
 		if errors.Is(err, policy.ErrNoSuchAgent) {
-			say(p.Admin.Out, "%s has no agent %s, so it needs no change. Run tilism publish to publish it as it is.\n", file, canon.Quote([]byte(name)))
+			say(p.Admin.Out, "%s has no agent %s, so it needs no change. Run tlmaccess publish to publish it as it is.\n", file, canon.Quote([]byte(name)))
 			return nil, errNothingToEdit
 		}
 		if err != nil {
@@ -611,11 +611,11 @@ func (p Publisher) withPolicyEdit(ctx context.Context, paths localstate.Paths, e
 	return errors.Join(fmt.Errorf("%s: %w", msg, err), localstate.WriteFile(file, old))
 }
 
-const quorumSkipNote = "The record for serial %d is %s, and hosts skip its entries under the admin keys until %d admin keys have signed it. Co-signing a record is not built yet, so a certificate of that serial that an admin key signed is not revoked. Run tilism agent revoke NAME to take the agent's key away, which covers the certificates of that key at once.\n"
+const quorumSkipNote = "The record for serial %d is %s, and hosts skip its entries under the admin keys until %d admin keys have signed it. Co-signing a record is not built yet, so a certificate of that serial that an admin key signed is not revoked. Run tlmaccess agent revoke NAME to take the agent's key away, which covers the certificates of that key at once.\n"
 
 const certWrittenNote = "The posted record has an entry for serial %d under each of the %d CAs of the policy that can sign a certificate.\n"
 
-// RevokeCert is `tilism cert revoke SERIAL`: it posts 1 owner record with a serial entry under each CA that
+// RevokeCert is `tlmaccess cert revoke SERIAL`: it posts 1 owner record with a serial entry under each CA that
 // [revocation.certTargets] gives, signed by 1 admin key through the gate. An entry that needs more admin keys than the record
 // has is reported as skipped, with [ErrSkippedUntilQuorum], never as done. A held record ends in [ErrRecordHeld].
 func (p Publisher) RevokeCert(ctx context.Context, serial uint64) error {
@@ -647,7 +647,7 @@ func (p Publisher) RevokeCert(ctx context.Context, serial uint64) error {
 			say(p.Admin.Out, quorumSkipNote, serial, "stored", doc.AdminThreshold)
 			return ErrSkippedUntilQuorum
 		}
-		say(p.Admin.Out, "When the certificate is an agent's, run tilism agent revoke NAME as well, which takes that agent's key away and covers every certificate of it.\n")
+		say(p.Admin.Out, "When the certificate is an agent's, run tlmaccess agent revoke NAME as well, which takes that agent's key away and covers every certificate of it.\n")
 		return nil
 	})
 }

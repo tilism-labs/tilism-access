@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var keyRevokeFlags = []Flag{
@@ -38,7 +38,7 @@ func keyRevokeOver(engineOf func(*Call) removalEngine) Handler {
 		}
 		for _, name := range keyRevokeJSONOnly {
 			if c.Has(name) {
-				return &ExitError{ExitUsage, fmt.Errorf("--%s is a flag of key revoke --json. Run tilism help key revoke for its forms", name)}
+				return &ExitError{ExitUsage, fmt.Errorf("--%s is a flag of key revoke --json. Run tlmaccess help key revoke for its forms", name)}
 			}
 		}
 		return terminalKeyRevoke(ctx, c)
@@ -51,7 +51,7 @@ func keyRevokeOver(engineOf func(*Call) removalEngine) Handler {
 func (c *Call) removalFlags() (removalRun, error) {
 	var run removalRun
 	if len(c.Args) > 1 {
-		return run, errors.New("key revoke --json takes at most 1 admin key label. Run tilism help key revoke for its forms")
+		return run, errors.New("key revoke --json takes at most 1 admin key label. Run tlmaccess help key revoke for its forms")
 	}
 	// --keep is left out because the parser holds only its last value, so a repeat of it can't be seen.
 	for _, name := range []string{"confirm-drops", "drop-carry"} {
@@ -121,7 +121,7 @@ func (c *Call) takeRemovalStep(ctx context.Context, session removalSession, run 
 		return removalDoc{}, err
 	}
 	if view.Phase.holdsRecord() && run.DropCarry {
-		say(c.Stderr, "tilism: %s\n", heldCarryLine)
+		say(c.Stderr, "tlmaccess: %s\n", heldCarryLine)
 	}
 	switch view.Phase {
 	case phaseNone, phaseChosen:

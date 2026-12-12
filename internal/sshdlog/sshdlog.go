@@ -1,4 +1,4 @@
-// Package sshdlog says which journal lines are sshd's. It imports the standard library only, because cmd/tilism builds
+// Package sshdlog says which journal lines are sshd's. It imports the standard library only, because cmd/tlmaccess builds
 // the same match for a scan of another host, and that tool must link no host code.
 package sshdlog
 

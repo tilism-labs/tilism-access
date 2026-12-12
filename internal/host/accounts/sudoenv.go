@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // defaultsFor is why the Defaults lines leave out every command of account ("" if they do not), naming the file and line. Lines that bind to nothing or to a user list that may hold the account count
@@ -192,7 +192,7 @@ func (e sudoEnv) verdict() string {
 	}
 	why := strings.Join(kept, "; ") + "; the check does not know them to be inert"
 	if len(keepVars) > 0 {
-		// The host's owner adds the line: tilism's drop-ins never change the host's own env_keep. It comes after every line that
+		// The host's owner adds the line: tlmaccess's drop-ins never change the host's own env_keep. It comes after every line that
 		// keeps them because sudo applies the lines in file order.
 		why += fmt.Sprintf(". Add Defaults env_keep -= %q after every line that keeps them, a Defaults:user line or a drop-in too, to remove those", strings.Join(keepVars, " "))
 	}

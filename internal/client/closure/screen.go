@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const warning = "Everything is deleted at once and can't be undone. Each sign-in identity becomes free for a new sign-up. " +
-	"Your servers keep the access they have, because nothing tells them, so run tilism host remove SERVER for each server first."
+	"Your servers keep the access they have, because nothing tells them, so run tlmaccess host remove SERVER for each server first."
 
 // Screen is what the terminal shows before it asks: the account, its creation time and sign-in methods, what the verified
 // head holds, the warning, and what this run signs and what the need lacks after it.

@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 // ErrNoKRLListing is a host whose ssh-keygen cannot list a key revocation list, as OpenSSH 8.2's cannot. It refuses the

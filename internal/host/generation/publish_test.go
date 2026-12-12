@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/lockout/lockouttest"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout/lockouttest"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 const testTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"

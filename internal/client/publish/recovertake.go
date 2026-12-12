@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // errTerminalPublished refuses the app's takeover of a terminal recovery whose keys may be in the account already: the head holds
@@ -54,7 +54,7 @@ func (p Publisher) takeOverTerminal(ctx context.Context, run appRecoverRun, old 
 		return err
 	}
 	if err := p.Admin.RetireDevice(ctx, run.paths.Owner, old, nil); err != nil {
-		say(p.Admin.Err, "tilism: the recovery was taken over, and not all that the terminal's recovery kept of its keys outside %s was removed, though this device no longer uses them: %v\n", run.paths.Owner, err)
+		say(p.Admin.Err, "tlmaccess: the recovery was taken over, and not all that the terminal's recovery kept of its keys outside %s was removed, though this device no longer uses them: %v\n", run.paths.Owner, err)
 	}
 	return nil
 }

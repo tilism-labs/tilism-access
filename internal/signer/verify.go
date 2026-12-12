@@ -6,8 +6,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/signer/verifycode"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // VerifyCallback is the host program's own check of 1 signature, for a program that cannot run ssh-keygen: armored over

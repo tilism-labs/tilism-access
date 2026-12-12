@@ -9,10 +9,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Observer is what the hosted CA reports for a metrics sink to count; every method returns at once and is safe for concurrent

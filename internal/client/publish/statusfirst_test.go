@@ -12,11 +12,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 type firstAnswer string
@@ -238,7 +238,7 @@ func TestAVersionOneThatTheStateDoesNotHoldIsRefusedByEveryWalkOfTheFirstPublish
 			t.Errorf("storeOwnHead = %v, want a refusal of the version 1 that names a key that the state lacks", err)
 		}
 	})
-	t.Run("tilism publish", func(t *testing.T) {
+	t.Run("tlmaccess publish", func(t *testing.T) {
 		files, uploads := ownerFiles(t, w), len(w.co.requests)
 		if err := w.publish(t); err == nil || ownerFiles(t, w) != files || len(w.co.requests) != uploads {
 			t.Errorf("publish = %v, want a refusal of the version 1 that names a key that the state lacks, with no file changed and no policy sent", err)

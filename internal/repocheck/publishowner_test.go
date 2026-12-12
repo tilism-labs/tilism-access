@@ -9,7 +9,7 @@ import (
 // the policy and turns an answer into the head or the refusal. A second caller of coordinator.PublishPolicy would send a
 // policy without either.
 var publishFences = fenceTable{
-	"coordinator.PublishPolicy": {pkg: "github.com/tilism-labs/tilism-access/internal/client/coordinator", sites: map[string]string{
+	"coordinator.PublishPolicy": {pkg: "github.com/tilism-labs/tlmaccess/internal/client/coordinator", sites: map[string]string{
 		"internal/client/publish/first.go Publisher.sendPolicy": "the 1 sender of a policy",
 	}},
 }

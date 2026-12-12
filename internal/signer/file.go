@@ -13,8 +13,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/internal/seam"
-	"github.com/tilism-labs/tilism-access/internal/tty"
+	"github.com/tilism-labs/tlmaccess/internal/signer/internal/seam"
+	"github.com/tilism-labs/tlmaccess/internal/tty"
 )
 
 const (

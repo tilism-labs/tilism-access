@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-const heading = "`tilism console [--path PATH] --json`"
+const heading = "`tlmaccess console [--path PATH] --json`"
 
 var epoch = time.Unix(1_800_000_000, 0)
 

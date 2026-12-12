@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func TestARenderWithNoLiveGenerationTakesTheEmptySetOnlyBeforeAnyDocumentApplied(t *testing.T) {

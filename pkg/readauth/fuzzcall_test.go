@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // FuzzParseCall holds ParseCall to the contract of [FuzzParse], and holds the 2 kinds apart: no header is both a read

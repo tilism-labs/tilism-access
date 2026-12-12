@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/pushanswer"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/hostspool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/pushanswer"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // tallyOf counts each object in exactly 1 field, so one that t holds nowhere never reached a verdict and counts as

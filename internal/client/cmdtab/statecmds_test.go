@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 func TestStateRemoveRetiredExitsByItsForm(t *testing.T) {

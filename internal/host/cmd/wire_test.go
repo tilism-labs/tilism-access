@@ -15,15 +15,15 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 func probeHost(t *testing.T, passwd string) (accounts.Env, *runnertest.Fake) {

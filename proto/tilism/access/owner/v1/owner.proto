@@ -5,7 +5,7 @@ package tilism.access.owner.v1;
 import "tilism/access/common/v1/common.proto";
 import "tilism/access/common/v1/options.proto";
 
-option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;ownerv1";
+option go_package = "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1;ownerv1";
 
 // OwnerService is what the owner's CLI and Mac app call. A procedure marked NO_SIDE_EFFECTS takes a read token and every
 // other procedure takes a call token (readauth.md). The coordinator accepts either kind for any procedure of this

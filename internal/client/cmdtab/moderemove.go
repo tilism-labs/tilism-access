@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 const modeRemoveVersion = 1
@@ -40,9 +40,9 @@ func modeRemoveHandler(_ context.Context, c *Call) error {
 	}
 	switch {
 	case c.Has("json") && mode != machine.Owner:
-		return &ExitError{ExitUsage, errors.New("mode remove --json takes owner alone. Run tilism help mode remove for its form")}
+		return &ExitError{ExitUsage, errors.New("mode remove --json takes owner alone. Run tlmaccess help mode remove for its form")}
 	case c.Has("confirm-tenant") && !c.Has("json"):
-		return &ExitError{ExitUsage, errors.New("--confirm-tenant is a flag of mode remove owner --json. Run tilism help mode remove for its form")}
+		return &ExitError{ExitUsage, errors.New("--confirm-tenant is a flag of mode remove owner --json. Run tlmaccess help mode remove for its form")}
 	case c.Has("json"):
 		return c.removeOwnerJSON()
 	}

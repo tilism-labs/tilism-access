@@ -15,14 +15,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-// reportKeyName is the report key in Etc: tilism's own host key, which signs every report and is not sshd's. Only root
+// reportKeyName is the report key in Etc: tlmaccess's own host key, which signs every report and is not sshd's. Only root
 // reads it, and sync never sees Etc.
 const reportKeyName = "host_key"
 

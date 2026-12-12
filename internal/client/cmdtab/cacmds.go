@@ -7,20 +7,20 @@ import (
 	"io"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/relaypin"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
-// caHostHandler is `tilism ca host SERVER [--no-tpm] [--json]`, an adapter over [publish.Publisher.HostCA] and
+// caHostHandler is `tlmaccess ca host SERVER [--no-tpm] [--json]`, an adapter over [publish.Publisher.HostCA] and
 // [publish.Publisher.HostCAApp] that gives its usage errors the code that host add gives them ([hostAddExit]). It is a publish
 // that logs in to nothing, so it reads nothing of this machine's platform.
 func caHostHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("ca host takes 1 server name. Run tilism help ca host for its form")}
+		return &ExitError{ExitUsage, errors.New("ca host takes 1 server name. Run tlmaccess help ca host for its form")}
 	}
 	if err := callNeedsJSON(ctx, c, "ca host"); err != nil {
 		return err
@@ -34,12 +34,12 @@ func caHostHandler(ctx context.Context, c *Call) error {
 	return hostAddExit(p.HostCA(ctx, args))
 }
 
-// caManagedHandler is `tilism ca managed [--json [--confirm-move HASH]]`, an adapter over [publish.Publisher.ManagedCA] and
+// caManagedHandler is `tlmaccess ca managed [--json [--confirm-move HASH]]`, an adapter over [publish.Publisher.ManagedCA] and
 // [publish.Publisher.ManagedCAApp] that takes the vendor relay keys of this release ([relaypin.Release]), the only keys that its
 // check of the hosted CA's binding trusts. It reads nothing of this machine's platform.
 func caManagedHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 0 {
-		return &ExitError{ExitUsage, errors.New("ca managed takes no arguments. Run tilism help ca managed for its form")}
+		return &ExitError{ExitUsage, errors.New("ca managed takes no arguments. Run tlmaccess help ca managed for its form")}
 	}
 	if err := callNeedsJSON(ctx, c, "ca managed"); err != nil {
 		return err
@@ -85,7 +85,7 @@ func (c *Call) caConfirmMove() (string, error) {
 	case len(given) == 0:
 		return "", nil
 	case !c.Has("json"):
-		return "", errors.New("--confirm-move is a flag of ca managed --json. Run tilism help ca managed for its forms")
+		return "", errors.New("--confirm-move is a flag of ca managed --json. Run tlmaccess help ca managed for its forms")
 	case !names.ValidPreviousHash(given[0]):
 		return "", errors.New("--confirm-move takes the hash that the confirm-move stop printed, which is sha256: and 64 lower-case hexadecimal digits")
 	default:
@@ -159,22 +159,22 @@ func endCAMove(out io.Writer, published *keys.Head, err error) error {
 	return nil
 }
 
-// ownerSessionPublisher is the Publisher of a command that logs in to an enrolled server as the owner, which needs the tilism
+// ownerSessionPublisher is the Publisher of a command that logs in to an enrolled server as the owner, which needs the tlmaccess
 // program that the owner's ssh config runs as `ensure`.
 func ownerSessionPublisher(c *Call, command string) (publish.Publisher, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return publish.Publisher{}, fmt.Errorf("%s: the tilism program that ssh runs as ensure: %w", command, err)
+		return publish.Publisher{}, fmt.Errorf("%s: the tlmaccess program that ssh runs as ensure: %w", command, err)
 	}
 	return publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife, Exe: exe}, nil
 }
 
-// caUninstallHandler is `tilism ca uninstall SERVER [--yes]`, an adapter over [publish.Publisher.UninstallCA]. A name that is
+// caUninstallHandler is `tlmaccess ca uninstall SERVER [--yes]`, an adapter over [publish.Publisher.UninstallCA]. A name that is
 // no host name and a run with neither a terminal nor --yes are exit 2, and every other refusal, a "n" and a removal that
 // failed included, is exit 1. It reads nothing of this machine's platform.
 func caUninstallHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("ca uninstall takes 1 server name. Run tilism help ca uninstall for its form")}
+		return &ExitError{ExitUsage, errors.New("ca uninstall takes 1 server name. Run tlmaccess help ca uninstall for its form")}
 	}
 	p, err := ownerSessionPublisher(c, "ca uninstall")
 	if err != nil {

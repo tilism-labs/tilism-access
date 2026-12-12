@@ -19,10 +19,10 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/unixpeer"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/unixpeer"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const (
@@ -32,8 +32,8 @@ const (
 	startWait   = 5 * time.Second
 	callTimeout = 5 * time.Second
 	// holderName is the program name that the holder is started under, because the Mac app's binary runs the CLI only when
-	// started as tilism.
-	holderName = "tilism"
+	// started as tlmaccess.
+	holderName = "tlmaccess"
 )
 
 var (
@@ -82,7 +82,7 @@ func SocketPath(getenv func(string) string, ownerDir string, pub ssh.PublicKey) 
 const loginSocketName = "login.sock"
 
 // LoginSocketPath is ownerDir/run/login.sock, the socket of the holder of the owner's login key. It does not follow
-// XDG_RUNTIME_DIR, because `tilism ensure` under cron has no session directory and must find the socket that `tilism login`
+// XDG_RUNTIME_DIR, because `tlmaccess ensure` under cron has no session directory and must find the socket that `tlmaccess login`
 // made.
 func LoginSocketPath(ownerDir string) (string, error) {
 	dir, err := ownerRunDir(ownerDir)
@@ -296,7 +296,7 @@ func Start(ctx context.Context, exe string, getenv func(string) string, ownerDir
 	return StartAt(ctx, exe, "read-agent", sock, pub, key)
 }
 
-// StartAt is [Start] for the holder that the tilism command command runs, at sock, which the caller takes from [SocketPath] or
+// StartAt is [Start] for the holder that the tlmaccess command command runs, at sock, which the caller takes from [SocketPath] or
 // [LoginSocketPath]. A nil pub and a call into the app ([signer.InProcess]), where exe would be the app's own binary, are
 // refused before anything is made or run.
 func StartAt(ctx context.Context, exe, command, sock string, pub ssh.PublicKey, key []byte) error {

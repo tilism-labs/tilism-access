@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1/agentv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 type countingSigner struct {

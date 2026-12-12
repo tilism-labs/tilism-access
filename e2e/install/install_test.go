@@ -24,12 +24,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/internal/testrelease"
-	"github.com/tilism-labs/tilism-access/internal/citier"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/packaging"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/e2e/internal/testrelease"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/packaging"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -463,7 +463,7 @@ func (s *suite) replacesAPlantedReadme(t *testing.T) {
 	}
 }
 
-// upgradesAfterTheStartersCheck is the upgrade as `tilism host add` makes it: the installed binary checks the new release
+// upgradesAfterTheStartersCheck is the upgrade as `tlmaccess host add` makes it: the installed binary checks the new release
 // first, then the release's own install.sh runs.
 func (s *suite) upgradesAfterTheStartersCheck(t *testing.T) {
 	v2 := copyRelease(t, s.fx.V2)
@@ -510,7 +510,7 @@ func (s *suite) uninstallRefusesWhileTilismIsLinked(t *testing.T) {
 	if !errors.As(err, &exit) {
 		t.Fatalf("uninstall.sh did not refuse (%v):\n%s", err, out)
 	}
-	if !strings.Contains(out, "tilism host remove") {
+	if !strings.Contains(out, "tlmaccess host remove") {
 		t.Errorf("uninstall.sh refused without the note to the operator:\n%s", out)
 	}
 	requireSameSnapshot(t, before, snapshotPaths(t, installedPaths(t)))

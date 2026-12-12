@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // SyncSkew is how far a proof's `ts` may be from the host's clock, either way.

@@ -8,12 +8,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var hostJoinFlags = []Flag{
@@ -108,7 +108,7 @@ func (c *Call) hostJoinArgs() (publish.JoinArgs, error) {
 		return a, c.checkPeek(a)
 	}
 	if len(c.Args) != 1 {
-		return publish.JoinArgs{}, errors.New("host join takes 1 server name, or --peek and no name. Run tilism help host join for its form")
+		return publish.JoinArgs{}, errors.New("host join takes 1 server name, or --peek and no name. Run tlmaccess help host join for its form")
 	}
 	a.Name = c.Args[0]
 	if !bundle.ValidServer(a.Name) {
@@ -178,7 +178,7 @@ func hostJoinInTerminal(ctx context.Context, c *Call, p publish.Publisher) error
 		return &ExitError{ExitUsage, err}
 	}
 	if len(c.Args) != 1 || !bundle.ValidServer(c.Args[0]) {
-		return &ExitError{ExitUsage, errors.New("host join takes 1 server name in lower case. Run tilism help host join for its form")}
+		return &ExitError{ExitUsage, errors.New("host join takes 1 server name in lower case. Run tlmaccess help host join for its form")}
 	}
 	addrs, err := c.joinAddrs()
 	if err != nil {
@@ -314,9 +314,9 @@ func hostJoinSentence(res publish.JoinResult) string {
 		publish.JoinStopTooManyJoins:  "This account has 10 servers waiting to join. Finish adding one, or cancel it, then type the code again.",
 		publish.JoinStopService:       "Couldn't reach your account's service. Nothing is lost. Try again.",
 		publish.JoinStopOther:         "Something went wrong, and nothing more changed. Try again.",
-		publish.JoinStopNoCAKey: fmt.Sprintf("%s has no key for a routine CA, so it can't sign your agents' certificates. Run tilism host join %[1]s again without --ca to add it without that choice, and tilism ca host %[1]s once it has a key.",
+		publish.JoinStopNoCAKey: fmt.Sprintf("%s has no key for a routine CA, so it can't sign your agents' certificates. Run tlmaccess host join %[1]s again without --ca to add it without that choice, and tlmaccess ca host %[1]s once it has a key.",
 			name),
-		publish.JoinStopCAKeyInFile: fmt.Sprintf("%s has no TPM, so its routine CA key would sit unencrypted in a file on its disk. Run tilism host join %[1]s --ca --no-tpm if you accept that, or without --ca to add it without that choice.",
+		publish.JoinStopCAKeyInFile: fmt.Sprintf("%s has no TPM, so its routine CA key would sit unencrypted in a file on its disk. Run tlmaccess host join %[1]s --ca --no-tpm if you accept that, or without --ca to add it without that choice.",
 			name),
 	}
 	reasons := map[string]string{

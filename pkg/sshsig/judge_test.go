@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 func verdictName(v Verdict) string {

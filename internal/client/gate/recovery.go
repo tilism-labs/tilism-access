@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // ErrNoRecoveryCall is `unknown command` to `sign-recovery-publish`, and nothing is signed. It does not wrap

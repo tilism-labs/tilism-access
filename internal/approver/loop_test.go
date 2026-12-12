@@ -13,9 +13,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/pkg/approval"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/pkg/approval"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func scripted(t *testing.T, script []error, poll time.Duration) (passes int, waits []time.Duration, logs string, err error) {

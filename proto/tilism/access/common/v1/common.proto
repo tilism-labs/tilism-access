@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package tilism.access.common.v1;
 
-option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/common/v1;commonv1";
+option go_package = "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1;commonv1";
 
 // Entry is a signed object exactly as the host's spool body holds it, or the hosted CA's binding. The signatures cover the exact
 // bytes of object, so protobuf is only the envelope and nothing on the receiving side re-encodes the object. Entry

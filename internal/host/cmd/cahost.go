@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/capped"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // CAHost is the routine CA's root modes on this server, which apply asks to make the CA's key pair, to start, stop and

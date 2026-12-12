@@ -9,13 +9,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1/hostsyncv1connect"
 )
 
 type asked struct {

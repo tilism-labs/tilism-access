@@ -13,9 +13,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var thisTarget = release.Target{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}

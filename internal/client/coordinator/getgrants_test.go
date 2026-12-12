@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
 )
 
 type grantsFake struct {

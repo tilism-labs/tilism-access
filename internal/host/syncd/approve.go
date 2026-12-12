@@ -10,9 +10,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1/hostsyncv1connect"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const approvalsKind = "approvals"

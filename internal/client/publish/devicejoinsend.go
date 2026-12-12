@@ -8,20 +8,20 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // No refusal of steps 4 and 5 ever has a new join signed, because a join of other bytes after a stored one cancels the invite.
 // [errJoinNotHeld] and [joinRefused] end a recorded join `refused` beside the document, and the others exit 1 with 1
-// `tilism:` line alone.
+// `tlmaccess:` line alone.
 var (
 	// errJoinNotHeld is a join that the service refused while its invite is still open, or a recorded join whose ts has left
 	// the service's 300-second window. Every rerun would send the same bytes.
@@ -335,7 +335,7 @@ func (r deviceJoinRun) print(doc deviceJoinDoc) error { return r.walkedTo(doc, n
 func joinKeyOf(s keys.State, rec join.DeviceJoinRecord) (keys.Key, error) {
 	i := slices.IndexFunc(s.Keys, func(k keys.Key) bool { return k.Label == rec.Label })
 	if i < 0 {
-		return recordedKey(rec), errors.New("the owner state holds a record of this join and no admin key of its label, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
+		return recordedKey(rec), errors.New("the owner state holds a record of this join and no admin key of its label, so it is no state that this form wrote. Move it away, or use another state directory (tlmaccess --state DIR)")
 	}
 	return s.Keys[i], nil
 }

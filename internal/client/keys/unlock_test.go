@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
 )
 
 func TestUnlockReadKey(t *testing.T) {

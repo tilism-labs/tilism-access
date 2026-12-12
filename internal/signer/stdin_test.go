@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func nonceAndExpiry(t *testing.T, line []byte) ([]byte, int64) {

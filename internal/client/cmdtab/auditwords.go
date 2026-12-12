@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/audit"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit"
 )
 
 // kindWords is the terminal's own wording of each kind of open group; the terminal and the app word the verdicts themselves.
@@ -62,7 +62,7 @@ func writeAuditWords(w io.Writer, doc auditDoc) {
 		say(w, "Nothing is open.\n")
 		return
 	}
-	say(w, "Open, until you dismiss them with tilism audit dismiss ID:\n")
+	say(w, "Open, until you dismiss them with tlmaccess audit dismiss ID:\n")
 	for _, g := range doc.Open {
 		say(w, "  %s\n", groupWords(g))
 	}
@@ -77,7 +77,7 @@ func notCheckedWords(nc auditNotChecked) string {
 		since = *nc.Since
 	}
 	if nc.Why == notCheckedRefusal {
-		return fmt.Sprintf("Issuances and logins are not checked since %s: the log does not extend what this device checked. Run tilism audit restart to read it again from its recent past.", since)
+		return fmt.Sprintf("Issuances and logins are not checked since %s: the log does not extend what this device checked. Run tlmaccess audit restart to read it again from its recent past.", since)
 	}
 	return fmt.Sprintf("The last run ended early, so issuances and logins are not checked since %s.", since)
 }

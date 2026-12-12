@@ -18,17 +18,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/cpace"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/cpace"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -53,7 +53,7 @@ var (
 	errJoinNoTerminal = errors.New("nobody could read this join's code: run it from a terminal, or with --code-out FILE")
 	// errJoinNoExpect is a join with no terminal and no account check, whose answer nobody would confirm: anyone who saw the
 	// code could join the server to their own account.
-	errJoinNoExpect     = errors.New("a join with no terminal needs the owner's account check, so that only the owner's account can join: add --expect-account XXXX-XXXX-XXXX-XXXX, which tilism host install-command prints")
+	errJoinNoExpect     = errors.New("a join with no terminal needs the owner's account check, so that only the owner's account can join: add --expect-account XXXX-XXXX-XXXX-XXXX, which tlmaccess host install-command prints")
 	errJoinExpectForm   = errors.New("--expect-account takes the account check as the owner's Tilism Access app shows it, 4 groups of 4 characters joined by hyphens, such as 9K3K-9CYS-05KH-GE7Z")
 	errJoinCoordinator  = errors.New("a join needs the coordinator to register with: --coordinator URL --pin PIN")
 	errJoinEnrolled     = errors.New("this server is enrolled and keeps its enrolment; reinstall it to move it to another account")

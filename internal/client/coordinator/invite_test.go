@@ -15,10 +15,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 // outlives holds the call until the caller's own context has ended, so that the caller gets no reply after its deadline. It

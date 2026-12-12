@@ -16,17 +16,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (
@@ -175,7 +175,7 @@ func refuseNoRoomForLabel(head policydoc.Parsed, label string) error {
 	return nil
 }
 
-// AddDevice is `tilism device add LABEL --token-out FILE --json` and its `--cancel`. The writes follow in the order that a rerun
+// AddDevice is `tlmaccess device add LABEL --token-out FILE --json` and its `--cancel`. The writes follow in the order that a rerun
 // repairs: the record, FILE, and the record's mark that FILE was written. A rerun sends the recorded bytes again with no second
 // signature and no second seal.
 func (p Publisher) AddDevice(ctx context.Context, args DeviceArgs) (DeviceResult, error) {
@@ -183,7 +183,7 @@ func (p Publisher) AddDevice(ctx context.Context, args DeviceArgs) (DeviceResult
 	return p.addDevice(ctx, args, tokenFile(args.File))
 }
 
-// AddDeviceInTerminal is `tilism device add LABEL` in a terminal, with the token on Admin.Out in place of FILE. Admin.Out holds
+// AddDeviceInTerminal is `tlmaccess device add LABEL` in a terminal, with the token on Admin.Out in place of FILE. Admin.Out holds
 // the token's 1 line and nothing else, because the token is the invite's bearer secret, and the line is printed only once the
 // service holds the invite.
 func (p Publisher) AddDeviceInTerminal(ctx context.Context, label string, wait time.Duration) error {
@@ -200,7 +200,7 @@ func (p Publisher) AddDeviceInTerminal(ctx context.Context, label string, wait t
 		return err
 	}
 	if res.End == "" {
-		say(p.Admin.Err, "On the new device, run tilism init --token and paste this token, or put it in a file and run tilism init --token-file FILE. The token is a secret that works once.\n"+
+		say(p.Admin.Err, "On the new device, run tlmaccess init --token and paste this token, or put it in a file and run tlmaccess init --token-file FILE. The token is a secret that works once.\n"+
 			"The new device asks you to check that it shows the tenant %s, the version %d and the anchor check %s.\n", res.Invite.Tenant, res.Invite.Version, res.Invite.AnchorCheck)
 	}
 	return p.inTerminal(ctx, in, res, wait)
@@ -669,7 +669,7 @@ func (r *deviceRun) refuseHeldDevice(ctx context.Context, paths localstate.Paths
 	if !listAny(a.head.Doc().AdminKeys, mayBeTheDevice) {
 		return nil
 	}
-	return fmt.Errorf("the invite for %s reads %s, and the policy that this device follows holds a device called %[1]s that may be the one that it invites, so no end was recorded. Run tilism status to check", canon.ShellWord(rec.Label), word)
+	return fmt.Errorf("the invite for %s reads %s, and the policy that this device follows holds a device called %[1]s that may be the one that it invites, so no end was recorded. Run tlmaccess status to check", canon.ShellWord(rec.Label), word)
 }
 
 func (r *deviceRun) at(waiting string) (DeviceResult, error) {
@@ -1043,7 +1043,7 @@ func (r *deviceRun) joined(ctx context.Context) (DeviceResult, error) {
 // approvedNotHeld refuses an invite that the service shows approved while the head that this device verified does not hold
 // the recorded join, because the service's word is not the head's.
 func (r *deviceRun) approvedNotHeld() error {
-	return fmt.Errorf("the coordination service shows the invite for %s approved, and the policy that this device follows holds no such device. Run tilism status to check", canon.ShellWord(r.args.Label))
+	return fmt.Errorf("the coordination service shows the invite for %s approved, and the policy that this device follows holds no such device. Run tlmaccess status to check", canon.ShellWord(r.args.Label))
 }
 
 // refused records the end of a refusal that cancels the invite only once the cancel took, so a failed cancel is an error with no
@@ -1073,7 +1073,7 @@ func (r *deviceRun) refused(ctx context.Context, a *Approval, err error) (Device
 	return r.end(ctx, DeviceEndRefused, err)
 }
 
-// oneLine is err and then more in 1 sentence, or whichever is not nil, because a run prints its reason as 1 `tilism:` line and
+// oneLine is err and then more in 1 sentence, or whichever is not nil, because a run prints its reason as 1 `tlmaccess:` line and
 // [errors.Join] puts a newline between its errors. errors.Is and errors.As find both.
 func oneLine(err, more error) error {
 	switch {
@@ -1152,7 +1152,7 @@ func dropKeptForEnd(ctx context.Context, owner string, rec join.AddRecord, word 
 var errRecordChanged = errors.New("the record of the invite changed while this run called the service, so nothing more was recorded. Run the command again")
 
 // dropKeptDevice cancels the change id that step 12 kept for the device under owner, so that an end which says nothing was
-// added leaves no change that a later `tilism publish` sends. It drops that ID and no other, because another kept change that
+// added leaves no change that a later `tlmaccess publish` sends. It drops that ID and no other, because another kept change that
 // holds the device may be another device's publish or a later change of the owner's.
 func dropKeptDevice(ctx context.Context, owner, id string) error {
 	if id == "" {
@@ -1412,7 +1412,7 @@ func keptDevicePair(ctx context.Context, file string, head policydoc.Doc, d poli
 	case err != nil:
 		return "", err
 	case !only:
-		return "", fmt.Errorf("%w: change %s waits and is not the publish of the device %s over the current head. Run tilism change cancel %[2]s to drop it", ErrOtherChangeWaits, kept.ID(), d.Admin.Label)
+		return "", fmt.Errorf("%w: change %s waits and is not the publish of the device %s over the current head. Run tlmaccess change cancel %[2]s to drop it", ErrOtherChangeWaits, kept.ID(), d.Admin.Label)
 	}
 	return kept.ID(), nil
 }

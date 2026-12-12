@@ -4,13 +4,13 @@
 # spool and the sync account, which are the host's record of what was applied and who may log in, and it touches no sshd
 # configuration. Every server holds the routine CA's account and key pair from its enrol on, and while no CA runs here the
 # script removes them with the CA's own uninstall, and then the CA's unit and binary. While a CA runs, it keeps all of them,
-# because `tilism ca uninstall SERVER` removes a CA, and a later run removes the rest. It needs root and takes no arguments.
+# because `tlmaccess ca uninstall SERVER` removes a CA, and a later run removes the rest. It needs root and takes no arguments.
 #
-# It refuses, and changes nothing, while tilism's sshd drop-in is linked. Removing the service then would leave sshd
-# trusting the last applied document, with no apply to revoke anything, until the policy's `expires`. Taking tilism out of
+# It refuses, and changes nothing, while Tilism Access's sshd drop-in is linked. Removing the service then would leave sshd
+# trusting the last applied document, with no apply to revoke anything, until the policy's `expires`. Taking Tilism Access out of
 # sshd is the operator's step, and it comes before this script because this script removes tlmaccess-apply. The script
 # does not remove the link itself, because the rollback of tlmaccess-apply is the one code that decides which link is
-# tilism's.
+# Tilism Access's.
 set -eu
 
 # This runs as root, and the caller's environment is not ours to trust: LD_PRELOAD or SYSTEMD_* would reach systemctl and
@@ -33,12 +33,12 @@ SBIN=/usr/sbin
 INIT_DEST=/etc/init.d/tlmaccess-syncd
 CRON_DEST=/etc/cron.d/tilism-access
 CRON_PAUSED=/etc/cron.d/.tilism-access.paused
-# DROPIN is the drop-in that tilism links into sshd on Linux (drop_in of internal/host/platform/linux/profiles/auto.json).
+# DROPIN is the drop-in that Tilism Access links into sshd on Linux (drop_in of internal/host/platform/linux/profiles/auto.json).
 DROPIN=/etc/ssh/sshd_config.d/10-tlmaccess.conf
 
 # CA_BIN is the routine CA's binary, which install.sh places on every host, and CA_UNIT its unit, which install-units writes.
 # The CA's config directory is /etc/tlmaccess-ca and its account is tlmaccess-ca, which a binary too old to answer
-# --installed reads as a CA that `tilism ca uninstall SERVER` removes.
+# --installed reads as a CA that `tlmaccess ca uninstall SERVER` removes.
 CA_BIN=$SBIN/tlmaccess-ca
 CA_UNIT=$UNIT_DIR/tlmaccess-ca.service
 CA_ETC=/etc/tlmaccess-ca
@@ -140,11 +140,11 @@ sysvinit_remove() {
 [ "$(id -u)" -eq 0 ] || die "run it as root"
 [ "$(uname -s)" = Linux ] || die "it removes from Linux only"
 
-# Any link there stops the removal, even one that is not tilism's: a refusal costs the operator one command, and a link
+# Any link there stops the removal, even one that is not Tilism Access's: a refusal costs the operator one command, and a link
 # missed costs a host that trusts a removed service. packaging/freebsd/+PRE_DEINSTALL does the same, with the same note.
 if [ -L "$DROPIN" ]; then
 	printf 'Tilism Access: %s still links Tilism Access into sshd, so the service is not removed.\n' "$DROPIN" >&2
-	echo "Tilism Access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
+	echo "Tilism Access: run 'tlmaccess host remove', or 'sudo tlmaccess-apply rollback' on this host, then remove the package again." >&2
 	exit 1
 fi
 
@@ -157,7 +157,7 @@ else
 fi
 rm -f -- "$SBIN/tlmaccess-apply" "$SBIN/tlmaccess-syncd"
 if ca_installed; then
-	say "kept $CA_BIN, its unit, its account and its keys, because a routine CA runs on this host; 'tilism ca uninstall SERVER' removes the CA, and a later run of this script removes the rest"
+	say "kept $CA_BIN, its unit, its account and its keys, because a routine CA runs on this host; 'tlmaccess ca uninstall SERVER' removes the CA, and a later run of this script removes the rest"
 else
 	ca_remove
 fi

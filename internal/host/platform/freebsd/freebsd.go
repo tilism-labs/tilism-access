@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 //go:embed profiles/base.json
@@ -96,13 +96,13 @@ func (*FreeBSD) CreateAccount(name string) platform.Argv {
 }
 
 // CreateProbeAccount names the primary group with -g: without it pw useradd takes the `defaultgroup` of pw.conf, or an
-// existing group of the account's name, and either is a group that tilism did not make.
+// existing group of the account's name, and either is a group that tlmaccess did not make.
 func (*FreeBSD) CreateProbeAccount(name, shell string) platform.Argv {
 	return platform.Argv{Name: "pw", Args: []string{"useradd", "-n", name, "-d", names.ProbeHome, "-s", shell, "-g", name, "-h", "-"}}
 }
 
 // CreateProbeGroup makes the group that CreateProbeAccount names, and pw groupadd fails where the group exists, so the
-// account's primary group is always one that tilism made. A pw.conf that sets `extragroups` adds other groups, which
+// account's primary group is always one that tlmaccess made. A pw.conf that sets `extragroups` adds other groups, which
 // adoption refuses, so that host fails closed.
 func (*FreeBSD) CreateProbeGroup(name string) (platform.Argv, bool) {
 	return platform.Argv{Name: "pw", Args: []string{"groupadd", "-n", name}}, true

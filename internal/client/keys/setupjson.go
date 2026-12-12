@@ -3,7 +3,7 @@ package keys
 import (
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
 )
 
 const setupDocVersion = 1

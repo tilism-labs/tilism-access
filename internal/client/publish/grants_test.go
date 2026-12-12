@@ -15,16 +15,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -811,7 +811,7 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 				t.Fatalf("the publish whose answer was lost = %v, want an error that says it could not be sent", err)
 			}
 			w.co.afterStore.Store(nil)
-		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follow an older policy than your published one"}, ""},
+		}, []string{"web1", "web2", "2 of its servers", "tlmaccess publish --republish", "follow an older policy than your published one"}, ""},
 		{"a policy that names a server with no document", func(t *testing.T, w *world) {
 			hook := func() error { return errors.New("the answer is lost") }
 			w.co.afterStore.Store(&hook)
@@ -826,13 +826,13 @@ func TestAnAdoptedPolicyOrAnUnchangedFileNamesEveryServerThatLagsTheHead(t *test
 				t.Fatal("the publish whose documents were declined succeeded")
 			}
 			w.helper.set(t, signertest.FaultEnv, "")
-		}, []string{"web1", "web2", "2 of its servers", "tilism publish --republish", "follow an older policy than your published one"}, ""},
+		}, []string{"web1", "web2", "2 of its servers", "tlmaccess publish --republish", "follow an older policy than your published one"}, ""},
 		{"a file that matches the head while a server reverted", func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
 			}
 			w.co.rolledBack(t, "web1", 0, 1)
-		}, []string{"web1", "the host of web1 reverted to version 1", "1 of its servers", "tilism publish --republish"}, ""},
+		}, []string{"web1", "the host of web1 reverted to version 1", "1 of its servers", "tlmaccess publish --republish"}, ""},
 		{"a head whose documents are its own", func(t *testing.T, w *world) {
 			if _, err := w.publishFile(t, serversChanged); err != nil {
 				t.Fatal(err)
@@ -961,7 +961,7 @@ func TestAGrantsUploadThatTheServiceDoesNotTakeStopsThePublish(t *testing.T) {
 		{"a refusal that names none of them", nil, refused(ownerv1.Refusal_REFUSAL_INVALID),
 			[]string{"refused version 1 of the access rules of web1 with REFUSAL_INVALID. The policy is published"}},
 		{"a refusal for a server that holds no host key document", nil, refused(ownerv1.Refusal_REFUSAL_SCOPE),
-			[]string{"refused version 1 of the access rules of web1 with REFUSAL_SCOPE, which means that it holds no host key document for this server", "Run tilism host add web1"}},
+			[]string{"refused version 1 of the access rules of web1 with REFUSAL_SCOPE, which means that it holds no host key document for this server", "Run tlmaccess host add web1"}},
 		{"a refusal for the size of the account", nil, refused(ownerv1.Refusal_REFUSAL_LIMIT),
 			[]string{"of the access rules of web1 with REFUSAL_LIMIT, which means", "hold no new access rules: web1, web2"}},
 		{"a hash that is not the document's", nil, &ownerv1.PublishGrantsResponse{Verdict: ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, Hash: &wrong},

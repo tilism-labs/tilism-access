@@ -1,4 +1,4 @@
-// Package publish is `tilism publish`: it checks policy.yaml, has an admin key sign what it compiles to, and sends that to
+// Package publish is `tlmaccess publish`: it checks policy.yaml, has an admin key sign what it compiles to, and sends that to
 // the coordination service. Every signature goes through the gate of internal/client/gate.
 package publish
 
@@ -21,22 +21,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/relaypin"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 const (
@@ -62,7 +62,7 @@ func checkLife(d time.Duration) error {
 	return nil
 }
 
-// Publisher is `tilism publish`. Life must be at least [MinLife], Republish signs an unchanged policy as a new version for
+// Publisher is `tlmaccess publish`. Life must be at least [MinLife], Republish signs an unchanged policy as a new version for
 // a new expiry, and a nil Verifier means the one [sshsig.NewOpenSSHVerifier] makes from ssh-keygen on the PATH.
 type Publisher struct {
 	Admin       keys.Admin
@@ -74,7 +74,7 @@ type Publisher struct {
 	// Publisher that sets none binds no hosted CA.
 	RelayPins relaypin.Table
 	// hostedByDefault gives a later publish whose head names no routine CA to the hosted CA in the same approval. Only
-	// [Publisher.publishAgent] sets it, because `tilism agent add` is the 1 place besides `tilism ca managed` where a binding may
+	// [Publisher.publishAgent] sets it, because `tlmaccess agent add` is the 1 place besides `tlmaccess ca managed` where a binding may
 	// run.
 	hostedByDefault bool
 	// Methods sends the removals of sign-in methods that a recovery drops. A recovery whose owner picks a method to drop
@@ -83,7 +83,7 @@ type Publisher struct {
 	// RecoveryKey is the phone's recovery key file that a call passes to the app form's first publish, which signs the first key
 	// list with it. Every other run has the zero key.
 	RecoveryKey keys.CallRecoveryKey
-	// Exe is the tilism program that the owner's ssh config runs as `ensure`. Only the commands that run ssh to an enrolled
+	// Exe is the tlmaccess program that the owner's ssh config runs as `ensure`. Only the commands that run ssh to an enrolled
 	// server as the owner need it.
 	Exe string
 	// onlyHead is the hash of the one head that a later publish may follow, and empty for any. A head that moved is
@@ -184,7 +184,7 @@ func (pl plan) callFailed(file string) string {
 	if pl.keptInRecord != nil {
 		return pl.keptInRecord.notSent
 	}
-	return fmt.Sprintf("the policy could not be sent to the coordination service. It is kept in %s, and tilism publish sends it again", file)
+	return fmt.Sprintf("the policy could not be sent to the coordination service. It is kept in %s, and tlmaccess publish sends it again", file)
 }
 
 func (pl plan) keptWhere(file string) string {
@@ -199,7 +199,7 @@ func (pl plan) keptForRetry(file, id string) string {
 	if pl.keptInRecord != nil {
 		return pl.keptInRecord.kept + ", and " + pl.keptInRecord.again + accepted
 	}
-	return fmt.Sprintf("%s, and tilism publish sends it again%s. If this coordination service keeps refusing it, run tilism change cancel %s to drop it", pl.keptWhere(file), accepted, id)
+	return fmt.Sprintf("%s, and tlmaccess publish sends it again%s. If this coordination service keeps refusing it, run tlmaccess change cancel %s to drop it", pl.keptWhere(file), accepted, id)
 }
 
 func (pl plan) keptForGood(file string) string {
@@ -213,7 +213,7 @@ func (pl plan) unrecorded(version uint64) string {
 	if pl.keptInRecord != nil {
 		return fmt.Sprintf("the coordination service holds version %d of your policy, and this device could not record it. %s, and %s", version, pl.keptInRecord.kept, pl.keptInRecord.again)
 	}
-	return fmt.Sprintf("the coordination service holds version %d of your policy, and this device could not record it. Nothing was recorded, and tilism publish reads the service again", version)
+	return fmt.Sprintf("the coordination service holds version %d of your policy, and this device could not record it. Nothing was recorded, and tlmaccess publish reads the service again", version)
 }
 
 func (pl plan) before() policydoc.Doc {
@@ -301,7 +301,7 @@ func (p Publisher) publishUnderLock(ctx context.Context, paths localstate.Paths,
 
 // errJoinUnfinished is what a publish says on a device that holds an account it did not make and no head of it. `init
 // owner`, which [keys.ErrNoAccount] names, would make another account there.
-var errJoinUnfinished = errors.New("this device is joining an account and has not recorded its first head. Run tilism init --device-token-file again, which finishes the join or says why it can't")
+var errJoinUnfinished = errors.New("this device is joining an account and has not recorded its first head. Run tlmaccess init --device-token-file again, which finishes the join or says why it can't")
 
 func laterState(s keys.State) (later bool, err error) {
 	switch {
@@ -446,7 +446,7 @@ func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.S
 	case err != nil && file == "":
 		return fmt.Errorf("%s: %w", pl.unrecorded(doc.Version), err)
 	case err != nil:
-		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tilism publish records it from there: %w", file, err)
+		return fmt.Errorf("the coordination service holds the policy, and this device could not record it. The signed pair is kept in %s, and tlmaccess publish records it from there: %w", file, err)
 	}
 	if file != "" {
 		if err := os.Remove(file); err != nil {
@@ -454,7 +454,7 @@ func (p Publisher) record(ctx context.Context, paths localstate.Paths, s *keys.S
 		}
 	}
 	if err := p.storeOwnHead(ctx, paths, *s, policydoc.Signed{Doc: signed.GetObject(), Sigs: signed.GetSigs()}); err != nil {
-		say(p.Admin.Err, "This device could not store version %d as its verified head (%v), so signing without the coordination service refuses until a command that reads it runs, such as tilism login.\n", doc.Version, err)
+		say(p.Admin.Err, "This device could not store version %d as its verified head (%v), so signing without the coordination service refuses until a command that reads it runs, such as tlmaccess login.\n", doc.Version, err)
 	}
 	return nil
 }
@@ -569,7 +569,7 @@ func (p Publisher) keptChange(ctx context.Context, file string, s keys.State, pl
 	}
 	switch {
 	case err != nil && foreign:
-		return publication{}, fmt.Errorf("the change in %s, which another of your admin keys signed, can't be completed: %w. Run tilism change cancel %s to drop it", file, err, kept.ID())
+		return publication{}, fmt.Errorf("the change in %s, which another of your admin keys signed, can't be completed: %w. Run tlmaccess change cancel %s to drop it", file, err, kept.ID())
 	case err != nil:
 		return publication{}, fmt.Errorf("the policy that you signed earlier, in %s, can't be sent: %w. %s", file, err, pl.resign(kept.ID()))
 	case foreign:
@@ -625,7 +625,7 @@ func (p Publisher) completeFirst(ctx context.Context, file string, s keys.State,
 		// The bytes of the pair changed, so a refusal of the old bytes says nothing of these.
 		kept.Refused = changes.NotRefused
 		if err := writeChange(ctx, file, kept); err != nil {
-			// 1 sentence, because the owner's line after "tilism:" is 1, and the refusal of signErr says that the pair keeps the
+			// 1 sentence, because the owner's line after "tlmaccess:" is 1, and the refusal of signErr says that the pair keeps the
 			// signatures, which the new ones are not.
 			return changes.Change{}, fmt.Errorf("the key list signatures just made were not kept, because %s could not be written: %w", file, err)
 		}
@@ -711,7 +711,7 @@ func (p Publisher) newChange(ctx context.Context, paths localstate.Paths, file s
 	if signErr != nil {
 		// A pair that a baseline helper signed can't be signed again, so it is kept even though a record failed after it, and
 		// the rerun sends it and signs nothing new.
-		return publication{}, fmt.Errorf("signing %s: %w, and the signed policy is kept in %s, which tilism publish sends without the revocations that it would sign again, so those lapse", pl.name, signErr, file)
+		return publication{}, fmt.Errorf("signing %s: %w, and the signed policy is kept in %s, which tlmaccess publish sends without the revocations that it would sign again, so those lapse", pl.name, signErr, file)
 	}
 	// The pair is kept before the other keys are asked, so that a key that does not sign leaves the device's signature, which a
 	// signer that keeps a baseline can't give again, in the file. What the change still needs is counted after, over the
@@ -762,12 +762,12 @@ func (p Publisher) holdToCap(head policydoc.Doc, c compiled) (compiled, string) 
 	return c, note + " The policy is kept on this device until the others have signed it."
 }
 
-const grantsNotKept = "The access rules of this policy are too large to keep, so only the policy is kept. If the upload fails, tilism publish sends the policy again, and tilism publish --republish sends the access rules after it."
+const grantsNotKept = "The access rules of this policy are too large to keep, so only the policy is kept. If the upload fails, tlmaccess publish sends the policy again, and tlmaccess publish --republish sends the access rules after it."
 
-const grantsNotKeptBeside = "The access rules of this policy are too large to keep beside every revocation offered below. If you keep them all, only the policy is kept, and if the upload fails, tilism publish sends the policy again and tilism publish --republish sends the access rules after it."
+const grantsNotKeptBeside = "The access rules of this policy are too large to keep beside every revocation offered below. If you keep them all, only the policy is kept, and if the upload fails, tlmaccess publish sends the policy again and tlmaccess publish --republish sends the access rules after it."
 
 // ErrChangeWaits is a publish that kept a change and sent nothing, because the change needs more of the head's admin keys
-// than this device signs with, or because another key signed the kept change. `tilism publish` exits 4 for it.
+// than this device signs with, or because another key signed the kept change. `tlmaccess publish` exits 4 for it.
 var ErrChangeWaits = errors.New("the change waits for more of your admin keys, and nothing was sent")
 
 func (p Publisher) fits(objects ...int) error {
@@ -803,25 +803,25 @@ func (p Publisher) incomplete(pl plan, id string, doc policydoc.Doc, grants int,
 	return nil
 }
 
-// takeBack is what the owner runs after tilism change cancel when the change to doc carries a threshold that is not the
+// takeBack is what the owner runs after tlmaccess change cancel when the change to doc carries a threshold that is not the
 // head's, whether it raises or lowers it, because the threshold is saved apart from the change and outlives the cancel. It is
 // "" for a change at the head's threshold.
 func (pl plan) takeBack(doc policydoc.Doc) string {
 	if pl.threshold == 0 || doc.AdminThreshold == pl.threshold {
 		return ""
 	}
-	return fmt.Sprintf(", and then run tilism key require %d to take back the change of the threshold, which every later publish carries until then", pl.threshold)
+	return fmt.Sprintf(", and then run tlmaccess key require %d to take back the change of the threshold, which every later publish carries until then", pl.threshold)
 }
 
 func (p Publisher) keptFor(id string, doc policydoc.Doc, why, next, then string) error {
 	say(p.Admin.Out, "Change %s %s.\n", id, why)
 	say(p.Admin.Out, "It is kept on this device and nothing was sent. It ends when another change is published first, or at its expiry, %s.\n", expiryOf(doc))
-	say(p.Admin.Out, "%s To drop it, run tilism change cancel %s%s.\n", next, id, then)
+	say(p.Admin.Out, "%s To drop it, run tlmaccess change cancel %s%s.\n", next, id, then)
 	return waitsError(id)
 }
 
 func (p Publisher) waitsFor(id string, doc policydoc.Doc) error {
-	say(p.Admin.Out, "Change %s was signed by another of your admin keys, and nothing was sent. It waits for tilism approve %s, which is not built yet. It ends when another change is published first, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",
+	say(p.Admin.Out, "Change %s was signed by another of your admin keys, and nothing was sent. It waits for tlmaccess approve %s, which is not built yet. It ends when another change is published first, or at its expiry, %s. To drop it, run tlmaccess change cancel %s.\n",
 		id, id, expiryOf(doc), id)
 	return waitsError(id)
 }
@@ -867,14 +867,14 @@ func (p Publisher) compileFile(paths localstate.Paths, in inputs) (policy.Compil
 		}
 	}
 	if errors.Is(err, policy.ErrRefused) {
-		return policy.Compiled{}, fmt.Errorf("nothing was signed, because %w. Fix them and run tilism publish again", err)
+		return policy.Compiled{}, fmt.Errorf("nothing was signed, because %w. Fix them and run tlmaccess publish again", err)
 	}
 	return out, err
 }
 
 func refuseFile(paths localstate.Paths, err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("there is no %s in %s. Make it with the line hosts: {}, which is a policy with no servers, and run tilism publish again", policy.FileName, paths.Owner)
+		return fmt.Errorf("there is no %s in %s. Make it with the line hosts: {}, which is a policy with no servers, and run tlmaccess publish again", policy.FileName, paths.Owner)
 	}
 	return err
 }
@@ -897,7 +897,7 @@ func (p Publisher) needTerminal(what, command string) error {
 // has answered.
 func (p Publisher) confirm(what string, byHelper bool, show func(io.Writer) error) (ask func() error, err error) {
 	ask = p.askToSign
-	if refused := p.needTerminal("publishing "+what, "tilism publish"); refused != nil {
+	if refused := p.needTerminal("publishing "+what, "tlmaccess publish"); refused != nil {
 		if !byHelper {
 			return nil, refused
 		}
@@ -922,7 +922,7 @@ func (p Publisher) askToSign() error {
 	return nil
 }
 
-// errNotConfirmed is the owner's no to `tilism`'s own question before a publish signs, after which nothing is signed. It is
+// errNotConfirmed is the owner's no to `tlmaccess`'s own question before a publish signs, after which nothing is signed. It is
 // the 1 failure of a publish that [Approval.PublishAgent] reads as the owner's decision.
 var errNotConfirmed = errors.New("not confirmed, so nothing was signed")
 
@@ -971,7 +971,7 @@ func (p Publisher) recordServedFirst(ctx context.Context, paths localstate.Paths
 	if err := p.record(ctx, paths, s, "", first.head.Doc(), first.entry, plan{name: nameFirst}); err != nil {
 		return false, err
 	}
-	say(p.Admin.Out, "The coordination service already holds version 1 of your policy (%s), which this device had not recorded. It is recorded as the head, and nothing was signed or sent. Run tilism publish again to publish a change of policy.yaml.\n", first.head.Hash())
+	say(p.Admin.Out, "The coordination service already holds version 1 of your policy (%s), which this device had not recorded. It is recorded as the head, and nothing was signed or sent. Run tlmaccess publish again to publish a change of policy.yaml.\n", first.head.Hash())
 	for _, notice := range keys.FirstPublishNotices(*s) {
 		say(p.Admin.Out, "%s\n", notice)
 	}
@@ -1015,7 +1015,7 @@ func (p Publisher) firstPlan(ctx context.Context, paths localstate.Paths, s *key
 // good. The pair is dropped and the signer app forgets the refused version, because its baseline refuses version 1 a second
 // time.
 func firstResign(id string) string {
-	return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tilism change cancel " + id + " to drop the saved pair, and run tilism publish again to sign a new first policy"
+	return "A signer app that keeps a baseline refuses to sign version 1 a second time. Ask it to forget the refused version 1 with its forget-first-publish command, or make a new device key if it has none. Then run tlmaccess change cancel " + id + " to drop the saved pair, and run tlmaccess publish again to sign a new first policy"
 }
 
 func firstTokenRefused(s keys.State, file string) string {
@@ -1039,8 +1039,8 @@ func replacedKeysAdvice(s keys.State) func(id string) string {
 	}
 	return func(id string) string {
 		return "The tenant's anchor may name the recovery keys from before this device replaced them, and a coordinator refuses a first policy that lacks a recovery key of its anchor. " +
-			"To use a new tenant, run tilism change cancel " + id + " to drop the saved pair, and ask a signer app that keeps a baseline to forget the refused version 1 with its forget-first-publish command. " +
-			"Then run tilism init owner with --drop-account to drop the old tenant's account. " + tenantAgain(s) + ". Then import the token of that tenant"
+			"To use a new tenant, run tlmaccess change cancel " + id + " to drop the saved pair, and ask a signer app that keeps a baseline to forget the refused version 1 with its forget-first-publish command. " +
+			"Then run tlmaccess init owner with --drop-account to drop the old tenant's account. " + tenantAgain(s) + ". Then import the token of that tenant"
 	}
 }
 

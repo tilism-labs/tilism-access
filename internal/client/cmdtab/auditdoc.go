@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/audit"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
 )
 
 // auditDocVersion is the `v` of `audit --json`. A change to a key, a type or a meaning of it is the next version.

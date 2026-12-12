@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/nonettest"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/nonettest"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
 )
 
 const (
@@ -84,12 +84,12 @@ func TestKeyListJSONMatchesTheFullExampleOfJSONMd(t *testing.T) {
 			t.Errorf("key list --json printed %s", name)
 		}
 	}
-	examples := jsondoctest.Examples(t, "`tilism key list --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess key list --json`")
 	if len(examples) != 2 {
 		t.Fatalf("the key list --json section holds %d json examples, want the full one and the not-set-up one", len(examples))
 	}
 	if w.out.String() != examples[0] {
-		t.Errorf("key list --json printed\n%s\nand the first example of cmd/tilism/JSON.md is\n%s", w.out.String(), examples[0])
+		t.Errorf("key list --json printed\n%s\nand the first example of cmd/tlmaccess/JSON.md is\n%s", w.out.String(), examples[0])
 	}
 }
 

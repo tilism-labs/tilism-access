@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestTwinOfIsTheOtherFormOfTheSameSecret(t *testing.T) {

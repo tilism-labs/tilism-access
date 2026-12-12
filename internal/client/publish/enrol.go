@@ -10,29 +10,29 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // The refusals of [Publisher.PublishEnrolment]. Each text that names the host does it through [canon.Quote], because the
 // name is the caller's, and none holds key material.
 var (
 	// ErrNoHead is an account with no published policy, which a host key document can't ride with.
-	ErrNoHead = errors.New("publish: this account has no published policy yet, so no host can be enrolled. Run tilism publish first")
+	ErrNoHead = errors.New("publish: this account has no published policy yet, so no host can be enrolled. Run tlmaccess publish first")
 	// ErrPairFirst is a signed change that waits, for the coordination service or for more admin keys. Sending it carries no
 	// host key document, because its approval is gone, so the host's key document would go unsigned.
-	ErrPairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and a host can't be enrolled until it is accepted or cancelled. Run tilism publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tilism change cancel to drop it")
+	ErrPairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and a host can't be enrolled until it is accepted or cancelled. Run tlmaccess publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tlmaccess change cancel to drop it")
 	// ErrEnrolNeedsKeys is an enrolling publish that needs more admin keys than this device signs with, because the host's key
 	// document rides in this run's approval alone.
 	ErrEnrolNeedsKeys = errors.New("publish: this publish needs more of your admin keys than this device signs with, and a change that waits for the others can't carry the host's key document, so no host is enrolled by it")
@@ -350,4 +350,4 @@ func (p Publisher) keepKeyDoc(ctx context.Context, paths localstate.Paths, servi
 	return kept, nil
 }
 
-const keyDocAdvice = "Run host add again for the key document, and then tilism publish for its access rules"
+const keyDocAdvice = "Run host add again for the key document, and then tlmaccess publish for its access rules"

@@ -8,13 +8,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
-// EndHold is the locks that `tilism state end-account` holds for its whole run: the mode lock, and the owner lock and the lock
+// EndHold is the locks that `tlmaccess state end-account` holds for its whole run: the mode lock, and the owner lock and the lock
 // of the login certificate of the owner state directory, until [EndHold.EndOwner] moves those 2 with the directory.
 type EndHold struct {
 	Paths  localstate.Paths

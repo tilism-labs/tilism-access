@@ -9,10 +9,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // HandleNamespace is the SSHSIG namespace of a key handle document. A handle is signed in a namespace of its own so that
@@ -37,7 +37,7 @@ const (
 	handleWidth = 70
 )
 
-// The cipher and the key derivation of a handle are those of tilism's key generation, `-t ecdsa-sk -a 100` with no
+// The cipher and the key derivation of a handle are those of tlmaccess's key generation, `-t ecdsa-sk -a 100` with no
 // `-Z`, and nothing else is a handle, because a file that is not encrypted holds its key in the clear.
 const (
 	handleMagic  = "openssh-key-v1\x00"

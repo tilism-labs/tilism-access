@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // MaxMisses is how many well-formed codes that differ an approver takes for 1 invite on 1 device, across runs, before it

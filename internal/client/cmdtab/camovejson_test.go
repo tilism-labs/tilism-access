@@ -7,18 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const (
-	caHostHeading    = "`tilism ca host SERVER --json [--no-tpm]`"
-	caManagedHeading = "`tilism ca managed --json [--confirm-move HASH]`"
+	caHostHeading    = "`tlmaccess ca host SERVER --json [--no-tpm]`"
+	caManagedHeading = "`tlmaccess ca managed --json [--confirm-move HASH]`"
 )
 
 func TestCAMoveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {

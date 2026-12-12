@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (f *coordinatorFake) callOrder() []string {
@@ -104,7 +104,7 @@ func TestEveryUploadPostsTheCarriedRecordsBeforeThePolicy(t *testing.T) {
 		send    func(t *testing.T, w *carryWorld) error
 		want    []string
 	}{
-		{"tilism publish", 1, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 1", "policy"}},
+		{"tlmaccess publish", 1, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 1", "policy"}},
 		{"17 records", 17, func(t *testing.T, w *carryWorld) error { return w.publish(t) }, []string{"records 16", "records 1", "policy"}},
 		{"a record of web1's scope while the kept set does not read, and then once it does", 1, keepFailsOnce, []string{"records 1", "policy", "policy"}},
 	}

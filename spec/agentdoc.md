@@ -259,7 +259,7 @@ The associated data of an entry is the canonical JSON of an object with 6 fields
 
 ### Opening a seal
 
-Every owner device that approves, the device that made the invite included, opens the seal by the steps below, after it has verified the invite and the join ("Approving a join", steps 1 and 3) and before it pins or reveals. Its inputs are the seal, the verified invite, its own verified head, its own `device` and its private seal key. Only a program that holds the private half of a seal key opens an entry. When a helper holds it, the helper does step 5 alone by signer.md's `open-seal`, and `tilism` does every other step against its own head. It MUST take E only from a seal that passes every step. (no vector: needs the owner's device; pkg/agentdoc's refusal table holds the refusals)
+Every owner device that approves, the device that made the invite included, opens the seal by the steps below, after it has verified the invite and the join ("Approving a join", steps 1 and 3) and before it pins or reveals. Its inputs are the seal, the verified invite, its own verified head, its own `device` and its private seal key. Only a program that holds the private half of a seal key opens an entry. When a helper holds it, the helper does step 5 alone by signer.md's `open-seal`, and `tlmaccess` does every other step against its own head. It MUST take E only from a seal that passes every step. (no vector: needs the owner's device; pkg/agentdoc's refusal table holds the refusals)
 
 1. **Form.** The seal decodes and meets the rules of the seal above. Otherwise the refusal that the rule names.
 2. **Scope.** The seal's `tenant` and `invite_id` are the verified invite's. Otherwise `Scope`.

@@ -15,19 +15,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/recoverykey"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
 )
 
-const recoverAppHeading = "`tilism init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] [--drop-method ID | --keep-methods] [--confirm-methods HASH] --json`"
+const recoverAppHeading = "`tlmaccess init --recover --key FILE --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --confirm-tenant T --confirm-url U --confirm-pin P [--lost LABEL] [--confirm-drops HASH | --drop-carry] [--fresh-state] [--drop-method ID | --keep-methods] [--confirm-methods HASH] --json`"
 
 func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, recoverAppHeading)
 	if len(examples) != 7 {
-		t.Fatalf("the app's recovery section of cmd/tilism/JSON.md holds %d json examples, want 7", len(examples))
+		t.Fatalf("the app's recovery section of cmd/tlmaccess/JSON.md holds %d json examples, want 7", len(examples))
 	}
 	for i, example := range examples {
 		var doc recoverAppDoc
@@ -53,7 +53,7 @@ func TestTheAppsRecoveryDocumentIsEveryExampleOfJSONMd(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out.String() != example {
-			t.Errorf("example %d is written as\n%s\nand the example of cmd/tilism/JSON.md is\n%s", i+1, out.String(), example)
+			t.Errorf("example %d is written as\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", i+1, out.String(), example)
 		}
 	}
 }

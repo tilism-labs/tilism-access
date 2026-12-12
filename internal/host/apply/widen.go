@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/host/krl"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/krl"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // widenLive is the live path that both renders of widens use, so that the drop-in, which names it, compares as equal.

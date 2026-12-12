@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const knownHostsFile = "known_hosts"
@@ -21,7 +21,7 @@ const knownHostsFile = "known_hosts"
 const configHeader = "# written by Tilism Access from the published policy; it is rewritten whole\n"
 
 type Input struct {
-	// State is the owner state directory, and Exe is the tilism binary that ssh runs as `ensure` before it connects. Both go
+	// State is the owner state directory, and Exe is the tlmaccess binary that ssh runs as `ensure` before it connects. Both go
 	// into the config, so both pass [CheckPath].
 	State, Exe string
 	// Head is a policy head that the caller has verified, as [publish.Publisher.FollowHead] gives it. The writer trusts it
@@ -154,7 +154,7 @@ func render(in Input, hops Hops, sock string) ([]byte, Written) {
 // address in its 1 spelling, which is all that HostName can safely be given.
 func plan(name string, ph policydoc.Host, store hosts.Hosts) (target, string) {
 	if _, ok := store[name]; !ok {
-		return target{}, "not pinned on this device; run tilism host add " + name
+		return target{}, "not pinned on this device; run tlmaccess host add " + name
 	}
 	return splitTarget(ph)
 }
@@ -228,7 +228,7 @@ func writeOption(b *strings.Builder, key, value string) {
 	b.WriteString("    " + key + " " + value + "\n")
 }
 
-// writeHardening writes the options that every block of tilism's ends with: ssh offers only the block's key, never forwards an
+// writeHardening writes the options that every block of tlmaccess's ends with: ssh offers only the block's key, never forwards an
 // agent, and checks the host strictly against the block's known_hosts alone. It is the 1 owner of those lines, so that no
 // block of either config can lack one.
 func writeHardening(b *strings.Builder) {

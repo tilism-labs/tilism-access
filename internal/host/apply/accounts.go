@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 type Accounts interface {
@@ -23,10 +23,10 @@ var _ Accounts = accounts.Env{}
 
 // The account step runs before the render that names its accounts, because a render reads the host's accounts and groups:
 // an account in a group that reaches root gets no routine line. Accounts are never deleted, so a takeaway only drops a
-// drop-in or a membership that tilism added.
+// drop-in or a membership that tlmaccess added.
 
 // accountStep brings the host's accounts to w through the ledger. It forgets the accounts of Created that the host lacks
-// before the steps and again after them, so a later account under the name is not taken for tilism's and a failed
+// before the steps and again after them, so a later account under the name is not taken for tlmaccess's and a failed
 // creation gets no routine lines. An account whose absence the name service cannot prove never fails the step, which
 // would otherwise stop every revocation.
 func (p *Pipeline) accountStep(ctx context.Context, w accounts.Want) error {
@@ -134,7 +134,7 @@ func (p *Pipeline) retryRoles(ctx context.Context) error {
 }
 
 // takeBackAccess brings the accounts of a rolled-back host to a Want that lists nothing, so every drop-in of apply's own and every membership that
-// tilism added goes, and a later way into these accounts cannot reach root. A failed takeaway is a danger line and never the error, and each later
+// tlmaccess added goes, and a later way into these accounts cannot reach root. A failed takeaway is a danger line and never the error, and each later
 // run tries it again.
 func (p *Pipeline) takeBackAccess(ctx context.Context) (bool, error) {
 	if taken, err := p.cfg.Store.RollBackAccessTaken(ctx); err != nil || taken {

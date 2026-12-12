@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// SetupRoot is `tilism host setup-root NAME`: it adds the owner grant `{who: owner, as: ACCOUNT, on: NAME}`, ACCOUNT being the
+// SetupRoot is `tlmaccess host setup-root NAME`: it adds the owner grant `{who: owner, as: ACCOUNT, on: NAME}`, ACCOUNT being the
 // server's root_account or root, and publishes it through [Publisher.Publish], restoring policy.yaml when nothing was published.
 // Every refusal comes before policy.yaml is touched. A signed pair that waits and a run with no terminal are refused, because
 // either would leave the grant unpublished.
@@ -41,11 +41,11 @@ func (p Publisher) SetupRoot(ctx context.Context, name string) error {
 		return err
 	}
 	if _, held := store[name]; !held {
-		return fmt.Errorf("this device holds no record of host %s, so it is not enrolled here. Run tilism host add %s, and nothing was changed", name, name)
+		return fmt.Errorf("this device holds no record of host %s, so it is not enrolled here. Run tlmaccess host add %s, and nothing was changed", name, name)
 	}
 	head, err := p.StoredHead(ctx, paths)
 	if err != nil {
-		return fmt.Errorf("the policy that this device last stored can't be read, so nothing was changed. Run tilism login: %w", err)
+		return fmt.Errorf("the policy that this device last stored can't be read, so nothing was changed. Run tlmaccess login: %w", err)
 	}
 	login := account + "@" + name
 	if slices.Contains(policydoc.OwnerLogins(head.Doc()), login) {
@@ -56,9 +56,9 @@ func (p Publisher) SetupRoot(ctx context.Context, name string) error {
 	case err != nil:
 		return err
 	case waits:
-		return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, so nothing was changed. Run tilism publish to send it, or tilism change cancel to drop it, and then run tilism host setup-root %s", filepath.Join(paths.Owner, localstate.PendingPublishFile), name)
+		return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, so nothing was changed. Run tlmaccess publish to send it, or tlmaccess change cancel to drop it, and then run tlmaccess host setup-root %s", filepath.Join(paths.Owner, localstate.PendingPublishFile), name)
 	}
-	if err := p.needTerminal("host setup-root publishes the policy that gives you the root login", "tilism host setup-root "+name); err != nil {
+	if err := p.needTerminal("host setup-root publishes the policy that gives you the root login", "tlmaccess host setup-root "+name); err != nil {
 		return err
 	}
 	add := func(old []byte) ([]byte, error) {
@@ -75,7 +75,7 @@ func (p Publisher) SetupRoot(ctx context.Context, name string) error {
 	if err := p.withPolicyEdit(ctx, paths, add, p.Publish, words); err != nil {
 		return err
 	}
-	say(p.Admin.Out, "Run tilism login next to sign in.\n")
+	say(p.Admin.Out, "Run tlmaccess login next to sign in.\n")
 	return nil
 }
 
@@ -85,7 +85,7 @@ func rootLogin(data []byte, name string) (string, error) {
 	case err != nil:
 		return "", err
 	case !named:
-		return "", fmt.Errorf("%s names no host %s, so there is no login to set up. Run tilism host add %s --target USER@HOST", policy.FileName, name, name)
+		return "", fmt.Errorf("%s names no host %s, so there is no login to set up. Run tlmaccess host add %s --target USER@HOST", policy.FileName, name, name)
 	}
 	return rootLoginAccount(host.RootAccount), nil
 }

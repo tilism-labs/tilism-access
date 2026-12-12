@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1/hostsyncv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1/hostsyncv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 // tenantHeader is the request header that chooses the tenant of a host-service call.

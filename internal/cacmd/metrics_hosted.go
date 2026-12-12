@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strconv"
 
-	"github.com/tilism-labs/tilism-access/internal/cahosted"
+	"github.com/tilism-labs/tlmaccess/internal/cahosted"
 )
 
 // The metrics that only the hosted CA writes. Their labels are closed names and never a tenant, so that a coordinator

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 type needKind int

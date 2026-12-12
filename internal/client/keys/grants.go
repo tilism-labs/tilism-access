@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // GrantsFloor is the newest grants document of 1 server that this device has accepted. Policy, the version of the policy

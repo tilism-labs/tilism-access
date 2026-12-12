@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
 )
 
 const testNamespace = "tlmaccess-test"

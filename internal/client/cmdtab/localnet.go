@@ -15,7 +15,7 @@ func LocalNetworkHint(goos, errText string, terminal bool) string {
 	}
 	for _, m := range dialAddr.FindAllStringSubmatch(errText, -1) {
 		if ip := net.ParseIP(m[1] + m[2]); ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
-			return "macOS may be blocking local network access for Tilism Access over SSH. Run tilism once from Terminal on this Mac, or run it in the foreground, then try again."
+			return "macOS may be blocking local network access for Tilism Access over SSH. Run tlmaccess once from Terminal on this Mac, or run it in the foreground, then try again."
 		}
 	}
 	return ""

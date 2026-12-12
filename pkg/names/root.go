@@ -3,7 +3,7 @@ package names
 import (
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 const (
@@ -12,7 +12,7 @@ const (
 	BSDRootAccount = "toor"
 )
 
-// TilismRootAccount is the root account that tilism makes on a host whose sshd refuses root's key logins, which the
+// TilismRootAccount is the root account that tlmaccess makes on a host whose sshd refuses root's key logins, which the
 // host's policy entry then names as its root_account.
 const TilismRootAccount = "tlmaccess-root"
 

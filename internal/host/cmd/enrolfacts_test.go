@@ -14,14 +14,14 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/lockout"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
 )
 
 func TestEnrolJudgeAnswersOnlyWhatTheHostShowed(t *testing.T) {

@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 type refusedRecord struct {
@@ -38,7 +38,7 @@ func (p Publisher) postCarried(ctx context.Context, service *svc.Service, paths 
 		case coordinator.Unauthenticated(err):
 			return coordinator.RefusedToken("the upload of the records that this change signs again", pl.tokenRefused, err)
 		case err != nil:
-			return fmt.Errorf("the records that this change signs again could not be posted, so the policy is not sent. They are kept in %s with the signed pair, and tilism publish sends them again: %w", file, err)
+			return fmt.Errorf("the records that this change signs again could not be posted, so the policy is not sent. They are kept in %s with the signed pair, and tlmaccess publish sends them again: %w", file, err)
 		}
 		for i, v := range verdicts {
 			if !v.refused {
@@ -71,9 +71,9 @@ func (p Publisher) stopForRefused(refused []refusedRecord, file string, pub publ
 		}
 	}
 	if !p.DropRefused {
-		return fmt.Errorf("the coordination service refused records that this change signs again, so the policy is not sent. To publish without them, run tilism publish --drop-refused-records. %s", keptAdvice(file, pub))
+		return fmt.Errorf("the coordination service refused records that this change signs again, so the policy is not sent. To publish without them, run tlmaccess publish --drop-refused-records. %s", keptAdvice(file, pub))
 	}
-	if err := p.needTerminal("publishing without the records that the coordination service refused", "tilism publish --drop-refused-records"); err != nil {
+	if err := p.needTerminal("publishing without the records that the coordination service refused", "tlmaccess publish --drop-refused-records"); err != nil {
 		return err
 	}
 	switch yes, err := p.Admin.Confirm(bufio.NewReader(p.Admin.In), "Publish without these records?"); {
@@ -86,7 +86,7 @@ func (p Publisher) stopForRefused(refused []refusedRecord, file string, pub publ
 }
 
 func keptAdvice(file string, pub publication) string {
-	return fmt.Sprintf("The signed pair and its records are kept in %s, and tilism publish posts them again. To drop them, run tilism change cancel %s", file, changes.ID(pub.pair.GetPolicy().GetObject()))
+	return fmt.Sprintf("The signed pair and its records are kept in %s, and tlmaccess publish posts them again. To drop them, run tlmaccess change cancel %s", file, changes.ID(pub.pair.GetPolicy().GetObject()))
 }
 
 // refusedLines are the lines of what rec carries, read from its own bytes because a retry has no plan to describe it from.

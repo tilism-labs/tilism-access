@@ -142,11 +142,11 @@ func TestShippedGuardFindsEachPatternAndSparesTestFilesAndListedUnsafe(t *testin
 		t.Fatal(err)
 	}
 	check(t, found, []string{
-		"a.go:3 imports the test-support package github.com/tilism-labs/tilism-access/internal/host/runner/runnertest",
-		"b.go:3 imports the test-support package github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest",
+		"a.go:3 imports the test-support package github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest",
+		"b.go:3 imports the test-support package github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest",
 		"c.go:3 imports unsafe",
 		"d.go:3 imports unsafe",
 		"d.go:5 uses go:linkname",
-		"f.go:3 imports the test-support package github.com/tilism-labs/tilism-access/internal/host/rootowned/internal/seam",
+		"f.go:3 imports the test-support package github.com/tilism-labs/tlmaccess/internal/host/rootowned/internal/seam",
 	})
 }

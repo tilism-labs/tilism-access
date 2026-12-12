@@ -15,7 +15,7 @@ import (
 var tree embed.FS
 
 const (
-	rollbackNote = `echo "Tilism Access: run 'tilism host remove', or 'sudo tlmaccess-apply rollback' on this host, ` +
+	rollbackNote = `echo "Tilism Access: run 'tlmaccess host remove', or 'sudo tlmaccess-apply rollback' on this host, ` +
 		`then remove the package again." >&2`
 
 	rcd     = "freebsd/tilism_access"
@@ -58,7 +58,7 @@ var (
 	dropInText  = regexp.MustCompile(`(?i)10-tlmaccess|sshd_config|dropin`)
 )
 
-// A package script that removed the drop-in or ran rollback would be a second code that decides which link is tilism's,
+// A package script that removed the drop-in or ran rollback would be a second code that decides which link is tlmaccess's,
 // and would act on a host the operator did not touch.
 func TestNoScriptRemovesTheDropInOrRunsRollback(t *testing.T) {
 	err := fs.WalkDir(tree, ".", func(path string, d fs.DirEntry, err error) error {

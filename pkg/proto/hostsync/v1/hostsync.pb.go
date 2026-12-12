@@ -7,8 +7,8 @@
 package hostsyncv1
 
 import (
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	v11 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	v11 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1114,7 +1114,7 @@ const file_tilism_access_hostsync_v1_hostsync_proto_rawDesc = "" +
 	"\xd0\xf3\x18\x80\x80\xe0\x02\x90\x02\x01\x12\x96\x01\n" +
 	"\vListPending\x12<.tilism.access.hostsync.v1.HostSyncServiceListPendingRequest\x1a=.tilism.access.hostsync.v1.HostSyncServiceListPendingResponse\"\n" +
 	"\xd0\xf3\x18\x80\x80\x80\x01\x90\x02\x01\x12\x80\x01\n" +
-	"\aApprove\x128.tilism.access.hostsync.v1.HostSyncServiceApproveRequest\x1a9.tilism.access.hostsync.v1.HostSyncServiceApproveResponse\"\x00BGZEgithub.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1;hostsyncv1b\x06proto3"
+	"\aApprove\x128.tilism.access.hostsync.v1.HostSyncServiceApproveRequest\x1a9.tilism.access.hostsync.v1.HostSyncServiceApproveResponse\"\x00BCZAgithub.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1;hostsyncv1b\x06proto3"
 
 var (
 	file_tilism_access_hostsync_v1_hostsync_proto_rawDescOnce sync.Once

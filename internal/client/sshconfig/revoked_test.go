@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestBothKnownHostsFilesRefuseEachRevokedHostKeyForEveryServer(t *testing.T) {

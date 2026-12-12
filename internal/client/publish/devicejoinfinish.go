@@ -8,17 +8,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // The key list's send keeps no pair in a file: the join record keeps its signature, and a rerun sends it again. These are the
@@ -230,7 +230,7 @@ func (p Publisher) markJoined(ctx context.Context, in machine.SetupInput, s keys
 	return show(deviceJoinDocOf(key, rec, "", endJoined), nil)
 }
 
-var errNoJoinedHead = errors.New("the owner state says that a policy is published and records no head, so it is no state that this form wrote. Move it away, or use another state directory (tilism --state DIR)")
+var errNoJoinedHead = errors.New("the owner state says that a policy is published and records no head, so it is no state that this form wrote. Move it away, or use another state directory (tlmaccess --state DIR)")
 
 // settleJoined pins the head's hosts and marks the owner mode done once s records its first head, before the join record says
 // so. Each write is whole and comes before the record's, so a run that stops between them takes all again, where a pinned
@@ -253,7 +253,7 @@ func (p Publisher) pinJoinedHosts(ctx context.Context, paths localstate.Paths, s
 	head, err := p.StateHead(ctx, paths, *s)
 	switch {
 	case noHeadToPin(err):
-		say(out, "This device pinned none of your servers, because %s. Run tilism login, and then tilism host add NAME for each server that you use, which pins it from your policy.\n", noPinReason(err))
+		say(out, "This device pinned none of your servers, because %s. Run tlmaccess login, and then tlmaccess host add NAME for each server that you use, which pins it from your policy.\n", noPinReason(err))
 		return nil
 	case err != nil:
 		return err

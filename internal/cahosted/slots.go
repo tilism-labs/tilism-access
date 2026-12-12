@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func count(k *Key) int {

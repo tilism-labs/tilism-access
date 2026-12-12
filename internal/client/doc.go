@@ -1,2 +1,2 @@
-// Package client is the tilism CLI: the owner set and the agent set.
+// Package client is the tlmaccess CLI: the owner set and the agent set.
 package client

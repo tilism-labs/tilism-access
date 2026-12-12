@@ -1,4 +1,4 @@
-// Package runner is the one place host code finds and runs an OS tool and changes a file outside tilism's own
+// Package runner is the one place host code finds and runs an OS tool and changes a file outside tlmaccess's own
 // directories. Host resolves each listed name once, from fixed system directories, to an absolute path that passes
 // rootowned, and refuses an unlisted name and any path a caller gives.
 package runner
@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/capped"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 var (

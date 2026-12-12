@@ -12,18 +12,18 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (
@@ -57,7 +57,7 @@ const (
 	JoinReasonCAKeyInUse = "ca-key-in-use"
 )
 
-// JoinArgs is 1 run of `tilism host join --json`, whose flags the caller has held to their rules. Name is "" for a peek, a
+// JoinArgs is 1 run of `tlmaccess host join --json`, whose flags the caller has held to their rules. Name is "" for a peek, a
 // run with no code and no Cancel goes on from Name's record, and Wait bounds each wait of the run on its own.
 type JoinArgs struct {
 	Name      string
@@ -72,7 +72,7 @@ type JoinArgs struct {
 
 func (a JoinArgs) hasCode() bool { return a.CodeStdin || a.CodeFile != "" }
 
-// JoinResult is where 1 run of `tilism host join` ended, and a field that the run did not reach prints as null. Cause is the
+// JoinResult is where 1 run of `tlmaccess host join` ended, and a field that the run did not reach prints as null. Cause is the
 // refusal behind a Stop or an End, and it never holds a byte of the code.
 type JoinResult struct {
 	Server       string
@@ -108,7 +108,7 @@ type JoinGets struct {
 	CAMovesFrom       string
 }
 
-// Join is `tilism host join --json`: the peek, the answering run, the run with NAME and no code that goes on from NAME's
+// Join is `tlmaccess host join --json`: the peek, the answering run, the run with NAME and no code that goes on from NAME's
 // record, and `--cancel`. It returns an error only for a run that prints no document, which is a busy lock or a locked read
 // key before anything was sent.
 func (p Publisher) Join(ctx context.Context, a JoinArgs) (JoinResult, error) {
@@ -116,7 +116,7 @@ func (p Publisher) Join(ctx context.Context, a JoinArgs) (JoinResult, error) {
 	return p.join(ctx, a, false)
 }
 
-// JoinInTerminal is `tilism host join NAME` at a terminal, with each wait bounded by wait. The account check of the head that
+// JoinInTerminal is `tlmaccess host join NAME` at a terminal, with each wait bounded by wait. The account check of the head that
 // the run follows is said on Admin.Err as soon as the head verifies, so that the owner compares it with the server's before
 // the approval.
 func (p Publisher) JoinInTerminal(ctx context.Context, name string, addrs []string, ca CAChoice, wait time.Duration) (JoinResult, error) {
@@ -473,7 +473,7 @@ func (j *joinRun) reported(ctx context.Context, joined hostjoin.Joined, res Join
 		// The policy is out and the key document is not, so the run with NAME and no code sends both. The publish's own
 		// words name host add's rerun, so the line keeps only the cause.
 		res.Stop = JoinStopService
-		res.Cause = fmt.Errorf("the policy that names %s is published, and its key document is not, so %[1]s has no access yet. Run tilism host join %[1]s --json again to send it: %w",
+		res.Cause = fmt.Errorf("the policy that names %s is published, and its key document is not, so %[1]s has no access yet. Run tlmaccess host join %[1]s --json again to send it: %w",
 			res.Server, rootCause(out.cause))
 	default:
 		res.Waiting, res.Cause = JoinWaitReport, out.cause

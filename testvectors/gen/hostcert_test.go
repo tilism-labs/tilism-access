@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 func buildHostCertCases(t *testing.T) ([]*rec, map[string][]byte) {

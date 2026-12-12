@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
-	"github.com/tilism-labs/tilism-access/internal/host/delegateconf"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegateconf"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 // writeDelegateConfig reads at most the file's cap and 1 byte more, so that [delegatecheck.Decode] refuses a longer input and

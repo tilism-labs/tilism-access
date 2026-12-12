@@ -4,8 +4,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 const verified = "(the coordination service says the provider verified this)"

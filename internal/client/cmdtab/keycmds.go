@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // The key handlers are adapters: each hands the keys package its plain arguments and gives a wrong command line the exit code 2.
@@ -22,7 +22,7 @@ func (c *Call) adminFor() keys.Admin {
 
 func keyListHandler(_ context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("key list takes no arguments. Run tilism help key list for its form")}
+		return &ExitError{ExitUsage, errors.New("key list takes no arguments. Run tlmaccess help key list for its form")}
 	}
 	return c.adminFor().List(c.Has("json"))
 }
@@ -41,7 +41,7 @@ func keyReviewOver(run func(context.Context, *publish.ReviewAnswer) (*publish.Re
 	return func(ctx context.Context, c *Call) error {
 		switch {
 		case len(c.Args) > 0:
-			return &ExitError{ExitUsage, errors.New("key review takes no arguments. Run tilism help key review for its form")}
+			return &ExitError{ExitUsage, errors.New("key review takes no arguments. Run tlmaccess help key review for its form")}
 		case !c.Has("json") && signer.InProcess(ctx):
 			return &ExitError{ExitUsage, errors.New("key review asks which records to retire, which needs a terminal, and a call into the app has none. Run it with --json")}
 		case !c.Has("json") && (c.Has("offer") || c.Has("retire")):
@@ -98,7 +98,7 @@ func reviewAnswer(c *Call) (publish.ReviewAnswer, error) {
 
 func keyAddHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("key add takes 1 key label. Run tilism help key add for its form")}
+		return &ExitError{ExitUsage, errors.New("key add takes 1 key label. Run tlmaccess help key add for its form")}
 	}
 	pub := ""
 	if v := c.Values("pub"); len(v) == 1 {
@@ -108,7 +108,7 @@ func keyAddHandler(ctx context.Context, c *Call) error {
 }
 
 func keyRequireHandler(_ context.Context, c *Call) error {
-	usage := &ExitError{ExitUsage, errors.New("key require takes 1 number, how many of your admin keys a key change needs. Run tilism help key require for its form")}
+	usage := &ExitError{ExitUsage, errors.New("key require takes 1 number, how many of your admin keys a key change needs. Run tlmaccess help key require for its form")}
 	if len(c.Args) != 1 {
 		return usage
 	}
@@ -121,14 +121,14 @@ func keyRequireHandler(_ context.Context, c *Call) error {
 
 func keyShowHandler(_ context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("key show takes 1 key label. Run tilism key list to see them")}
+		return &ExitError{ExitUsage, errors.New("key show takes 1 key label. Run tlmaccess key list to see them")}
 	}
 	return c.adminFor().Show(c.Args[0])
 }
 
 func keyUnlockHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("key unlock takes no arguments. Run tilism help key unlock for its form")}
+		return &ExitError{ExitUsage, errors.New("key unlock takes no arguments. Run tlmaccess help key unlock for its form")}
 	}
 	if !c.Has("json") {
 		return c.adminFor().UnlockReadKey(ctx)
@@ -142,7 +142,7 @@ func keyUnlockHandler(ctx context.Context, c *Call) error {
 
 func keyCheckHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 1 {
-		return &ExitError{ExitUsage, errors.New("key check takes at most 1 key label. Run tilism key list to see them")}
+		return &ExitError{ExitUsage, errors.New("key check takes at most 1 key label. Run tlmaccess key list to see them")}
 	}
 	label := ""
 	if len(c.Args) == 1 {

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 // SigninLife is how long a run of device-signin lasts from its join request's `ts`, by the clock of the side that judges

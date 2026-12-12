@@ -3,7 +3,7 @@ package ownerchange
 import (
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // SessionEnd is what the detail of an ACTIVITY_KIND_SESSION_ENDED row says of the session that ended another console

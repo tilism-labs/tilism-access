@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/flock/flocktest"
+	"github.com/tilism-labs/tlmaccess/internal/flock/flocktest"
 )
 
 func TestTryLockRefusesALockFileThatIsNotARegularFileOnlyRootCanReplace(t *testing.T) {

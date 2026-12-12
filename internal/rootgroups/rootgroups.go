@@ -5,8 +5,8 @@ package rootgroups
 import (
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // Family is the OS family of a host. Anything other than [Linux] and [FreeBSD] is judged as [Unknown].

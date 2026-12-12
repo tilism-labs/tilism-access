@@ -16,10 +16,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
 )
 
 // chain answers Fetch from the call's fields alone, over a path of grants documents that ends at the head and 3

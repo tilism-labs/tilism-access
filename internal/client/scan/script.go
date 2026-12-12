@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/freebsd"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	"github.com/tilism-labs/tilism-access/internal/sshdlog"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/freebsd"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	"github.com/tilism-labs/tlmaccess/internal/sshdlog"
 )
 
 //go:embed collect.sh

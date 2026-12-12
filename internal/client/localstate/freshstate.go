@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The directories that `tilism init --recover --fresh-state` makes beside an owner state directory, and the 1 that `tilism
+// The directories that `tlmaccess init --recover --fresh-state` makes beside an owner state directory, and the 1 that `tlmaccess
 // state end-account` renames it to. Each name is the state directory's own name, a mark and the UTC time of the run in
 // stampLayout, so 2 state directories in 1 parent never take each other's.
 const (
@@ -39,7 +39,7 @@ func RetiredDirs(owner string) ([]string, error) {
 	return stampedNames(owner, retiredMark, fs.DirEntry.IsDir)
 }
 
-// EndedNames are the names beside owner that `tilism state end-account` gives an owner state directory when it renames it
+// EndedNames are the names beside owner that `tlmaccess state end-account` gives an owner state directory when it renames it
 // ([ModeLock.EndOwner]) and that are still there, in the order of the runs' clocks. Unlike [RetiredDirs], a link or a file of
 // such a name is listed too, so that the command refuses it by name.
 func EndedNames(owner string) ([]string, error) {

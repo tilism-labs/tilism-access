@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
-const pendingHeading = "`tilism device pending --json`"
+const pendingHeading = "`tlmaccess device pending --json`"
 
 func TestDevicePendingPrintsTheExamplesOfJSONMdAndNothingOnAFailedRead(t *testing.T) {
 	examples := jsondoctest.Examples(t, pendingHeading)

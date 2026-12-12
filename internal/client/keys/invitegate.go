@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // ErrNoSealKey is a device whose own read key has no seal key in its verified head, which makes no invite, because it could
@@ -15,7 +15,7 @@ import (
 var ErrNoSealKey = errors.New("this device needs a seal key in your policy before it can make an invite, because it opens its own part of the invite with it")
 
 var (
-	errSealKeyByPublish      = noSealKey("Run tilism publish with policy.yaml as it was published, which adds this device's seal key and nothing else, and then make the invite again")
+	errSealKeyByPublish      = noSealKey("Run tlmaccess publish with policy.yaml as it was published, which adds this device's seal key and nothing else, and then make the invite again")
 	errSealKeyByQuorum       = noSealKey("Your policy needs more than 1 of your admin keys to change a read key, so the seal key needs a publish of its own that they sign, which Tilism Access can't gather yet")
 	errSealKeyByHelper       = noSealKey(helperHoldsSealKey + helperPublishAdvice + ", and then make the invite again")
 	errSealKeyByHelperQuorum = noSealKey(helperHoldsSealKey + HelperQuorumAdvice)
@@ -24,7 +24,7 @@ var (
 
 const (
 	helperHoldsSealKey  = "This device's signer holds its seal key. "
-	helperPublishAdvice = "Run tilism publish with policy.yaml as it was published, which asks the signer for its seal key and records it and nothing else"
+	helperPublishAdvice = "Run tlmaccess publish with policy.yaml as it was published, which asks the signer for its seal key and records it and nothing else"
 	HelperQuorumAdvice  = "Your policy needs more than 1 of your admin keys to change a read key, and a signer helper signs only a publish that 1 admin key may sign, so this device can't record its seal key until a helper can co-sign a publish that needs more. A device invite of a new key brings that key's seal key in with its join"
 )
 

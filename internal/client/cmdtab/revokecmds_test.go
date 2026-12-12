@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 func TestRevokeCommandsRefuseAWrongCommandLineBeforeTouchingAnyState(t *testing.T) {
@@ -94,13 +94,13 @@ func TestAgentRevokeOfflineTakesTheOfflinePathAndOpensNoReadKey(t *testing.T) {
 	var out, errOut bytes.Buffer
 	env := Env{Admin: keys.New(lockedReadKeyOwner(t)), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 	code := Dispatch(t.Context(), Commands(), env, []string{"agent", "revoke", "bot", "--offline"})
-	if code != ExitFailed || out.Len() != 0 || !strings.Contains(errOut.String(), "can't sign a revocation without the coordination service") || strings.Contains(errOut.String(), "tilism key unlock") {
+	if code != ExitFailed || out.Len() != 0 || !strings.Contains(errOut.String(), "can't sign a revocation without the coordination service") || strings.Contains(errOut.String(), "tlmaccess key unlock") {
 		t.Errorf("exit %d with stdout %q and stderr %q, want exit %d and the refusal of the offline path, with no word of the read key", code, out.String(), errOut.String(), ExitFailed)
 	}
 }
 
 func TestAHeldRevocationExits3WithItsOwnText(t *testing.T) {
-	err := lookAfterRecord(fmt.Errorf("the revocation is held here: %w", publish.ErrRecordHeld), `the agent "bot"`, "tilism publish")
+	err := lookAfterRecord(fmt.Errorf("the revocation is held here: %w", publish.ErrRecordHeld), `the agent "bot"`, "tlmaccess publish")
 	if code := exitCode(err); code != ExitLook || errText(err) != "the revocation is held here: "+publish.ErrRecordHeld.Error() {
 		t.Errorf("exit %d with the text %q, want exit %d and the error as it was", code, errText(err), ExitLook)
 	}
@@ -111,7 +111,7 @@ func TestAgentRevokeThatMeetsALockedReadKeyBeforeItPostsExits77(t *testing.T) {
 	var out, errOut bytes.Buffer
 	env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 	code := Dispatch(t.Context(), Commands(), env, []string{"agent", "revoke", "bot"})
-	if code != ExitLocked || out.Len() != 0 || !strings.Contains(errOut.String(), "tilism key unlock") || strings.Contains(errOut.String(), "is posted") {
+	if code != ExitLocked || out.Len() != 0 || !strings.Contains(errOut.String(), "tlmaccess key unlock") || strings.Contains(errOut.String(), "is posted") {
 		t.Errorf("exit %d with stdout %q and stderr %q, want exit %d, no stdout, the way to unlock and no word of a posted record", code, out.String(), errOut.String(), ExitLocked)
 	}
 }
@@ -129,15 +129,15 @@ func TestAgentRevokeThatFailsAfterItPostsExits3(t *testing.T) {
 		code int
 		says string
 	}{
-		{"busy lock after the post", wrap(localstate.ErrBusy), ExitLook, `run tilism agent revoke "bot" again`},
-		{"locked key after the post", wrap(keys.ErrReadKeyLocked), ExitLook, `Run tilism key unlock, and then tilism agent revoke "bot" again`},
-		{"locked key after the post with a pair that waits", wrapWaiting(keys.ErrReadKeyLocked), ExitLook, "Run tilism key unlock, and then tilism publish, which sends the saved pair, or says how to drop it with tilism change cancel"},
+		{"busy lock after the post", wrap(localstate.ErrBusy), ExitLook, `run tlmaccess agent revoke "bot" again`},
+		{"locked key after the post", wrap(keys.ErrReadKeyLocked), ExitLook, `Run tlmaccess key unlock, and then tlmaccess agent revoke "bot" again`},
+		{"locked key after the post with a pair that waits", wrapWaiting(keys.ErrReadKeyLocked), ExitLook, "Run tlmaccess key unlock, and then tlmaccess publish, which sends the saved pair, or says how to drop it with tlmaccess change cancel"},
 		{"a change that waits for more admin keys after the post", fmt.Errorf("the agent is revoked, and policy.yaml is left without it: c-0123456789abcdef0123456789abcdef: %w", publish.ErrChangeWaits), ExitLook, "no policy was published"},
 		{"busy lock before the post", localstate.ErrBusy, ExitBusy, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := lookAfterRecord(tc.err, `the agent "bot"`, `tilism agent revoke "bot" again, which posts the record again and publishes`)
+			err := lookAfterRecord(tc.err, `the agent "bot"`, `tlmaccess agent revoke "bot" again, which posts the record again and publishes`)
 			if code := exitCode(err); code != tc.code {
 				t.Errorf("exit %d, want %d", code, tc.code)
 			}
@@ -159,9 +159,9 @@ func TestKeyRevokeThatFailsAfterItPostsExits3(t *testing.T) {
 		says string
 	}{
 		{"a change that waits", publish.AfterRecordError{Err: waits}, ExitLook, "no policy was published"},
-		{"a publish that failed", publish.AfterRecordError{Err: errors.New("the head moved")}, ExitLook, "Run tilism publish, which publishes the policy without the key"},
-		{"a mark that could not be saved", publish.AfterRecordError{Err: notSaved}, ExitLook, "Run tilism key revoke laptop again"},
-		{"a head that still holds the key", publish.AfterRecordError{Err: heldKey}, ExitLook, "Run tilism publish, which publishes the policy without the key"},
+		{"a publish that failed", publish.AfterRecordError{Err: errors.New("the head moved")}, ExitLook, "Run tlmaccess publish, which publishes the policy without the key"},
+		{"a mark that could not be saved", publish.AfterRecordError{Err: notSaved}, ExitLook, "Run tlmaccess key revoke laptop again"},
+		{"a head that still holds the key", publish.AfterRecordError{Err: heldKey}, ExitLook, "Run tlmaccess publish, which publishes the policy without the key"},
 		{"a refusal before the post", errors.New("the head policy has no admin key called \"ghost\""), 1, ""},
 	}
 	for _, tc := range tests {

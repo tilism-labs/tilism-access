@@ -15,11 +15,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 func newEnv(t *testing.T, f *runnertest.Fake, paths runner.PathFinder, sudoersDir string) Env {

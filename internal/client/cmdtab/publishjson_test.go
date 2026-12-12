@@ -11,15 +11,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func TestPublishJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism publish --json [--change ID]`")
+	examples := jsondoctest.Examples(t, "`tlmaccess publish --json [--change ID]`")
 	if len(examples) != 4 {
 		t.Fatalf("the publish --json section holds %d json examples, want the 4 of its steps", len(examples))
 	}
@@ -170,8 +170,8 @@ func TestPublishRefusesThePhonesRecoveryKeyOutsideACall(t *testing.T) {
 	var out, errOut bytes.Buffer
 	env := Env{Admin: keys.New(getenv), Machine: machine.New(getenv), Stdout: &out, Stderr: &errOut}
 	code := Dispatch(t.Context(), Commands(), env, []string{"publish", "--json", "--recovery-key", filepath.Join(dir, "recovery-1"), "--recovery-passphrase-file", pass})
-	if code != ExitUsage || out.Len() != 0 || !bytes.HasPrefix(errOut.Bytes(), []byte("tilism: ")) || !bytes.Contains(errOut.Bytes(), []byte("iPhone")) {
-		t.Errorf("publish outside a call exited %d with stdout %q and stderr %q, want a usage error whose tilism: line names the iPhone", code, out.String(), errOut.String())
+	if code != ExitUsage || out.Len() != 0 || !bytes.HasPrefix(errOut.Bytes(), []byte("tlmaccess: ")) || !bytes.Contains(errOut.Bytes(), []byte("iPhone")) {
+		t.Errorf("publish outside a call exited %d with stdout %q and stderr %q, want a usage error whose tlmaccess: line names the iPhone", code, out.String(), errOut.String())
 	}
 	if _, err := os.Lstat(pass); err != nil {
 		t.Errorf("the passphrase file: %v, want it kept by a refusal that opens nothing", err)

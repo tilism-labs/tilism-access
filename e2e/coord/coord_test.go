@@ -14,8 +14,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/coord/coordfake"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/e2e/coord/coordfake"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
 )
 
 func TestCoordinatorFake(t *testing.T) { coordfake.RunIfAsked() }

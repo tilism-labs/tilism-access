@@ -1,4 +1,4 @@
-module github.com/tilism-labs/tilism-access/ci/lint
+module github.com/tilism-labs/tlmaccess/ci/lint
 
 go 1.27.0
 

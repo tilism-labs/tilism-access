@@ -5,11 +5,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/host/hostspool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Policy is the policy pass of a run: the policy files and the marker that sync staged, followed by the 1 reader of the

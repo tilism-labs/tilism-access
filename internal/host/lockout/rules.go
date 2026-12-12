@@ -14,7 +14,7 @@ import (
 type finding struct{ why, keyword string }
 
 // refusal says why OpenSSH's allowed_user and auth_root_allowed would turn a key login of a away, or the zero finding. A
-// login with tilism's admin lines forces no command, so forced-commands-only refuses it as no does. The groups and the
+// login with tlmaccess's admin lines forces no command, so forced-commands-only refuses it as no does. The groups and the
 // shell of an account that the host does not have yet are not judged.
 func (c Checker) refusal(t map[string][]string, a account, from clients) finding {
 	return first(c.refusals(t, a, from))

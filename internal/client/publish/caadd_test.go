@@ -10,13 +10,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func caKeysOf(t *testing.T, custody string) hostreport.CAKeys {
@@ -139,7 +139,7 @@ func TestAnAddWithCAWhosePublishWasNotSentIsSentByTilismPublish(t *testing.T) {
 	a.co.downPublish.Store(false)
 	asked := len(a.asked(t))
 	if err := a.publish(t); !strings.Contains(fmt.Sprint(err), "REFUSAL_SCOPE") || len(a.asked(t)) != asked {
-		t.Fatalf("tilism publish = %v after %d more helper calls, want the kept pair sent with none and its grants of web1 refused", err, len(a.asked(t))-asked)
+		t.Fatalf("tlmaccess publish = %v after %d more helper calls, want the kept pair sent with none and its grants of web1 refused", err, len(a.asked(t))-asked)
 	}
 	if doc := a.headDoc(t); holdsMove(doc.RoutineCA, doc.RoutineCAOperator, doc.CAHost, CAMove{CA: k.Pub, Relay: k.RelayPub, Name: "web1"}) != "" {
 		t.Errorf("the head names the CA %q at %q, want web1's keys", doc.RoutineCA, doc.CAHost.Name)

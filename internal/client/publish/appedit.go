@@ -9,15 +9,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // AppEdit builds the edit of an owner change from head, the head that the run followed and verified. An error ends the run
@@ -104,7 +104,7 @@ func (p Publisher) publishAppEdit(ctx context.Context, paths localstate.Paths, s
 		// build ends an agent_remove of an agent that the head lacks at ErrAlready, so the head gives the key that the owner
 		// approved the removal of, and r revokes that same head's key. The save of the pair refuses an empty key.
 		agent, _ := pl.head.Doc().Agents.Get(edit.Revoke)
-		words.next, pl.revoke = "tilism approve "+id, policydoc.Entry[policydoc.Agent]{Name: edit.Revoke, Value: agent}
+		words.next, pl.revoke = "tlmaccess approve "+id, policydoc.Entry[policydoc.Agent]{Name: edit.Revoke, Value: agent}
 		signed = removal.revoke
 	}
 	var res AppResult
@@ -144,7 +144,7 @@ func (m *appRemoval) revoke(ctx context.Context) error {
 		return fmt.Errorf("the revocation of the agent %s was not posted: %w", canon.Quote([]byte(m.name)), err)
 	}
 	if err := markChange(ctx, m.file, (*changes.Change).ClearRevoke); err != nil {
-		say(m.r.p.Admin.Err, "tilism: this device could not record beside the policy that you signed that the revocation went out, so a rerun of the approval posts it again: %v\n", err)
+		say(m.r.p.Admin.Err, "tlmaccess: this device could not record beside the policy that you signed that the revocation went out, so a rerun of the approval posts it again: %v\n", err)
 	}
 	return nil
 }
@@ -160,7 +160,7 @@ func (m *appRemoval) end(res AppResult, err error) error {
 	case res.Waiting == WaitHeadMoved && m.restores:
 		return &revokedWait{text: m.fate() + ". Your policy changed on another device, so the policy without the agent was not published and policy.yaml is restored. Approve the change again to take the agent out of your policy."}
 	case res.Waiting == WaitHeadMoved:
-		return &revokedWait{text: m.fate() + ". Your policy changed on another device, so the policy without the agent was not published. policy.yaml is still without the agent, and tilism publish takes it out of your policy."}
+		return &revokedWait{text: m.fate() + ". Your policy changed on another device, so the policy without the agent was not published. policy.yaml is still without the agent, and tlmaccess publish takes it out of your policy."}
 	case m.held != nil:
 		return &heldRemoval{name: m.name, cause: m.held.cause, waits: res.Waiting == WaitCoSigners}
 	}
@@ -169,7 +169,7 @@ func (m *appRemoval) end(res AppResult, err error) error {
 
 func (m *appRemoval) tell(w io.Writer) {
 	if m != nil {
-		say(w, "tilism: %s.\n", m.fate())
+		say(w, "tlmaccess: %s.\n", m.fate())
 	}
 }
 
@@ -177,11 +177,11 @@ func (m *appRemoval) fate() string {
 	if m.held == nil {
 		return fmt.Sprintf("The revocation of the agent %s is posted to the coordination service", canon.Quote([]byte(m.name)))
 	}
-	return fmt.Sprintf("The revocation of the agent %s is saved on this device. %s, and the next tilism approve or tilism publish sends it", canon.Quote([]byte(m.name)), heldDelivery(m.held.cause))
+	return fmt.Sprintf("The revocation of the agent %s is saved on this device. %s, and the next tlmaccess approve or tlmaccess publish sends it", canon.Quote([]byte(m.name)), heldDelivery(m.held.cause))
 }
 
 func heldDelivery(cause error) string {
-	return fmt.Sprintf("The coordination service gave its post no verdict (%v), and tilism host push delivers it to your servers now", cause)
+	return fmt.Sprintf("The coordination service gave its post no verdict (%v), and tlmaccess host push delivers it to your servers now", cause)
 }
 
 // ErrRevokedPolicyWaits is the end of an agent_remove of `approve o-…` whose revocation went out while its policy waits for
@@ -264,7 +264,7 @@ func (p Publisher) publishEdited(ctx context.Context, paths localstate.Paths, se
 	return res, err
 }
 
-const rerunOwed = "the signed pair in %s could not be dropped, so it stays kept with the revocation that it owes. Run tilism approve %s again, which posts the revocation before it sends the pair: %w"
+const rerunOwed = "the signed pair in %s could not be dropped, so it stays kept with the revocation that it owes. Run tlmaccess approve %s again, which posts the revocation before it sends the pair: %w"
 
 // signedFailed ends a run whose signed step failed after the pair was saved in file. A pair that the owner's signer signs again
 // is dropped and policy.yaml restored, as a declined prompt ends; any other pair can't be signed again at its version, so it is
@@ -275,7 +275,7 @@ func (p Publisher) signedFailed(ctx context.Context, paths localstate.Paths, s k
 	case readErr != nil:
 		return errors.Join(err, fmt.Errorf(rerunOwed, file, id, readErr))
 	case !saved.signsAgain():
-		return fmt.Errorf("%w. The policy that you signed is kept, because it can't be signed again at its version, and the next tilism approve %s or tilism publish posts the revocation before it sends the policy", err, id)
+		return fmt.Errorf("%w. The policy that you signed is kept, because it can't be signed again at its version, and the next tlmaccess approve %s or tlmaccess publish posts the revocation before it sends the policy", err, id)
 	}
 	return errors.Join(fmt.Errorf("%w, so the policy that you signed is dropped and nothing changed. Approve the change again", err), p.dropSaved(paths, file, id, saved.grants))
 }
@@ -329,7 +329,7 @@ func (p Publisher) settleOwed(ctx context.Context, paths localstate.Paths, s *ke
 		return removal, nil
 	}
 	if err := markChange(ctx, file, (*changes.Change).ClearRevoke); err != nil {
-		say(p.Admin.Err, "tilism: the head does not give the agent %s the key that you approved the removal of, so it needs no revocation, and this device could not record beside the policy that you signed that it owes none: %v\n", canon.Quote([]byte(kept.Revoke)), err)
+		say(p.Admin.Err, "tlmaccess: the head does not give the agent %s the key that you approved the removal of, so it needs no revocation, and this device could not record beside the policy that you signed that it owes none: %v\n", canon.Quote([]byte(kept.Revoke)), err)
 	}
 	kept.ClearRevoke()
 	return nil, nil
@@ -340,7 +340,7 @@ func (p Publisher) settleOwed(ctx context.Context, paths localstate.Paths, s *ke
 var errOwedAtSend = errors.New("this run came to send the policy before it posted the revocation")
 
 func owedKept(file string, kept changes.Change, err error) error {
-	return fmt.Errorf("the policy in %s takes the agent %s out, and it stays kept, because its revocation could not be posted or held. Run tilism approve %s again, which posts the revocation before it sends the policy: %w",
+	return fmt.Errorf("the policy in %s takes the agent %s out, and it stays kept, because its revocation could not be posted or held. Run tlmaccess approve %s again, which posts the revocation before it sends the policy: %w",
 		file, canon.Quote([]byte(kept.Revoke)), kept.OwnerChange, err)
 }
 

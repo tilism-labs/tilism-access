@@ -22,11 +22,11 @@ func TestAgentJourneyFailuresDoNotPrintTheJoinToken(t *testing.T) {
 		name string
 		run  func(ctx context.Context, j *agentJourney, contains []string) error
 	}{
-		{"the owner's tilism", func(ctx context.Context, j *agentJourney, contains []string) error {
+		{"the owner's tlmaccess", func(ctx context.Context, j *agentJourney, contains []string) error {
 			_, err := j.run(ctx, 0, contains, nil, "agent", "add", agentName)
 			return err
 		}},
-		{"the agent's tilism", func(ctx context.Context, j *agentJourney, contains []string) error {
+		{"the agent's tlmaccess", func(ctx context.Context, j *agentJourney, contains []string) error {
 			_, err := j.runAgent(ctx, 0, contains, nil, "init", "agent")
 			return err
 		}},
@@ -44,7 +44,7 @@ func TestAgentJourneyFailuresDoNotPrintTheJoinToken(t *testing.T) {
 		for _, tl := range tilisms {
 			t.Run(tl.name+", "+c.name, func(t *testing.T) {
 				dir := t.TempDir()
-				bin := filepath.Join(dir, "tilism")
+				bin := filepath.Join(dir, "tlmaccess")
 				if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+prints+c.after), 0o755); err != nil { //nolint:gosec // G306: the script must be executable
 					t.Fatal(err)
 				}

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func TestADocumentThatSshdHasNotReadIsJudgedOnlyOnceItHas(t *testing.T) {

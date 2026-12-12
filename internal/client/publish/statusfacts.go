@@ -11,13 +11,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// State is the 1 word that `tilism status --json` gives a server: the first of [stateOrder] that holds. Only [StateCurrent]
+// State is the 1 word that `tlmaccess status --json` gives a server: the first of [stateOrder] that holds. Only [StateCurrent]
 // means that the host runs what the head expects.
 type State string
 
@@ -36,7 +36,7 @@ const (
 	StateAhead         State = "ahead"
 	StateOtherDocument State = "other-document"
 	// StateNeedsLook is a host whose every other check passes and whose report carries at least 1 look finding of its own
-	// ([enrol.FindingSet]), which `tilism status` exits 3 for.
+	// ([enrol.FindingSet]), which `tlmaccess status` exits 3 for.
 	StateNeedsLook State = "needs-look"
 	// StateCurrent is a host whose fresh, verified report names the expected document, from a pin that vouches for its key, and
 	// carries no look.
@@ -62,7 +62,7 @@ type Head struct {
 	Admins  []Admin
 }
 
-// KeptChange is the pair that this device keeps for its next publish: its ID, which `tilism change cancel` takes, its
+// KeptChange is the pair that this device keeps for its next publish: its ID, which `tlmaccess change cancel` takes, its
 // policy's version and hash, and how the service's last refusal of it ended ([changes.NotRefused] when none came).
 type KeptChange struct {
 	ID      string

@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 // ChallengeSize is the bytes that a challenge, a code and a run's state spell.

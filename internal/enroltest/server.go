@@ -318,7 +318,7 @@ func NewSigner(t *testing.T) ssh.Signer {
 	return s
 }
 
-// NewECDSASigner is a new ecdsa P-256 key, a type that tilism does not pin.
+// NewECDSASigner is a new ecdsa P-256 key, a type that tlmaccess does not pin.
 func NewECDSASigner(t *testing.T) ssh.Signer {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

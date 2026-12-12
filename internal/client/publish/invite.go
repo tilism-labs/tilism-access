@@ -11,21 +11,21 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -155,15 +155,15 @@ var agentRules = flowRules{valid: validAgentName, taken: refuseTakenName, held: 
 
 var agentFlowWords = flowWords{
 	party:    "agent",
-	add:      "tilism agent add",
-	approve:  "tilism agent approve",
-	revoke:   "tilism agent revoke",
+	add:      "tlmaccess agent add",
+	approve:  "tlmaccess agent approve",
+	revoke:   "tlmaccess agent revoke",
 	noPolicy: "an invite names an agent that your policy will hold",
-	cancel:   func(name string) string { return "tilism agent add " + name },
+	cancel:   func(name string) string { return "tlmaccess agent add " + name },
 	cancelOne: func(name string) string {
-		return "tilism agent add " + name + " again, answer y to cancel it"
+		return "tlmaccess agent add " + name + " again, answer y to cancel it"
 	},
-	cancelEach: func(string) string { return "tilism agent add again, answer y to cancel the open invites" },
+	cancelEach: func(string) string { return "tlmaccess agent add again, answer y to cancel the open invites" },
 }
 
 // Approval is the owner's approval of 1 open invite for an agent, from the wait for its join to the publish that adds the agent's
@@ -214,7 +214,7 @@ type inviteSession struct {
 // ([UsageError]) or a run with no terminal ([ErrNeedsTerminal]), comes before an admin key signs the invite, the 1 touch of the run. After a transport error it sends
 // the same request again, with no second signature and no second seal.
 func (p Publisher) InviteAgent(ctx context.Context, name string) (*InviteRun, error) {
-	a, err := p.newAgentApproval(name, "an invite asks you for the agent's pairing code", "tilism agent add")
+	a, err := p.newAgentApproval(name, "an invite asks you for the agent's pairing code", "tlmaccess agent add")
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +286,7 @@ func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.Sta
 	case err != nil:
 		return err
 	case !later:
-		return fmt.Errorf("this device follows no published policy, and %s. Run tilism publish first", a.rules.words.noPolicy)
+		return fmt.Errorf("this device follows no published policy, and %s. Run tlmaccess publish first", a.rules.words.noPolicy)
 	}
 	a.paths = paths
 	if a.rules.taken != nil {
@@ -322,7 +322,7 @@ func (a *Approval) open(ctx context.Context, paths localstate.Paths, s *keys.Sta
 // open invite for name: none is [ErrNoOpenInvite], and more than 1 is [ErrOpenInvites]. Nothing of the invite is trusted: its join is
 // verified under this device's own head and tenant.
 func (p Publisher) openApproval(ctx context.Context, name string) (*Approval, error) {
-	a, err := p.newAgentApproval(name, "approving an invite asks you for the agent's pairing code", "tilism agent approve")
+	a, err := p.newAgentApproval(name, "approving an invite asks you for the agent's pairing code", "tlmaccess agent approve")
 	if err != nil {
 		return nil, err
 	}
@@ -334,9 +334,9 @@ func (p Publisher) openApproval(ctx context.Context, name string) (*Approval, er
 	case err != nil:
 		return nil, err
 	case len(rows) == 0:
-		return nil, fmt.Errorf("%w for %s. Run tilism agent add %[2]s to make one", ErrNoOpenInvite, canon.ShellWord(name))
+		return nil, fmt.Errorf("%w for %s. Run tlmaccess agent add %[2]s to make one", ErrNoOpenInvite, canon.ShellWord(name))
 	case len(rows) > 1:
-		return nil, fmt.Errorf("%w: %d for %s. Run tilism agent add %[3]s, answer y to cancel each, and give the agent the new token", ErrOpenInvites, len(rows), canon.ShellWord(name))
+		return nil, fmt.Errorf("%w: %d for %s. Run tlmaccess agent add %[3]s, answer y to cancel each, and give the agent the new token", ErrOpenInvites, len(rows), canon.ShellWord(name))
 	}
 	listed := time.Unix(int64(rows[0].GetExpires()), 0) //nolint:gosec // G115: the wire client holds expires to 2^53-1
 	a.id = rows[0].GetInviteId()
@@ -438,7 +438,7 @@ func expectAgent(joined *join.Joined, device string, nonce []byte, _ policydoc.P
 }
 
 func agentExists(name string) error {
-	return fmt.Errorf("%w: %s. Run tilism agent revoke %s first to give it a new key", policy.ErrAgentExists, name, name)
+	return fmt.Errorf("%w: %s. Run tlmaccess agent revoke %s first to give it a new key", policy.ErrAgentExists, name, name)
 }
 
 // settleOpenInvites asks the owner about each open or joined invite for the agent's name and cancels it on a yes, because a
@@ -450,19 +450,19 @@ func (r *InviteRun) settleOpenInvites(ctx context.Context) error {
 	}
 	for _, row := range rows {
 		until := time.Unix(int64(row.GetExpires()), 0) //nolint:gosec // G115: the wire client holds expires to 2^53-1
-		yes, err := r.p.Admin.Confirm(r.in, fmt.Sprintf("An invite for %s is open until %s, and tilism agent approve %s approves it on any of your devices. Cancel it and make a new one?", r.name, Clock(until), canon.ShellWord(r.name)))
+		yes, err := r.p.Admin.Confirm(r.in, fmt.Sprintf("An invite for %s is open until %s, and tlmaccess agent approve %s approves it on any of your devices. Cancel it and make a new one?", r.name, Clock(until), canon.ShellWord(r.name)))
 		switch {
 		case err != nil:
 			return err
 		case !yes:
-			return fmt.Errorf("%w. Run tilism agent approve %s on any of your devices to approve it, or tilism agent add %[2]s again and answer y to cancel it", ErrOpenInvite, canon.ShellWord(r.name))
+			return fmt.Errorf("%w. Run tlmaccess agent approve %s on any of your devices to approve it, or tlmaccess agent add %[2]s again and answer y to cancel it", ErrOpenInvite, canon.ShellWord(r.name))
 		}
 		state, err := r.sess.cancel(ctx, row.GetInviteId(), ownerv1.CancelReason_CANCEL_REASON_OWNER)
 		switch {
 		case err != nil:
 			return fmt.Errorf("the open invite for %s could not be cancelled: %w", r.name, err)
 		case state == ownerv1.InviteState_INVITE_STATE_APPROVED:
-			return fmt.Errorf("the open invite for %s was approved already, so your policy holds its key. Run tilism agent revoke %s if you don't want it", r.name, r.name)
+			return fmt.Errorf("the open invite for %s was approved already, so your policy holds its key. Run tlmaccess agent revoke %s if you don't want it", r.name, r.name)
 		}
 	}
 	return nil
@@ -505,7 +505,7 @@ func refusalAdvice(why ownerv1.Refusal, words flowWords) (advice string, ok bool
 	case ownerv1.Refusal_REFUSAL_CAP:
 		return "it holds 16 invites, which is all that it keeps, and the oldest ends within the hour. Try again later", true
 	case ownerv1.Refusal_REFUSAL_UNTRUSTED_KEY:
-		return "the key that signed the invite is not an admin key of the policy that it holds. Run tilism publish, and then " + words.add + " again", true
+		return "the key that signed the invite is not an admin key of the policy that it holds. Run tlmaccess publish, and then " + words.add + " again", true
 	}
 	return "", false
 }
@@ -1135,7 +1135,7 @@ func (r *Approval) AfterPublish(ctx context.Context) error {
 	case state == ownerv1.InviteState_INVITE_STATE_CANCELLED:
 		return fmt.Errorf("%w. The key of %s is in your policy from an invite that was cancelled, which the service does when a join token is used twice. Run %s %s unless you know that the %s joined", ErrApprovedCancelled, r.name, w.revoke, r.name, w.party)
 	default:
-		return &LookError{Text: fmt.Sprintf("The key of %s is in your policy, and the coordination service does not show its invite approved yet, only %s. Run tilism status to check", r.name, state)}
+		return &LookError{Text: fmt.Sprintf("The key of %s is in your policy, and the coordination service does not show its invite approved yet, only %s. Run tlmaccess status to check", r.name, state)}
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
 )
 
 const (

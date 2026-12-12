@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestOwnerConfigOpensASessionOnlyForAServerThatHasABlock(t *testing.T) {

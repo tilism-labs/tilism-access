@@ -1,6 +1,6 @@
 package bundle
 
-import "github.com/tilism-labs/tilism-access/internal/canon"
+import "github.com/tilism-labs/tlmaccess/internal/canon"
 
 // MaxSyncProof is the largest sync proof, in bytes. The wire cap of pkg/proto is derived from it.
 const MaxSyncProof = 1024

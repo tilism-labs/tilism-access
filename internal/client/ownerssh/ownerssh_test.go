@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan/scantest"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/client/scan/scantest"
 )
 
 func TestOptionsTurnGSSAPIKeyExchangeOffOnlyWhereSSHHasIt(t *testing.T) {

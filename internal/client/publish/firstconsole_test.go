@@ -3,8 +3,8 @@ package publish
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestAFirstPublishWritesTheConsoleOfItsAccountToken(t *testing.T) {

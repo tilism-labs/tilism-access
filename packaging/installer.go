@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/release"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/release"
 )
 
 // installerTemplate is the installer before release prep renders its version, base URL and release keys into it.
@@ -18,7 +18,7 @@ import (
 //go:embed installer.sh
 var installerTemplate string
 
-// installerSum is the line of a release's signed SHA256SUMS that names the installer, so that the tilism binary pins the
+// installerSum is the line of a release's signed SHA256SUMS that names the installer, so that the tlmaccess binary pins the
 // installer that its own release signed. Until release prep copies it here it holds only comments.
 //
 //go:embed installer.sum

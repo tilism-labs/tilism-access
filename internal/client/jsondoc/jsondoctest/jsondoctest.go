@@ -1,4 +1,4 @@
-// Package jsondoctest reads the examples of cmd/tilism/JSON.md for the tests that hold each to the bytes of its command.
+// Package jsondoctest reads the examples of cmd/tlmaccess/JSON.md for the tests that hold each to the bytes of its command.
 package jsondoctest
 
 import (
@@ -23,7 +23,7 @@ func Examples(t testing.TB, heading string) []string {
 	if !ok {
 		t.Fatal("jsondoctest can't find its own source file")
 	}
-	path := filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "cmd", "tilism", "JSON.md")
+	path := filepath.Join(filepath.Dir(here), "..", "..", "..", "..", "cmd", "tlmaccess", "JSON.md")
 	md, err := os.ReadFile(path) //nolint:gosec // G304: the schema file of this module
 	if err != nil {
 		t.Fatal(err)

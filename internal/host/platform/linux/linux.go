@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 //go:embed profiles/auto.json
@@ -239,7 +239,7 @@ func (l *Linux) CreateAccount(name string) platform.Argv {
 }
 
 // CreateProbeAccount gives the account a home that does not exist, so that nothing in a home directory can run or
-// authorize a login as it. -U makes its own primary group and fails where that group exists, since tilism does not join a
+// authorize a login as it. -U makes its own primary group and fails where that group exists, since tlmaccess does not join a
 // group that it did not make.
 func (l *Linux) CreateProbeAccount(name, shell string) platform.Argv {
 	if l.have("useradd") {

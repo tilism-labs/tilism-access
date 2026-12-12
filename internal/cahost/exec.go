@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/capped"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 // Command is 1 program that the install runs. Program is the name of a system tool, which [OSExec] finds in the system's

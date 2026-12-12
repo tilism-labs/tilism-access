@@ -7,7 +7,7 @@ package approverv1connect
 import (
 	connect "connectrpc.com/connect/v2"
 	context "context"
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1"
 	sync "sync"
 )
 

@@ -11,14 +11,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/lockout"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	tlnames "github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // reloadMarker is a file of the Store's directory that says sshd has not been told about the live generation yet.
@@ -26,7 +26,7 @@ const reloadMarker = "reload-needed"
 
 var ErrBadPublisher = errors.New("generation: not a publisher that can check a generation")
 
-// ErrForeignDropIn is a file or a link at the drop-in path that is not tilism's link into the store, which Withdraw leaves
+// ErrForeignDropIn is a file or a link at the drop-in path that is not tlmaccess's link into the store, which Withdraw leaves
 // where it is.
 var ErrForeignDropIn = errors.New("generation: the drop-in path holds something that is not Tilism Access's link")
 
@@ -58,7 +58,7 @@ func (p *Publisher) PublishWidening(ctx context.Context, name, doc string, in re
 	return w.Publish(ctx, name, doc, in)
 }
 
-// NewPublisher's files must implement fs.ReadLinkFS, as regfile.FS does, or Withdraw reads tilism's link as foreign and
+// NewPublisher's files must implement fs.ReadLinkFS, as regfile.FS does, or Withdraw reads tlmaccess's link as foreign and
 // refuses it. The store's path must be clean, absolute and 1 word of an sshd option with no glob or `%` character, since
 // it is written into the config that `sshd -t` reads.
 func NewPublisher(store *Store, run Runner, reload func(context.Context) error, files fs.FS, profile platform.Profile) (*Publisher, error) {
@@ -134,7 +134,7 @@ func swapFailed(s *Store, name string, err error) error {
 	return err
 }
 
-// Withdraw takes tilism's drop-in link out of sshd's configuration and has sshd reload, the undo of a first document that
+// Withdraw takes tlmaccess's drop-in link out of sshd's configuration and has sshd reload, the undo of a first document that
 // the login probe refuses. Anything else at that path is refused with ErrForeignDropIn before anything changes, and an
 // unreadable link with an error that wraps the read's cause. The reload marker is made before the link goes, so a crash or
 // a failed reload leaves it for FinishReload.
@@ -160,7 +160,7 @@ func (p *Publisher) unlink(ctx context.Context, linked bool) (danger string, err
 	return p.FinishReload(ctx)
 }
 
-// Link makes tilism's drop-in link and has sshd reload, only while a generation is live, since a link made before the swap
+// Link makes tlmaccess's drop-in link and has sshd reload, only while a generation is live, since a link made before the swap
 // would name nothing and sshd refuses to start on that. A store with no live generation is ErrNoneLive, and anything else
 // at the path is refused with ErrForeignDropIn. The reload marker is made before the link, so a crash or a failed reload
 // leaves it for FinishReload.
@@ -191,7 +191,7 @@ func (p *Publisher) Link(ctx context.Context) (danger string, err error) {
 
 func (p *Publisher) ownLink() string { return filepath.Join(p.store.dir, liveLink, render.DropInFile) }
 
-// ownDropIn is false with no error when nothing is at the drop-in path, ErrForeignDropIn for anything that is not tilism's
+// ownDropIn is false with no error when nothing is at the drop-in path, ErrForeignDropIn for anything that is not tlmaccess's
 // link, and the read's own error when it could not tell.
 func (p *Publisher) ownDropIn() (bool, error) {
 	own := p.ownLink()
@@ -250,7 +250,7 @@ func (p *Publisher) Heal(ctx context.Context, name string, applied func() (doc s
 	return err.Error(), perr
 }
 
-// unapplied returns the damage so that the status shows it, unless no generation is live and nothing is linked. A tilism
+// unapplied returns the damage so that the status shows it, unless no generation is live and nothing is linked. A tlmaccess
 // link that names no live generation would make sshd exit at its next restart, so it is removed and sshd reloaded, and
 // anything else at the drop-in path is left.
 func (p *Publisher) unapplied(ctx context.Context, damage error) (string, error) {

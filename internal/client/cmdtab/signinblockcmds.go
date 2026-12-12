@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 // signinBlockVersion is the `v` of the 3 documents of the sign-in block commands. A change to a key, a type or a meaning of any
@@ -18,23 +18,23 @@ const signinBlockVersion = 1
 func signinBlockEntry() Entry {
 	return Entry{Name: "signin block", Sets: Owner, Summary: "block the sign-in identity that a session row names, which is \"I didn't do this\" for a sign-in that made no join request, which an app runs",
 		Flags:   []Flag{{Name: "method", Kind: String, Value: "ID", Help: "the method_id that the sign-in's row shows, 32 lower-case hexadecimal digits"}},
-		Output:  "signin block --json (cmd/tilism/JSON.md)",
-		Example: "tilism signin block --method 4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a --json", InCall: true, Handler: signinBlockHandler}
+		Output:  "signin block --json (cmd/tlmaccess/JSON.md)",
+		Example: "tlmaccess signin block --method 4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a --json", InCall: true, Handler: signinBlockHandler}
 }
 
 // signinBlocksEntry is InCall because the iPhone app lists the account's blocks from a call, and it has no stdin to read.
 func signinBlocksEntry() Entry {
 	return Entry{Name: "signin blocks", Sets: Owner, Summary: "list the sign-in identities that are blocked from your account, which an app reads",
-		Output:  "signin blocks --json (cmd/tilism/JSON.md)",
-		Example: "tilism signin blocks --json", InCall: true, Handler: signinBlocksHandler}
+		Output:  "signin blocks --json (cmd/tlmaccess/JSON.md)",
+		Example: "tlmaccess signin blocks --json", InCall: true, Handler: signinBlocksHandler}
 }
 
 // signinUnblockEntry is InCall because the iPhone app lifts a block from a call, where the callback's admin key signs the
 // call token, and it has no stdin to read.
 func signinUnblockEntry() Entry {
 	return Entry{Name: "signin unblock", Sets: Owner, Args: "BLOCK_ID", Summary: "let a blocked sign-in identity sign in to your account again, which asks for your admin key's touch",
-		Output:  "signin unblock --json (cmd/tilism/JSON.md)",
-		Example: "tilism signin unblock 3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c --json", InCall: true, Handler: signinUnblockHandler}
+		Output:  "signin unblock --json (cmd/tlmaccess/JSON.md)",
+		Example: "tlmaccess signin unblock 3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c --json", InCall: true, Handler: signinUnblockHandler}
 }
 
 // joinBlockDoc is 1 block of a document. identity is the coordination service's word, with the keys of `device pending`'s
@@ -77,7 +77,7 @@ func signinBlockWith(ctx context.Context, c *Call, block func(context.Context, s
 		return err
 	}
 	if c.Repeated("method") || len(c.Values("method")) != 1 {
-		return &ExitError{ExitUsage, errors.New("signin block takes --method ID once, the method_id that a sign-in's row shows. Run tilism help signin block for its form")}
+		return &ExitError{ExitUsage, errors.New("signin block takes --method ID once, the method_id that a sign-in's row shows. Run tlmaccess help signin block for its form")}
 	}
 	got, err := block(ctx, c.Values("method")[0])
 	if err != nil {
@@ -126,9 +126,9 @@ func signinUnblockWith(ctx context.Context, c *Call, lift func(context.Context, 
 func (c *Call) signinBlockForm(command, takes string, n int) error {
 	switch {
 	case len(c.Args) != n:
-		return &ExitError{ExitUsage, fmt.Errorf("%s takes %s. Run tilism help %[1]s for its form", command, takes)}
+		return &ExitError{ExitUsage, fmt.Errorf("%s takes %s. Run tlmaccess help %[1]s for its form", command, takes)}
 	case !c.Has("json"):
-		return &ExitError{ExitUsage, fmt.Errorf("%s is the app's form, so it takes --json. Run tilism help %[1]s for its form", command)}
+		return &ExitError{ExitUsage, fmt.Errorf("%s is the app's form, so it takes --json. Run tlmaccess help %[1]s for its form", command)}
 	}
 	return nil
 }

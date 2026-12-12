@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/ownerwarn"
 )
 
 func machineDirs(t *testing.T, ownerState bool) localstate.Paths {
@@ -30,13 +30,13 @@ func machineDirs(t *testing.T, ownerState bool) localstate.Paths {
 
 func TestMismatchesNamesEachHalfFinishedSetup(t *testing.T) {
 	const (
-		ownerUnfinished = "Owner setup didn't finish. Run tilism init owner, or tilism mode remove owner."
-		notJoined       = "Agent not joined. Ask your owner for a join token (they run tilism agent add NAME on their device), then run tilism init --token."
-		agentUnfinished = "Agent setup didn't finish. Run tilism init --token with a new token from your owner (tilism agent add NAME), or tilism mode remove agent."
-		waiting         = "Server waiting for enrolment. Your owner runs tilism host add NAME on their device, or paste a server token with tilism init server."
-		serverUnfinish  = "Server setup didn't finish. Run tilism init server, or tilism mode remove server."
-		ownerStray      = "This machine has owner state but isn't set up as an owner device. Run tilism mode add owner."
-		serverStray     = "The host service here is enrolled but this machine isn't set up as a server. Run tilism mode add server."
+		ownerUnfinished = "Owner setup didn't finish. Run tlmaccess init owner, or tlmaccess mode remove owner."
+		notJoined       = "Agent not joined. Ask your owner for a join token (they run tlmaccess agent add NAME on their device), then run tlmaccess init --token."
+		agentUnfinished = "Agent setup didn't finish. Run tlmaccess init --token with a new token from your owner (tlmaccess agent add NAME), or tlmaccess mode remove agent."
+		waiting         = "Server waiting for enrolment. Your owner runs tlmaccess host add NAME on their device, or paste a server token with tlmaccess init server."
+		serverUnfinish  = "Server setup didn't finish. Run tlmaccess init server, or tlmaccess mode remove server."
+		ownerStray      = "This machine has owner state but isn't set up as an owner device. Run tlmaccess mode add owner."
+		serverStray     = "The host service here is enrolled but this machine isn't set up as a server. Run tlmaccess mode add server."
 	)
 	tests := []struct {
 		name          string
@@ -55,17 +55,17 @@ func TestMismatchesNamesEachHalfFinishedSetup(t *testing.T) {
 		{"server enrolment started", false, Stored{Server: Started}, nil, Unknown, Absent, []string{serverUnfinish}},
 		{"owner state and no owner mode", true, Stored{}, nil, Unknown, Unknown, []string{ownerStray}},
 		{"an agent directory and no agent mode", false, Stored{}, nil, Present, Unknown,
-			[]string{"This machine has an agent key in AGENTDIR but isn't set up as an agent. Run tilism mode add agent, or ask your owner to revoke it (tilism agent revoke NAME) and then delete that directory."}},
+			[]string{"This machine has an agent key in AGENTDIR but isn't set up as an agent. Run tlmaccess mode add agent, or ask your owner to revoke it (tlmaccess agent revoke NAME) and then delete that directory."}},
 		{"an enrolled host service and no server mode", false, Stored{}, nil, Unknown, Present, []string{serverStray}},
 		{"unknown probes say nothing, whatever is stored", false, Stored{Agent: NotJoined, Server: Started}, nil, Unknown, Unknown, nil},
 		{"owner and agent under one user", true, Stored{Owner: Done, Agent: Done}, nil, Present, Unknown, []string{ownerwarn.DangerLine}},
 		{"an unknown agent probe withholds the danger line", true, Stored{Owner: Done}, nil, Unknown, Unknown, nil},
 		{"a mode file that can't be read is the only mode line", true, nil, ErrUnreadable, Present, Present,
-			[]string{"Tilism Access can't read the mode file MODEFILE. Fix its permissions, or delete it and run tilism init.", ownerwarn.DangerLine}},
+			[]string{"Tilism Access can't read the mode file MODEFILE. Fix its permissions, or delete it and run tlmaccess init.", ownerwarn.DangerLine}},
 		{"a mode file from a newer Tilism Access", true, nil, ErrNewer, Unknown, Unknown,
 			[]string{"The mode file MODEFILE was written by a newer Tilism Access. Upgrade this Tilism Access."}},
 		{"a mode file that is damaged", false, nil, ErrInvalid, Unknown, Unknown,
-			[]string{"The mode file MODEFILE is damaged. Delete it and run tilism init."}},
+			[]string{"The mode file MODEFILE is damaged. Delete it and run tlmaccess init."}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,9 +83,9 @@ func TestMismatchesNamesEachHalfFinishedSetup(t *testing.T) {
 }
 
 func TestMismatchesNamesAnOwnerWaitingForItsAccountTokenOrItsBackupKey(t *testing.T) {
-	const waiting = "Owner setup is waiting for the account token from your operator. Send them the tenant create flags that tilism init owner printed," +
-		" then run tilism init owner --token-file FILE."
-	const noBackup = "Owner setup is waiting for your 2 recovery keys. Run tilism init owner in a terminal to make them, before your first publish."
+	const waiting = "Owner setup is waiting for the account token from your operator. Send them the tenant create flags that tlmaccess init owner printed," +
+		" then run tlmaccess init owner --token-file FILE."
+	const noBackup = "Owner setup is waiting for your 2 recovery keys. Run tlmaccess init owner in a terminal to make them, before your first publish."
 	tests := []struct {
 		name            string
 		state           State

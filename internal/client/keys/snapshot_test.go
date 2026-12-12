@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // Each stored file has its own row, named here rather than taken from [storedFiles], so that a file left out of the stamp
@@ -109,8 +109,8 @@ func TestLockedLoginHoldsTheOwnerLocksOnlyToReadAndToKeep(t *testing.T) {
 			if !errors.Is(err, tc.want) || kept != (tc.want == nil) {
 				t.Fatalf("LockedLogin = %v and kept: %v, want %v and kept: %v", err, kept, tc.want, tc.want == nil)
 			}
-			if err != nil && !strings.Contains(err.Error(), "Run tilism login again") {
-				t.Errorf("LockedLogin = %q, want it to say to run tilism login again", err)
+			if err != nil && !strings.Contains(err.Error(), "Run tlmaccess login again") {
+				t.Errorf("LockedLogin = %q, want it to say to run tlmaccess login again", err)
 			}
 		})
 	}

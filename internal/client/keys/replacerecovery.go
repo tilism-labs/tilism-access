@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 var (
@@ -15,7 +15,7 @@ var (
 	errRecoveryKeysDesignated = errors.New("this device's account is live, because the coordination service accepted its policy, and its first policy designated its recovery keys, so they can't be replaced and nothing was written")
 	// errNoRecoveryKeysToReplace is a state that holds no owner key under the flags' label and --pub key, or no 2 recovery
 	// keys beside it. A replacement never adds keys that a setup lacks.
-	errNoRecoveryKeysToReplace = errors.New("this device holds no owner key under this label with this --pub key beside 2 recovery keys, so it has no recovery keys of this owner to replace, and nothing was written. Run tilism key list to see its keys")
+	errNoRecoveryKeysToReplace = errors.New("this device holds no owner key under this label with this --pub key beside 2 recovery keys, so it has no recovery keys of this owner to replace, and nothing was written. Run tlmaccess key list to see its keys")
 	errNewRecoveryKeyHeld      = errors.New("a policy holds each key once, so the new recovery keys must be 2 different keys that are neither this device's owner key nor its read key, and nothing was written")
 )
 

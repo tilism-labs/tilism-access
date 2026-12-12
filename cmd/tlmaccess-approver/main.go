@@ -13,8 +13,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/approver"
-	"github.com/tilism-labs/tilism-access/internal/version"
+	"github.com/tilism-labs/tlmaccess/internal/approver"
+	"github.com/tilism-labs/tlmaccess/internal/version"
 )
 
 const (

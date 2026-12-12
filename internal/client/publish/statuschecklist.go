@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // followerAnchor is the anchor that this device's follower started from, the oldest version that this device verified. A record
@@ -53,7 +53,7 @@ func (p Publisher) checklist(ctx context.Context, f statusRead, st *Status) (*ch
 		if f.walked != nil {
 			from = f.walked.Version
 		}
-		say(p.Admin.Err, "tilism: the removals on the policy chain left %d things to set up again, more than the %d that this device keeps between runs, so every tilism status walks the chain again from version %d, and a server that took the change is cleared only while it runs the head.\n",
+		say(p.Admin.Err, "tlmaccess: the removals on the policy chain left %d things to set up again, more than the %d that this device keeps between runs, so every tlmaccess status walks the chain again from version %d, and a server that took the change is cleared only while it runs the head.\n",
 			len(walk.Items), keys.MaxWalkedItems, from)
 	}
 	return keep, nil

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const listedIssuer = "CN=Infineon OPTIGA(TM) RSA Manufacturing CA 034,O=Infineon Technologies AG,C=DE"
@@ -130,7 +130,7 @@ func TestHostAddsAdviceIsACommandLineThatHostAddTakes(t *testing.T) {
 	h.Fingerprint, h.Release, h.Service = a.fingerprint(), "/srv/my release", "https://coordinator.lan.test:8443"
 	policyBefore := a.policyBytes(t)
 	err := a.add(t, h)
-	want := "Run tilism host add web1 --target " + addTarget + " --fingerprint " + a.fingerprint() + " --release '/srv/my release' --service https://coordinator.lan.test:8443 in one"
+	want := "Run tlmaccess host add web1 --target " + addTarget + " --fingerprint " + a.fingerprint() + " --release '/srv/my release' --service https://coordinator.lan.test:8443 in one"
 	if err == nil || !errors.Is(err, ErrNeedsTerminal) || !strings.Contains(err.Error(), want) {
 		t.Errorf("AddHost = %v, want %v with the advice %q", err, ErrNeedsTerminal, want)
 	}

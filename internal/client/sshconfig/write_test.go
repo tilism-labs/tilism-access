@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func targetOf(s string) policydoc.Host { return policydoc.Host{Target: s} }
@@ -96,7 +96,7 @@ func TestWriteCoversEveryHost(t *testing.T) {
 				f.add("web1", targetOf("ops@web1.example.test"))
 				f.hosts["web2"] = targetOf("ops@web2.example.test")
 			},
-			skipped: map[string]string{"web2": "tilism host add web2"},
+			skipped: map[string]string{"web2": "tlmaccess host add web2"},
 			noKnown: []string{"web2"},
 			pinned:  []string{"web1"},
 		},
@@ -175,7 +175,7 @@ func TestWriteCoversEveryHost(t *testing.T) {
 		{
 			name:    "no host is pinned",
 			setup:   func(f *fixture) { f.hosts["web1"] = targetOf("ops@web1.example.test") },
-			skipped: map[string]string{"web1": "tilism host add web1"},
+			skipped: map[string]string{"web1": "tlmaccess host add web1"},
 			empty:   true,
 		},
 	}

@@ -18,15 +18,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/e2e/drive"
-	"github.com/tilism-labs/tilism-access/e2e/journey"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/e2e/drive"
+	"github.com/tilism-labs/tlmaccess/e2e/journey"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/cmdtab"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -37,7 +37,7 @@ const (
 	backupLabel = "recovery-1"
 )
 
-// The prompts and lines of tilism that the lost-device journey reads, written out here as the second reading of
+// The prompts and lines of tlmaccess that the lost-device journey reads, written out here as the second reading of
 // internal/client/publish (deviceadd.go, deviceapprove.go, devicejointerminal.go, keyrevoke.go and recover.go).
 const (
 	promptDeviceCode = "Type the pairing code that the new device shows: "
@@ -47,7 +47,7 @@ const (
 	promptCarry = "that this change signs again? Answer y to keep them all, n to drop them all, or c to choose. [Y/n/c] "
 	// deviceTokenNotice ends what `device add` says after it prints the token, so a run that has reached it has printed
 	// the whole token.
-	deviceTokenNotice = "The token is a secret that works once.\n" //nolint:gosec // G101: a sentence that tilism prints, not a credential
+	deviceTokenNotice = "The token is a secret that works once.\n" //nolint:gosec // G101: a sentence that tlmaccess prints, not a credential
 	// devicePairingNotice ends the line of the new device that shows the pairing code, after the owner device that it
 	// is typed on.
 	devicePairingNotice = " to approve this device.\n"
@@ -58,7 +58,7 @@ const (
 // phone.
 var promptOwnerLost = "Is the device of the admin key " + canon.Quote([]byte(journeyOwnerLabel)) + " lost? [y/N] "
 
-// TestJourneyLostDevice is the owner's lost-device story, through the Terminal forms of tilism, with the real tilism, a
+// TestJourneyLostDevice is the owner's lost-device story, through the Terminal forms of tlmaccess, with the real tlmaccess, a
 // real coordinator and a real sshd. The owner sets up as in [TestJourneyOwner] and enrols web1. A second owner device,
 // the phone, joins by `device add` on the owner device and `init --token-file` on the phone, and logs in to web1 with a
 // certificate that its own admin key signed, over an ssh config that the journey writes, because a joined device can't
@@ -87,9 +87,9 @@ var promptOwnerLost = "Is the device of the admin key " + canon.Quote([]byte(jou
 // A full recovery leaves the fresh device with no pin of web1, because a key that the recovery dropped signed web1's host
 // certificate and key document, so the recovery's end tells the owner to read web1's fingerprint on web1 and run `host add
 // web1 --fingerprint`. The journey takes those steps as the owner would, and the login after them has to write web1 into
-// tilism's own ssh config.
+// tlmaccess's own ssh config.
 //
-// The 3 owner devices are 3 tilism children with homes of their own, on the same pseudo-terminal rules, and every key
+// The 3 owner devices are 3 tlmaccess children with homes of their own, on the same pseudo-terminal rules, and every key
 // file that a device makes has the journey's passphrase. The fresh device is given the recovery key's 2 files as the
 // owner kept them offline, copied from the owner device before the journey takes the owner device for lost.
 func TestJourneyLostDevice(t *testing.T) {
@@ -115,11 +115,11 @@ func TestJourneyLostDevice(t *testing.T) {
 		{Name: "web1's own applied report reaches the version that the recovered head expects, and status shows web1 as never reported", Run: j.hostAppliesUnreported},
 		{Name: "web1's KRL still revokes the phone's admin key after the recovered policy applies", Run: j.krlKeepsPhone},
 		{Name: "host add pins web1 by its fingerprint after the recovery", Run: j.freshPinsWeb},
-		{Name: "the fresh device logs in to web1 through tilism's ssh config with a certificate that the recovery key signed", Run: j.freshLogsIn},
+		{Name: "the fresh device logs in to web1 through tlmaccess's ssh config with a certificate that the recovery key signed", Run: j.freshLogsIn},
 	}, OnFail: j.failureState}.Test(t)
 }
 
-// lostDeviceJourney is the owner's journey, whose tilism is the owner device, with the 2 other owner devices and what
+// lostDeviceJourney is the owner's journey, whose tlmaccess is the owner device, with the 2 other owner devices and what
 // an earlier step made for a later one.
 type lostDeviceJourney struct {
 	*ownerJourney
@@ -144,7 +144,7 @@ func newLostDeviceJourney(t *testing.T) *lostDeviceJourney {
 	return j
 }
 
-// newDevice makes an owner device's tilism, with a home of its own that is made as the owner's is, so that its holders'
+// newDevice makes an owner device's tlmaccess, with a home of its own that is made as the owner's is, so that its holders'
 // sockets fit too, and ends its holders with the test. keyFile is the device's [ownerDevice] keyFile. The device's ssh
 // has the owner's first-contact key in an agent of its own, as the owner device's has, because the owner's own ssh
 // access comes with them to every device and `host add` probes a server with it.
@@ -234,7 +234,7 @@ func (j *lostDeviceJourney) headListsPhone(ctx context.Context) error {
 	return nil
 }
 
-// phoneLogsIn is `tilism login` on the phone, whose certificate has to be signed by the phone's own admin key, so that
+// phoneLogsIn is `tlmaccess login` on the phone, whose certificate has to be signed by the phone's own admin key, so that
 // the refusal after the revoke is a refusal of that key. A joined device holds no pin of web1 and no policy.yaml, so
 // `host add` can't pin it there, and the login leaves web1 out of the ssh config that it writes. The certificate covers
 // web1 all the same, because its principals come from the head and not from the pins.
@@ -517,7 +517,7 @@ func (j *lostDeviceJourney) keepBackup() (string, error) {
 	}
 	to := filepath.Join(dir, backupLabel)
 	for _, suffix := range []string{"", ".pub"} {
-		data, err := os.ReadFile(from + suffix) //nolint:gosec // G304: a file that tilism wrote in the journey's own directory
+		data, err := os.ReadFile(from + suffix) //nolint:gosec // G304: a file that tlmaccess wrote in the journey's own directory
 		if err != nil {
 			return "", fmt.Errorf("the backup key's file: %w", err)
 		}
@@ -549,7 +549,7 @@ func (j *lostDeviceJourney) headListsFresh(ctx context.Context) error {
 }
 
 // hostAppliesUnreported waits until web1's own applied report names the grants version that the recovered head expects of
-// it, and then holds `tilism status` on the fresh device to web1 as never reported. Status can't count web1 as applied
+// it, and then holds `tlmaccess status` on the fresh device to web1 as never reported. Status can't count web1 as applied
 // here ([hostAppliesFor]): the recovery dropped the admin key that signed web1's host key document, so the coordinator
 // refuses web1's reports, and status names the expected version but no applied one. The expected version is status's,
 // which gives one only for a grants document that the service serves for web1 and that ties to the head. Each version of
@@ -577,7 +577,7 @@ func (j *lostDeviceJourney) hostAppliesUnreported(ctx context.Context) error {
 // never, pin ...`, with the expected version and the reported word.
 var statusLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(journeyHost) + `: applied [^,]*, expected (\d+), reported ([^,]*), pin `)
 
-// freshStatusOfHost is what `tilism status web1` on the fresh device says of web1: the grants version that the head
+// freshStatusOfHost is what `tlmaccess status web1` on the fresh device says of web1: the grants version that the head
 // expects of it, and when its last verified report came, "never" for none. Status exits 3 for the look that a host that
 // never reported needs, so 0 and 3 are both answers, and any other exit or a line without an expected version is an
 // error.
@@ -642,7 +642,7 @@ func (j *lostDeviceJourney) freshPinsWeb(ctx context.Context) error {
 	return err
 }
 
-// freshLogsIn is the fresh device's login, which has to leave web1 in tilism's ssh config now that the device pins it,
+// freshLogsIn is the fresh device's login, which has to leave web1 in tlmaccess's ssh config now that the device pins it,
 // and its ssh to web1 through that config, whose certificate has to be signed by the backup key, the only admin key of
 // the fresh device, and accepted by sshd.
 func (j *lostDeviceJourney) freshLogsIn(ctx context.Context) error {

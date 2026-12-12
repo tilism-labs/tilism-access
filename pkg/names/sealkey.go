@@ -4,7 +4,7 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // SealKeyLen is the length of a seal key as written, the standard padded base64 of the 65 bytes of an uncompressed

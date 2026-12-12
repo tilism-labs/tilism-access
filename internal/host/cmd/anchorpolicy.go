@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var errRolledBackAnchor = errors.New("this server is rolled back, so it takes no policy anchor until enroll runs again")

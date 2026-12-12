@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/internal/vm"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tlmaccess/e2e/internal/vm"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
 )
 
 const (

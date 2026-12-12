@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/sshdlog"
+	"github.com/tilism-labs/tlmaccess/internal/sshdlog"
 )
 
 // ErrClaimsOnly means that the host's login log is a file that any local process can write, so no line of it proves

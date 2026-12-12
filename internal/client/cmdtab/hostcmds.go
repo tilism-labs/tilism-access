@@ -5,20 +5,20 @@ import (
 	"errors"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
-// hostAddHandler is `tilism host add NAME` over [publish.Publisher.AddHost]: a refused command line is exit 2, a run that needs
+// hostAddHandler is `tlmaccess host add NAME` over [publish.Publisher.AddHost]: a refused command line is exit 2, a run that needs
 // the owner to look is exit 3, and a busy lock or locked read key before the host was touched is left to [exitCode]. The
 // question about a key that nothing vouches for is asked only of a person at a terminal, and no flag answers it.
 func hostAddHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("host add takes 1 server name. Run tilism help host add for its form")}
+		return &ExitError{ExitUsage, errors.New("host add takes 1 server name. Run tlmaccess help host add for its form")}
 	}
 	add := hostAddOf(c)
 	if add.Release != "" {
@@ -32,23 +32,23 @@ func hostAddHandler(ctx context.Context, c *Call) error {
 	return hostAddExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.AddHost(ctx, add))
 }
 
-// hostSetupRootHandler is `tilism host setup-root NAME` over [publish.Publisher.SetupRoot]. A name that is no host name is
+// hostSetupRootHandler is `tlmaccess host setup-root NAME` over [publish.Publisher.SetupRoot]. A name that is no host name is
 // exit 2, and a publish that kept a change that waits for more admin keys is exit 4 with the text that says where
 // policy.yaml stands.
 func hostSetupRootHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("host setup-root takes 1 server name. Run tilism help host setup-root for its form")}
+		return &ExitError{ExitUsage, errors.New("host setup-root takes 1 server name. Run tlmaccess help host setup-root for its form")}
 	}
 	return ownerEditExit(publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.SetupRoot(ctx, c.Args[0]))
 }
 
-// hostInstallCommandHandler is `tilism host install-command [--json] [--os OS]`. The command holds only the installer
+// hostInstallCommandHandler is `tlmaccess host install-command [--json] [--os OS]`. The command holds only the installer
 // that this build pins, this device's coordinator and the account check of the last verified head, so it reads them
 // without a lock or the network. A device with no account or no usable stored head, and a build that pins no installer,
 // exit 1 and print nothing on stdout.
 func hostInstallCommandHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("host install-command takes no arguments. Run tilism help host install-command for its form")}
+		return &ExitError{ExitUsage, errors.New("host install-command takes no arguments. Run tlmaccess help host install-command for its form")}
 	}
 	goos := "linux"
 	if v := c.Values("os"); len(v) == 1 {

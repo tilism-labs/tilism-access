@@ -11,7 +11,7 @@
 #   - a changed path is the Makefile, a workflow or anything under ci/, a .go file included. ci/rootcheck and
 #     ci/testlines are packages of the main module, but they are part of how the checks run, so a change to one is not
 #     judged by its importers (decides_how_checks_run in diff-lib.sh).
-#   - a changed file is not a .go file. Tests read files by path (cmd/tilism's reads JSON.md, others read spec/ and
+#   - a changed file is not a .go file. Tests read files by path (cmd/tlmaccess's reads JSON.md, others read spec/ and
 #     testvectors/), a //go:embed names files, and go.mod and go.sum decide what builds, so a list of the paths that
 #     matter would go stale, and the rule is "anything but Go". A .go file is also read by path, by the source readers
 #     below, and does not escape that way.
@@ -28,7 +28,7 @@
 # PR that adds an import is judged on the graph it makes. That graph is the container's own platform with no build tag,
 # which is what `make test` builds. An import that a file reaches only under a tag or another GOOS (a _freebsd.go file,
 # say) is not in it, so a package that imports a changed one only that way is not run for it. The deps_test.go files of
-# cmd/tilism, cmd/tlmaccess-syncd, calayout, spool and sshsig do run `go list -deps` under other GOOS values, but they
+# cmd/tlmaccess, cmd/tlmaccess-syncd, calayout, spool and sshsig do run `go list -deps` under other GOOS values, but they
 # are selected through the graph above like any test, so they see such an import only when their own graph changed.
 #
 # The import graph does not hold a test that reads .go files by path, such as repocheck's walk of every tracked file or

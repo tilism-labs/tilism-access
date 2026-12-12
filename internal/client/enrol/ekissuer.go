@@ -3,10 +3,10 @@ package enrol
 import (
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
 )
 
-// TrustedEKIssuer is whether issuer, an enrol answer's `ek_issuer`, names a TPM that tilism trusts to keep a delegate key. It
+// TrustedEKIssuer is whether issuer, an enrol answer's `ek_issuer`, names a TPM that tlmaccess trusts to keep a delegate key. It
 // passes 1 `O=` that exactly matches a listed organization or, with no `O=`, 1 `CN=` that starts with a listed prefix, and
 // anything else is refused. It is no attestation: a root that lies can print any issuer.
 func TrustedEKIssuer(issuer string) bool {

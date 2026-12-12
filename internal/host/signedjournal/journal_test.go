@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 const ts = 1_700_000_000

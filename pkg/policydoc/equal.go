@@ -3,7 +3,7 @@ package policydoc
 import (
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // SameGrant reports whether a and b give the same access: every field the same once an absent ttl_s of a routine grant

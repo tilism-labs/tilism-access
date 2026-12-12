@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 // A line added to the apply unit and left off oneShotProp's list would make every one-shot refuse to run confined.

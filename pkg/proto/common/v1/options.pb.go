@@ -58,7 +58,7 @@ const file_tilism_access_common_v1_options_proto_rawDesc = "" +
 	"\n" +
 	"%tilism/access/common/v1/options.proto\x12\x17tilism.access.common.v1\x1a google/protobuf/descriptor.proto:O\n" +
 	"\x11max_request_bytes\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\rR\x0fmaxRequestBytes\x88\x01\x01:Q\n" +
-	"\x12max_response_bytes\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\rR\x10maxResponseBytes\x88\x01\x01BCZAgithub.com/tilism-labs/tilism-access/pkg/proto/common/v1;commonv1b\x06proto3"
+	"\x12max_response_bytes\x12\x1e.google.protobuf.MethodOptions\x18\xba\x8e\x03 \x01(\rR\x10maxResponseBytes\x88\x01\x01B?Z=github.com/tilism-labs/tlmaccess/pkg/proto/common/v1;commonv1b\x06proto3"
 
 var file_tilism_access_common_v1_options_proto_goTypes = []any{
 	(*descriptorpb.MethodOptions)(nil), // 0: google.protobuf.MethodOptions

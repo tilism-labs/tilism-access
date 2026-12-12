@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const recoverAppCall Mode = "recover-app"

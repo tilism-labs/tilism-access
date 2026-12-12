@@ -53,7 +53,7 @@ type removalSession interface {
 	// Held is whether this device holds the removal's record, read from the state alone, so that a run that ends at any step
 	// says `started` whatever that step was.
 	Held() bool
-	// Follow follows the head as `tilism publish` does. A head that lacks this device's admin key is the `new-key` stop.
+	// Follow follows the head as `tlmaccess publish` does. A head that lacks this device's admin key is the `new-key` stop.
 	Follow(ctx context.Context) error
 	// Phase reads the view and writes nothing. It ends the run at the stops that the state decides before any step: the held
 	// removal of another LABEL than run's, and an earlier change that waits while no removal is held.

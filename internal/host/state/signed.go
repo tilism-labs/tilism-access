@@ -3,7 +3,7 @@ package state
 import (
 	"context"
 
-	"github.com/tilism-labs/tilism-access/internal/host/signedjournal"
+	"github.com/tilism-labs/tlmaccess/internal/host/signedjournal"
 )
 
 // signedName is the host's journal of the requests that it signed a delegate certificate for. Only the signer writes it

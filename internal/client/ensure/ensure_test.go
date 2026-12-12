@@ -19,9 +19,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var epoch = time.Unix(1_800_000_000, 0)
@@ -518,9 +518,9 @@ func TestTheAdviceOfTheNoTerminalLinesWorksThroughTheRecordsTheyWrite(t *testing
 			if err := Run(t.Context(), in); err != nil {
 				t.Fatal(err)
 			}
-			advice := regexp.MustCompile(`Run tilism ensure (\S+) in a terminal`).FindStringSubmatch(h.stderr.String())
+			advice := regexp.MustCompile(`Run tlmaccess ensure (\S+) in a terminal`).FindStringSubmatch(h.stderr.String())
 			if advice == nil || !h.recordExists() {
-				t.Fatalf("the line is %q and the record exists: %v, want a line that names tilism ensure with a host, and the record", h.stderr.String(), h.recordExists())
+				t.Fatalf("the line is %q and the record exists: %v, want a line that names tlmaccess ensure with a host, and the record", h.stderr.String(), h.recordExists())
 			}
 			byHand := h.input(0)
 			byHand.Host, byHand.ByHand = advice[1], true
@@ -652,7 +652,7 @@ func TestARenewalThatSucceedsClearsTheRecordAndOneThatFailsWritesIt(t *testing.T
 			if err := Run(t.Context(), in); err != nil {
 				t.Fatal(err)
 			}
-			said := strings.Contains(h.stderr.String(), "tilism: signed in until ")
+			said := strings.Contains(h.stderr.String(), "tlmaccess: signed in until ")
 			if h.recordExists() || said == quiet || strings.Count(h.stderr.String(), "\n") > 1 {
 				t.Errorf("quiet %v: the record exists %v, stderr %q; want no record and the line unless quiet", quiet, h.recordExists(), h.stderr.String())
 			}
@@ -665,7 +665,7 @@ func TestARenewalThatSucceedsClearsTheRecordAndOneThatFailsWritesIt(t *testing.T
 			say   string
 		}{
 			{name: "a renewer that fails", renew: func(context.Context) (time.Time, error) { return time.Time{}, errors.New("no touch\nin time") }, say: "no touch"},
-			{name: "no renewer", say: "tilism login"},
+			{name: "no renewer", say: "tlmaccess login"},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // EnsureSealKey makes a seal key for a device that has a read key and none, records it in s, saves s and reports whether it

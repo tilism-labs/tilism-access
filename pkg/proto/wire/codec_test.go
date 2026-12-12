@@ -10,9 +10,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
 )
 
 func TestCodecWritesABytesFieldInStandardBase64WithPadding(t *testing.T) {

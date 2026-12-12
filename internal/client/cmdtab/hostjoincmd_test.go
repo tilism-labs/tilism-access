@@ -9,13 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 	exampleCAKey   = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBO0U1qK4DR5AU8bKKflWrpMMsbbt/1IvS8+WewHWwJgShLeAn6pKcVr2193+D6jUpcV9GIKAgpMfaDeRmkKDils="
 )
 
-const hostJoinSection = "`tilism host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`"
+const hostJoinSection = "`tlmaccess host join NAME --json [--addr ADDR]... [--ca [--no-tpm]] [--wait-s N] [--code-stdin | --code-file PATH | --cancel]`"
 
 func TestHostJoinJSONMatchesTheExampleOfJSONMd(t *testing.T) {
 	t.Parallel()

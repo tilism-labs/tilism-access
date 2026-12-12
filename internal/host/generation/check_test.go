@@ -25,15 +25,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/krl"
-	"github.com/tilism-labs/tilism-access/internal/host/lockout/lockouttest"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/krl"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout/lockouttest"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	tlnames "github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 func pub(n byte) ssh.PublicKey {

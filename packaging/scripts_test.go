@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/cahost"
-	"github.com/tilism-labs/tilism-access/internal/host/cmd"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/cahost"
+	"github.com/tilism-labs/tlmaccess/internal/host/cmd"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 //go:embed install.sh
@@ -99,7 +99,7 @@ func TestUninstallReadsTheCAsAnswerByItsExitCode(t *testing.T) {
 	})
 }
 
-// uninstall.sh stops at tilism's drop-in as +PRE_DEINSTALL does, with the same note.
+// uninstall.sh stops at tlmaccess's drop-in as +PRE_DEINSTALL does, with the same note.
 func TestUninstallRefusesWhileTilismIsLinkedIntoSSHDWithTheNoteOfFreeBSD(t *testing.T) {
 	profile, err := platform.DecodeProfile(linux.OS(func(string) bool { return false }).Variants[0].Profile)
 	if err != nil {
@@ -108,6 +108,6 @@ func TestUninstallRefusesWhileTilismIsLinkedIntoSSHDWithTheNoteOfFreeBSD(t *test
 	check(t, []row{
 		{linuxUninstall, "DROPIN=", "DROPIN=" + profile.DropIn},
 		{linuxUninstall, "[ -L", `if [ -L "$DROPIN" ]; then`},
-		{linuxUninstall, "tilism host remove", rollbackNote},
+		{linuxUninstall, "tlmaccess host remove", rollbackNote},
 	})
 }

@@ -6,12 +6,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const recoverAppDocVersion = 1
@@ -159,9 +159,9 @@ func listOrEmpty[T any](list []T) []T {
 
 // errAppRecoverSKKey is a recovery key whose public file is a security key's, a handle that the app's form does not
 // take.
-var errAppRecoverSKKey = machine.Usage("the recovery key is a security key's handle, which this form does not take. Recover with the recovery key file, or with the terminal's tilism init --recover --key FILE on a machine whose OpenSSH has FIDO support")
+var errAppRecoverSKKey = machine.Usage("the recovery key is a security key's handle, which this form does not take. Recover with the recovery key file, or with the terminal's tlmaccess init --recover --key FILE on a machine whose OpenSSH has FIDO support")
 
-var errAppRecoverFile = machine.Usage("the file of --key and its public file, which is the file with .pub added, are not a recovery key file that Tilism Access reads, 1 key line beside an encrypted key. Run tilism help init for the forms")
+var errAppRecoverFile = machine.Usage("the file of --key and its public file, which is the file with .pub added, are not a recovery key file that Tilism Access reads, 1 key line beside an encrypted key. Run tlmaccess help init for the forms")
 
 // appRecoverFiles is what step 1 read of the files that the flags name. The run never reads the files for them again, so that
 // a file swapped between 2 reads can't change the key that is pinned or reach the path of a security key's handle.

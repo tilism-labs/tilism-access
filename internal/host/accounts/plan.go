@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // The refusals of plan. A caller tests them with errors.Is; the kind of a refusal (refusalKind) is decided by judge
@@ -92,8 +92,8 @@ const (
 	// gets no widening and only what the document dropped is taken back, so an outage never strips an account of what the
 	// document gives it.
 	narrowOnly
-	// revokeAll is a refusal where tilism cannot vouch for who logs in as the account. Its drop-in and every membership that
-	// tilism added (Record.Ours) are taken back, even a membership that the document still lists.
+	// revokeAll is a refusal where tlmaccess cannot vouch for who logs in as the account. Its drop-in and every membership that
+	// tlmaccess added (Record.Ours) are taken back, even a membership that the document still lists.
 	revokeAll
 )
 

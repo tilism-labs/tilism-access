@@ -1,8 +1,8 @@
 package bundle
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // SyncProof is the document that the coordinator signs in the namespace tlmaccess-sync to tell a host that nothing is

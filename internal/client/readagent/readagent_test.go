@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/unixpeer"
+	"github.com/tilism-labs/tlmaccess/internal/client/unixpeer"
 )
 
 func shortDir(t *testing.T) string {

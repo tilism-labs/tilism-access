@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // Way is one way into a host: a key, a certificate authority, a password, a command that hands out keys, a remote-access

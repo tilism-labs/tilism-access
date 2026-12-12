@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
 )
 
 // authPath is the name that OpenSSH gives an ExposeAuthInfo file, /tmp/sshauth. with 15 letters and digits. The owner of

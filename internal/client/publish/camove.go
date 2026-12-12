@@ -9,29 +9,29 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// The refusals of [Publisher.PublishCAMove], which `tilism ca host` also makes before it reads the server's report. None holds
+// The refusals of [Publisher.PublishCAMove], which `tlmaccess ca host` also makes before it reads the server's report. None holds
 // key material.
 var (
 	// ErrCANoHead is an account with no published policy, which has no policy to move the CA in.
-	ErrCANoHead = errors.New("publish: this account has no published policy yet, so no routine CA can be named. Run tilism publish first")
+	ErrCANoHead = errors.New("publish: this account has no published policy yet, so no routine CA can be named. Run tlmaccess publish first")
 	// ErrCAPairFirst is a signed change that waits, for the coordination service or for more admin keys. It is sent as it was
 	// signed, so the move would not ride in it.
-	ErrCAPairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and the routine CA can't move until it is accepted or cancelled. Run tilism publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tilism change cancel to drop it")
+	ErrCAPairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and the routine CA can't move until it is accepted or cancelled. Run tlmaccess publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tlmaccess change cancel to drop it")
 	// ErrCAUnchanged is a move to the CA, relay key and host that the head already names. Nothing was signed or sent, and
 	// the caller reports it as done.
 	ErrCAUnchanged = errors.New("publish: the published policy already names this routine CA")
 	// ErrCAMoveDiffers is a compile that differs from the head in more than the routine CA. The move signs the CA alone, so
 	// the owner publishes the rest first, which asks for its own confirmation.
-	ErrCAMoveDiffers = errors.New("publish: this publish would change more than the routine CA. Run tilism publish first, and then the CA command again")
+	ErrCAMoveDiffers = errors.New("publish: this publish would change more than the routine CA. Run tlmaccess publish first, and then the CA command again")
 	ErrCAKeys        = errors.New("publish: a routine CA move needs the CA key and the relay key")
 )
 
@@ -105,7 +105,7 @@ func (p Publisher) checkCAAloneWouldDiffer(ctx context.Context, paths localstate
 	return err
 }
 
-// caMoveOf is the move that a saved pair makes, which `tilism publish` sends with no second approval: nil when saved holds the
+// caMoveOf is the move that a saved pair makes, which `tlmaccess publish` sends with no second approval: nil when saved holds the
 // head's own routine CA or holds it without the CA host of a server that saved takes out, and otherwise the CA, relay key and
 // host that saved names, provided that is all it changes ([onlyCADiffers]) or the CA host is a server that saved adds. A pair
 // that drops the CA or names an unreadable key is refused.
@@ -150,7 +150,7 @@ func addsCAHost(head, saved policydoc.Doc) bool {
 // PublishCAMove publishes the policy after the head with m as its routine CA, in 1 approval that signs the policy, its key
 // list and every server's grants document. Before a key opens it refuses [ErrCANoHead], [ErrCAPairFirst],
 // [policydoc.ErrExpired] and [ErrCAMoveDiffers], and a move the head already holds is [ErrCAUnchanged] whatever p.Republish
-// says. A failure after the signing leaves the pair for `tilism publish`, and the result is the head that the service took, or
+// says. A failure after the signing leaves the pair for `tlmaccess publish`, and the result is the head that the service took, or
 // nil when none was published.
 func (p Publisher) PublishCAMove(ctx context.Context, m CAMove) (*keys.Head, error) {
 	if err := checkLife(p.Life); err != nil {

@@ -6,14 +6,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // The refusals of [Hosts.Decide]. Each wrapped text names the host through quote and holds no key material beyond a
 // fingerprint.
 var (
 	// ErrNotEd25519 is a probe that read no key, or a key of another type than ssh-ed25519, which is the only type that
-	// tilism pins.
+	// tlmaccess pins.
 	ErrNotEd25519 = errors.New("hosts: the host key is not an ssh-ed25519 key")
 	// ErrHeldByOther is a key that another host's record holds, which cloned images share and which no pin may follow.
 	ErrHeldByOther = errors.New("hosts: another host holds the same key")

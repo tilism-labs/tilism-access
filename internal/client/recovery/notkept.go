@@ -3,7 +3,7 @@ package recovery
 import (
 	"maps"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Device is the 2 keys of the device that runs a change, which are kept whatever the base lists: the admin key that it

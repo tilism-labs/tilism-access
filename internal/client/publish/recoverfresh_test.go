@@ -12,12 +12,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func initOwnerState(t *testing.T, a *appRecovery) []byte {
@@ -189,7 +189,7 @@ func TestAFreshStateSwapThatCanNotForgetTheOldKeysSaysSoAndKeepsTheSwap(t *testi
 		t.Fatalf("the run = %v, want the wait at the drops", err)
 	}
 	a.checkSwapped(t, old, 1)
-	if !strings.Contains(a.out.String(), "tilism: the old state is retired to ") || !strings.Contains(a.out.String(), "the keyring went away") {
+	if !strings.Contains(a.out.String(), "tlmaccess: the old state is retired to ") || !strings.Contains(a.out.String(), "the keyring went away") {
 		t.Errorf("stderr is\n%s\nwant the line that the store could not forget the retired keys", a.out)
 	}
 }

@@ -2,7 +2,7 @@ package generation
 
 import "path/filepath"
 
-// Linked is whether tilism's drop-in link is at the profile's drop-in path: false with no error when nothing is there,
+// Linked is whether tlmaccess's drop-in link is at the profile's drop-in path: false with no error when nothing is there,
 // ErrForeignDropIn for anything else, and the read's own error when it cannot tell. A caller that must not have sshd
 // reload for nothing asks it before Withdraw, which reloads whether or not a link was there.
 func (p *Publisher) Linked() (bool, error) { return p.ownDropIn() }

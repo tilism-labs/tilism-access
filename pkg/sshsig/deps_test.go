@@ -11,8 +11,8 @@ import (
 // internal/capped. The check runs for every shipped target, since build constraints change the import graph.
 func TestImportsAreTheStandardLibraryAndXCryptoOnly(t *testing.T) {
 	const (
-		self   = "github.com/tilism-labs/tilism-access/pkg/sshsig"
-		capped = "github.com/tilism-labs/tilism-access/internal/capped"
+		self   = "github.com/tilism-labs/tlmaccess/pkg/sshsig"
+		capped = "github.com/tilism-labs/tlmaccess/internal/capped"
 	)
 	for _, target := range []struct{ goos, goarch string }{{"linux", "amd64"}, {"linux", "arm64"}, {"freebsd", "amd64"}} {
 		t.Run(target.goos+"/"+target.goarch, func(t *testing.T) {

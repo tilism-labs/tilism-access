@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 func statusCall(t *testing.T, stored machine.Stored, out, errOut io.Writer) *Call {
@@ -63,9 +63,9 @@ func TestStatusPrintsAnOwnersServerLinesAndExits(t *testing.T) {
 		{"a server with a look and information", publish.Status{Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts", Look: []string{"its grants document expired"}, Info: []string{"the residual"}}}}, nil, ExitLook,
 			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n  web1: its grants document expired\n  web1: for information, the residual\n"},
-		{"a head that lapsed, whose sentence comes before the servers and makes exit 3", publish.Status{Expired: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.", Servers: []publish.ServerLine{
+		{"a head that lapsed, whose sentence comes before the servers and makes exit 3", publish.Status{Expired: "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish.", Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}}, nil, ExitLook,
-			"This machine: owner\nThe policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish.\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n"},
+			"This machine: owner\nThe policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish.\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\n"},
 		{"sign-ins after the servers, one that can't be read included, which need no look", publish.Status{Servers: []publish.ServerLine{
 			{Name: "web1", Applied: "version 3", Expected: "3", Reported: "12s ago", Pin: "known-hosts"}}, SignIns: exampleSignIns()}, nil, ExitDone,
 			"This machine: owner\nweb1: applied version 3, expected 3, reported 12s ago, pin known-hosts\nSign-ins that opened console sessions, as the coordination service lists them:\n" +
@@ -131,11 +131,11 @@ func TestStatusPrintsTheMachineLineAndExits3OnAMismatch(t *testing.T) {
 		code   int
 		want   []string
 	}{
-		{"a machine with no mode", nil, ExitDone, []string{"This machine has no modes yet. Run tilism init to set it up."}},
+		{"a machine with no mode", nil, ExitDone, []string{"This machine has no modes yet. Run tlmaccess init to set it up."}},
 		{"an agent whose section is not built", machine.Stored{machine.Agent: machine.Done}, ExitDone,
 			[]string{"This machine: agent", agentSectionNotBuilt}},
 		{"an owner setup that did not finish, beside an agent", machine.Stored{machine.Owner: machine.Started, machine.Agent: machine.Done}, ExitLook,
-			[]string{"This machine: owner, agent", "Owner setup didn't finish. Run tilism init owner, or tilism mode remove owner.", agentSectionNotBuilt}},
+			[]string{"This machine: owner, agent", "Owner setup didn't finish. Run tlmaccess init owner, or tlmaccess mode remove owner.", agentSectionNotBuilt}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -10,19 +10,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // Stops of `--fresh-state`. Each comes before the swap, so it leaves the old state and its owner mode as they were.
 var (
 	// errFreshStateMany is 2 or more directories beside the owner state directory in which a recovery with a fresh state
-	// began. A run makes one only when there is none, so tilism made at most 1 of them and can't tell which.
+	// began. A run makes one only when there is none, so tlmaccess made at most 1 of them and can't tell which.
 	errFreshStateMany = errors.New("a recovery with --fresh-state began in more than 1 directory beside the owner state directory")
 	// errFreshStateHeld is a directory where a recovery with a fresh state began that holds an owner state, which no run of
-	// tilism writes there.
+	// tlmaccess writes there.
 	errFreshStateHeld = errors.New("the directory beside the owner state directory where a recovery with --fresh-state began holds an owner state")
 	errStateInUse     = errors.New("--fresh-state retires only a state of this account whose keys the account has removed, so nothing was changed")
 )
@@ -156,7 +156,7 @@ func (p Publisher) finishSwap(ctx context.Context, in machine.SetupInput, recove
 // verified trusts none of those keys.
 func (p Publisher) sayNotRetired(dir string, err error) {
 	if err != nil {
-		say(p.Admin.Err, "tilism: the old state is retired to %s, and not all that it kept of its device's keys outside that directory was removed, though the account trusts none of them: %v\n", dir, err)
+		say(p.Admin.Err, "tlmaccess: the old state is retired to %s, and not all that it kept of its device's keys outside that directory was removed, though the account trusts none of them: %v\n", dir, err)
 	}
 }
 
@@ -200,7 +200,7 @@ func (p Publisher) freshUpToSwap(ctx context.Context, in machine.SetupInput, fil
 		case !old.OfAccount(run.acct):
 			return otherAccount(in.Paths.Owner)
 		case old.HoldsDeviceKey(head.Doc()):
-			return fmt.Errorf("your published policy, version %d, still holds a key of the device whose state the state directory %s holds, and %w. Remove that device with tilism key revoke on a device of the account that you kept, and then run this again", head.Doc().Version, in.Paths.Owner, errStateInUse)
+			return fmt.Errorf("your published policy, version %d, still holds a key of the device whose state the state directory %s holds, and %w. Remove that device with tlmaccess key revoke on a device of the account that you kept, and then run this again", head.Doc().Version, in.Paths.Owner, errStateInUse)
 		}
 		return nil
 	}
@@ -262,7 +262,7 @@ func (p Publisher) swapFresh(ctx context.Context, in machine.SetupInput, apart f
 
 // otherAccount is the `state-in-use` refusal of a state directory dir that holds another account's state.
 func otherAccount(dir string) error {
-	return fmt.Errorf("the state directory %s holds the state of another account, and %w. Run tilism mode remove owner to take that account off this device, and then run this again", dir, errStateInUse)
+	return fmt.Errorf("the state directory %s holds the state of another account, and %w. Run tlmaccess mode remove owner to take that account off this device, and then run this again", dir, errStateInUse)
 }
 
 func (p Publisher) swapIn(in machine.SetupInput, recovering string) (string, error) {

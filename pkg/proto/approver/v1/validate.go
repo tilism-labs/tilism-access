@@ -3,9 +3,9 @@ package approverv1
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (x *ListPendingRequest) Validate() error { return ownerv1.CheckPage(x.After, x.GetLimit()) }

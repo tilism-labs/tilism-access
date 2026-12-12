@@ -21,8 +21,8 @@ import (
 	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
 )
 
 func create(t *testing.T, chip tpmkey.Chip) (*tpmkey.Key, tpmkey.Blob) {

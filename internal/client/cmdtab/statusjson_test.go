@@ -14,17 +14,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 const (
@@ -186,7 +186,7 @@ func TestStatusJSONExits(t *testing.T) {
 	notSetUp := `{"v":2,"set_up":false,"account":null,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":null,"sign_in":null,"console":null,"sign_outs":null,"routine_ca":null,"stop":null}`
 	lapsedDoc := `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":null,"waiting_for":["republish"],"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	lapsed := head13(web1Current())
-	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
+	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish."
 	// A lapsed head prints a null policy, so its document lists no retired directory whatever status found.
 	lapsed.Retired = []publish.RetiredDir{{Dir: "/home/me/.config/tilism/owner-retired-20261123T110800Z", Removable: true}}
 	lapsedRemoving := lapsed
@@ -215,8 +215,8 @@ func TestStatusJSONExits(t *testing.T) {
 	}{
 		{name: "a machine with no mode", code: ExitDone, stdout: notSetUp},
 		{name: "an owner setup that did not finish", stored: machine.Stored{machine.Owner: machine.Started}, code: ExitDone, stdout: notSetUp},
-		{name: "a head that lapsed", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsed, code: ExitLook, stdout: lapsedDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."},
-		{name: "a head that lapsed while a removal is held", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsedRemoving, code: ExitLook, stdout: lapsedRemovingDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."},
+		{name: "a head that lapsed", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsed, code: ExitLook, stdout: lapsedDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish."},
+		{name: "a head that lapsed while a removal is held", stored: machine.Stored{machine.Owner: machine.Done}, status: lapsedRemoving, code: ExitLook, stdout: lapsedRemovingDoc, says: "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish."},
 		{name: "a version 1 that the service holds and this device has not recorded", stored: owner, status: unrecorded, code: ExitDone, stdout: unrecordedDoc},
 		{name: "a service that could not be asked", stored: owner, status: unlearned(false, "The coordination service could not be asked for version 1 of your policy: down"),
 			code: ExitLook, stdout: waitsDoc("service"), says: "could not be asked for version 1 of your policy: down"},
@@ -270,7 +270,7 @@ func TestStatusJSONNamesTheKeptPair(t *testing.T) {
 		return publish.Status{At: clockAt, Account: testAccount, Kept: k}
 	}
 	lapsed := noPolicy(kept(changes.RefusedFinal))
-	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tilism publish --republish."
+	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish."
 	document := func(kept, waiting string) string {
 		return `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":null,"devices":[],"servers":[],"kept_change":` + kept + `,"waiting_for":` + waiting + `,"retry":null,"recovery":null,"removing":null,"restore":[],"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`
 	}
@@ -306,7 +306,7 @@ func compactOrNone(t *testing.T, s string) string {
 }
 
 func TestStatusEndsAtTheRemovedStopOnlyForARemoval(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism status --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess status --json`")
 	if len(examples) == 0 {
 		t.Fatal("the status --json section holds no json example, and its last is the removed one of rule 17")
 	}

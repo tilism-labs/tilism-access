@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
-// rolledBackName marks a host that `tlmaccess-apply rollback` took out of tilism's hands, and the file being there is
-// the mark, whatever its bytes. It holds rolledBackDone or rolledBackTaken once sshd has reloaded without tilism's
+// rolledBackName marks a host that `tlmaccess-apply rollback` took out of tlmaccess's hands, and the file being there is
+// the mark, whatever its bytes. It holds rolledBackDone or rolledBackTaken once sshd has reloaded without tlmaccess's
 // drop-in, and anything else while the rollback is pending.
 const rolledBackName = "rolled-back.json"
 
@@ -24,7 +24,7 @@ var (
 	rolledBackPending = pendingMark("")
 )
 
-// pendingBody is what the mark holds while the rollback is pending: foreign is the path of a file that tilism did not
+// pendingBody is what the mark holds while the rollback is pending: foreign is the path of a file that tlmaccess did not
 // write, at the drop-in path, and "" for any other cause.
 type pendingBody struct {
 	Pending bool   `json:"pending"`
@@ -56,7 +56,7 @@ func (s *Store) RolledBack(ctx context.Context) (bool, error) {
 	return s.exists(rolledBackName)
 }
 
-// RollBackPending is whether the host is rolled back and sshd may still serve tilism's drop-in. A mark whose bytes are
+// RollBackPending is whether the host is rolled back and sshd may still serve tlmaccess's drop-in. A mark whose bytes are
 // not the ones SetRollBackDone writes is pending, so that damage never reads as a rollback that landed.
 func (s *Store) RollBackPending(ctx context.Context) (bool, error) {
 	b, ok, err := s.load(ctx, rolledBackName)
@@ -70,7 +70,7 @@ func (s *Store) RollBackAccessTaken(ctx context.Context) (bool, error) {
 	return err == nil && bytes.Equal(b, rolledBackTaken), err
 }
 
-// SetRollBackDone records that sshd has reloaded without tilism's drop-in on a host marked as rolled back, and whether the
+// SetRollBackDone records that sshd has reloaded without tlmaccess's drop-in on a host marked as rolled back, and whether the
 // run has taken back the accounts. A mark that says so already is not written again, since every run of a rolled-back host
 // calls it.
 func (s *Store) SetRollBackDone(ctx context.Context, accessTaken bool) error {
@@ -85,8 +85,8 @@ func (s *Store) SetRollBackDone(ctx context.Context, accessTaken bool) error {
 	return s.put(ctx, rolledBackName, want, nil)
 }
 
-// SetRollBackPending records that sshd may still serve tilism's drop-in on a host marked as rolled back, so that a mark that said done goes back to pending and forgets that the
-// accounts were taken back. foreign is the path of a file that tilism did not write which holds it, and "" for any other cause.
+// SetRollBackPending records that sshd may still serve tlmaccess's drop-in on a host marked as rolled back, so that a mark that said done goes back to pending and forgets that the
+// accounts were taken back. foreign is the path of a file that tlmaccess did not write which holds it, and "" for any other cause.
 func (s *Store) SetRollBackPending(ctx context.Context, foreign string) error {
 	b, ok, err := s.load(ctx, rolledBackName)
 	if err != nil || !ok || bytes.Equal(b, pendingMark(foreign)) {

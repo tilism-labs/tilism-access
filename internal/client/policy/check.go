@@ -1,4 +1,4 @@
-// Package policy reads the owner's policy.yaml and compiles it into the policy document and the grants documents. [Check] runs [Decode], [Compile] and [CompileGrants] for `tilism check` and adds warnings
+// Package policy reads the owner's policy.yaml and compiles it into the policy document and the grants documents. [Check] runs [Decode], [Compile] and [CompileGrants] for `tlmaccess check` and adds warnings
 // about sudo commands that can open a shell.
 package policy
 
@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 const FileName = "policy.yaml"
@@ -118,7 +118,7 @@ func CompileData(data []byte, s Sources, heads map[string]Head, hidden Dismissal
 // has it.
 const standInTenant = "00000000-0000-0000-0000-000000000000"
 
-// OwnerSources are the sources that `tilism check --offline` has: the admin keys at a threshold of 1, this device's read key, and
+// OwnerSources are the sources that `tlmaccess check --offline` has: the admin keys at a threshold of 1, this device's read key, and
 // new stand-ins for the head's fields, so it can't judge a pair of grants that give the same access ([Sources.HeadUnknown]).
 // `publish` checks the file against the real head.
 func OwnerSources(s keys.State) (Sources, error) {
@@ -157,7 +157,7 @@ var ErrNotFirst = errors.New("policy: not the first policy of this owner state")
 // or sync key for one. The error wraps [ErrNotFirst].
 func CheckFirst(doc policydoc.Doc, raw []byte, src Sources) error {
 	if n := doc.Hosts.Len(); n > 0 {
-		return fmt.Errorf("%w: it names %d servers, and a first policy has none. Publish it with the line hosts: {}, and add each server with tilism host add once the policy is published", ErrNotFirst, n)
+		return fmt.Errorf("%w: it names %d servers, and a first policy has none. Publish it with the line hosts: {}, and add each server with tlmaccess host add once the policy is published", ErrNotFirst, n)
 	}
 	if err := CheckCurrent(doc, raw, src); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotFirst, err)

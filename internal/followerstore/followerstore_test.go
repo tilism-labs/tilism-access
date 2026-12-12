@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder/anchorordertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore/anchororder/anchorordertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var (

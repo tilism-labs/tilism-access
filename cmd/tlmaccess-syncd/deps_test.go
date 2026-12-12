@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/tilism-labs/tilism-access/"
+const module = "github.com/tilism-labs/tlmaccess/"
 
 // internalAllowed are the only internal packages that sync may link, because the others read state/, verify, render,
 // apply, sign reports, load the host key or run programs, and sync does none of that. The list is an allowlist, so a

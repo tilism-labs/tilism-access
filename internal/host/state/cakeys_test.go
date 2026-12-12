@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 func TestTheCARecordReadsBackAndRefusesAFaultThatNoReportCanCarry(t *testing.T) {

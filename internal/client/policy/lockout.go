@@ -3,11 +3,11 @@ package policy
 import (
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// warnLockout warns when the owner's logins ([policydoc.OwnerLogins]) lack the account that tilism logs in as on the host,
+// warnLockout warns when the owner's logins ([policydoc.OwnerLogins]) lack the account that tlmaccess logs in as on the host,
 // because the ssh login of `host push` is then refused and the owner can't deliver the next document to the host.
 func (c *grantsCompiler) warnLockout(server string, h policydoc.Host) {
 	user, ok := policydoc.TargetUser(h.Target)

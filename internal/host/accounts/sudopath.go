@@ -12,9 +12,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/host/progtab"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/progtab"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 // A sudo command is only as safe as the files it runs: whoever can replace the program, a script it runs, the interpreter on a

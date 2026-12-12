@@ -11,13 +11,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/approver/v1/approverv1connect"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	approverv1 "github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1/approverv1connect"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (

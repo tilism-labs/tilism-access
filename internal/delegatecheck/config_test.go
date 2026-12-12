@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck"
-	"github.com/tilism-labs/tilism-access/internal/delegatecheck/delegatechecktest"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck"
+	"github.com/tilism-labs/tlmaccess/internal/delegatecheck/delegatechecktest"
 )
 
 const (

@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 // PullTimes are pull's clock: Wait is how long it waits for a run that answers, StartAfter how long it gives sync's
@@ -22,7 +22,7 @@ type PullTimes struct{ Wait, StartAfter, Poll time.Duration }
 var DefaultPullTimes = PullTimes{Wait: 30 * time.Second, StartAfter: 10 * time.Second, Poll: 250 * time.Millisecond}
 
 func unanswered(wait time.Duration) error {
-	return fmt.Errorf("no answer from tlmaccess-syncd in %s; it may still be fetching; check with: tilism local status", wait)
+	return fmt.Errorf("no answer from tlmaccess-syncd in %s; it may still be fetching; check with: tlmaccess local status", wait)
 }
 
 type pulled struct {
@@ -30,7 +30,7 @@ type pulled struct {
 	V        uint64 `bundle:"v"`
 }
 
-// applyUnit is apply's own unit, which pull starts when no run has answered (runner's pin permits only tilism's units).
+// applyUnit is apply's own unit, which pull starts when no run has answered (runner's pin permits only tlmaccess's units).
 var applyUnit = runner.Cmd{Name: "systemctl", Args: []string{"start", "--no-block", "tlmaccess-apply.service"}}
 
 // pull asks sync for a round now by writing a fresh applied report under the state lock, and waits without the lock for a

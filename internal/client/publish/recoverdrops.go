@@ -12,21 +12,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var (
@@ -44,7 +44,7 @@ var (
 	// errAppRecoverLostReadAlone is a head that holds a lost device's read key under a label that no lost admin key of the head
 	// has, as after a thief replaced the lost admin key under its label. This build builds the drops from each lost admin key,
 	// so it stops rather than build drops that leave the read key in force.
-	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this Tilism Access builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, which removes the admin key that the head gives that label and the read key of that device, and then run this again")
+	errAppRecoverLostReadAlone = errors.New("the head holds a read key of a device that this recovery chose as lost, and no longer holds the admin key that was chosen for it, and this Tilism Access builds the drops only from a lost admin key that the head holds, so nothing was signed and the recovery is not finished. On another device of your account, run tlmaccess key revoke with the label of the lost device, which removes the admin key that the head gives that label and the read key of that device, and then run this again")
 )
 
 const dropCarryWayOn = "Run the same command again with --drop-carry to drop them all in 1 step"
@@ -111,7 +111,7 @@ func (p Publisher) appDrops(ctx context.Context, run appRecoverRun, c appChoice,
 	case s.Recovery.Drops.Signed:
 		// [Publisher.afterFollow] resends or stops on signed drops that the chain lacks, so these landed and the head that holds
 		// a lost key again is a later one. Sending them again would only be refused as stale.
-		return fmt.Errorf("the drops at version %d (%s) landed, and a later head holds a key of a lost device again, so nothing was signed and the recovery is not finished. On another device of your account, run tilism key revoke with the label of the lost device, and then run this again", s.Recovery.Drops.Version, s.Recovery.Drops.Hash)
+		return fmt.Errorf("the drops at version %d (%s) landed, and a later head holds a key of a lost device again, so nothing was signed and the recovery is not finished. On another device of your account, run tlmaccess key revoke with the label of the lost device, and then run this again", s.Recovery.Drops.Version, s.Recovery.Drops.Hash)
 	case kept.letGo > 0, answer.DropCarry:
 		return p.buildDrops(ctx, run, r, c, s, kept, answer.DropCarry)
 	case s.Recovery.Drops.Hash == answer.ConfirmDrops:
@@ -587,7 +587,7 @@ func (p Publisher) sendDrops(ctx context.Context, run appRecoverRun, r revocatio
 		return fmt.Errorf("the drops are signed and recorded, and policy.yaml still holds the agents or break-glass keys that they drop: %w", err)
 	}
 	if run.answer.DropCarry {
-		say(p.Admin.Err, "tilism: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
+		say(p.Admin.Err, "tlmaccess: %s, so --drop-carry changes nothing: their signed bytes can't change, and this run sends them as they are\n", dropsHeld)
 	}
 	others, _ := d.Split()
 	if err := r.postAll(ctx, dir, others); err != nil {

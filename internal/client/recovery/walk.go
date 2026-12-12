@@ -1,4 +1,4 @@
-// Package recovery is the review that `tilism key revoke` runs before it drops a lost device's key: it walks the policy chain to the head and shows the owner
+// Package recovery is the review that `tlmaccess key revoke` runs before it drops a lost device's key: it walks the policy chain to the head and shows the owner
 // the keys that only the lost key's versions added. Nothing here reads a signature; who signed a version comes from the follower's own verification.
 package recovery
 
@@ -13,13 +13,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 // ErrNoKeyList is the answer for a key that has no key list in what the coordination service gave. Every admin key signs its

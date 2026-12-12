@@ -4,16 +4,16 @@ import (
 	"context"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const walkEvery = 5 * time.Second
@@ -69,7 +69,7 @@ func ownersToClear(w walked, ended bool) bool {
 }
 
 // walkedTo shows doc, the document that a walk of step 7 ends at, and ends the run at exit 3. In the app's form the reason of
-// refusal, when not nil, is 1 `tilism:` line on stderr beside the document.
+// refusal, when not nil, is 1 `tlmaccess:` line on stderr beside the document.
 func (r deviceJoinRun) walkedTo(doc deviceJoinDoc, refusal error) error {
 	if err := r.start.show(doc, refusal); err != nil {
 		return err

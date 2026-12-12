@@ -15,15 +15,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestARetireListsOnlyTheRecordsThatADroppedKeyAloneSigned(t *testing.T) {
@@ -244,7 +244,7 @@ func TestARunPastItsCapRetiresTheCapAndSaysHowManyWait(t *testing.T) {
 	if doc.Waiting != 1 || !slices.Equal(doc.WaitingFor, []string{waitChoice}) || len(dw.owed(t).Shown) != len(all) {
 		t.Errorf("the run's document = %+v and %d records are shown, want 1 waiting for the choice and all %d shown", doc, len(dw.owed(t).Shown), len(all))
 	}
-	if told := dw.out.String(); !strings.Contains(told, "1 more records wait for the next tilism key review") {
+	if told := dw.out.String(); !strings.Contains(told, "1 more records wait for the next tlmaccess key review") {
 		t.Errorf("the owner was told:\n%s\nwant how many records wait", told)
 	}
 	dw.store()
@@ -474,8 +474,8 @@ func TestNoRetireIsSignedWithoutTheOwnersYes(t *testing.T) {
 		{name: "a publish with no terminal", run: func(t *testing.T, dw *dropWorld) {
 			dw.admin.Terminal = false
 			dw.endOfPublish(t, "a\n", nil)
-			if told := dw.out.String(); !strings.Contains(told, "Run tilism key review") {
-				t.Errorf("the owner was told %q, want the line that names tilism key review", told)
+			if told := dw.out.String(); !strings.Contains(told, "Run tlmaccess key review") {
+				t.Errorf("the owner was told %q, want the line that names tlmaccess key review", told)
 			}
 		}},
 		{name: "an answer of no", run: func(t *testing.T, dw *dropWorld) { _ = dw.retire(t, "n\n") }},
@@ -580,8 +580,8 @@ func TestAShownRecordComesBackOnlyInTheEarlierLine(t *testing.T) {
 			if asked := strings.Count(told, "Retire all"); asked != 1+boolInt(overCap) || len(dw.co.posted) != 0 {
 				t.Errorf("the owner was asked %d times and %d records were posted, told:\n%s\nwant %d questions and nothing posted", asked, len(dw.co.posted), told, 1+boolInt(overCap))
 			}
-			if !overCap && !strings.Contains(told, "Run tilism key review to retire them") {
-				t.Errorf("the owner was told:\n%s\nwant the earlier line that names tilism key review", told)
+			if !overCap && !strings.Contains(told, "Run tlmaccess key review to retire them") {
+				t.Errorf("the owner was told:\n%s\nwant the earlier line that names tlmaccess key review", told)
 			}
 		})
 	}

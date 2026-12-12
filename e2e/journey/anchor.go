@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 // Anchor is what the owner's tool prints for the operator to make the account from: the admin keys and threshold of the first
@@ -21,7 +21,7 @@ type Anchor struct {
 
 const anchorHeading = "tenant create:\n"
 
-// ParseAnchor reads the anchor flags out of the output of `tilism init owner` and refuses what it does not understand, such as
+// ParseAnchor reads the anchor flags out of the output of `tlmaccess init owner` and refuses what it does not understand, such as
 // a line with no --anchor-key or no --anchor-recovery-key. The error for output with no anchor line quotes the end of the
 // output, so a caller redacts any secret out of it first.
 func ParseAnchor(output []byte) (Anchor, error) {

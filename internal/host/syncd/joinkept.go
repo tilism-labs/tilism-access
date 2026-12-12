@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	spoolwire "github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	spoolwire "github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 // keptName is sync's own file of the join codes that it keeps, which only sync opens. It holds each code's poll secret,

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
 )
 
 func TestAcceptedReadsTheLoginThatOpenedAConnection(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	NoReport = "this server has written no applied report yet; sudo tlmaccess-apply pull asks for one"
 
 	// NoKRLListing is why a host whose ssh-keygen can't list a key revocation list is refused. Apply refuses the host's access
-	// rules with it, and `tilism host add` refuses to enrol the host with it, so the owner reads 1 sentence on both sides.
+	// rules with it, and `tlmaccess host add` refuses to enrol the host with it, so the owner reads 1 sentence on both sides.
 	NoKRLListing = "this host's OpenSSH can't list a key revocation list; Tilism Access needs OpenSSH 8.4 or later"
 
 	maxVersion = 64
@@ -42,7 +42,7 @@ const (
 	DangerNote = NotePrefix + DangerLead
 	// RolledBackDanger is the danger that every run of a rolled-back server notes after [DangerNote]. The rollback's own
 	// answer says it already, so [RollbackNews] leaves it out.
-	RolledBackDanger = "this server is rolled back: sshd reads no drop-in of tilism's, and nothing applies until it enrols " +
+	RolledBackDanger = "this server is rolled back: sshd reads no drop-in of tlmaccess's, and nothing applies until it enrols " +
 		"again, which after a grants document needs the recovery path (#339)"
 )
 
@@ -50,7 +50,7 @@ const (
 // sentinel is wrapped too, and an error never holds a byte of the host's text.
 var ErrNotAnswer = errors.New("not a v1 answer of the host's")
 
-// RolledBack is the answer of `tlmaccess-apply rollback`. RolledBack is true only once sshd has reloaded without tilism's
+// RolledBack is the answer of `tlmaccess-apply rollback`. RolledBack is true only once sshd has reloaded without tlmaccess's
 // drop-in, and Pending is true until then.
 type RolledBack struct {
 	Pending    bool   `bundle:"pending,omitempty"`

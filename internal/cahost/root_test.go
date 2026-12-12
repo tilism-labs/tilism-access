@@ -10,10 +10,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/cakey"
-	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/cakey"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
 )
 
 const caUID = 4242

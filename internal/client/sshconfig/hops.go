@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // HopsFile is the name of the owner's hop list in the owner state directory. The owner writes it by hand.
@@ -22,7 +22,7 @@ const maxHopsFile = 64 << 10
 // maxChain is the most hops that a connection may cross in all, counting the hops that the hops have of their own.
 const maxChain = 2
 
-// ErrHops is a hop list that this tilism can't use: unreadable, over its cap, of another version, or breaking the rules
+// ErrHops is a hop list that this tlmaccess can't use: unreadable, over its cap, of another version, or breaking the rules
 // of [LoadHops].
 var ErrHops = errors.New("sshconfig: the hop list can't be used")
 

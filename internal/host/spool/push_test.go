@@ -6,7 +6,7 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 func TestResultOfPushCountsEachRefusedLineByItsReason(t *testing.T) {

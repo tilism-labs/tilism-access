@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 // Last is the applied report that a sealed outbox file carries. The signature is not checked, because only apply writes

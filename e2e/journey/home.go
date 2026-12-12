@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const homeProbeDir = "probe"
 
 // Home is a new, short, private (0700) directory for the home of a [Tilism] child, removed when the test ends. It is never
-// under the shared temporary directory, because the verifier a tilism child runs refuses a scratch directory with a group- or
+// under the shared temporary directory, because the verifier a tlmaccess child runs refuses a scratch directory with a group- or
 // world-writable ancestor.
 func Home(t testing.TB) string {
 	t.Helper()
@@ -51,7 +51,7 @@ func makeHome(ctx context.Context, base string) (string, error) {
 	}
 	if err := probeVerifier(ctx, dir); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", fmt.Errorf("journey: the home %s (%d bytes) is not one that tilism's signature check accepts: %w", dir, len(dir), err)
+		return "", fmt.Errorf("journey: the home %s (%d bytes) is not one that tlmaccess's signature check accepts: %w", dir, len(dir), err)
 	}
 	return dir, nil
 }

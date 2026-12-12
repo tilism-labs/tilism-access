@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var approveCalls = []string{"GetInvite", "WaitInvite", "RevealInvite", "CancelInvite"}
@@ -53,8 +53,8 @@ func TestAgentApproveOpensNothingUnlessTheNameHasExactly1OpenInvite(t *testing.T
 				w.inv.hold(strings.Repeat(string(rune('a'+i)), 32), inviteAgent, ownerv1.InviteState_INVITE_STATE_JOINED, w.clock.Now())
 			}
 			w.inv.hold(strings.Repeat("e", 32), "db-agent", ownerv1.InviteState_INVITE_STATE_JOINED, w.clock.Now())
-			if err := w.publisher().ApproveAgent(t.Context(), w.name); err == nil || !errors.Is(err, tc.is) || !strings.Contains(err.Error(), "tilism agent add "+inviteAgent) {
-				t.Fatalf("ApproveAgent = %v, want %v that names tilism agent add %s", err, tc.is, inviteAgent)
+			if err := w.publisher().ApproveAgent(t.Context(), w.name); err == nil || !errors.Is(err, tc.is) || !strings.Contains(err.Error(), "tlmaccess agent add "+inviteAgent) {
+				t.Fatalf("ApproveAgent = %v, want %v that names tlmaccess agent add %s", err, tc.is, inviteAgent)
 			}
 			w.refusedBeforeTheInvite(t, 0)
 		})
@@ -157,7 +157,7 @@ func TestAnInviteLeftOpenByAgentAddIsApprovedByAgentApprove(t *testing.T) {
 	var token bytes.Buffer
 	w.admin.Out = &token
 	w.joinsAtTheFirstWait(t, &token, func(string) string { return "ZZZZ-ZZZZ" }, "", nil)
-	left := []string{"The invite stays open until ", ", and tilism agent approve " + inviteAgent + " can approve it"}
+	left := []string{"The invite stays open until ", ", and tlmaccess agent approve " + inviteAgent + " can approve it"}
 	if err := w.publisher().AddAgent(t.Context(), w.name); err == nil || !errors.Is(err, localstate.ErrNoCode) || !strings.Contains(err.Error(), left[0]) || !strings.Contains(err.Error(), left[1]) {
 		t.Fatalf("AddAgent = %v, want %v after 1 code that differs, which says %q", err, localstate.ErrNoCode, left)
 	}

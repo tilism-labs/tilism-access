@@ -24,8 +24,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/verifycode"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/signer/verifycode"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -66,7 +66,7 @@ const (
 	// FaultOwnerDenied makes `sign` answer `denied by the owner` with exit status 3, as a helper does when the owner
 	// declines its prompt on purpose.
 	FaultOwnerDenied = "owner-denied"
-	// FaultOwnerDeniedStatus1 is [FaultOwnerDenied] with exit status 1, which tilism takes as the same answer.
+	// FaultOwnerDeniedStatus1 is [FaultOwnerDenied] with exit status 1, which tlmaccess takes as the same answer.
 	FaultOwnerDeniedStatus1 = "owner-denied-status-1"
 	// FaultDeniedNotFirst makes `sign` fail with a reason that holds `denied by the owner` after other words, so that
 	// its stderr does not start with the answer.

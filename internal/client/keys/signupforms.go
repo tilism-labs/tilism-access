@@ -12,21 +12,21 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const signUpDocVersion = 1
 
 var (
 	errTerminalSigner = errors.New("this device's owner key is not one that the Tilism Access app's signer holds, so no window would show the sign-up and nothing was signed." +
-		" Run tilism init owner --service URL --pin PIN --console ORIGIN in a terminal")
+		" Run tlmaccess init owner --service URL --pin PIN --console ORIGIN in a terminal")
 	errSignUpSetUp    = errors.New("this device's owner setup is done, or it records an account already, so no sign-up runs here and nothing was written")
 	errSignUpBadFlags = machine.Usage("--service and --pin name no coordination service that Tilism Access can use, or --console no Console origin, so nothing was opened." +
-		" Run tilism help init for the forms")
+		" Run tlmaccess help init for the forms")
 	errSignUpNoCode  = machine.Usage("init owner --finish got no code, and no sign-up of this device's waits to be resumed, so nothing was opened")
 	errSignUpBadCode = machine.Usage("the code is not 43 characters of unpadded URL-safe base64, so it is no code of a sign-in, and nothing was opened")
 )
@@ -317,7 +317,7 @@ func (a Admin) printStop(err error, doc any) error {
 	if werr := jsondoc.Write(a.Out, doc); werr != nil {
 		return werr
 	}
-	a.say(a.Err, "tilism: %v\n", err)
+	a.say(a.Err, "tlmaccess: %v\n", err)
 	return machine.ErrSetupWaiting
 }
 

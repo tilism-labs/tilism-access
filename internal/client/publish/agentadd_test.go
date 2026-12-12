@@ -14,17 +14,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const leftOpenText = "can approve it until then"
@@ -253,13 +253,13 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 		untold    string
 	}{
 		{name: "the code matches on the 1st well-formed try", typed: right, answer: "y\n", published: true, kept: true, revealed: true,
-			told: []string{"Ctrl-C stops the wait and leaves the invite open until ", "tilism agent approve " + inviteAgent + " on any of your devices approves it", "the next tilism agent add " + inviteAgent + " offers to cancel it"}},
+			told: []string{"Ctrl-C stops the wait and leaves the invite open until ", "tlmaccess agent approve " + inviteAgent + " on any of your devices approves it", "the next tlmaccess agent add " + inviteAgent + " offers to cancel it"}},
 		{name: "a typo with an en dash, then the code", answer: "y\n", published: true, kept: true, revealed: true,
 			typed: func(shown string) string { return strings.Replace(shown, "-", "–", 1) + "\n" + shown },
 			told:  []string{"It is not counted"}},
 		{name: "2 wrong codes, then the code", typed: wrong(2), answer: "y\n", published: true, kept: true, revealed: true, misses: 2,
 			told: []string{"This device takes 2 more", "This device takes 1 more"}},
-		{name: "3 wrong codes", typed: wrong(3), answer: "y\n", wantErr: join.ErrMismatch, wantText: "Run tilism agent add " + inviteAgent + " for a new one",
+		{name: "3 wrong codes", typed: wrong(3), answer: "y\n", wantErr: join.ErrMismatch, wantText: "Run tlmaccess agent add " + inviteAgent + " for a new one",
 			revealed: true, misses: 3, cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH},
 		{name: "the seal's entry opens to a nonce that misses its commit", typed: right, answer: "y\n", wantErr: agentdoc.ErrSeal,
 			cancelled: ownerv1.CancelReason_CANCEL_REASON_MISMATCH, recorded: true,
@@ -267,7 +267,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 				head := w.headDoc(t)
 				return servesSeal(func(inv agentdoc.Invite) ([]byte, error) { return sealFor(inv, head) })
 			}},
-		{name: "the seal leaves out a recipient of the head", typed: right, answer: "y\n", wantErr: bundle.ErrChain, wantText: "Approve it on a device that the seal names, or run tilism agent add " + inviteAgent + " again",
+		{name: "the seal leaves out a recipient of the head", typed: right, answer: "y\n", wantErr: bundle.ErrChain, wantText: "Approve it on a device that the seal names, or run tlmaccess agent add " + inviteAgent + " again",
 			prepare: func(t *testing.T, w *inviteWorld, _ *agentWorld) {
 				other := otherDevice(t, w.headDoc(t))
 				w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
@@ -311,7 +311,7 @@ func TestAddAgentPublishesAKeyOnlyAfterItsCodeMatchedAndAnswersEachRefusalWithTh
 					return pins.Pin(inv.InviteID, []byte("another join"), time.Unix(int64(inv.Expires), 0)) //nolint:gosec // see above
 				}
 			}},
-		{name: "the first stored reveal is another device's", typed: right, answer: "y\n", wantErr: errOtherDeviceFirst, wantText: `tilism agent approve ` + inviteAgent + ` on "mac" until `, revealed: true, untold: leftOpenText,
+		{name: "the first stored reveal is another device's", typed: right, answer: "y\n", wantErr: errOtherDeviceFirst, wantText: `tlmaccess agent approve ` + inviteAgent + ` on "mac" until `, revealed: true, untold: leftOpenText,
 			prepare: func(t *testing.T, w *inviteWorld, _ *agentWorld) {
 				other := otherDevice(t, w.headDoc(t))
 				w.phonePublishes(t, func(d *policydoc.Doc) { d.ReadKeys = policydoc.NewList(append(readKeysSlice(*d), other)...) })
@@ -484,8 +484,8 @@ func TestAddAgentThatMeetsABusyLockAfterTheInviteWasSentIsALook(t *testing.T) {
 	}
 	err := w.publisher().AddAgent(t.Context(), w.name)
 	var look *LookError
-	if !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tilism agent approve "+inviteAgent) {
-		t.Errorf("AddAgent = %v, want a look that names tilism agent approve %s and wraps no busy lock", err, inviteAgent)
+	if !errors.As(err, &look) || errors.Is(err, localstate.ErrBusy) || !strings.Contains(err.Error(), "tlmaccess agent approve "+inviteAgent) {
+		t.Errorf("AddAgent = %v, want a look that names tlmaccess agent approve %s and wraps no busy lock", err, inviteAgent)
 	}
 	if _, _, cancels := w.inv.snapshot(); len(cancels) != 0 || err == nil || !strings.Contains(err.Error(), leftOpenText) {
 		t.Errorf("the service took cancels %v and AddAgent = %v, want the invite left open and the look to say that agent approve can approve it", cancels, err)

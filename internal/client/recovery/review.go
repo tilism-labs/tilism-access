@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const (
@@ -40,7 +40,7 @@ func Review(out io.Writer, ask Ask, lost string, h History, lim Limits) ([]Key, 
 	dropped := 0
 	for _, k := range offered {
 		if k.Kind == Admin && dropped >= lim.AdminRoom {
-			if _, err := fmt.Fprintf(out, "The %s stays, because a change needs more admin keys than would be left without it. Revoke it with its own tilism key revoke.\n", k); err != nil {
+			if _, err := fmt.Fprintf(out, "The %s stays, because a change needs more admin keys than would be left without it. Revoke it with its own tlmaccess key revoke.\n", k); err != nil {
 				return nil, err
 			}
 			continue

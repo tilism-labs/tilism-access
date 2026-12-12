@@ -1,4 +1,4 @@
-// Package ownerwarn decides whether an agent could change the owner's tilism state, and holds the words of the warning.
+// Package ownerwarn decides whether an agent could change the owner's tlmaccess state, and holds the words of the warning.
 // It warns and never refuses, and it never imports internal/client, since the agent's own process calls it.
 package ownerwarn
 

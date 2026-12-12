@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 func candOf(t testing.TB, rev Revocation, signers ...int) cand {

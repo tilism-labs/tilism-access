@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestALaterPublishNamesTheForgetOnlyWhereTheBaselineMayBeARecovery(t *testing.T) {
@@ -73,7 +73,7 @@ func TestALaterPublishNamesTheForgetOnlyWhereTheBaselineMayBeARecovery(t *testin
 				t.Errorf("the advice mentions a forget: %v, names it with the baseline's hash: %v, and names the baseline's version and hash: %v, want all %v, in %v",
 					mentions, named, versioned, row.forget, err)
 			}
-			if got := strings.Contains(text, "tilism key revoke mac on another of your devices"); got != row.revoke {
+			if got := strings.Contains(text, "tlmaccess key revoke mac on another of your devices"); got != row.revoke {
 				t.Errorf("the advice names a revoke of mac: %v, want %v, in %v", got, row.revoke, err)
 			}
 		})

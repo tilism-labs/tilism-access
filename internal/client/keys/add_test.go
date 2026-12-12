@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
 )
 
 func pubFileOf(t *testing.T, key any) (file, line string) {
@@ -129,7 +129,7 @@ func TestKeyAddRefusals(t *testing.T) {
 			return file
 		}, false, nil, "enrols itself, where its own key step checks"},
 		{"the name of a recovery key", recoveryLabels[1], func(*world) string { return pubFile }, false, nil, "is the name of one of your recovery keys"},
-		{"no terminal to ask which key to make", "second", func(*world) string { return "" }, true, nil, "Run tilism key add in one"},
+		{"no terminal to ask which key to make", "second", func(*world) string { return "" }, true, nil, "Run tlmaccess key add in one"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

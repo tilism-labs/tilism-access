@@ -1,4 +1,4 @@
-# The read-only collector of `tilism scan` and `tilism inventory`. It is POSIX sh and runs over the owner's own ssh, read
+# The read-only collector of `tlmaccess scan` and `tlmaccess inventory`. It is POSIX sh and runs over the owner's own ssh, read
 # whole from standard input before it starts, so nothing is written to the host's disk. script.go prepends the line that
 # sets PATH and puts literal words in place of each placeholder that it names: the root-run paths of every platform and
 # the 1 awk program. check.go holds it to a small grammar, and check_test.go runs it against shims.

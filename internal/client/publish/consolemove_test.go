@@ -9,12 +9,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const movedConsole = "https://console.moved.example"
@@ -135,7 +135,7 @@ func TestAConsoleMovePublishesTheNewConsoleAlone(t *testing.T) {
 	}{
 		{name: "a head with a recovery key", policies: 1},
 		{name: "a call's recovery key file with its passphrase file", call: true, policies: 1},
-		{name: "a move whose upload got no answer, sent by tilism publish", down: true, policies: 1},
+		{name: "a move whose upload got no answer, sent by tlmaccess publish", down: true, policies: 1},
 		{name: "a move to the head's own console", twice: true, wantErr: ErrConsoleUnchanged},
 	}
 	for _, tc := range tests {
@@ -168,7 +168,7 @@ func TestAConsoleMovePublishesTheNewConsoleAlone(t *testing.T) {
 				w.co.downPublish.Store(false)
 				signed, opened := len(w.asked(t)), w.askpassAsked(t)
 				if err = w.publish(t); len(w.asked(t)) != signed || w.askpassAsked(t) != opened {
-					t.Errorf("tilism publish asked the helper %d and the recovery key %d more times, want neither", len(w.asked(t))-signed, w.askpassAsked(t)-opened)
+					t.Errorf("tlmaccess publish asked the helper %d and the recovery key %d more times, want neither", len(w.asked(t))-signed, w.askpassAsked(t)-opened)
 				}
 			}
 			if !errors.Is(err, tc.wantErr) {

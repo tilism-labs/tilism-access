@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/push"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/push"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // hostPushHandler gives each kind of refusal of [push.Pusher] its exit code. A server name that no server has is exit 2,
@@ -18,7 +18,7 @@ import (
 func hostPushHandler(ctx context.Context, c *Call) error {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("host push: the tilism program that ssh runs as ensure: %w", err)
+		return fmt.Errorf("host push: the tlmaccess program that ssh runs as ensure: %w", err)
 	}
 	admin := c.adminFor()
 	return hostPushExit(push.Pusher{

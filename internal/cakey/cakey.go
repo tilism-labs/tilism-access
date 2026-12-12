@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 // ErrKeyFile is a key file that the CA may not use: a link, not a regular file, open to the group or others, owned by

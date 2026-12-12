@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestEveryPolicyAfterAHeadCarriesWhatThisVersionNeverWrites(t *testing.T) {
@@ -14,7 +14,7 @@ func TestEveryPolicyAfterAHeadCarriesWhatThisVersionNeverWrites(t *testing.T) {
 		name  string
 		write func(t *testing.T, carry func(*policydoc.Doc)) policydoc.Doc
 	}{
-		{"tilism publish of a changed file", func(t *testing.T, carry func(*policydoc.Doc)) policydoc.Doc {
+		{"tlmaccess publish of a changed file", func(t *testing.T, carry func(*policydoc.Doc)) policydoc.Doc {
 			w := publishedWorld(t)
 			w.phonePublishes(t, carry)
 			if _, err := w.publishFile(t, changedFile); err != nil {

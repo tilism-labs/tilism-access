@@ -7,13 +7,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -38,7 +38,7 @@ type Coordinator struct {
 	Recovery         []ssh.PublicKey
 }
 
-// Anchor is the enrolment anchor that `tilism host add` sends to `tlmaccess-apply enroll`: server, the integration-sshd tenant, the 1
+// Anchor is the enrolment anchor that `tlmaccess host add` sends to `tlmaccess-apply enroll`: server, the integration-sshd tenant, the 1
 // admin key that signs the first document, and a coordinator that cannot be reached.
 func Anchor(server string, admin ssh.PublicKey) ([]byte, error) {
 	return AnchorAt(Coordinator{Tenant: Tenant, URL: coordinatorURL, Pin: coordinatorPin}, server, admin)

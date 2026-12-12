@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive/archivetest"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 const (

@@ -4,12 +4,12 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
-// CancelChange is `tilism change cancel`: under the owner lock it removes the change that this device keeps when its ID is
+// CancelChange is `tlmaccess change cancel`: under the owner lock it removes the change that this device keeps when its ID is
 // id. It needs no network and no key unless the change owes its agent's revocation, which is posted or held first. It is
 // [changes.ErrNoChange] when nothing is kept and [changes.ErrOtherChange] for another ID, and the file stays for both.
 func (p Publisher) CancelChange(ctx context.Context, id string) error {

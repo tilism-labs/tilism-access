@@ -8,8 +8,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var errRetireScope = errors.New("a retire is posted for the whole tenant only")
@@ -19,7 +19,7 @@ var errRetireNotConfirmed = errors.New("the retire was not signed, because you a
 // confirmRetire asks the owner, for a signer that can't show what a retire ends, before [gate.Gate.SignRecord] signs msg, and
 // returns nil only on a yes. A run without a terminal has nobody to ask, so it signs nothing.
 func (p Publisher) confirmRetire(msg []byte, named [][]byte) error {
-	if err := p.needTerminal("signing a retire that your signer can't show you", "tilism key review"); err != nil {
+	if err := p.needTerminal("signing a retire that your signer can't show you", "tlmaccess key review"); err != nil {
 		return err
 	}
 	text, err := describeRetireRecord(msg, named)

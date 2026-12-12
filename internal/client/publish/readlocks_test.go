@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 func TestReadsHoldNoLockWhileTheServiceAnswersAnyOfTheirCalls(t *testing.T) {

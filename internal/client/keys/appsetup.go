@@ -8,17 +8,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
-var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the Tilism Access app, so nothing was saved. Run tilism init owner with --signer-cmd, --read-signer-cmd, --label and --pub, or in a terminal")
+var errAppKeysOutsideCall = errors.New("the app's keys are recorded only in a call from the Tilism Access app, so nothing was saved. Run tlmaccess init owner with --signer-cmd, --read-signer-cmd, --label and --pub, or in a terminal")
 
 // errCallSetup is an owner setup in a call into the app that is none of the call's forms: only the sign-up's begin and finish
 // and the device-token form are allowed.
-var errCallSetup = errors.New("a call from the Tilism Access app sets up an owner only with tilism init owner --begin and --finish, or tilism init --device-token-file, so nothing was saved")
+var errCallSetup = errors.New("a call from the Tilism Access app sets up an owner only with tlmaccess init owner --begin and --finish, or tlmaccess init --device-token-file, so nothing was saved")
 
 func (a Admin) appPublicKey(ctx context.Context, role string) (ssh.PublicKey, error) {
 	g, err := a.load(ctx, appKeyConfig(role), nil)
@@ -48,7 +48,7 @@ func pinnedAppKey(role string, pub ssh.PublicKey) (signer.Config, error) {
 	return cfg, nil
 }
 
-// AppRecoveryKeys are the 2 keys of a device that the app's form of `tilism init --recover` recovers onto: Admin is the
+// AppRecoveryKeys are the 2 keys of a device that the app's form of `tlmaccess init --recover` recovers onto: Admin is the
 // helper of --signer-cmd pinned to the app's key, and Read is the helper of --read-signer-cmd, pinned to the key that it
 // answered.
 type AppRecoveryKeys struct {
@@ -106,7 +106,7 @@ func (a Admin) PinAppRecoveryKeys(ctx context.Context, dir string, flags machine
 	return AppRecoveryKeys{Admin: k, Read: read}, nil
 }
 
-const joinCommand = "tilism init --device-token-file"
+const joinCommand = "tlmaccess init --device-token-file"
 
 // JoinKeys are the 2 keys of a device that joins its owner's account by a device token, pinned before anything is saved.
 // Admin is pinned to AdminPub, and Read is the helper of --read-signer-cmd on the Mac and the zero value in a call, where

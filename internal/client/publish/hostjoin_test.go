@@ -10,13 +10,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var joinAddrs = []string{"10.0.0.12", "2001:db8::12"}
@@ -179,8 +179,8 @@ func TestAJoinsRefusalAfterTheEnrolNamesANewJoinOnTheServer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			err := tc.refuse()
-			if err == nil || !strings.Contains(err.Error(), "sudo tlmaccess-apply join on web1 again for a new code") || strings.Contains(err.Error(), "tilism host") {
-				t.Errorf("the refusal is %v, want it to name the join on the server and no tilism host command", err)
+			if err == nil || !strings.Contains(err.Error(), "sudo tlmaccess-apply join on web1 again for a new code") || strings.Contains(err.Error(), "tlmaccess host") {
+				t.Errorf("the refusal is %v, want it to name the join on the server and no tlmaccess host command", err)
 			}
 		})
 	}

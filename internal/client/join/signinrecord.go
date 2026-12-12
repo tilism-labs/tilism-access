@@ -10,13 +10,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const signinJoinName = "sign-in join record"
@@ -171,7 +171,7 @@ func (r SigninJoinRecord) check(path string) error {
 	case !names.ValidTenant(r.Tenant), ownerv1.CheckID(r.RequestID) != nil, !names.ValidAccount(r.Label),
 		!names.ValidPreviousHash(r.HeadHash), len(r.N) != agentdoc.NonceSize, !r.requestIsOwn(),
 		r.E != nil && len(r.E) != agentdoc.NonceSize, !slices.Contains(signinEnds, r.Ended):
-		return fmt.Errorf("join: the %s %s is not one that tilism init --join-signin wrote. Move it away", signinJoinName, path)
+		return fmt.Errorf("join: the %s %s is not one that tlmaccess init --join-signin wrote. Move it away", signinJoinName, path)
 	}
 	return nil
 }

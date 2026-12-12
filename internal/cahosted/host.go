@@ -10,10 +10,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // manageEvery is the wait between 2 looks of the host at which tenants hold a key, which is also how often it destroys the

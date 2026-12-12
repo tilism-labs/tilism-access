@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
 )
 
 // backoff is the wait after a run of failures: t.backoff after the first, doubled after each one after it up to

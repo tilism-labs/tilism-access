@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 func TestTheLedgerRecordsAStepBeforeItRunsAndDropsOnlyAMembershipWhoseRemovalRan(t *testing.T) {

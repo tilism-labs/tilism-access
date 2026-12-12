@@ -1,6 +1,6 @@
 package bundle
 
-import "github.com/tilism-labs/tilism-access/pkg/names"
+import "github.com/tilism-labs/tlmaccess/pkg/names"
 
 // These grammars are loops and not regular expressions because a document can carry tens of thousands of names and a
 // match allocates.

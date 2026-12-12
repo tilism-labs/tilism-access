@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestInviteDeviceRefusesADeviceWhoseReadKeyHasNoSealKeyInItsHead(t *testing.T) {
@@ -70,7 +70,7 @@ func TestCheckHelperSealKeyStopsWhenTheHelperAnswersAnotherSealKey(t *testing.T)
 	}{
 		{name: "a helper that answers the head's seal key", answer: sealKey, device: "mac"},
 		{name: "a helper that answers another seal key than the head's and state.json's", answer: other, want: ErrSealKeyChanged,
-			says: `"mac" makes and approves invites again once a publish records the signer's seal key. Run tilism publish`},
+			says: `"mac" makes and approves invites again once a publish records the signer's seal key. Run tlmaccess publish`},
 		{name: "a helper that answers unknown command", want: ErrSealKeyChanged,
 			says: `holds no seal key, as it answers seal-pub with unknown command, so "mac" makes and approves no invite until its signer answers seal-pub`},
 		{name: "a helper that fails", answer: sealKey, fault: signertest.FaultFail, want: signer.ErrHelper},

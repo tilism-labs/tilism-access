@@ -7,12 +7,12 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
-// EndReport is what a run of `tilism state end-account` did. Removed, Kept and Failed are absolute paths: the directories it
+// EndReport is what a run of `tlmaccess state end-account` did. Removed, Kept and Failed are absolute paths: the directories it
 // deleted, the ones it keeps because they hold another account's state or one that can't be read, and the ones a rerun takes
 // up.
 type EndReport struct {
@@ -86,7 +86,7 @@ func confirmEnd(owner, tenant string) error {
 	case err != nil:
 		return err
 	case s.Tenant != tenant:
-		return &UsageError{errors.New("this device's owner state is of another tenant than --confirm-tenant names, so nothing was changed. Run tilism status --json to see its account")}
+		return &UsageError{errors.New("this device's owner state is of another tenant than --confirm-tenant names, so nothing was changed. Run tlmaccess status --json to see its account")}
 	}
 	if err := localstate.CheckPrivateDir(owner); err != nil {
 		return fmt.Errorf("only an owner state directory of yours that no one else can reach is ended by Tilism Access, and %w, so nothing was changed", err)

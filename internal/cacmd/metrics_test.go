@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
 )
 
 func fed() *metrics {

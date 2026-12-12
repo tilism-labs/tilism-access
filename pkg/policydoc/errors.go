@@ -3,8 +3,8 @@ package policydoc
 import (
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // Contract failures, tested with errors.Is. A refusal about a field is a [FieldError], read with errors.As for the field's path,

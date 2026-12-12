@@ -17,13 +17,13 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 func oldCert(t *testing.T) []byte {
@@ -94,7 +94,7 @@ func TestLoginSignsTheCertificateForExactlyTheOwnersLoginsAndReplacesTheOldOne(t
 	if got, want := w.out.String(), "Signed in to 2 servers until "+until+".\n"; !strings.HasPrefix(got, want) {
 		t.Errorf("stdout %q, want it to start with %q", got, want)
 	}
-	if got, want := w.errOut.String(), "tilism: Signing your login to 2 servers until "+until+".\n"; got != want {
+	if got, want := w.errOut.String(), "tlmaccess: Signing your login to 2 servers until "+until+".\n"; got != want {
 		t.Errorf("stderr %q, want %q", got, want)
 	}
 	if n := w.signs(); n != 1 {
@@ -228,7 +228,7 @@ func TestLoginStopsBeforeSigningWhenTheHeadCannotBeFollowed(t *testing.T) {
 		is      error
 		says    string
 	}{
-		{"a head that has ended", func(w *world) { w.later(3 * time.Hour) }, policydoc.ErrExpired, "tilism publish"},
+		{"a head that has ended", func(w *world) { w.later(3 * time.Hour) }, policydoc.ErrExpired, "tlmaccess publish"},
 		{"a newer head whose signature fails the verifier", func(w *world) {
 			next := w.head
 			next.Version, next.Previous = 2, policydoc.Hash(w.co.policy.Object)
@@ -244,7 +244,7 @@ func TestLoginStopsBeforeSigningWhenTheHeadCannotBeFollowed(t *testing.T) {
 			if err := keys.Save(w.paths.Owner, w.state); err != nil {
 				t.Fatal(err)
 			}
-		}, nil, "tilism publish"},
+		}, nil, "tlmaccess publish"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

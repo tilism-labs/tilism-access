@@ -13,17 +13,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/recoverykey"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-const recoverCommand = "tilism init --recover"
+const recoverCommand = "tlmaccess init --recover"
 
 const recoverWay = "Run " + recoverCommand + " again with the file of your recovery key and its public file"
 
@@ -180,7 +180,7 @@ func recoveryKeyAs(k Key, admin policydoc.AdminKey) (Key, error) {
 
 var appRecoveryPrompt = recoveryPrompt{name: "recovery key", retry: "That passphrase does not open the recovery key."}
 
-// AppRecoveryKey is the recovery key in file for the app's form of `tilism init --recover`, whose signer kind and key come from
+// AppRecoveryKey is the recovery key in file for the app's form of `tlmaccess init --recover`, whose signer kind and key come from
 // found, the 1 read of [ReadRecoveryFile]. A file that opens to another key than found's is refused, and the key's signer is
 // the file itself because the form copies no file.
 func (a Admin) AppRecoveryKey(ctx context.Context, file string, found RecoveryFile) (Key, error) {
@@ -236,7 +236,7 @@ func appRecoveryOpenRefusal(path string, err error) error {
 	return fmt.Errorf("the recovery key file %s did not sign: %w", path, err)
 }
 
-// RecoveredAppState is the state that the app's form of `tilism init --recover` writes for a device that recovers account
+// RecoveredAppState is the state that the app's form of `tlmaccess init --recover` writes for a device that recovers account
 // acct: own's admin key and read helper, both staged, and recovery under the label and kind of admin. It writes nothing and
 // makes no seal key, because the app's helper holds the seal key.
 func RecoveredAppState(own AppRecoveryKeys, recovery Key, admin policydoc.AdminKey, acct Account) (State, error) {
@@ -356,17 +356,17 @@ func keepCopy(dst string, raw []byte, limit int64) error {
 		return fmt.Errorf("a key file that is already there can't be used: %w. Move it away and run %s again", err, recoverCommand)
 	case !bytes.Equal(have, raw):
 		clear(have)
-		return fmt.Errorf("%s is there, and it is not the key of the file that you gave. Move it away, or use another state directory (tilism --state DIR), and run %s again", dst, recoverCommand)
+		return fmt.Errorf("%s is there, and it is not the key of the file that you gave. Move it away, or use another state directory (tlmaccess --state DIR), and run %s again", dst, recoverCommand)
 	}
 	clear(have)
 	return nil
 }
 
-var errSetupCutShort = errors.New("this device began setting up this account with tilism init owner and did not publish its first policy. Run tilism init owner to finish it, or use another state directory (tilism --state DIR) to recover the account there")
+var errSetupCutShort = errors.New("this device began setting up this account with tlmaccess init owner and did not publish its first policy. Run tlmaccess init owner to finish it, or use another state directory (tlmaccess --state DIR) to recover the account there")
 
-var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the Tilism Access app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tilism --state DIR) to recover in the terminal")
+var errHelperReadKeyState = errors.New("this device's read key is held by a signer helper, as the Tilism Access app's recovery records it, and a recovery in the terminal never takes such a state over, so nothing was written. Finish the recovery in the app, or use another state directory (tlmaccess --state DIR) to recover in the terminal")
 
-var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, and the app's recovery takes over no such state but the one that a recovery in the terminal writes, so nothing was written. Finish that recovery with tilism init --recover --key FILE in the terminal, or use another state directory (tilism --state DIR) to recover with the app")
+var errOtherReadKeyState = errors.New("this device holds a read key that no signer helper holds, and the app's recovery takes over no such state but the one that a recovery in the terminal writes, so nothing was written. Finish that recovery with tlmaccess init --recover --key FILE in the terminal, or use another state directory (tlmaccess --state DIR) to recover with the app")
 
 // CheckRecoverable reports whether this state is what a recovery of acct from backup would make (done), so that a run cut short
 // is finished, and is nil for a directory with no state. A recovery's state whose read key a signer helper holds is the app's
@@ -381,7 +381,7 @@ func (s State) CheckRecoverable(acct Account, backup ssh.PublicKey) (done bool, 
 	return true, nil
 }
 
-// CheckAppRecoverable is [State.CheckRecoverable] for the app's form of `tilism init --recover`: it reports whether this state
+// CheckAppRecoverable is [State.CheckRecoverable] for the app's form of `tlmaccess init --recover`: it reports whether this state
 // is what that form's step 5 writes, so that a rerun goes on at step 6 (resumed), and is nil for a directory with no state. A
 // recovery's state with a read key that no signer helper holds is [errOtherReadKeyState]. The form takes the terminal's state
 // over before it asks this ([State.IsTerminalRecovery]).

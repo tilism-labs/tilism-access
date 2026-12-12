@@ -12,17 +12,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 func fetcher(service *svc.Service, tenant string, read coordinator.Signer) policydoc.Fetch {
@@ -67,9 +67,9 @@ func followAdvice(err error, label string) error {
 	forget := "the helper's forget-first-publish " + he.Held.Hash
 	switch {
 	case errors.Is(err, signer.ErrRecoveryNotOnChain):
-		return fmt.Errorf("%w. The helper holds the recovery publish %s, which the chain does not hold. Run tilism init --recover again, which replaces it, or clear it with %s", err, answer, forget)
+		return fmt.Errorf("%w. The helper holds the recovery publish %s, which the chain does not hold. Run tlmaccess init --recover again, which replaces it, or clear it with %s", err, answer, forget)
 	case errors.Is(err, signer.ErrHelperAhead):
-		return fmt.Errorf("%w. The helper's baseline is %s. If another device published it, run the command again, which follows it first. If the helper still answers so, it may hold a recovery publish that the chain does not hold, which %s clears before you run tilism init --recover again. If the helper refuses that forget and still answers %s, either the coordination service is behind and a later run clears it, or the helper was moved onto versions that no coordinator holds and this device needs a new key, so run the command again later before you make a new key", err, answer, forget, answer)
+		return fmt.Errorf("%w. The helper's baseline is %s. If another device published it, run the command again, which follows it first. If the helper still answers so, it may hold a recovery publish that the chain does not hold, which %s clears before you run tlmaccess init --recover again. If the helper refuses that forget and still answers %s, either the coordination service is behind and a later run clears it, or the helper was moved onto versions that no coordinator holds and this device needs a new key, so run the command again later before you make a new key", err, answer, forget, answer)
 	case errors.Is(err, signer.ErrOffChain):
 		return fmt.Errorf("%w. The helper's baseline is %s, which may be a recovery publish that the chain does not hold, and %s clears it. If the helper refuses that forget and still answers %s, a rerun won't help. %s", err, answer, forget, answer, revokeAdvice(label))
 	}
@@ -110,7 +110,7 @@ func revokeAdvice(label string) string {
 }
 
 func rejoinAdvice(label string) string {
-	return fmt.Sprintf("Run tilism key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key", label)
+	return fmt.Sprintf("Run tlmaccess key revoke %s on another of your devices to remove this device's keys, and then a new device invite joins this device again with a new admin key", label)
 }
 
 // followHead brings the owner's follower to the newest head that the service serves, makes the keys of s follow it, and returns
@@ -386,7 +386,7 @@ func (p Publisher) StoredHead(ctx context.Context, paths localstate.Paths) (poli
 	return storedHead(ctx, v, path, p.Admin.Now())
 }
 
-// StoredAccountCheck is the account check of the head that this device last stored, which `tilism host install-command`
+// StoredAccountCheck is the account check of the head that this device last stored, which `tlmaccess host install-command`
 // gives the server as --expect-account, read without the network, the owner lock or the read key. A later head with other
 // admin keys or another threshold has another check, so the owner copies a new command.
 func (p Publisher) StoredAccountCheck(ctx context.Context, paths localstate.Paths) (string, error) {
@@ -415,8 +415,8 @@ func storedHead(ctx context.Context, v sigdoc.Verifier, path string, now time.Ti
 	return head, nil
 }
 
-// ErrStateOffTheStoredHead is a stored head that the owner state does not follow, which `tilism login` brings together.
-var ErrStateOffTheStoredHead = errors.New("this device's stored policy is not the one that its owner state follows, so it can't tell what to sign. Run tilism login")
+// ErrStateOffTheStoredHead is a stored head that the owner state does not follow, which `tlmaccess login` brings together.
+var ErrStateOffTheStoredHead = errors.New("this device's stored policy is not the one that its owner state follows, so it can't tell what to sign. Run tlmaccess login")
 
 // StateHead is the head that this device may sign for without the network: [Publisher.StoredHead], held to being the head that
 // s records, by version and hash. Any mismatch, or a state that records no head, is [ErrStateOffTheStoredHead], so that no

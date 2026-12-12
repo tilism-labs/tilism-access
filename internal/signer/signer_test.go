@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const helperEnv = "TILISM_SIGNERTEST_HELPER"
@@ -160,7 +160,7 @@ func TestHelperStderrIsEscapedAndCutInTheError(t *testing.T) {
 	}
 }
 
-// Presence is the helper's to enforce, so tilism has to pass it on every call, the message-bearing one included.
+// Presence is the helper's to enforce, so tlmaccess has to pass it on every call, the message-bearing one included.
 func TestPresenceFlagReachesEveryHelperCall(t *testing.T) {
 	cfg, logPath := helperConfig(t, "")
 	cfg.Presence = true

@@ -7,18 +7,18 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // WriteSSHFiles writes the agent's ssh files for dir from head, the verified policy that holds the agent's key pub under name,
-// with the approved logins that have not ended at now. exe is the tilism binary that ssh runs as `ensure`, and "" is the
+// with the approved logins that have not ended at now. exe is the tlmaccess binary that ssh runs as `ensure`, and "" is the
 // running one. The caller holds the agent lock, so that no 2 writers rewrite the files at once.
 func WriteSSHFiles(dir, exe string, head policydoc.Doc, name string, pub ssh.PublicKey, now time.Time) error {
 	if exe == "" {
 		var err error
 		if exe, err = os.Executable(); err != nil {
-			return fmt.Errorf("the tilism program that ssh runs as ensure: %w", err)
+			return fmt.Errorf("the tlmaccess program that ssh runs as ensure: %w", err)
 		}
 	}
 	approved, err := keepApproved(dir, now)

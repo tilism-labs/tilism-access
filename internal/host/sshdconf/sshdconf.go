@@ -11,11 +11,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const (
@@ -29,12 +29,12 @@ const (
 // ErrQuotedKeyword is a line whose keyword is quoted, which sshd reads with the quotes stripped and this package does not.
 var ErrQuotedKeyword = errors.New("a quoted keyword, which this reader does not parse")
 
-// ErrNotIncluded is a main config that never reads the drop-in, so sshd applies no `RevokedKeys` of tilism's at all,
+// ErrNotIncluded is a main config that never reads the drop-in, so sshd applies no `RevokedKeys` of tlmaccess's at all,
 // and not a config that this reader merely failed to read.
 var ErrNotIncluded = errors.New("the drop-in is never included")
 
 // Reader reads the host's sshd configuration. FS is the host's files rooted at "/" (regfile.FS("/") in production, whose
-// Open does not wait on a pipe), Main the absolute path of the main sshd_config, and DropIn the path at which tilism
+// Open does not wait on a pipe), Main the absolute path of the main sshd_config, and DropIn the path at which tlmaccess
 // links its drop-in.
 type Reader struct {
 	FS     fs.FS
@@ -234,7 +234,7 @@ func (s Site) String() string {
 }
 
 // First is the first line outside a Match block that sets keyword (lowercase), in the order sshd reads Main and its
-// includes, before DropIn; sshd keeps the first value it reads, so that line wins over tilism's drop-in. found is false
+// includes, before DropIn; sshd keeps the first value it reads, so that line wins over tlmaccess's drop-in. found is false
 // when the drop-in comes first or no line sets the keyword.
 func (r Reader) First(keyword string) (site Site, found bool, err error) {
 	budget := MaxFiles

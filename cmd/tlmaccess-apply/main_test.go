@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 // A binary with a different key, or none, would check a release against a key that the build did not pin.

@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // The ids of `stop` that this build prints. `other` is every end that no row of [stopIDs] names, and in the device-token form
@@ -134,7 +134,7 @@ func declared(app keys.Key, err error) error {
 }
 
 // endsWithoutDocument reports whether err is an end that exits 2 or 75 and prints nothing on stdout: a flag that breaks its
-// rule, and another tilism command's lock.
+// rule, and another tlmaccess command's lock.
 func endsWithoutDocument(err error) bool {
 	return errors.Is(err, machine.ErrUsage) || errors.Is(err, localstate.ErrBusy)
 }
@@ -161,7 +161,7 @@ func (p Publisher) endApp(paths localstate.Paths, flagsKey keys.Key, flagsAcct k
 	if !waits {
 		return err
 	}
-	say(p.Admin.Err, "tilism: %v\n", err)
+	say(p.Admin.Err, "tlmaccess: %v\n", err)
 	return fmt.Errorf("%w: %w", machine.ErrSetupWaiting, err)
 }
 

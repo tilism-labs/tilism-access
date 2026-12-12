@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/signin"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/signin"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const signinCode = "Q09ERUNPREVDT0RFQ09ERUNPREVDT0RFQ09ERUNPREU"
@@ -90,7 +90,7 @@ func privateCodeFile(t *testing.T, text string, mode os.FileMode) string {
 }
 
 func TestSigninJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism signin add PROVIDER --begin --json`, `tilism signin add --finish --app-code-stdin --json`, `tilism signin remove --method-id ID --json` and `tilism signin providers off|on --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess signin add PROVIDER --begin --json`, `tlmaccess signin add --finish --app-code-stdin --json`, `tlmaccess signin remove --method-id ID --json` and `tlmaccess signin providers off|on --json`")
 	page, err := handoff.AppURL(handoff.Input{Console: "https://console.example.com", Purpose: handoff.PurposeAdd,
 		Tenant: "123e4567-e89b-42d3-a456-426614174000", Run: "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx",
 		Challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}, handoff.ClientMac)
@@ -182,7 +182,7 @@ func TestACallRefusesTheSigninTerminalForms(t *testing.T) {
 	for _, args := range [][]string{{"signin", "add", "google"}, {"signin", "remove"}, {"signin", "providers", "off"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			code, out, errOut := dispatchDevice(t, true, args)
-			if code != ExitUsage || out != "" || !strings.Contains(errOut, "a call into the app runs only tilism "+strings.Join(args[:2], " ")) {
+			if code != ExitUsage || out != "" || !strings.Contains(errOut, "a call into the app runs only tlmaccess "+strings.Join(args[:2], " ")) {
 				t.Errorf("exit %d with stdout %q and stderr %q, want exit %d and the call's refusal", code, out, errOut, ExitUsage)
 			}
 		})

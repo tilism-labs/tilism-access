@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
 )
 
 // scopeBound is the time that all the scope kills of 1 call share, so that a hung systemctl cannot hold up the signals to

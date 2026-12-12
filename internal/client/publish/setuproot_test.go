@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const setupRootFile = "hosts:\n  db1: {root_account: rescue}\n  web1: {tags: [web]}\nroutine_sync_hours: 24\n"
@@ -170,7 +170,7 @@ func TestSetupRootGivesTheLoginOfTheServersAccountOnThatServerAlone(t *testing.T
 					t.Errorf("the document of %s changed, though only %s was set up", server, tc.host)
 				}
 			}
-			if told := s.out.String()[out:]; !strings.Contains(told, "log in to "+tc.host+" as "+tc.account) || !strings.Contains(told, "Run tilism login next to sign in") {
+			if told := s.out.String()[out:]; !strings.Contains(told, "log in to "+tc.host+" as "+tc.account) || !strings.Contains(told, "Run tlmaccess login next to sign in") {
 				t.Errorf("the owner was told:\n%s", told)
 			}
 		})
@@ -219,7 +219,7 @@ func TestSetupRootRefusesWhileASignedPolicyWaits(t *testing.T) {
 	s.admin.In = strings.NewReader("y\n")
 	before, requests, asked, out := s.file(t), len(s.co.requests), len(s.asks(t)), s.out.Len()
 	err := s.setUp(t, "web1")
-	if err == nil || !strings.Contains(err.Error(), "Run tilism publish to send it") || !strings.Contains(err.Error(), "so nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "Run tlmaccess publish to send it") || !strings.Contains(err.Error(), "so nothing was changed") {
 		t.Fatalf("SetupRoot = %v, want an error that says how to send the pair and that nothing was changed", err)
 	}
 	if told := s.out.String()[out:]; told != "" || !bytes.Equal(s.file(t), before) || len(s.co.requests) != requests || len(s.asks(t)) != asked {
@@ -233,9 +233,9 @@ func TestSetupRootWithNoTerminalNamesItselfAsTheCommandToRun(t *testing.T) {
 	s.admin.Terminal = false
 	before, requests := s.file(t), len(s.co.requests)
 	err := s.setUp(t, "web1")
-	advice := regexp.MustCompile(`Run (tilism host setup-root \S+) in one`).FindStringSubmatch(fmt.Sprint(err))
+	advice := regexp.MustCompile(`Run (tlmaccess host setup-root \S+) in one`).FindStringSubmatch(fmt.Sprint(err))
 	if !errors.Is(err, ErrNeedsTerminal) || advice == nil {
-		t.Fatalf("SetupRoot = %v, want an error that wraps %v and names tilism host setup-root", err, ErrNeedsTerminal)
+		t.Fatalf("SetupRoot = %v, want an error that wraps %v and names tlmaccess host setup-root", err, ErrNeedsTerminal)
 	}
 	if !bytes.Equal(s.file(t), before) || len(s.co.requests) != requests || len(s.asks(t)) != 0 {
 		t.Errorf("policy.yaml is %q, the coordinator took %d more requests and the helper asked %v, want none of them", s.file(t), len(s.co.requests)-requests, s.asks(t))

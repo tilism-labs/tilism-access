@@ -1,4 +1,4 @@
-module github.com/tilism-labs/tilism-access/ci/proto/buf
+module github.com/tilism-labs/tlmaccess/ci/proto/buf
 
 go 1.27.0
 

@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // The bounds of --wait-s and its default are machine's, which init's device-token form takes too.
@@ -85,7 +85,7 @@ func deviceApproveHandler(ctx context.Context, c *Call) error {
 
 type requestRunner func(context.Context, publish.RequestArgs) (publish.RequestResult, error)
 
-// requestApproveJSONWith is `tilism device approve LABEL --request-id ID --json` over run. It holds the flags to their rules
+// requestApproveJSONWith is `tlmaccess device approve LABEL --request-id ID --json` over run. It holds the flags to their rules
 // ([Call.requestArgs]) before anything is opened and prints the document in 1 write after the run, so that an error leaves
 // stdout empty.
 func requestApproveJSONWith(ctx context.Context, c *Call, run requestRunner) error {
@@ -142,7 +142,7 @@ func deviceInTerminal(ctx context.Context, c *Call, command string, flags []Flag
 		return &ExitError{ExitUsage, err}
 	}
 	if slices.ContainsFunc(flags, func(f Flag) bool { return c.Has(f.Name) }) {
-		return &ExitError{ExitUsage, fmt.Errorf("%s takes its flags only with --json, the app's form, and in a terminal it is tilism %[1]s LABEL alone", command)}
+		return &ExitError{ExitUsage, fmt.Errorf("%s takes its flags only with --json, the app's form, and in a terminal it is tlmaccess %[1]s LABEL alone", command)}
 	}
 	return agentAddExit(run(ctx, label, defaultWaitS*time.Second))
 }
@@ -211,7 +211,7 @@ func (c *Call) deviceApproveArgs(ctx context.Context) (publish.DeviceArgs, error
 
 func (c *Call) deviceLabel(command string) (string, error) {
 	if len(c.Args) != 1 {
-		return "", fmt.Errorf("%s takes 1 device label. Run tilism help %[1]s for its form", command)
+		return "", fmt.Errorf("%s takes 1 device label. Run tlmaccess help %[1]s for its form", command)
 	}
 	label := c.Args[0]
 	if !names.ValidAccount(label) {

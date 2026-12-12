@@ -1,4 +1,4 @@
-// Package jsondoc holds the 2 rules that every `--json` document of tilism shares: how it is written and how a time is
+// Package jsondoc holds the 2 rules that every `--json` document of tlmaccess shares: how it is written and how a time is
 // spelt in it. Each command owns its document's shape, so the documents can't drift apart on these rules.
 package jsondoc
 

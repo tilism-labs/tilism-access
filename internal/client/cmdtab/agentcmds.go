@@ -4,24 +4,24 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/relaypin"
 )
 
-// agentAddHandler is `tilism agent add NAME`. [publish.Publisher.AddAgent] decides everything and prints the token, and this
+// agentAddHandler is `tlmaccess agent add NAME`. [publish.Publisher.AddAgent] decides everything and prints the token, and this
 // gives each kind of outcome its exit code.
 func agentAddHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("agent add takes 1 agent name. Run tilism help agent add for its form")}
+		return &ExitError{ExitUsage, errors.New("agent add takes 1 agent name. Run tlmaccess help agent add for its form")}
 	}
 	return agentAddExit(agentPublisher(c).AddAgent(ctx, c.Args[0]))
 }
 
-// agentApproveHandler is `tilism agent approve NAME`. [publish.Publisher.ApproveAgent] decides everything, and its
+// agentApproveHandler is `tlmaccess agent approve NAME`. [publish.Publisher.ApproveAgent] decides everything, and its
 // outcomes have agent add's exit codes.
 func agentApproveHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("agent approve takes 1 agent name. Run tilism help agent approve for its form")}
+		return &ExitError{ExitUsage, errors.New("agent approve takes 1 agent name. Run tlmaccess help agent approve for its form")}
 	}
 	return agentAddExit(agentPublisher(c).ApproveAgent(ctx, c.Args[0]))
 }

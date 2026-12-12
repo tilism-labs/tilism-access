@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/auditlog"
+	"github.com/tilism-labs/tlmaccess/pkg/auditlog"
 )
 
 func TestTheIssuanceCheckJudgesARowByItsKeyItsLifetimeAndTheClock(t *testing.T) {

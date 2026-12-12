@@ -1,4 +1,4 @@
-// Package agentdir owns the agent directory, the only place that the agent set of `tilism` keeps credentials. A directory that is
+// Package agentdir owns the agent directory, the only place that the agent set of `tlmaccess` keeps credentials. A directory that is
 // a link, belongs to another user, or lets the group or others in is refused before anything in it is read.
 package agentdir
 
@@ -15,11 +15,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 )
 
 // ErrNotSetUp is an agent directory that holds no agent key, which a command that only uses the key can't make.
-var ErrNotSetUp = errors.New("agentdir: this agent directory has no agent key yet. Run tilism init agent")
+var ErrNotSetUp = errors.New("agentdir: this agent directory has no agent key yet. Run tlmaccess init agent")
 
 // Record is agent.json. Its field set is closed, so that [Load] refuses a file with any other field.
 type Record struct {
@@ -51,7 +51,7 @@ func (r Record) Joined() bool { return r.InviteID != "" }
 
 // ErrAgentNotSetUp is a record that lacks what a command that talks to the coordination service needs. Its text is the
 // whole message, so a command returns it as it is.
-var ErrAgentNotSetUp = errors.New("this machine's agent isn't set up yet. Run tilism init agent")
+var ErrAgentNotSetUp = errors.New("this machine's agent isn't set up yet. Run tlmaccess init agent")
 
 // SetUp reports whether the record holds what `request` and `wait` need: the agent's name, and the tenant and service of its
 // join. It is the 1 answer to that question, so no 2 commands disagree.

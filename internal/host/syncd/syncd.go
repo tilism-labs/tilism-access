@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 type Config struct {

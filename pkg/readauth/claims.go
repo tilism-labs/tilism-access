@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // validate is what [Parse] and [Make] share, so a token that is made is a token that parses.

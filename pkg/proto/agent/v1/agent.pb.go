@@ -7,8 +7,8 @@
 package agentv1
 
 import (
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	v11 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	v11 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1119,7 +1119,7 @@ const file_tilism_access_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"JoinInvite\x12).tilism.access.agent.v1.JoinInviteRequest\x1a*.tilism.access.agent.v1.JoinInviteResponse\"\x00\x12e\n" +
 	"\tGetInvite\x12(.tilism.access.agent.v1.GetInviteRequest\x1a).tilism.access.agent.v1.GetInviteResponse\"\x03\x90\x02\x01\x12h\n" +
-	"\vProveInvite\x12*.tilism.access.agent.v1.ProveInviteRequest\x1a+.tilism.access.agent.v1.ProveInviteResponse\"\x00BAZ?github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;agentv1b\x06proto3"
+	"\vProveInvite\x12*.tilism.access.agent.v1.ProveInviteRequest\x1a+.tilism.access.agent.v1.ProveInviteResponse\"\x00B=Z;github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_tilism_access_agent_v1_agent_proto_rawDescOnce sync.Once

@@ -23,16 +23,16 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -532,7 +532,7 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 			return inviteWorldOn(t, newWorld(t, "", nil))
 		}},
 		// The open invite and the yes show that the gate runs before the open invites are settled: a gate below them would cancel it.
-		{name: "a device whose read key has no seal key in the head", is: keys.ErrNoSealKey, answer: "y\n", want: "tilism publish", prepare: func(t *testing.T) *inviteWorld {
+		{name: "a device whose read key has no seal key in the head", is: keys.ErrNoSealKey, answer: "y\n", want: "tlmaccess publish", prepare: func(t *testing.T) *inviteWorld {
 			w := inviteWorldOn(t, publishedWorld(t))
 			w.inv.hold(strings.Repeat("ab", 16), inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
 			return w
@@ -574,12 +574,12 @@ func TestAgentInviteRefusesBeforeItSigns(t *testing.T) {
 			w.admin.Passphrase = func(string) ([]byte, error) { return nil, errors.New("no passphrase here") }
 			return w
 		}},
-		{name: "an open invite for the name that the owner keeps", is: ErrOpenInvite, answer: "n\n", want: "tilism agent add", prepare: func(t *testing.T) *inviteWorld {
+		{name: "an open invite for the name that the owner keeps", is: ErrOpenInvite, answer: "n\n", want: "tlmaccess agent add", prepare: func(t *testing.T) *inviteWorld {
 			w := newInviteWorld(t)
 			w.inv.hold(strings.Repeat("ab", 16), inviteAgent, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
 			return w
 		}},
-		{name: "a policy.yaml that has the agent already", is: policy.ErrAgentExists, want: "tilism agent revoke " + inviteAgent, prepare: func(t *testing.T) *inviteWorld {
+		{name: "a policy.yaml that has the agent already", is: policy.ErrAgentExists, want: "tlmaccess agent revoke " + inviteAgent, prepare: func(t *testing.T) *inviteWorld {
 			w := newInviteWorld(t)
 			w.writePolicy(t, "hosts: {}\nagents:\n  "+inviteAgent+": {key: "+keyLineOf(t)+"}\n")
 			return w
@@ -853,7 +853,7 @@ func TestTheLastWrongCodeSaysWhatIsTrueWhenItsCancelFails(t *testing.T) {
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return nil, connect.NewError(connect.CodeUnavailable, "down")
 			}},
-		{name: "a cancel that finds the key in the policy", want: []string{"tilism agent revoke " + inviteAgent}, reasons: []ownerv1.CancelReason{mismatch},
+		{name: "a cancel that finds the key in the policy", want: []string{"tlmaccess agent revoke " + inviteAgent}, reasons: []ownerv1.CancelReason{mismatch},
 			cancel: func(*ownerv1.CancelInviteRequest) (*ownerv1.CancelInviteResponse, error) {
 				return &ownerv1.CancelInviteResponse{State: ownerv1.InviteState_INVITE_STATE_APPROVED}, nil
 			}},
@@ -1017,7 +1017,7 @@ func TestAgentInviteAsksForNoCodeUnlessTheJoinIsThisRunsAlone(t *testing.T) {
 			stored := w.otherInvite(t, run)
 			w.inv.waitAnswer = func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) { return stored, nil }
 		}},
-		{name: "2 open invites for the name", is: ErrOtherOpenInvite, want: "Run tilism agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
+		{name: "2 open invites for the name", is: ErrOtherOpenInvite, want: "Run tlmaccess agent add again, answer y", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
 			w.inv.listAnswer = second(extraRow, "")
 		}},
 		{name: "a listing that has a next page", setup: func(_ *testing.T, w *inviteWorld, _ *InviteRun) {
@@ -1093,7 +1093,7 @@ func TestTheWaitEndsOnTheStatesThatEndAnInvite(t *testing.T) {
 		want  string
 	}{
 		{name: "cancelled, by a second use of the token or by the owner", serve: state(ownerv1.InviteState_INVITE_STATE_CANCELLED),
-			want: "Either its token was used twice, or you cancelled it, for example by running tilism agent add " + inviteAgent + " in another terminal"},
+			want: "Either its token was used twice, or you cancelled it, for example by running tlmaccess agent add " + inviteAgent + " in another terminal"},
 		{name: "expired", serve: state(ownerv1.InviteState_INVITE_STATE_EXPIRED), is: join.ErrExpired},
 		{name: "approved before this device approved it", serve: state(ownerv1.InviteState_INVITE_STATE_APPROVED), want: "Another of your devices may have"},
 		{name: "a service that is down", want: "could not be asked", serve: func(int, *ownerv1.StoredInvite) (*ownerv1.StoredInvite, error) {
@@ -1230,7 +1230,7 @@ func TestAKeyFromACancelledInviteSaysToRevokeIt(t *testing.T) {
 		want  string
 	}{
 		{name: "approved", serve: serve(ownerv1.InviteState_INVITE_STATE_APPROVED), check: func(err error) bool { return err == nil }},
-		{name: "cancelled", serve: serve(ownerv1.InviteState_INVITE_STATE_CANCELLED), want: "tilism agent revoke " + inviteAgent,
+		{name: "cancelled", serve: serve(ownerv1.InviteState_INVITE_STATE_CANCELLED), want: "tlmaccess agent revoke " + inviteAgent,
 			check: func(err error) bool { return errors.Is(err, ErrApprovedCancelled) }},
 		{name: "still joined", serve: serve(ownerv1.InviteState_INVITE_STATE_JOINED), want: "does not show its invite approved",
 			check: isLook},

@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // MaxToken is the most bytes of text that a token is read from, far above the longest token, so that a file that is not
@@ -34,7 +34,7 @@ type TokenKind struct {
 }
 
 // DeviceToken is the device token. Malformed is text that is not a device token in its 1 spelling, a join token
-// included, and OtherVersion one that another version of tilism made; neither repeats anything of the text, because the
+// included, and OtherVersion one that another version of tlmaccess made; neither repeats anything of the text, because the
 // text may hold the invite secret.
 var DeviceToken = TokenKind{
 	Word: "tlmaccess-device-v1", Family: "tlmaccess-device-",

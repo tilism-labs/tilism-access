@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1/agentv1connect"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 type overCapInvite struct {

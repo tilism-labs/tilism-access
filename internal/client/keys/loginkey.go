@@ -14,10 +14,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // No login key may sit in a plain file: it is held by the login holder, sealed in [SealedLoginKeyFile] by the read key's
@@ -43,7 +43,7 @@ var (
 	// ErrLoginKeyNotHeld is a login key that no holder keeps, when the caller did not allow a start. Nothing was opened or
 	// started.
 	ErrLoginKeyNotHeld = errors.New("keys: the owner's login key is not held on this device, and this command may not start its holder")
-	errNoReadKey       = errors.New("keys: this device has no read key, so it has no login key. Run tilism init owner first")
+	errNoReadKey       = errors.New("keys: this device has no read key, so it has no login key. Run tlmaccess init owner first")
 )
 
 // LoginKey is the public half of the owner's login key, held by the login holder at [readagent.LoginSocketPath] of dir. Without
@@ -153,12 +153,12 @@ func (a Admin) startLoginAgent(ctx context.Context, sock string, pub ssh.PublicK
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("keys: the tilism program that starts the holder: %w", err)
+		return fmt.Errorf("keys: the tlmaccess program that starts the holder: %w", err)
 	}
 	return readagent.StartAt(ctx, exe, loginAgentCommand, sock, pub, key)
 }
 
-// ServeLoginKey is the body of the hidden `tilism login-agent` process, serving the key read from the pipe key on l until ctx
+// ServeLoginKey is the body of the hidden `tlmaccess login-agent` process, serving the key read from the pipe key on l until ctx
 // ends or sock is no longer l's socket. The key is never kept anywhere but in the holder's memory, and the caller closes key.
 func ServeLoginKey(ctx context.Context, key *os.File, l *net.UnixListener, sock string) error {
 	s, err := pipedSigner(key, loginKeyKind())

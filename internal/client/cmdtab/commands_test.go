@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func modeCombinations() []Set {
@@ -28,7 +28,7 @@ func TestEveryCommandParsesOverTheModeCombinations(t *testing.T) {
 			if code := Dispatch(t.Context(), table, Env{Modes: modes, Stdout: &out, Stderr: &errOut}, args); code != ExitDone {
 				t.Fatalf("modes %b: %q exited %d: %s", modes, args, code, errOut.String())
 			}
-			if !strings.HasPrefix(out.String(), "Usage: tilism "+e.row()) {
+			if !strings.HasPrefix(out.String(), "Usage: tlmaccess "+e.row()) {
 				t.Fatalf("modes %b: help of %q starts %q", modes, e.Name, out.String())
 			}
 		}

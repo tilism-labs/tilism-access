@@ -4,7 +4,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 // maxScanInput is the most bytes of a scan that are read: 1 past [agentdoc.MaxPayload], so that a payload over the cap is

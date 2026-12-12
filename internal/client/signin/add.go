@@ -10,15 +10,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/console"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/console"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // None of these errors names the run, the code, the verifier or a signature.
@@ -27,7 +27,7 @@ var (
 	ErrNoApple         = errors.New("signin: Apple sign-in isn't available on this coordination service yet. Nothing changed")
 	ErrTooManyRuns     = errors.New("signin: your account has 16 sign-in changes under way, or 64 sign-in methods, so the coordination service started no add. Wait 10 minutes and try again, or remove a method first")
 	// ErrNotFinished is a FinishMethodAdd that failed. Its code is spent whatever the answer, so it is never sent again.
-	ErrNotFinished   = errors.New("signin: the coordination service didn't finish the add, and the code of its sign-in is spent, so this device doesn't ask again. Nothing was signed. Run tilism signin add again")
+	ErrNotFinished   = errors.New("signin: the coordination service didn't finish the add, and the code of its sign-in is spent, so this device doesn't ask again. Nothing was signed. Run tlmaccess signin add again")
 	ErrOtherProvider = errors.New("signin: the coordination service verified another kind of sign-in than the one you asked to add, so nothing was signed")
 	ErrDeclined      = errors.New("signin: you didn't confirm the change, so nothing was signed")
 )
@@ -51,7 +51,7 @@ type run struct {
 	id        string
 }
 
-// Add is `tilism signin add PROVIDER`: it runs the hand-off at the verified head's console, redeems the code once, and on
+// Add is `tlmaccess signin add PROVIDER`: it runs the hand-off at the verified head's console, redeems the code once, and on
 // the owner's yes signs the document built from the record once with the admin key and sends it by [Apply]. A head with no
 // console_url is [console.ErrNoConsole] before any call.
 func (o Owner) Add(ctx context.Context, provider string) error {
@@ -69,7 +69,7 @@ func (o Owner) Add(ctx context.Context, provider string) error {
 	return o.signRecord(ctx, r, rec)
 }
 
-// Start is `tilism signin add PROVIDER --begin --json`, the first hold of [Owner.Add], which records the run in
+// Start is `tlmaccess signin add PROVIDER --begin --json`, the first hold of [Owner.Add], which records the run in
 // [localstate.SigninAddRunFile], replacing the record of an earlier begin. The address it answers ([handoff.AppURL]) holds
 // only the run's ID and the challenge; the verifier and the change ID stay in the record.
 func (o Owner) Start(ctx context.Context, provider, client string) (string, error) {
@@ -87,7 +87,7 @@ func (o Owner) Start(ctx context.Context, provider, client string) (string, erro
 	return page, err
 }
 
-// Finish is `tilism signin add --finish --json` with code, the code of the app's browser session: it takes the newest
+// Finish is `tlmaccess signin add --finish --json` with code, the code of the app's browser session: it takes the newest
 // begin's record, redeems code once, and builds, signs and sends the add as [Owner.Add] does. The record is gone before
 // FinishMethodAdd is sent, so a run is redeemed at most once, and no record, or one that another tenant's begin made, is
 // [ErrNoRun].
@@ -186,7 +186,7 @@ func startRefusal(provider string, err error) error {
 	case code == connect.CodeResourceExhausted:
 		return ErrTooManyRuns
 	case coordinator.Unauthenticated(err):
-		return coordinator.RefusedToken("the start of the add", "Nothing changed. Run tilism signin add again once that is fixed", err)
+		return coordinator.RefusedToken("the start of the add", "Nothing changed. Run tlmaccess signin add again once that is fixed", err)
 	}
 	return fmt.Errorf("signin: the coordination service didn't start the add, so nothing changed: %w", err)
 }

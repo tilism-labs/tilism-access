@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 type testCert struct {

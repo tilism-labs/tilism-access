@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegatekey"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
 )
 
 // delegateKey writes a new TPM key as pending before it returns, so that an enrol that stops later is repeated with the

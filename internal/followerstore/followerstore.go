@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/flock"
-	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/flock"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore/anchororder"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // maxFile bounds a read of the record: the largest legal one is about 6 MiB as base64, plus the key lines of its anchor

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // The handlers of init and mode are adapters: a refusal of the command line gets the exit code 2.
@@ -20,7 +20,7 @@ func (c *Call) machineFor() machine.Machine {
 
 // refusal gives a usage error of the machine package exit 2, and a setup that is waiting for the person exit 3 with
 // nothing more printed. The no-terminal text already starts with the program's name, so it is printed as it is and not
-// behind "tilism: ".
+// behind "tlmaccess: ".
 func (c *Call) refusal(err error) error {
 	switch {
 	case errors.Is(err, machine.ErrSetupWaiting):
@@ -46,7 +46,7 @@ func initHandler(ctx context.Context, c *Call) error {
 
 func modeHandler(_ context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("mode takes no arguments. Run tilism help mode to list its commands")}
+		return &ExitError{ExitUsage, errors.New("mode takes no arguments. Run tlmaccess help mode to list its commands")}
 	}
 	return c.machineFor().Show()
 }

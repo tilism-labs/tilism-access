@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/version"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/version"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 // PruneError is a keep whose writes all succeeded and whose prune of the store did not. What was kept is held.
@@ -131,7 +131,7 @@ func KeepRecord(state string, entry *commonv1.Entry) error {
 	return nil
 }
 
-// QueueKeep stores entries, records that the coordination service took and that the kept set of tilism status could not take, in
+// QueueKeep stores entries, records that the coordination service took and that the kept set of tlmaccess status could not take, in
 // the keep queue. Nothing prunes it, because a record that left it unkept would be one that no check of a host counts.
 func QueueKeep(state string, entries []*commonv1.Entry) error {
 	var errs []error

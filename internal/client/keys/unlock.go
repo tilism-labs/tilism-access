@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 
 type unlockResult struct{ outcome, keptBy string }
 
-// UnlockReadKey is `tilism key unlock`: it unlocks a read key kept under a passphrase, so that the commands that sign with it
+// UnlockReadKey is `tlmaccess key unlock`: it unlocks a read key kept under a passphrase, so that the commands that sign with it
 // ask nothing until the holder ends. An unlock that can't ask is [ErrReadKeyLocked], the only failure that exits 77. A wrong
 // passphrase, a missing key file and a holder that does not start are plain failures.
 func (a Admin) UnlockReadKey(ctx context.Context) error {
@@ -65,7 +65,7 @@ func (a Admin) unlock(ctx context.Context) (unlockResult, error) {
 
 const unlockJSONVersion = 1
 
-// unlockDoc is the document of `tilism key unlock --json`, with exactly 1 of Outcome and Stop set.
+// unlockDoc is the document of `tlmaccess key unlock --json`, with exactly 1 of Outcome and Stop set.
 type unlockDoc struct {
 	V       int     `json:"v"`
 	Outcome *string `json:"outcome"`
@@ -92,7 +92,7 @@ func (e UnlockStopped) Unwrap() error { return e.error }
 
 const readKeyRetryLine = "That passphrase does not open this device's read key."
 
-// UnlockReadKeyJSON is `tilism key unlock --json`: [Admin.UnlockReadKey] with the passphrase asked again after a wrong one, up
+// UnlockReadKeyJSON is `tlmaccess key unlock --json`: [Admin.UnlockReadKey] with the passphrase asked again after a wrong one, up
 // to [passphraseTries] times, and its result as a document. A named stop ([unlockStops]) writes the document with `stop` set
 // and returns [UnlockStopped]. Any other failure writes nothing.
 func (a Admin) UnlockReadKeyJSON(ctx context.Context) error {

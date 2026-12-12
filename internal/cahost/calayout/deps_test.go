@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/tilism-labs/tilism-access/"
+const module = "github.com/tilism-labs/tlmaccess/"
 
 var forbidden = []string{
 	module + "internal/cacmd",

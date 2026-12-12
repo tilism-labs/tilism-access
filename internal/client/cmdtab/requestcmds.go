@@ -11,26 +11,26 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/approve"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/approve"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-const requestForm = "Run tilism help request for its form"
+const requestForm = "Run tlmaccess help request for its form"
 
-// requestArgs is what `tilism request ACCOUNT@HOST TTL "reason"` names. Whether each field is one that a request may hold is
+// requestArgs is what `tlmaccess request ACCOUNT@HOST TTL "reason"` names. Whether each field is one that a request may hold is
 // [agentdoc.DecodeRequest]'s to say, so that nothing is signed that the coordinator would refuse for its form.
 type requestArgs struct {
 	account, host, reason string
@@ -84,7 +84,7 @@ func requestHandler(ctx context.Context, c *Call) error {
 	switch kind {
 	case answerTaken:
 		say(c.Stdout, "%s\n", rid)
-		return &ExitError{ExitWaiting, fmt.Errorf("your owner approves it on their device with tilism approve %s. Then run tilism wait %s", rid, rid)}
+		return &ExitError{ExitWaiting, fmt.Errorf("your owner approves it on their device with tlmaccess approve %s. Then run tlmaccess wait %s", rid, rid)}
 	case answerRefused:
 		// No ID was shown, so nothing can send this request again, and a record that stays holds 1 of the 32 slots for [agentdir.KeptLife],
 		// which 32 refused tries would turn into "too many kept" in place of the refusal.
@@ -196,7 +196,7 @@ func newRequestID() (string, error) {
 var refusalAdvice = map[ownerv1.Refusal]string{
 	ownerv1.Refusal_REFUSAL_CAP:    "your owner has 10 of your requests waiting already. Wait for them to be decided or to expire after 15 minutes, then ask again",
 	ownerv1.Refusal_REFUSAL_WINDOW: "the coordination service says this machine's clock is wrong (more than 30 seconds ahead or 300 behind). Fix the clock and ask again",
-	ownerv1.Refusal_REFUSAL_SCOPE:  "the coordination service says this request names another tenant or agent than this key's. Run tilism init agent again",
+	ownerv1.Refusal_REFUSAL_SCOPE:  "the coordination service says this request names another tenant or agent than this key's. Run tlmaccess init agent again",
 }
 
 type answerKind int
@@ -248,7 +248,7 @@ func sendAnswer(id string, resp *agentv1.CreateRequestResponse, err error) (answ
 }
 
 func notSent(rid string, err error) error {
-	return fmt.Errorf("request %s is signed and kept on this machine, but it was not sent: %w. Run tilism wait %s to send it", rid, err, rid)
+	return fmt.Errorf("request %s is signed and kept on this machine, but it was not sent: %w. Run tlmaccess wait %s to send it", rid, err, rid)
 }
 
 const (
@@ -271,7 +271,7 @@ type keptRequest struct {
 // service's state only picks the branch.
 func waitHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("wait takes the ID of 1 request, such as r-0123456789abcdef0123456789abcdef. Run tilism help wait for its form")}
+		return &ExitError{ExitUsage, errors.New("wait takes the ID of 1 request, such as r-0123456789abcdef0123456789abcdef. Run tlmaccess help wait for its form")}
 	}
 	id, err := approve.ParseID(c.Args[0])
 	if err != nil {
@@ -290,7 +290,7 @@ func waitHandler(ctx context.Context, c *Call) error {
 	deadline := admin.Now().Add(waitLimit)
 	resp, err := coordinator.AgentCreateRequest(ctx, k.service, k.tenant, k.key.Call, &commonv1.Signed{Payload: k.kept.Payload, Sig: k.kept.Sig})
 	if err == nil && resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED && resp.GetRefusal() == ownerv1.Refusal_REFUSAL_WINDOW {
-		return &ExitError{ExitExpired, fmt.Errorf("request %s never reached the coordination service while it could be taken, which is 5 minutes after it was signed. Ask again with tilism request", rid)}
+		return &ExitError{ExitExpired, fmt.Errorf("request %s never reached the coordination service while it could be taken, which is 5 minutes after it was signed. Ask again with tlmaccess request", rid)}
 	}
 	// A refusal leaves the kept request where it is, unlike `request`: a later run can send it again once the owner approves
 	// the agent or the queue drains.
@@ -308,10 +308,10 @@ func waitHandler(ctx context.Context, c *Call) error {
 		say(c.Stdout, "Your owner denied %s: %s\n", rid, policy.Verbatim(decided.GetDeniedNote()))
 		return &ExitError{ExitDenied, nil}
 	case ownerv1.RequestState_REQUEST_STATE_EXPIRED:
-		return &ExitError{ExitExpired, fmt.Errorf("request %s expired without an answer after 15 minutes. Ask again with tilism request", rid)}
+		return &ExitError{ExitExpired, fmt.Errorf("request %s expired without an answer after 15 minutes. Ask again with tlmaccess request", rid)}
 	case ownerv1.RequestState_REQUEST_STATE_PENDING, ownerv1.RequestState_REQUEST_STATE_UNSPECIFIED:
 	}
-	return &ExitError{ExitWaiting, fmt.Errorf("your owner hasn't decided yet. Run tilism wait %s again", rid)}
+	return &ExitError{ExitWaiting, fmt.Errorf("your owner hasn't decided yet. Run tlmaccess wait %s again", rid)}
 }
 
 // openKept reads the kept request id and opens the agent key, under the locks. Every refusal that needs no key comes before the
@@ -403,9 +403,9 @@ func waitFailed(id string, err error) error {
 	case line != nil:
 		return line
 	case errors.Is(err, coordinator.ErrNoSuchRequest):
-		return fmt.Errorf("the coordination service took request %s and then said that it holds no such request: %w. Ask again with tilism request", rid, err)
+		return fmt.Errorf("the coordination service took request %s and then said that it holds no such request: %w. Ask again with tlmaccess request", rid, err)
 	}
-	return fmt.Errorf("waiting for %s: %w. Run tilism wait %s again", rid, err, rid)
+	return fmt.Errorf("waiting for %s: %w. Run tlmaccess wait %s again", rid, err, rid)
 }
 
 // keepApproval hands an approved answer to [agentdir.Accept], which checks the certificate against the agent's own policy before
@@ -415,7 +415,7 @@ func keepApproval(ctx context.Context, c *Call, admin keys.Admin, paths localsta
 	rid := approve.FormatID(id)
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("the tilism program that ssh runs as ensure: %w", err)
+		return fmt.Errorf("the tlmaccess program that ssh runs as ensure: %w", err)
 	}
 	got, err := agentdir.Accept(ctx, admin, paths, k.key, exe, agentdir.Approval{
 		Kept: k.kept, Req: k.req, Payload: decided.GetRequest().GetPayload(), Cert: decided.GetCert(),
@@ -426,17 +426,17 @@ func keepApproval(ctx context.Context, c *Call, admin keys.Admin, paths localsta
 		return nil
 	case errors.Is(err, agentdir.ErrLoginLeftOut):
 		// The head decides this, so a rerun reaches the same error.
-		return &ExitError{ExitLook, fmt.Errorf("%s was approved and its certificate is kept, but your owner's policy gives this agent no ssh login for it: %w. Ask your owner to change the policy, because running tilism wait again can't help", rid, err)}
+		return &ExitError{ExitLook, fmt.Errorf("%s was approved and its certificate is kept, but your owner's policy gives this agent no ssh login for it: %w. Ask your owner to change the policy, because running tlmaccess wait again can't help", rid, err)}
 	case errors.Is(err, agentdir.ErrCertKept):
-		return &ExitError{ExitLook, fmt.Errorf("%s was approved and its certificate is kept, but ssh isn't ready yet: %w. Run tilism wait %s again", rid, err, rid)}
+		return &ExitError{ExitLook, fmt.Errorf("%s was approved and its certificate is kept, but ssh isn't ready yet: %w. Run tlmaccess wait %s again", rid, err, rid)}
 	case errors.Is(err, agentdoc.ErrWindow):
-		return &ExitError{ExitExpired, fmt.Errorf("%s was approved more than 15 minutes ago, or this machine's clock is wrong, so this machine can't check the certificate any more. Ask again with tilism request", rid)}
+		return &ExitError{ExitExpired, fmt.Errorf("%s was approved more than 15 minutes ago, or this machine's clock is wrong, so this machine can't check the certificate any more. Ask again with tlmaccess request", rid)}
 	case errors.Is(err, agentdir.ErrCertEnded):
-		return &ExitError{ExitExpired, fmt.Errorf("the certificate for %s has already ended. Ask again with tilism request", rid)}
+		return &ExitError{ExitExpired, fmt.Errorf("the certificate for %s has already ended. Ask again with tlmaccess request", rid)}
 	case errors.Is(err, agentdir.ErrCertRefused), errors.Is(err, agentdir.ErrOtherRequest), errors.Is(err, agentdir.ErrNoCertificate):
 		return fmt.Errorf("%s was approved, but its certificate was not kept: %w", rid, err)
 	case errors.Is(err, policydoc.ErrChain):
-		return fmt.Errorf("%s was approved, but this machine could not bring its copy of your owner's policy up to date to check the certificate, so it was not kept: %w. Run tilism wait %s again. If the same error comes back, a rerun will not mend it, because the coordination service serves a different policy at the version that this machine's join token names, or the token names an older policy than this machine has already followed. Ask your owner to check that the service serves their current policy. A new token then needs your owner to run tilism agent revoke %s and then tilism agent add %s, because the owner's tool refuses a name that is still in the policy. You then run tilism init agent with that token", rid, err, rid, k.req.Agent, k.req.Agent)
+		return fmt.Errorf("%s was approved, but this machine could not bring its copy of your owner's policy up to date to check the certificate, so it was not kept: %w. Run tlmaccess wait %s again. If the same error comes back, a rerun will not mend it, because the coordination service serves a different policy at the version that this machine's join token names, or the token names an older policy than this machine has already followed. Ask your owner to check that the service serves their current policy. A new token then needs your owner to run tlmaccess agent revoke %s and then tlmaccess agent add %s, because the owner's tool refuses a name that is still in the policy. You then run tlmaccess init agent with that token", rid, err, rid, k.req.Agent, k.req.Agent)
 	}
 	if line := standing(err); line != nil {
 		return line

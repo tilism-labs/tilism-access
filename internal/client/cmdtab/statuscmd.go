@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const agentSectionNotBuilt = "The agent section of status is not built yet."
@@ -93,7 +93,7 @@ func notKnownEnd(paths localstate.Paths) error {
 	if err != nil {
 		return fmt.Errorf("%w Nothing was erased: %w", coordinator.ErrNotKnown, err)
 	}
-	return fmt.Errorf("%w If you closed it, remove it from this device with tilism state end-account --confirm-tenant %s. If you didn't, check that this device's clock is right. Nothing was erased.", coordinator.ErrNotKnown, s.Tenant) //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
+	return fmt.Errorf("%w If you closed it, remove it from this device with tlmaccess state end-account --confirm-tenant %s. If you didn't, check that this device's clock is right. Nothing was erased.", coordinator.ErrNotKnown, s.Tenant) //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
 }
 
 func ownerStatus(ctx context.Context, c *Call) (publish.Status, error) {
@@ -204,7 +204,7 @@ func serverText(l publish.ServerLine) string {
 const (
 	signInMethodsHeading = "Sign-in methods of your account, as the coordination service lists them:"
 	signInMethodsUnread  = "The coordination service didn't list your sign-in methods."
-	signInMethodsWarning = "A sign-in method that no device of yours signed is on your account. Remove it with tilism signin remove, and check your devices."
+	signInMethodsWarning = "A sign-in method that no device of yours signed is on your account. Remove it with tlmaccess signin remove, and check your devices."
 	providersOffLine     = "Signing in with Google, GitHub and Apple is off for your account."
 )
 

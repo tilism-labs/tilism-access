@@ -3,10 +3,10 @@ package publish
 import (
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 // A record joins the kept set or the keep queue before it is settled, so a keep that fails never loses a record that a host is
@@ -20,10 +20,10 @@ func (p Publisher) keptOrQueued(owner, tenant string, took []*commonv1.Entry) bo
 		return true
 	}
 	if err := held.QueueKeep(owner, took); err != nil {
-		say(p.Admin.Err, "this device could not add the records that it posted to the ones that tilism status checks each server by, nor hold them to add later, so tilism publish posts again those that it holds, and tilism status does not judge the servers by the others: %v\n", errors.Join(keepErr, err))
+		say(p.Admin.Err, "this device could not add the records that it posted to the ones that tlmaccess status checks each server by, nor hold them to add later, so tlmaccess publish posts again those that it holds, and tlmaccess status does not judge the servers by the others: %v\n", errors.Join(keepErr, err))
 		return false
 	}
-	say(p.Admin.Err, "this device could not add the records that it posted to the ones that tilism status checks each server by, so it holds them and the next tilism status or tilism publish adds them: %v\n", keepErr)
+	say(p.Admin.Err, "this device could not add the records that it posted to the ones that tlmaccess status checks each server by, so it holds them and the next tlmaccess status or tlmaccess publish adds them: %v\n", keepErr)
 	return true
 }
 
@@ -35,7 +35,7 @@ func (p Publisher) keepQueued(owner, tenant string) {
 		return
 	}
 	if err := kept.Posted(owner, tenant, q.entries); err != nil {
-		say(p.Admin.Err, "this device still could not add the records that it posted to the ones that tilism status checks each server by, so it holds them for the next run: %v\n", err)
+		say(p.Admin.Err, "this device still could not add the records that it posted to the ones that tlmaccess status checks each server by, so it holds them for the next run: %v\n", err)
 		return
 	}
 	p.dropQueued(owner, q.ids)
@@ -52,7 +52,7 @@ type keepQueue struct {
 func (p Publisher) readQueue(owner, tenant string) keepQueue {
 	recs, skipped, err := held.Queued(owner, tenant)
 	if err != nil {
-		say(p.Admin.Err, "this device could not read the records that it posted and holds to add to the ones that tilism status checks each server by: %v\n", err)
+		say(p.Admin.Err, "this device could not read the records that it posted and holds to add to the ones that tlmaccess status checks each server by: %v\n", err)
 		return keepQueue{unread: true}
 	}
 	q := keepQueue{unread: len(skipped) > 0}
@@ -82,7 +82,7 @@ func (p Publisher) queuedForStatus(owner, tenant string, set *kept.Set) (q keepQ
 func (p Publisher) dropQueued(owner string, ids []string) {
 	for _, id := range ids {
 		if err := held.DropQueued(owner, id); err != nil {
-			say(p.Admin.Err, "this device could not drop the record %s from the ones that it holds to add to what tilism status checks each server by: %v\n", id, err)
+			say(p.Admin.Err, "this device could not drop the record %s from the ones that it holds to add to what tlmaccess status checks each server by: %v\n", id, err)
 		}
 	}
 }

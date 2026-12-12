@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func TestLoginSocketPathFitsASocketInTheOwnerDirectory(t *testing.T) {

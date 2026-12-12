@@ -7,14 +7,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 // GetSignUp asks the service s how it makes accounts, with no token and no tenant. Its answer is the service's word, which
@@ -29,7 +29,7 @@ func SignUp(ctx context.Context, s *svc.Service, req *ownerv1.SignUpRequest) (*o
 	return callTokenless(ctx, s, ownerv1connect.NewOwnerServiceClient, ownerv1connect.OwnerServiceClient.SignUp, req)
 }
 
-// SignUpNet is the network half of `tilism init owner --service` and of the app's `--begin` and `--finish` for the owner
+// SignUpNet is the network half of `tlmaccess init owner --service` and of the app's `--begin` and `--finish` for the owner
 // setup, which links no network client.
 func SignUpNet(open loopback.Opener) machine.SignUpNet {
 	return machine.SignUpNet{

@@ -23,7 +23,7 @@ func columns(w io.Writer) *tabwriter.Writer { return tabwriter.NewWriter(w, 0, 0
 // writeHelp prints every command that isn't hidden, those of the machine's modes first. With no modes the shared
 // commands come first.
 func (t Table) writeHelp(w io.Writer, modes Set) {
-	say(w, "%s\n\nUsage: tilism [--state DIR] [--agent-dir DIR] COMMAND [ARGS]\n", Description)
+	say(w, "%s\n\nUsage: tlmaccess [--state DIR] [--agent-dir DIR] COMMAND [ARGS]\n", Description)
 	for _, first := range []bool{true, false} {
 		tw := columns(w)
 		title := "Commands:"
@@ -42,7 +42,7 @@ func (t Table) writeHelp(w io.Writer, modes Set) {
 		}
 		_ = tw.Flush()
 	}
-	say(w, "\nRun tilism help COMMAND for a command's flags and an example, or tilism help exit-codes.\n")
+	say(w, "\nRun tlmaccess help COMMAND for a command's flags and an example, or tlmaccess help exit-codes.\n")
 }
 
 // under returns the visible commands below a noun such as "host", in table order. It also decides whether a word is a
@@ -69,7 +69,7 @@ func writeCommands(w io.Writer, entries []*Entry) {
 }
 
 func (t Table) writeEntry(w io.Writer, e *Entry) {
-	say(w, "Usage: tilism %s [FLAGS]\n\n%s\n", e.row(), e.Summary)
+	say(w, "Usage: tlmaccess %s [FLAGS]\n\n%s\n", e.row(), e.Summary)
 	if sub := t.under(e.Name); len(sub) > 0 {
 		writeCommands(w, sub)
 	}
@@ -95,7 +95,7 @@ func (t Table) writeEntry(w io.Writer, e *Entry) {
 }
 
 func (t Table) writeNoun(w io.Writer, noun string) {
-	say(w, "Usage: tilism %s COMMAND\n", noun)
+	say(w, "Usage: tlmaccess %s COMMAND\n", noun)
 	writeCommands(w, t.under(noun))
 }
 
@@ -118,7 +118,7 @@ func helpHandler(_ context.Context, c *Call) error {
 	case c.Table.isNoun(topic):
 		c.Table.writeNoun(c.Stdout, topic)
 	default:
-		return &ExitError{ExitUsage, fmt.Errorf("%w %q. Run tilism help to list the commands", ErrUnknownCommand, topic)}
+		return &ExitError{ExitUsage, fmt.Errorf("%w %q. Run tlmaccess help to list the commands", ErrUnknownCommand, topic)}
 	}
 	return nil
 }

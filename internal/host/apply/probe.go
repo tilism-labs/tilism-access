@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/revert"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/revert"
 )
 
 // probeBound is how long after its swap a change armed with no window may wait for the login probe. revertDue then

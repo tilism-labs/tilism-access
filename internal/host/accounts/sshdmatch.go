@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
 )
 
 // loginKeyword is an sshd option that can let somebody other than apply log in as an account.

@@ -6,19 +6,19 @@ import (
 	"errors"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
-var errJoinNoTerminal = errors.New("a device token asks you to confirm its account, which needs a terminal. A program joins with tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --signer-cmd CMD --read-signer-cmd CMD2 --pub FILE --json")
+var errJoinNoTerminal = errors.New("a device token asks you to confirm its account, which needs a terminal. A program joins with tlmaccess init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --signer-cmd CMD --read-signer-cmd CMD2 --pub FILE --json")
 
-var errJoinNotConfirmed = errors.New("not confirmed, so nothing was written. Check with the owner of the inviting device that the token is the one that the device shows, and run tilism init --token again")
+var errJoinNotConfirmed = errors.New("not confirmed, so nothing was written. Check with the owner of the inviting device that the token is the one that the device shows, and run tlmaccess init --token again")
 
 const joinAccountIntro = "This token joins this device to the account"
 
-// joinDeviceInTerminal is `tilism init --token` or `--token-file FILE` with a device token: the app's form, with the person's
+// joinDeviceInTerminal is `tlmaccess init --token` or `--token-file FILE` with a device token: the app's form, with the person's
 // answers in place of flags. The token is typed with no echo or read from a file, never from stdin, and the person confirms its
 // account before the owner state is opened or written.
 func (p Publisher) joinDeviceInTerminal(ctx context.Context, in machine.SetupInput, test joinTest) error {
@@ -203,7 +203,7 @@ func (t *deviceJoinTerminal) sayEnd(doc deviceJoinDoc, end string, refusal error
 		return
 	}
 	if refusal != nil {
-		say(t.errOut, "tilism: %v\n", refusal)
+		say(t.errOut, "tlmaccess: %v\n", refusal)
 	}
 	switch {
 	case end == endRevealRefused:
@@ -215,7 +215,7 @@ func (t *deviceJoinTerminal) sayEnd(doc deviceJoinDoc, end string, refusal error
 	case !doc.JoinSent:
 		say(t.errOut, "The invite %s before this device joined, so nothing was joined. Make a new device invite on the inviting device.\n", inviteEndWords[end])
 	default:
-		say(t.errOut, "The invite %s before this device was in your policy. Run the same command again with the same token to finish the join if a later publish adds this device's keys, or run tilism key revoke %s on another of your devices to remove them.\n", inviteEndWords[end], label)
+		say(t.errOut, "The invite %s before this device was in your policy. Run the same command again with the same token to finish the join if a later publish adds this device's keys, or run tlmaccess key revoke %s on another of your devices to remove them.\n", inviteEndWords[end], label)
 	}
 }
 
@@ -226,7 +226,7 @@ func offChainAdvice(doc deviceJoinDoc, label string) string {
 	if doc.ForkBy != nil && *doc.ForkBy == forkBySigner {
 		return signerForkAdvice(label)
 	}
-	return "Run tilism key revoke " + label + " on another of your devices, and once that revoke has landed, make a new device invite on the inviting device and join with its token, which keeps this device's keys"
+	return "Run tlmaccess key revoke " + label + " on another of your devices, and once that revoke has landed, make a new device invite on the inviting device and join with its token, which keeps this device's keys"
 }
 
 var inviteEndWords = map[string]string{endCancelled: "was cancelled", endExpired: "ended"}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 func fakeTable() Table {
@@ -30,7 +30,7 @@ func fakeTable() Table {
 		{Name: "gram", Sets: Shared, Raw: RawGrammar, Handler: ok},
 		{Name: "grp one", Sets: Owner, Summary: "the first", Handler: ok},
 		{Name: "grp two", Sets: Owner, Summary: "the second", Handler: ok},
-		{Name: "wait3", Handler: exit(ExitLook, errors.New("2 items need a look. Run tilism pending."))},
+		{Name: "wait3", Handler: exit(ExitLook, errors.New("2 items need a look. Run tlmaccess pending."))},
 		{Name: "wait9", Handler: exit(9, nil)},
 		{Name: "boom", Handler: func(context.Context, *Call) error { return errors.New("it broke. Try again") }},
 		{Name: "locked", Handler: exit(ExitFailed, fmt.Errorf("approve: %w", keys.ErrReadKeyLocked))},
@@ -80,7 +80,7 @@ func TestParseRefusesWhatItCannotRead(t *testing.T) {
 		{[]string{"nope"}, ErrUnknownCommand, ""},
 		{[]string{"go", "--bogus"}, ErrUnknownFlag, ""},
 		{[]string{"--bogus"}, ErrUnknownFlag, ""},
-		{[]string{"--SECRET-INVITE-123", "init"}, ErrUnknownFlag, "unknown flag (not shown). Run tilism help to list"},
+		{[]string{"--SECRET-INVITE-123", "init"}, ErrUnknownFlag, "unknown flag (not shown). Run tlmaccess help to list"},
 		{[]string{"plain", "--json"}, ErrUnknownFlag, ""},
 		{[]string{"go", "--note"}, ErrFlagValue, "needs 1 value (TEXT), and 0 came. Write it after the flag, as in --note TEXT"},
 		{[]string{"go", "--dismiss", "r"}, ErrFlagValue, "needs 2 values (ROLE CMD), and 1 came. Write them after the flag, as in --dismiss ROLE CMD"},
@@ -111,18 +111,18 @@ func TestDispatchPrintsHelpAndMapsErrorsToExitCodes(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{"bare tilism prints help", nil, 0, Description, ""},
-		{"--help prints to stdout", []string{"plain", "--help"}, 0, "Usage: tilism plain", ""},
+		{"bare tlmaccess prints help", nil, 0, Description, ""},
+		{"--help prints to stdout", []string{"plain", "--help"}, 0, "Usage: tlmaccess plain", ""},
 		{"a flag that repeats shows ... after its placeholder", []string{"go", "--help"}, 0, "--each ID...", ""},
 		{"-h too", []string{"-h"}, 0, Description, ""},
 		{"a noun lists its commands", []string{"grp", "-h"}, 0, "grp one", ""},
-		{"a noun alone is a usage error", []string{"grp"}, ExitUsage, "", "tilism: grp needs a command"},
-		{"an unknown command prints the usage on stderr", []string{"nope"}, ExitUsage, "", "Usage: tilism"},
-		{"a usage error names its next step", []string{"go", "--bogus"}, ExitUsage, "", "Run tilism help go"},
-		{"a handler's own code", []string{"wait3"}, ExitLook, "", "tilism: 2 items need a look. Run tilism pending."},
-		{"a plain error exits 1 with the tilism prefix", []string{"boom"}, ExitFailed, "", "tilism: it broke. Try again"},
+		{"a noun alone is a usage error", []string{"grp"}, ExitUsage, "", "tlmaccess: grp needs a command"},
+		{"an unknown command prints the usage on stderr", []string{"nope"}, ExitUsage, "", "Usage: tlmaccess"},
+		{"a usage error names its next step", []string{"go", "--bogus"}, ExitUsage, "", "Run tlmaccess help go"},
+		{"a handler's own code", []string{"wait3"}, ExitLook, "", "tlmaccess: 2 items need a look. Run tlmaccess pending."},
+		{"a plain error exits 1 with the tlmaccess prefix", []string{"boom"}, ExitFailed, "", "tlmaccess: it broke. Try again"},
 		{"a code outside 0 to 6 becomes 1", []string{"wait9"}, ExitFailed, "", ""},
-		{"a locked read key is 77 whatever code wraps it", []string{"locked"}, ExitLocked, "", "tilism key unlock"},
+		{"a locked read key is 77 whatever code wraps it", []string{"locked"}, ExitLocked, "", "tlmaccess key unlock"},
 		{"help exit-codes", []string{"help", "exit-codes"}, 0, "expired", ""},
 	}
 	table := append(fakeTable(), Entry{Name: "help", Handler: helpHandler})

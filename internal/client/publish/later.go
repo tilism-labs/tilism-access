@@ -17,30 +17,30 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // scratchDir is the verifier's working directory in the owner state directory, private to the user and out of the shared
 // temporary directory that [sshsig.NewOpenSSHVerifier] refuses.
 const scratchDir = "verify"
 
-const republishAdvice = "Run tilism publish --republish to sign it again with a new expiry."
+const republishAdvice = "Run tlmaccess publish --republish to sign it again with a new expiry."
 
 func expiryOf(doc policydoc.Doc) string { return time.Unix(doc.Expires, 0).UTC().Format(time.RFC3339) }
 
@@ -118,12 +118,12 @@ func (p Publisher) laterPlan(ctx context.Context, paths localstate.Paths, servic
 		},
 		resign: func(id string) string {
 			v := head.Doc().Version + 1
-			return fmt.Sprintf("A signer app that keeps a baseline won't sign version %d a second time. Run tilism change cancel %s to drop the change. Once another device's version %d is the head, tilism publish moves a signer that follows the chain onto it and signs the version after it. Until then, only a signer that keeps no baseline can sign a new version %d",
+			return fmt.Sprintf("A signer app that keeps a baseline won't sign version %d a second time. Run tlmaccess change cancel %s to drop the change. Once another device's version %d is the head, tlmaccess publish moves a signer that follows the chain onto it and signs the version after it. Until then, only a signer that keeps no baseline can sign a new version %d",
 				v, id, v, v)
 		},
 		call:         readKey.Call,
 		read:         read,
-		tokenRefused: fmt.Sprintf("The signed pair is kept in %s, and tilism publish sends it again with a new token", filepath.Join(paths.Owner, localstate.PendingPublishFile)),
+		tokenRefused: fmt.Sprintf("The signed pair is kept in %s, and tlmaccess publish sends it again with a new token", filepath.Join(paths.Owner, localstate.PendingPublishFile)),
 		enrolling:    en,
 		head:         head,
 		expired:      expired,
@@ -137,7 +137,7 @@ func removalUnkept(s keys.State) error {
 	if s.Removal == nil {
 		return nil
 	}
-	return fmt.Errorf("%w. It removes the device %s, and the app's Remove… or tilism key revoke %s --json finishes it", ErrRemovalHold, canon.Quote([]byte(s.Removal.Label)), s.Removal.Label)
+	return fmt.Errorf("%w. It removes the device %s, and the app's Remove… or tlmaccess key revoke %s --json finishes it", ErrRemovalHold, canon.Quote([]byte(s.Removal.Label)), s.Removal.Label)
 }
 
 // ErrRemovalHold holds every new pair while a removal that this device started is not finished ([removalUnkept]).
@@ -256,7 +256,7 @@ func (p Publisher) reissueCerts(g *gate.Gate, store hosts.Hosts, doc policydoc.D
 	for _, host := range hostNames(doc) {
 		_, enrolled := store[host]
 		if _, certified := built[host]; enrolled && !certified {
-			say(p.Admin.Out, "%s keeps its host certificate, which this device can't renew because it hasn't confirmed %s's key. Run tilism host add %s on this device to confirm it.\n", host, host, host)
+			say(p.Admin.Out, "%s keeps its host certificate, which this device can't renew because it hasn't confirmed %s's key. Run tlmaccess host add %s on this device to confirm it.\n", host, host, host)
 		}
 	}
 	request, carried, err := requestDocs(store, doc, grants, built)
@@ -340,7 +340,7 @@ func (p Publisher) adopt(ctx context.Context, paths localstate.Paths, head polic
 		return false, nil
 	}
 	if err := changes.SignedByAny(kept, head.Keys()); err != nil {
-		return false, fmt.Errorf("the policy in %s is the head, and it can't be recorded as this device's own: %w. Run tilism change cancel %s to drop it and go on", file, err, kept.ID())
+		return false, fmt.Errorf("the policy in %s is the head, and it can't be recorded as this device's own: %w. Run tlmaccess change cancel %s to drop it and go on", file, err, kept.ID())
 	}
 	if err := os.Remove(file); err != nil {
 		return false, fmt.Errorf("the policy in %s is the head, and the file could not be removed: %w", file, err)
@@ -494,7 +494,7 @@ func (p Publisher) verifier(ctx context.Context, paths localstate.Paths) (sigdoc
 	return sshsig.NewOpenSSHVerifier(ctx, keygen, scratch)
 }
 
-// OpenVerifier is [Publisher.verifier] for a reader outside this package, such as `tilism host push` reading a host's report
+// OpenVerifier is [Publisher.verifier] for a reader outside this package, such as `tlmaccess host push` reading a host's report
 // under the key document that this device kept.
 func (p Publisher) OpenVerifier(ctx context.Context, paths localstate.Paths) (sigdoc.Verifier, error) {
 	return p.verifier(ctx, paths)
@@ -748,7 +748,7 @@ func (p Publisher) compileOver(ctx context.Context, paths localstate.Paths, serv
 }
 
 // ErrDropsHost is a policy that lacks a host of the head that has not confirmed a rollback, which no publish signs except
-// the removal of that host. The coordination service forgets a dropped host, and a host still under tilism's sshd would keep
+// the removal of that host. The coordination service forgets a dropped host, and a host still under tlmaccess's sshd would keep
 // its last access with nothing to revoke it.
 var ErrDropsHost = errors.New("publish: nothing was signed, because the policy drops a host that has not confirmed a rollback")
 
@@ -771,7 +771,7 @@ func (p Publisher) checkDropped(head, doc policydoc.Doc) (removes bool, err erro
 	}
 	cmds := make([]string, len(strays))
 	for i, name := range strays {
-		cmds[i] = "tilism host remove " + name
+		cmds[i] = "tlmaccess host remove " + name
 	}
 	return false, fmt.Errorf("%w: %s. Run %s", ErrDropsHost, strings.Join(strays, ", "), strings.Join(cmds, " and "))
 }

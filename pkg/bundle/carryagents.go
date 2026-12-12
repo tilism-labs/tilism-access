@@ -3,8 +3,8 @@ package bundle
 import (
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // checkAgentsPair accepts p, the last pair of a request that fails check 4, only as the record that revokes the keys of

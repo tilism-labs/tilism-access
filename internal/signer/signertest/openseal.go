@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 // SealKeyEnv is the private half of the seal key that `open-seal` opens with, and empty means the helper answers `unknown
@@ -45,7 +45,7 @@ const (
 )
 
 // sealAAD and sealRecipient are the associated data of 1 entry, built from the construction and not taken from pkg/agentdoc,
-// so that a test that opens through this helper holds tilism's sealer to the construction that a helper reads.
+// so that a test that opens through this helper holds tlmaccess's sealer to the construction that a helper reads.
 type sealAAD struct {
 	Device     string                    `bundle:"device"`
 	InviteID   string                    `bundle:"invite_id"`
@@ -61,7 +61,7 @@ type sealRecipient struct {
 }
 
 // openSeal is `open-seal`. A seal that does not decode is refused with the decoder's words after [OpenSealRefused], where a
-// real helper names the reason, because tilism refuses such a seal before it calls.
+// real helper names the reason, because tlmaccess refuses such a seal before it calls.
 func openSeal(fault string, in io.Reader, out, errw io.Writer) int {
 	setting := os.Getenv(SealKeyEnv)
 	if setting == "" {

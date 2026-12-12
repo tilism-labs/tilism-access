@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -30,7 +30,7 @@ func RestoreItemNamed(id string) bool {
 	return slices.Contains([]string{RestoreServers, RestoreDevices, RestoreAgents}, id)
 }
 
-// CheckRestoreItem holds id and name to the forms that `status --json` prints and `tilism restore dismiss` takes; name is ""
+// CheckRestoreItem holds id and name to the forms that `status --json` prints and `tlmaccess restore dismiss` takes; name is ""
 // for an item with no name. The error wraps [ErrRestoreItem].
 func CheckRestoreItem(id, name string) error {
 	switch {
@@ -97,7 +97,7 @@ const (
 // force.
 func (s State) RecoveryPosted() bool { return len(s.RecoveryKept) > 0 }
 
-// RemovalRecord is what a device keeps of a removal that `tilism key revoke` started, until that form's own run ends it. The
+// RemovalRecord is what a device keeps of a removal that `tlmaccess key revoke` started, until that form's own run ends it. The
 // removal's phase is never stored: it is read from this record and the chain.
 type RemovalRecord struct {
 	Label     string   `json:"label"`

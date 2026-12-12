@@ -13,13 +13,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (
@@ -277,7 +277,7 @@ func TestTheJoinRefusesATokenOfAnotherAccount(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "another account than the one that was confirmed") {
 				t.Fatalf("steps 1 to 3 = %v, want the account refused", err)
 			}
-			if !strings.HasSuffix(err.Error(), "run tilism init --device-token-file again with the account that the owner confirms") {
+			if !strings.HasSuffix(err.Error(), "run tlmaccess init --device-token-file again with the account that the owner confirms") {
 				t.Errorf("the refusal is %q, want it to end with this form's next step", err)
 			}
 			for _, path := range []string{r.paths.Owner, r.paths.Mode} {
@@ -320,7 +320,7 @@ func TestTheJoinRefusesAnOwnerStateOfAnotherSetup(t *testing.T) {
 			earlier(func(rec *join.DeviceJoinRecord) { rec.Tenant, rec.End = otherTenant, endCancelled })(t, r)
 		}, want: "It belongs to the tenant " + otherTenant + " at " + joinURL},
 		{name: "a published state", prepare: saved(keys.State{Published: true}),
-			want: "Use another state directory (tilism --state DIR) to join with this token"},
+			want: "Use another state directory (tlmaccess --state DIR) to join with this token"},
 		{name: "a new account's setup", prepare: saved(keys.State{NewAccount: true}), want: errNewAccountOwner.Error()},
 		{name: "another key of the app's read key", inCall: true, pinned: true,
 			prepare: saved(keys.State{ReadKey: lineOf(testKey(t, "another")), ReadKeyStore: "app"}), want: "already has a read key"},

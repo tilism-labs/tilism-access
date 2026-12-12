@@ -1,4 +1,4 @@
-// Package notify is `tilism notifications register` and `unregister`, which tell the coordination service this device's APNs
+// Package notify is `tlmaccess notifications register` and `unregister`, which tell the coordination service this device's APNs
 // token, or that it holds none. It writes the newest `ts` it sent before each call, because the service answers a repeated
 // `ts` with success while it changes nothing.
 package notify
@@ -16,13 +16,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -48,8 +48,8 @@ var (
 	errTokenFlag       = errors.New("--apns-token takes the device token as lower-case hex digits, 2 for each byte, and a refusal never repeats it")
 	errEnvironmentFlag = errors.New("--environment takes development or production, in lower case")
 
-	errNoHead = errors.New("this device follows no published policy, so it has no read key that the coordination service takes a registration from. Run tilism publish first")
-	errStaged = errors.New("this device's read key is not in a published policy yet, and the coordination service takes a registration only from a read key of the policy. Run tilism publish first")
+	errNoHead = errors.New("this device follows no published policy, so it has no read key that the coordination service takes a registration from. Run tlmaccess publish first")
+	errStaged = errors.New("this device's read key is not in a published policy yet, and the coordination service takes a registration only from a read key of the policy. Run tlmaccess publish first")
 )
 
 // Refusal is the coordination service's answer that it did not take the call, after the document was printed. The command exits
@@ -135,7 +135,7 @@ func (n Notifier) Unregister(ctx context.Context) error {
 	})
 }
 
-// run holds the owner lock so that no 2nd tilism process of this device takes a `ts` between the record's read and its write.
+// run holds the owner lock so that no 2nd tlmaccess process of this device takes a `ts` between the record's read and its write.
 // The state is refused before any key opens, so a staged read key never makes an admin key sign a call that the service always
 // refuses, and the read key opens before the record is written.
 func (n Notifier) run(ctx context.Context, op operation) error {

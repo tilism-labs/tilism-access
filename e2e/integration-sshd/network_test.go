@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/images"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tlmaccess/e2e/images"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
 )
 
 // The rows of the lab's network are not parallel: [lab.Lab.Sweep] in the last one removes every container of the run, so it must not overlap a row that

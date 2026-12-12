@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 type takeToken = func(raw []byte, inviteHash [sha256.Size]byte, tenant, inviteID string) (TokenInvite, error)

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/journey"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/e2e/journey"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
 )
 
 func TestAFailedStepOnASystemdServerReportsTheStatusOfItsUnits(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 func TestReadCodeInputReadsOneLineAndLeavesTheRest(t *testing.T) {

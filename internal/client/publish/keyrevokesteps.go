@@ -13,15 +13,15 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -30,8 +30,8 @@ const (
 )
 
 var (
-	errRemovalHeld         = errors.New("removing another device has started on this device and isn't finished, so nothing was built. Finish it first: tilism status --json names it in removing")
-	errRemovalThreshold    = errors.New("the account needs more than 1 approval for every change, and this form has no wait for more admin keys, so nothing was built. Run tilism key revoke LABEL on a Mac, which keeps the change for more admin keys")
+	errRemovalHeld         = errors.New("removing another device has started on this device and isn't finished, so nothing was built. Finish it first: tlmaccess status --json names it in removing")
+	errRemovalThreshold    = errors.New("the account needs more than 1 approval for every change, and this form has no wait for more admin keys, so nothing was built. Run tlmaccess key revoke LABEL on a Mac, which keeps the change for more admin keys")
 	errRemovalNewKey       = errors.New("the head no longer holds this device's admin key, so nothing was built. This device needs a new key to join the account again")
 	errRemovalNotCandidate = errors.New("the label names no device that could be lost, which is an admin key of the head, other than this device's own, that a read key of the head names as its device, so nothing was built")
 	errRemovalNoVerdict    = errors.New("the coordination service gave no verdict, so the removal is not finished. Run this again, which sends the same bytes")
@@ -189,7 +189,7 @@ func (m *Removal) LetGo(ctx context.Context) error {
 }
 
 // dropPair removes the removal's pair from the pending file, and dead also drops its grants documents. A pair whose policy the
-// chain holds keeps them, because hosts take them from `tilism host push`.
+// chain holds keeps them, because hosts take them from `tlmaccess host push`.
 func (m *Removal) dropPair(ctx context.Context, dead bool) error {
 	file := filepath.Join(m.paths.Owner, localstate.PendingPublishFile)
 	kept, ok, err := pendingPair(ctx, file)
@@ -528,7 +528,7 @@ func (m *Removal) Land(ctx context.Context) (RemovalEnd, error) {
 	}
 	restore, err := m.restore(ctx)
 	if err != nil {
-		say(m.p.Admin.Err, "tilism: %v. tilism status --json reads it again\n", err)
+		say(m.p.Admin.Err, "tlmaccess: %v. tlmaccess status --json reads it again\n", err)
 		restore = []RestoreItem{}
 	}
 	return m.lists(RemovalEnd{RevouchRefused: refused, Restore: restore}), nil
@@ -552,7 +552,7 @@ func callGotNoVerdict(ctx context.Context, err error) bool {
 }
 
 // uploadHostKeys uploads each host key document that the drops re-sign and returns the servers whose copy it lets go. An
-// upload with no verdict is the `service` stop, and any other refusal lets that document go with 1 `tilism:` line while the
+// upload with no verdict is the `service` stop, and any other refusal lets that document go with 1 `tlmaccess:` line while the
 // run goes on. Only the coordinator's refusal as not newer marks the server.
 func (m *Removal) uploadHostKeys(ctx context.Context) ([]string, error) {
 	s, dir := m.r.s, m.paths.Owner
@@ -587,7 +587,7 @@ func (m *Removal) uploadHostKeys(ctx context.Context) ([]string, error) {
 			return refused, fmt.Errorf("%w: %w", errRemovalNoVerdict, err)
 		case err != nil:
 			refused = append(refused, hk.Server)
-			say(m.p.Admin.Err, "tilism: %v. The removal goes on without re-vouching %s, which needs adding again from a Mac, as a server of not_revouched does\n", err, hk.Server)
+			say(m.p.Admin.Err, "tlmaccess: %v. The removal goes on without re-vouching %s, which needs adding again from a Mac, as a server of not_revouched does\n", err, hk.Server)
 		case listed:
 			record.KeyDoc = rec
 			store[hk.Server] = record
@@ -645,6 +645,6 @@ func (p Publisher) noteKeyDocAnswer(paths localstate.Paths, s *keys.State, host 
 		serr = keys.Saved(p.Admin.Err, keys.Save(paths.Owner, saved))
 	}
 	if serr != nil {
-		say(p.Admin.Err, "tilism: the answer to the host key document of %s could not be recorded: %v\n", host, serr)
+		say(p.Admin.Err, "tlmaccess: the answer to the host key document of %s could not be recorded: %v\n", host, serr)
 	}
 }

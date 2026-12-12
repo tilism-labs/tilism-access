@@ -5,7 +5,7 @@ package spool
 import (
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 // ResultOfPush is p as what 1 drain of an inbox that held it would have found: the items, and each refused line counted

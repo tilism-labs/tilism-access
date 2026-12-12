@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/signer/internal/seam"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/signer/internal/seam"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // CheapOpen is for a TestMain: signer decrypts each key file once per passphrase in the process, and not at every open with

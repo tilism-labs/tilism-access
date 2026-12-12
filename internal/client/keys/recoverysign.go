@@ -8,19 +8,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // A recovery key of the head signs on a device only through the recovery signer, which [ChooseRecoveryKey] holds to the head
 // before anything is asked and [Admin.OpenRecoverySigner] opens for 1 namespace. A recovery key's signature makes a base, so
-// only a policy is signed by one outside `tilism init --recover`.
+// only a policy is signed by one outside `tlmaccess init --recover`.
 
 var (
-	ErrRecoveryNoHead      = errors.New("this account has no published policy, so no recovery key of it can sign. Run tilism publish first")
+	ErrRecoveryNoHead      = errors.New("this account has no published policy, so no recovery key of it can sign. Run tlmaccess publish first")
 	ErrNotHeadRecoveryKey  = errors.New("that key is not a recovery key of your published policy, so it can't sign for your account")
 	errRecoveryNamespace   = errors.New("a recovery key signs only a policy here")
 	errRecoveryKeyUnchosen = errors.New("no recovery key was chosen, so nothing was signed")
@@ -100,7 +100,7 @@ func recoveryKeyNamed(s State, head policydoc.Doc, c RecoveryChoice) (Key, error
 }
 
 // recoverySignWay is the way on of a refusal of the file that --recovery-key names. It is in the owner's own run, not a
-// recovery, so it never says to run tilism init --recover.
+// recovery, so it never says to run tlmaccess init --recover.
 const recoverySignWay = "Run the command again with --recovery-key and the file of a recovery key of your account, with its public file beside it"
 
 // recoveryFileKey is the recovery key of c's file under the label that head gives it. A c.Label that is not that label is

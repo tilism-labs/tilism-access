@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/followerstore/anchororder"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore/anchororder"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // Unlearned is a device that stored no head and could not learn what the coordination service holds for version 1 of its
@@ -46,7 +46,7 @@ func (p Publisher) statusFirst(ctx context.Context, paths localstate.Paths, s ke
 	if st.Head, err = newHead(first.head.Doc(), first.head.Hash()); err != nil {
 		return err
 	}
-	st.Notes = []string{fmt.Sprintf("The coordination service holds version 1 of your policy (%s), which this device has not recorded. Run tilism publish to record it.", first.head.Hash())}
+	st.Notes = []string{fmt.Sprintf("The coordination service holds version 1 of your policy (%s), which this device has not recorded. Run tlmaccess publish to record it.", first.head.Hash())}
 	return nil
 }
 

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegatekey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func madeKeys(t *testing.T, n int) delegatekey.Set {

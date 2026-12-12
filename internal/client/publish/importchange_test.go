@@ -15,15 +15,15 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type countingVerifier struct {
@@ -458,10 +458,10 @@ func TestAForeignChangeIsHeldToTheChainAndNotToThisDevicesState(t *testing.T) {
 			before := w.watch(t)
 			err := w.publish(t)
 			switch {
-			case tc.waits && (!errors.Is(err, ErrChangeWaits) || !strings.Contains(w.out.String(), "tilism approve "+foreign.ID())):
-				t.Errorf("publish = %v and the owner was told %q, want %v and tilism approve %s", err, w.out, ErrChangeWaits, foreign.ID())
-			case !tc.waits && (err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "tilism change cancel "+foreign.ID())):
-				t.Errorf("publish = %v, want a refusal that is no %v and names tilism change cancel %s", err, ErrChangeWaits, foreign.ID())
+			case tc.waits && (!errors.Is(err, ErrChangeWaits) || !strings.Contains(w.out.String(), "tlmaccess approve "+foreign.ID())):
+				t.Errorf("publish = %v and the owner was told %q, want %v and tlmaccess approve %s", err, w.out, ErrChangeWaits, foreign.ID())
+			case !tc.waits && (err == nil || errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), "tlmaccess change cancel "+foreign.ID())):
+				t.Errorf("publish = %v, want a refusal that is no %v and names tlmaccess change cancel %s", err, ErrChangeWaits, foreign.ID())
 			}
 			w.checkUntouched(t, before)
 		})

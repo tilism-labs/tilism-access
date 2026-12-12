@@ -9,15 +9,15 @@ import (
 	"io"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // RequestWaitReveal is the waiting_for of a join request's run that waits for the new device's reveal.
@@ -114,7 +114,7 @@ func (p Publisher) ApproveRequest(ctx context.Context, label, requestID string, 
 	case got.RequestID != requestID:
 		return nil, errors.New("the coordination service served another join request than the one asked for, so nothing was answered or asked")
 	case got.Label != label:
-		return nil, fmt.Errorf("%w: it asks to add a device called %s. Approve it as tilism device approve %s, or reject it", ErrOtherDevice, got.Label, got.Label)
+		return nil, fmt.Errorf("%w: it asks to add a device called %s. Approve it as tlmaccess device approve %s, or reject it", ErrOtherDevice, got.Label, got.Label)
 	}
 	identity, err := pendingIdentity(stored)
 	if err != nil {
@@ -374,7 +374,7 @@ func (r *RequestApproval) reject(ctx context.Context) (RequestResult, error) {
 	case err != nil:
 		return RequestResult{}, fmt.Errorf("the join request could not be rejected. It ends 600 seconds after the new device made it anyway: %w", err)
 	case state == ownerv1.JoinRequestState_JOIN_REQUEST_STATE_APPROVED:
-		return RequestResult{}, fmt.Errorf("the coordination service says that the join request was approved already. If your policy holds the device, run tilism key revoke %s", r.req.Decoded().Label)
+		return RequestResult{}, fmt.Errorf("the coordination service says that the join request was approved already. If your policy holds the device, run tlmaccess key revoke %s", r.req.Decoded().Label)
 	}
 	end := DeviceEndCancelled
 	if state == ownerv1.JoinRequestState_JOIN_REQUEST_STATE_EXPIRED {
@@ -388,12 +388,12 @@ func (r *RequestApproval) reject(ctx context.Context) (RequestResult, error) {
 // the device out.
 func (r *RequestApproval) notMe(ctx context.Context) (RequestResult, error) {
 	if r.stored.GetState() == ownerv1.JoinRequestState_JOIN_REQUEST_STATE_APPROVED || r.published() {
-		return RequestResult{}, fmt.Errorf("the join request was approved already, so nothing was blocked. To take the device out of your policy, run tilism key revoke %s, and to block the sign-in, run tilism signin block --method %s",
+		return RequestResult{}, fmt.Errorf("the join request was approved already, so nothing was blocked. To take the device out of your policy, run tlmaccess key revoke %s, and to block the sign-in, run tlmaccess signin block --method %s",
 			r.req.Decoded().Label, r.shown.Identity.MethodID)
 	}
 	s := r.a.sess
 	if _, err := coordinator.BlockJoinRequestIdentity(ctx, s.service, s.tenant, s.call, r.req.ID()); err != nil {
-		return RequestResult{}, blockRefusal(err, "the coordination service no longer holds this join request, so nothing was blocked. To block its sign-in anyway, run tilism signin block --method "+r.shown.Identity.MethodID)
+		return RequestResult{}, blockRefusal(err, "the coordination service no longer holds this join request, so nothing was blocked. To block its sign-in anyway, run tlmaccess signin block --method "+r.shown.Identity.MethodID)
 	}
 	return r.ended(RequestEndBlocked), nil
 }

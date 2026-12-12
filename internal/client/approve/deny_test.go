@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (w *world) deny(id string, note *string) error {

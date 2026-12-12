@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // ErrNoOwnerBlock is a server that the owner's ssh config has no block for, so that no session as the owner reaches it. The
-// owner's own login is never the fallback, because an applied server takes only tilism's live keys.
+// owner's own login is never the fallback, because an applied server takes only tlmaccess's live keys.
 var ErrNoOwnerBlock = errors.New("enrol: the owner's ssh config has no block for that server")
 
 // OwnerConfig is the owner's ssh config as [WriteOwnerConfig] wrote it, and the 1 owner of how this device runs ssh to an

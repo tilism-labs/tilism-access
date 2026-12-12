@@ -17,19 +17,19 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 type signinJoinFake struct {
@@ -374,8 +374,8 @@ func TestTheJoiningDeviceRevealsOnceAndEndsRefusedWhenItsSignerReadsNoConfirmati
 			if told := strings.Contains(said, errSignerReadsNoConfirm.Error()); told != tc.readsNone {
 				t.Errorf("the runs said that the signer reads no confirmation %t, want %t: %q", told, tc.readsNone, said)
 			}
-			if last := tc.steps[len(tc.steps)-1].stop; (last == join.SigninEndRunEnded || last == join.SigninEndRefused) && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
-				t.Errorf("the run's end says %q, want the way back by tilism key revoke desktop", w.stderr.String())
+			if last := tc.steps[len(tc.steps)-1].stop; (last == join.SigninEndRunEnded || last == join.SigninEndRefused) && !strings.Contains(w.stderr.String(), "tlmaccess key revoke desktop") {
+				t.Errorf("the run's end says %q, want the way back by tlmaccess key revoke desktop", w.stderr.String())
 			}
 		})
 	}
@@ -466,8 +466,8 @@ func TestASignerThatReadsTheConfirmationGivesTheCodeAndHoldsAnAnchorUntilTheHead
 			case (anchor != "") != tc.anchor:
 				t.Fatalf("the signer holds the anchor %q, want one held %t", anchor, tc.anchor)
 			}
-			if tc.stop == join.SigninEndRefused && !strings.Contains(w.stderr.String(), "tilism key revoke desktop") {
-				t.Errorf("the end says %q, want the way back by tilism key revoke desktop", w.stderr.String())
+			if tc.stop == join.SigninEndRefused && !strings.Contains(w.stderr.String(), "tlmaccess key revoke desktop") {
+				t.Errorf("the end says %q, want the way back by tlmaccess key revoke desktop", w.stderr.String())
 			}
 		})
 	}

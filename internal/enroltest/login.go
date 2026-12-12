@@ -9,12 +9,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
 )
 
-// NewOwnerLogin leaves in the owner state directory what `tilism login` leaves, so that the ssh config of [sshconfig.Write]
+// NewOwnerLogin leaves in the owner state directory what `tlmaccess login` leaves, so that the ssh config of [sshconfig.Write]
 // logs in with it, and returns the CA's public key. state must be short enough for a unix socket's path.
 func NewOwnerLogin(t *testing.T, state, principal string) ssh.PublicKey {
 	t.Helper()

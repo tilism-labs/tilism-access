@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 func regainsByRetire(t *testing.T, doc []byte) map[string]string {
@@ -53,7 +53,7 @@ func TestKeyReviewJSONRegainsMatchTheExampleOfJSONMd(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := regainsByRetire(t, printed.Bytes())
-	examples := jsondoctest.Examples(t, "`tilism key review --json [--offer HASH [--retire ID | --retire all]...]`")
+	examples := jsondoctest.Examples(t, "`tlmaccess key review --json [--offer HASH [--retire ID | --retire all]...]`")
 	if len(examples) != 1 {
 		t.Fatalf("the section holds %d json examples, want 1", len(examples))
 	}

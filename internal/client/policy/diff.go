@@ -14,10 +14,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Change is 1 line of the decoded difference between the head and the next policy, where Gone says what the head had and
@@ -43,7 +43,7 @@ func (c Change) String() string {
 var ErrUndescribed = errors.New("this policy changes a field that this version of Tilism Access can't show you, so update Tilism Access and run publish again")
 
 // ErrTenantChanged is [Diff]'s refusal of a next policy of another tenant than the head's. No line shows a tenant, so a
-// difference is not a change that a newer tilism could show.
+// difference is not a change that a newer tlmaccess could show.
 var ErrTenantChanged = errors.New("this policy's tenant differs from this device's account, so it can't be published from here")
 
 // Verbatim quotes the whole value, so the owner sees all of what they sign and [strconv.Quote] keeps control characters off

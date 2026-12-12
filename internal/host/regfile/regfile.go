@@ -9,7 +9,7 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 type noFollower interface {

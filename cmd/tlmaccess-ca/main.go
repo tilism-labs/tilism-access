@@ -15,10 +15,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/cahost"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/internal/version"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/internal/cahost"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/version"
 )
 
 const (

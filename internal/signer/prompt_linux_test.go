@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/tty/ttytest"
+	"github.com/tilism-labs/tlmaccess/internal/tty/ttytest"
 )
 
 func typeWhenAsked(t *testing.T, master *os.File, prompt, answer string) (shown func() string) {

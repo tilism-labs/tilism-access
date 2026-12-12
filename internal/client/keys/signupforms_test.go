@@ -16,16 +16,16 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
-const signUpFormsHeading = "`tilism init owner --begin --service URL --pin PIN --console ORIGIN --json` and `tilism init owner --finish --app-code-stdin --json`"
+const signUpFormsHeading = "`tlmaccess init owner --begin --service URL --pin PIN --console ORIGIN --json` and `tlmaccess init owner --finish --app-code-stdin --json`"
 
 const exampleChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
@@ -341,7 +341,7 @@ func TestTheExistingAccountExampleIsAFinishsDocument(t *testing.T) {
 		t.Fatal(r.err)
 	}
 	r := w.appForm(t, newCode(t)+"\n", finishArgs...)
-	if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[4] || !strings.Contains(r.stderr, "tilism: the account that you signed in with already holds") {
+	if !errors.Is(r.err, machine.ErrSetupWaiting) || r.out != examples[4] || !strings.Contains(r.stderr, "tlmaccess: the account that you signed in with already holds") {
 		t.Errorf("= %v, stdout %q and stderr %q; want exit 3 with the example and the stop's line", r.err, r.out, r.stderr)
 	}
 }

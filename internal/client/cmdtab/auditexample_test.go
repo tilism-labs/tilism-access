@@ -3,12 +3,12 @@ package cmdtab
 import (
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/audit"
-	"github.com/tilism-labs/tilism-access/internal/client/audit/audittest"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit/audittest"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive/archivetest"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (

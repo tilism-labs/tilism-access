@@ -66,7 +66,7 @@ func removeDirIfThere(dir string) error {
 	}
 	switch err := removeTree(dir); {
 	case errors.Is(err, syscall.EROFS):
-		return fmt.Errorf("cahost: %w: this run can't write %s, so run `tilism ca uninstall SERVER` from the owner's device, which removes it as root", err, dir)
+		return fmt.Errorf("cahost: %w: this run can't write %s, so run `tlmaccess ca uninstall SERVER` from the owner's device, which removes it as root", err, dir)
 	case err != nil:
 		return fmt.Errorf("cahost: %w", err)
 	}

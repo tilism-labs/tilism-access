@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestTheOwnersRecordIsWrittenOnlyWithTheVersionsArchived(t *testing.T) {

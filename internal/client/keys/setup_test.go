@@ -18,14 +18,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 func onPath(t *testing.T, name string) string {
@@ -317,7 +317,7 @@ func TestRecoveryStepRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.leaveRecoveryFile(t, recoveryLabels[0], handle, w.soft.PublicKey())
-		}, "is not one that tilism init --recover reads: recoverykey: the public file", true, nil, false},
+		}, "is not one that tlmaccess init --recover reads: recoverykey: the public file", true, nil, false},
 		{"a recovery key that is the same key as the first, which a policy holds once", "3\nlaptop\n" + pressEnter, func(w *world) {
 			w.typed = []string{"a good passphrase", "a good passphrase"}
 			w.recovery = w.soft
@@ -384,7 +384,7 @@ func TestOwnerSetupOverAPublishedState(t *testing.T) {
 				run = func(t *testing.T) error { return w.initAppKey(t, "mac", helperPubFile(t)) }
 			}
 			err := run(t)
-			if !errors.Is(err, tc.want) || (tc.want != nil && !strings.Contains(err.Error(), "Run tilism init --recover again")) {
+			if !errors.Is(err, tc.want) || (tc.want != nil && !strings.Contains(err.Error(), "Run tlmaccess init --recover again")) {
 				t.Fatalf("init owner = %v, want %v", err, tc.want)
 			}
 			if s := w.ownerState(t); !reflect.DeepEqual(s.Keys, before.Keys) || len(w.keygens) != 0 {

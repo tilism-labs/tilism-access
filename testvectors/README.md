@@ -5,7 +5,7 @@ One corpus of signed inputs, with the verdict every implementation must reach on
 implementation.
 
 The corpus so far is the `sshsig` family, which covers SSHSIG signatures, the `bundle` and `policydoc` families, which
-cover the signed documents, the `signer` family, which covers the requests that `tilism` sends a signing helper, and
+cover the signed documents, the `signer` family, which covers the requests that `tlmaccess` sends a signing helper, and
 `strings`, which holds the escape and fill cases of the sentences that a client shows, and the `recoverykey` family, which
 covers the software recovery key file, the `pairing` family, which holds the worked examples of `spec/pairing.md`, and
 the `push` family, which holds the framing and envelope checks of `spec/push.md`, the `auditlog` family, which holds the
@@ -59,7 +59,7 @@ reads or renders them.
   `revocation/<id>/`. "The revocation family" below gives its fields.
 - `describe/` holds the approval goldens, 1 JSON file per call of the apps' approval helper, which `vectors.go` does not
   load. "The approval goldens" below gives their fields.
-- `vectors.go` is the Go loader, package `github.com/tilism-labs/tilism-access/testvectors`, which embeds the corpus. A case id is unique
+- `vectors.go` is the Go loader, package `github.com/tilism-labs/tlmaccess/testvectors`, which embeds the corpus. A case id is unique
   in its family, and every family but `strings`, whose cases have no id, loads through 1 reader that refuses 2 cases
   with 1 id.
 
@@ -193,7 +193,7 @@ keeps the cases that the approval helper's test runs against its escape and fill
 `strings/escapes.json` holds an `escapes` list. A case of the escape alone has `input`, the hex of the bytes, and
 `want`, the escaped text. A case of a fill has `id`, a template of `pkg/texts/strings.json`, `values`, which maps each
 slot to the hex of its value, and `want`, the filled text. Hex keeps a byte from hiding behind a JSON escape.
-`cmd/tilism/internal/helper`'s `escapes_test.go` reads them.
+`cmd/tlmaccess/internal/helper`'s `escapes_test.go` reads them.
 
 ## The signer family
 
@@ -577,7 +577,7 @@ signature that the call asked the app for with the verdict each got, the `answer
 Every answer is fixed in its file unless a `spec` field says otherwise. The files whose `test` is `describe fuzz finding` are inputs
 that a differential fuzz found, with the answer that the spec gives.
 
-`cmd/tilism/internal/helper`'s golden test runs each request through the Go helper and replays the second checks. An
+`cmd/tlmaccess/internal/helper`'s golden test runs each request through the Go helper and replays the second checks. An
 accept must match in full, where `false`, an empty value and an absent one are the same. A refusal must match up to its
 first `: `, which is the part that `spec/signer.md`'s "Answers" table fixes, because the reason after it is each
 implementation's own words.

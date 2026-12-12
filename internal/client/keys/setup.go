@@ -16,13 +16,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 func (a Admin) errNoTerminal() error {
@@ -43,11 +43,11 @@ const keyQuestion = "How will this device hold your owner key?\n" +
 
 const keysDir = "keys"
 
-// OwnerSetup is the owner part of `tilism init`: the key step makes the device's first admin key and its read key, and the recovery step makes the 2
+// OwnerSetup is the owner part of `tlmaccess init`: the key step makes the device's first admin key and its read key, and the recovery step makes the 2
 // recovery keys ([recoveryLabels]). A key enters state.json only after a key check verified it, and the caller holds the mode lock. A stopped recovery is
 // refused with [errRecoveryUnfinished], and a call into the app that is not one of its sign-up forms with [errCallSetup].
 func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
-	a.command = "tilism init owner"
+	a.command = "tlmaccess init owner"
 	if in.Owner.App && !signer.InProcess(ctx) {
 		return errAppKeysOutsideCall
 	}
@@ -131,7 +131,7 @@ func (a Admin) OwnerSetup(ctx context.Context, in machine.SetupInput) error {
 }
 
 // errRecoveryUnfinished refuses a published state whose setup is not done, which a recovery that stopped part way leaves. Only
-// `tilism init --recover` finishes it, because the rest of a recovery revokes the lost device and publishes this device's read
+// `tlmaccess init --recover` finishes it, because the rest of a recovery revokes the lost device and publishes this device's read
 // key.
 var errRecoveryUnfinished = errors.New("a recovery of this account stopped part way on this device, and init owner does not finish one. Run " +
 	recoverCommand + " again with the same flags")
@@ -142,7 +142,7 @@ func (s State) ownFirstHead() bool {
 	return s.Head != nil && s.Head.Version == 1 && !s.ReadKeyStaged && len(s.RecoveryLost) == 0
 }
 
-// offerInclude offers to put tilism's Include line at the top of ~/.ssh/config once an owner setup is done. It makes no
+// offerInclude offers to put tlmaccess's Include line at the top of ~/.ssh/config once an owner setup is done. It makes no
 // offer with --json, because stdout then holds the app's document, and the setup stays done whatever the offer does.
 func (a Admin) offerInclude(ctx context.Context, in machine.SetupInput, input *bufio.Reader) error {
 	if in.JSON || a.SSHHome == nil {
@@ -173,11 +173,11 @@ func (a Admin) waitForToken(dir string) error {
 		return err
 	}
 	a.say(a.Out, "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n%s\n"+
-		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n", flags)
+		"The operator sends back an account token. Then run: tlmaccess init owner --token-file FILE\n", flags)
 	return machine.ErrSetupWaiting
 }
 
-var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE, or tilism init owner in a terminal, first")
+var errNoDeviceKey = errors.New("this device has no owner key yet, and an account is recorded after the key that makes it. Run tlmaccess init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE, or tlmaccess init owner in a terminal, first")
 
 // importAccount records an account that the app confirmed and makes no key, leaving the recovery step for a terminal. It
 // marks the setup done only when [State.SetupWaits] has nothing left, and otherwise stops with [machine.ErrSetupWaiting].
@@ -222,14 +222,14 @@ func (a Admin) printImported(asJSON bool, s State) error {
 
 const ownerKeySaved = "Your owner key %s works, and is saved on this device.\n"
 
-var errOtherKey = errors.New("this device already has an owner key, and it is not this one, so a first key can't be added or replaced. Run tilism key list to see it. Use another state directory (tilism --state DIR) for a second owner key")
+var errOtherKey = errors.New("this device already has an owner key, and it is not this one, so a first key can't be added or replaced. Run tlmaccess key list to see it. Use another state directory (tlmaccess --state DIR) for a second owner key")
 
 // errOtherRecoveryKeys refuses an app's key step on a device whose owner key matches but whose recovery keys do not,
 // because a tenant designates its recovery keys in its first document. The 1 exception is --replace-recovery-keys before an
 // account is recorded ([Admin.replaceRecoveryKeys]).
-var errOtherRecoveryKeys = errors.New("this device already has its owner key with other recovery keys, or with none, and recovery keys can't be added or replaced. Give the recovery key files that this device was set up with, or use another state directory (tilism --state DIR) to set up with these")
+var errOtherRecoveryKeys = errors.New("this device already has its owner key with other recovery keys, or with none, and recovery keys can't be added or replaced. Give the recovery key files that this device was set up with, or use another state directory (tlmaccess --state DIR) to set up with these")
 
-var errOtherReadKey = errors.New("this device already has a read key, and it is not the one that this read signer holds, so a setup never replaces it. Use another state directory (tilism --state DIR) to set up with this helper")
+var errOtherReadKey = errors.New("this device already has a read key, and it is not the one that this read signer holds, so a setup never replaces it. Use another state directory (tlmaccess --state DIR) to set up with this helper")
 
 // deviceKeyStep makes the device's first admin key the exec-signer key of the app's helper, pinned to the --pub key, its
 // read key the key that CMD2 holds, and its recovery keys the app's 2 key files. The 4 are held to be 4 keys
@@ -354,7 +354,7 @@ func FirstPublishNotices(s State) []string {
 	var out []string
 	for _, k := range s.Keys {
 		if k.Kind == kindRecovery && k.Signer.Kind == signer.KindFile {
-			out = append(out, fmt.Sprintf("Move the recovery key's file, %s, to somewhere offline, such as a USB stick that you keep in a safe. Move it and don't copy it, because the only copy online is then gone. tilism key check passes it by from then on. To check it, put the file back and run tilism key check %s.",
+			out = append(out, fmt.Sprintf("Move the recovery key's file, %s, to somewhere offline, such as a USB stick that you keep in a safe. Move it and don't copy it, because the only copy online is then gone. tlmaccess key check passes it by from then on. To check it, put the file back and run tlmaccess key check %s.",
 				k.Signer.Path, k.Label))
 		}
 	}
@@ -414,7 +414,7 @@ func (a Admin) saveFirstKey(ctx context.Context, dir string, store secretstore.S
 	return State{}, errSetupKeyHeld(err)
 }
 
-const terminalJoinCommand = "tilism init --token"
+const terminalJoinCommand = "tlmaccess init --token"
 
 // JoinKeysSaver writes the keys of a device join into the owner state in dir once the invite's label is known.
 type JoinKeysSaver func(ctx context.Context, dir string, key Key) error
@@ -536,7 +536,7 @@ func (a Admin) madeJoinKey(ctx context.Context, in *bufio.Reader, dir, label str
 }
 
 func errSetupKeyHeld(err error) error {
-	return fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tilism --state DIR)", err)
+	return fmt.Errorf("a key of this setup is one of this device's keys already, and a policy holds each key once: %w. Use another state directory (tlmaccess --state DIR)", err)
 }
 
 // sealer makes the device's seal key for the state about to be saved, whose keys it must not be the point of, and returns

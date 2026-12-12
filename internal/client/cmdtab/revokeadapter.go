@@ -3,8 +3,8 @@ package cmdtab
 import (
 	"context"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 func (c *Call) removal() removalEngine {

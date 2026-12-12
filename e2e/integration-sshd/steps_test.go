@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/e2e/drive"
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/e2e/drive"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
 )
 
 // putSyncKey writes sync/key.pub as the sync account, because enroll writes the first applied report only once that key

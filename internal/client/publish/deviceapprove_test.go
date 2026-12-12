@@ -18,18 +18,18 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const deviceLabel = "tablet"
@@ -414,7 +414,7 @@ func TestADeviceRunsRefusalsAdviseTheDeviceCommands(t *testing.T) {
 			w.inv.setState(t, d.id, ownerv1.InviteState_INVITE_STATE_CANCELLED)
 			_, err := a.WaitJoined(t.Context(), w.clock.Now().Add(time.Minute))
 			return err
-		}, says: "by running tilism device approve " + deviceLabel + " --json --cancel in another terminal"},
+		}, says: "by running tlmaccess device approve " + deviceLabel + " --json --cancel in another terminal"},
 		{name: "a reveal for an invite that is no longer joined", call: func(t *testing.T, w *inviteWorld, a *Approval, d deviceInvite) error {
 			opened, err := a.Open(t.Context(), d.stored, w.admitted(t, a, d))
 			if err != nil {
@@ -431,8 +431,8 @@ func TestADeviceRunsRefusalsAdviseTheDeviceCommands(t *testing.T) {
 			w := newInviteWorld(t)
 			d := w.holdDeviceInvite(t, w.followed(t), "", "")
 			err := tc.call(t, w, w.approval(t, d), d)
-			if err == nil || !strings.Contains(err.Error(), "tilism device add "+deviceLabel) || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), "agent") {
-				t.Errorf("the refusal is %v, want advice that names tilism device add %s, %q and no word of the agent's flow", err, deviceLabel, tc.says)
+			if err == nil || !strings.Contains(err.Error(), "tlmaccess device add "+deviceLabel) || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), "agent") {
+				t.Errorf("the refusal is %v, want advice that names tlmaccess device add %s, %q and no word of the agent's flow", err, deviceLabel, tc.says)
 			}
 		})
 	}
@@ -541,7 +541,7 @@ func TestDeviceApproveNamesTheDeviceThatMadeTheInviteAndWhen(t *testing.T) {
 	if got := said.String(); !strings.Contains(got, "Your device "+maker+" made this invite at "+Clock(want.At)) || !strings.HasSuffix(got, "Type the pairing code that the new device shows: ") {
 		t.Errorf("the terminal says %q, want the inviting device and the time before the question", got)
 	}
-	if got, revoke := said.String(), "tilism key revoke "+maker; !strings.Contains(got, revoke) {
+	if got, revoke := said.String(), "tlmaccess key revoke "+maker; !strings.Contains(got, revoke) {
 		t.Errorf("the terminal says %q, want the way to remove the inviting device's key, %q", got, revoke)
 	}
 }

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/approve"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/approve"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const ownerChangeVersion = 1
@@ -93,7 +93,7 @@ func newOwnerApproveDoc(id string, res publish.AppResult, err error) ownerApprov
 	return doc
 }
 
-// denyOwnerChangeHandler is `tilism deny o-… --json`, whose exits are those of [approveOwnerChangeHandler] but the wait.
+// denyOwnerChangeHandler is `tlmaccess deny o-… --json`, whose exits are those of [approveOwnerChangeHandler] but the wait.
 func denyOwnerChangeHandler(ctx context.Context, c *Call) error {
 	return denyOwnerChangeWith(ctx, c, approve.Approver{Admin: c.adminFor()}.DenyOwnerChange)
 }

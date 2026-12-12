@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 // HandlerOptions are the options every server mounts its procedures with; most callers use [Handler]. A caller that

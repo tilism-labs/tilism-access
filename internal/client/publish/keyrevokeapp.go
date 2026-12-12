@@ -18,28 +18,28 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var (
 	// ErrRemovalKeptChange is the `kept-change` stop: this device keeps a signed pair of an earlier change that no publish can
 	// send now, so the removal builds and signs nothing beside it, because the pending file holds 1 change.
-	ErrRemovalKeptChange = errors.New("an earlier change is waiting, and this device keeps its signed pair, which no publish can send now, so nothing was built or signed. Cancel it first with tilism change cancel, and then run this again")
+	ErrRemovalKeptChange = errors.New("an earlier change is waiting, and this device keeps its signed pair, which no publish can send now, so nothing was built or signed. Cancel it first with tlmaccess change cancel, and then run this again")
 	// ErrRemovalService is the `service` stop: the send of an earlier change's pair got no answer, so the helper was not
 	// asked, and the pair stays kept for the rerun.
 	ErrRemovalService = errors.New("the coordination service gave no verdict on the earlier change that this device keeps, so the helper was not asked and nothing was signed. Run this again")
@@ -51,7 +51,7 @@ var (
 )
 
 // Removal is the removal of a lost device from this device, over a state that the caller holds under the owner lock. It
-// prints nothing on Out, because stdout holds the document alone, and each `tilism:` line goes on Err.
+// prints nothing on Out, because stdout holds the document alone, and each `tlmaccess:` line goes on Err.
 type Removal struct {
 	p      Publisher
 	paths  localstate.Paths
@@ -249,7 +249,7 @@ func requestEntriesOf(cr *carry) []*commonv1.Entry {
 }
 
 // agentsPair is the canonical bytes of the agents' pair that the request carries after the carry's pairs, and nil when it
-// carries none. A pair that fails the helper's checks is left out whole with 1 `tilism:` line on Err, because those agents'
+// carries none. A pair that fails the helper's checks is left out whole with 1 `tlmaccess:` line on Err, because those agents'
 // certificates lapse at their own expiry and the removal must go on.
 func (m *Removal) agentsPair(head, next policydoc.Doc, cr *carry) ([]byte, error) {
 	rev, agents := agentsPairOf(head, next, m.p.Admin.Now())
@@ -265,7 +265,7 @@ func (m *Removal) agentsPair(head, next policydoc.Doc, cr *carry) ([]byte, error
 		return nil, err
 	}
 	if why != "" {
-		say(m.p.Admin.Err, "tilism: the drops leave out the record that ends the certificates of the removed keys of %s, because %s, so their certificates end at their own expiry\n", agentCount(agents), why)
+		say(m.p.Admin.Err, "tlmaccess: the drops leave out the record that ends the certificates of the removed keys of %s, because %s, so their certificates end at their own expiry\n", agentCount(agents), why)
 		return nil, nil
 	}
 	cr.agents = agents
@@ -566,11 +566,11 @@ func (m *Removal) withoutHostKeys() error {
 		if drops.Facts, err = keys.StoreFacts(dir, raw); err != nil {
 			return err
 		}
-		what += fmt.Sprintf(". The host key documents of %s weren't re-vouched, so each of those servers needs adding again with tilism host add NAME from a device that can", strings.Join(servers, ", "))
+		what += fmt.Sprintf(". The host key documents of %s weren't re-vouched, so each of those servers needs adding again with tlmaccess host add NAME from a device that can", strings.Join(servers, ", "))
 	}
 	drops.HostKeys, rec.Drops = nil, &drops
 	s.Recovery = &rec
-	say(m.p.Admin.Err, "tilism: the helper signed the removal's pair and declined what comes with it, so the pair is kept without %s\n", what)
+	say(m.p.Admin.Err, "tlmaccess: the helper signed the removal's pair and declined what comes with it, so the pair is kept without %s\n", what)
 	return nil
 }
 

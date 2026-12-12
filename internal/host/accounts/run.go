@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 type Runner interface {
@@ -109,7 +109,7 @@ type Env struct {
 	// tool it found unsafe stops the run.
 	Tools *runner.Tools
 	// KeysDir is the directory of the key files that apply's own sshd drop-in points AuthorizedKeysFile at. A file
-	// there is tilism's, so Apply does not count it as a way into an existing account.
+	// there is tlmaccess's, so Apply does not count it as a way into an existing account.
 	KeysDir string
 }
 
@@ -178,14 +178,14 @@ func (e Env) Gone(ctx context.Context, rec Record) (gone, unread []string, err e
 
 var (
 	ErrNoNologin = errors.New("accounts: the host has no no-login shell for the probe account")
-	// ErrProbeAccount is an existing account of the probe's name that is not the one tilism makes, so that a login as it
+	// ErrProbeAccount is an existing account of the probe's name that is not the one tlmaccess makes, so that a login as it
 	// says nothing about the KRL.
 	ErrProbeAccount = errors.New("accounts: the probe account is not the account Tilism Access makes")
 )
 
 // EnsureProbeAccount makes the account that the login probe logs in as, with no home, the password field "*", a no-login
 // shell and no group but a primary one of its own name. An existing account is adopted only when rec.Created names it
-// and it matches, and an account that tilism did not make is never changed.
+// and it matches, and an account that tlmaccess did not make is never changed.
 func (e Env) EnsureProbeAccount(ctx context.Context, rec Record, before func(Step) error) error {
 	entry, found, err := e.nss().Getent(ctx, "passwd", names.ProbeAccount)
 	if err != nil {
@@ -249,7 +249,7 @@ func (e Env) setProbePassword(ctx context.Context) (bool, error) {
 	return true, e.exec(ctx, a)
 }
 
-// adoptProbeAccount is nil when the passwd entry is the probe account that tilism made, and ErrProbeAccount with the first
+// adoptProbeAccount is nil when the passwd entry is the probe account that tlmaccess made, and ErrProbeAccount with the first
 // difference otherwise. A password field that differs is set again only after the other fields have passed, so that
 // nothing is changed on an account that is refused.
 func (e Env) adoptProbeAccount(ctx context.Context, rec Record, entry, shell string) error {
@@ -305,7 +305,7 @@ func (e Env) probeGroupProblem(ctx context.Context, primary string) (string, err
 }
 
 // wrongPrimaryAdvice is what to remove so that 1 run recovers an account whose primary gid is not the local group's. A
-// group of another name that the account is in is not tilism's to remove.
+// group of another name that the account is in is not tlmaccess's to remove.
 func wrongPrimaryAdvice(localGroup bool) string {
 	if localGroup {
 		return fmt.Sprintf("remove the account %[1]s and the local group %[1]s, and the next run makes both again", names.ProbeAccount)
@@ -313,7 +313,7 @@ func wrongPrimaryAdvice(localGroup bool) string {
 	return fmt.Sprintf("remove only the account %s, and not the group it is in, and the next run makes it again", names.ProbeAccount)
 }
 
-// repairProbePassword sets the password field of the probe account that tilism made, since a crash between adduser and
+// repairProbePassword sets the password field of the probe account that tlmaccess made, since a crash between adduser and
 // chpasswd leaves the "!" that sshd reads as a locked account. Where useradd made it, a field that differs was changed
 // by someone else and is refused with ErrProbeAccount.
 func (e Env) repairProbePassword(ctx context.Context) error {

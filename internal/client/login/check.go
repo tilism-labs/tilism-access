@@ -9,9 +9,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/certshape"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/certshape"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Check accepts cert as the owner's login certificate for key under the verified head d at now, holding it to the rows that

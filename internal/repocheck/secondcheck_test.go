@@ -22,15 +22,15 @@ type fence struct {
 type fenceTable map[string]fence
 
 // fences are the names that let code check a signature without ssh-keygen. Only the iPhone app may do that, so only the
-// code that cmd/tilism's TilismCall reaches may use them.
+// code that cmd/tlmaccess's TilismCall reaches may use them.
 var fences = fenceTable{
-	"sshsig.NewVerifierWithSecondCheck": {pkg: "github.com/tilism-labs/tilism-access/pkg/sshsig", sites: map[string]string{
+	"sshsig.NewVerifierWithSecondCheck": {pkg: "github.com/tilism-labs/tlmaccess/pkg/sshsig", sites: map[string]string{
 		"internal/client/publish/later.go Publisher.verifier": "only under signer.InProcess, whose context only entry.call makes, as signer.WithCallbacks's fence holds",
-		"cmd/tilism/internal/helper/follow.go call.walk":      "the helper's follow, whose 1 caller is TilismHelper, the app's export, with the check that TilismSetVerifier registered",
+		"cmd/tlmaccess/internal/helper/follow.go call.walk":   "the helper's follow, whose 1 caller is TilismHelper, the app's export, with the check that TilismSetVerifier registered",
 		"internal/signer/signertest/cheap.go JudgeVerifier":   "the verifier of tests, in a package that only tests may import (testOnlyPackages)",
 	}},
-	"signer.WithCallbacks": {pkg: "github.com/tilism-labs/tilism-access/internal/signer", sites: map[string]string{
-		"cmd/tilism/call.go entry.call": "the entry of TilismCall, which is the 1 call into the app",
+	"signer.WithCallbacks": {pkg: "github.com/tilism-labs/tlmaccess/internal/signer", sites: map[string]string{
+		"cmd/tlmaccess/call.go entry.call": "the entry of TilismCall, which is the 1 call into the app",
 	}},
 }
 
@@ -70,10 +70,10 @@ func TestTheSecondCheckRuleCatchesWhatItNames(t *testing.T) {
 		src  string
 		want []string
 	}{
-		{"a call", `package p; import "github.com/tilism-labs/tilism-access/pkg/sshsig"; func f() { _, _ = sshsig.NewVerifierWithSecondCheck(nil, nil) }`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in f"}},
-		{"a value under another name", `package p; import s "github.com/tilism-labs/tilism-access/pkg/sshsig"; var f = s.NewVerifierWithSecondCheck`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in package scope"}},
-		{"a dot import", `package p; import . "github.com/tilism-labs/tilism-access/pkg/sshsig"; var _ = Verify`, []string{"x.go:1: dot import of github.com/tilism-labs/tilism-access/pkg/sshsig in package scope"}},
-		{"the ssh-keygen verifier", `package p; import "github.com/tilism-labs/tilism-access/pkg/sshsig"; var f = sshsig.NewOpenSSHVerifier`, nil},
+		{"a call", `package p; import "github.com/tilism-labs/tlmaccess/pkg/sshsig"; func f() { _, _ = sshsig.NewVerifierWithSecondCheck(nil, nil) }`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in f"}},
+		{"a value under another name", `package p; import s "github.com/tilism-labs/tlmaccess/pkg/sshsig"; var f = s.NewVerifierWithSecondCheck`, []string{"x.go:1: sshsig.NewVerifierWithSecondCheck in package scope"}},
+		{"a dot import", `package p; import . "github.com/tilism-labs/tlmaccess/pkg/sshsig"; var _ = Verify`, []string{"x.go:1: dot import of github.com/tilism-labs/tlmaccess/pkg/sshsig in package scope"}},
+		{"the ssh-keygen verifier", `package p; import "github.com/tilism-labs/tlmaccess/pkg/sshsig"; var f = sshsig.NewOpenSSHVerifier`, nil},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestTheSecondCheckRuleCatchesWhatItNames(t *testing.T) {
 
 func TestOnlyTheArchiveExportsPathChecksASignatureWithoutSSHKeygen(t *testing.T) {
 	checkFences(t, fences, func(u processUse, site string) string {
-		return fmt.Sprintf("%s: spec/sshsig.md, \"The second check\", lets only the iPhone app check a signature without ssh-keygen, so only the code that cmd/tilism's TilismCall reaches uses %s. Check with sshsig.NewOpenSSHVerifier, or add %q to the fence's sites with the reason that only a call reaches it", u, u.Name, site)
+		return fmt.Sprintf("%s: spec/sshsig.md, \"The second check\", lets only the iPhone app check a signature without ssh-keygen, so only the code that cmd/tlmaccess's TilismCall reaches uses %s. Check with sshsig.NewOpenSSHVerifier, or add %q to the fence's sites with the reason that only a call reaches it", u, u.Name, site)
 	})
 }
 

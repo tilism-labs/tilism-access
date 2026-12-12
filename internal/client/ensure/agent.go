@@ -15,20 +15,20 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/routinecert"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/routinecert"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -46,7 +46,7 @@ const (
 	renewAfterNum, renewAfterDen = 2, 3
 )
 
-const msgAgentNotSetUp = "ensure can't renew the agent's certificate, because this machine's agent isn't set up. Run tilism init agent."
+const msgAgentNotSetUp = "ensure can't renew the agent's certificate, because this machine's agent isn't set up. Run tlmaccess init agent."
 
 // AgentInput is what [RunAgent] works on. Every field is required but Quiet, Terminal and ByHand, which are false when not set.
 type AgentInput struct {
@@ -65,7 +65,7 @@ type AgentInput struct {
 	Follow func(ctx context.Context, key *keys.AgentKey) (head policydoc.Doc, name string, err error)
 	// Budget is how long the wait for the lock, the follow and the asks may take together. [AgentBudget] is the value to use.
 	Budget time.Duration
-	// Exe is the tilism binary that the rewritten ssh config runs as `ensure`, or "" for the running one.
+	// Exe is the tlmaccess binary that the rewritten ssh config runs as `ensure`, or "" for the running one.
 	Exe string
 }
 
@@ -108,7 +108,7 @@ func (r *agentRun) run(ctx context.Context) error {
 	lock, err := localstate.WaitEnsure(ctx, r.in.Dir, lockPoll)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return r.cannotRun(fmt.Sprintf("another tilism command held %s for the whole %s that ensure waits, so the agent's certificate was not renewed. Try again when it ends", localstate.EnsureLockFile, r.in.Budget), true)
+		return r.cannotRun(fmt.Sprintf("another tlmaccess command held %s for the whole %s that ensure waits, so the agent's certificate was not renewed. Try again when it ends", localstate.EnsureLockFile, r.in.Budget), true)
 	case err != nil:
 		return r.cannotRun(plainf("ensure could not take %s, so the agent's certificate was not renewed: %s", localstate.EnsureLockFile, err), true)
 	}
@@ -394,13 +394,13 @@ func standingMessage(err error) (string, bool) {
 }
 
 // sendMessage is what a failure of the ask says for the alias. The hosted CA's `Released` is told with its way out when the head
-// names the hosted CA, because only the owner's `tilism ca managed` makes it hold the head again.
+// names the hosted CA, because only the owner's `tlmaccess ca managed` makes it hold the head again.
 func (r *agentRun) sendMessage(head policydoc.Doc, alias string, err error) string {
 	switch msg, standing := standingMessage(err); {
 	case standing:
 		return msg
 	case errors.Is(err, coordinator.ErrCAReleased) && head.CAHost.Name == names.HostedCAHost:
-		return plainf("the hosted CA of Tilism Access refused the certificate for %s, because it does not hold your owner's current policy. Ask your owner to run tilism ca managed.", alias)
+		return plainf("the hosted CA of Tilism Access refused the certificate for %s, because it does not hold your owner's current policy. Ask your owner to run tlmaccess ca managed.", alias)
 	case errors.Is(err, coordinator.ErrCARefused):
 		var remote *connect.Error
 		if errors.As(err, &remote) {

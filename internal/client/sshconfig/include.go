@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 const (
@@ -27,7 +27,7 @@ func IncludeLines(path string) [2]string {
 }
 
 // Present reports whether the first line of the ssh config in raw that is not blank or a comment is an Include of path, the only
-// place that puts tilism's blocks ahead of every option the owner set. A line that ssh would refuse ends the search with false.
+// place that puts tlmaccess's blocks ahead of every option the owner set. A line that ssh would refuse ends the search with false.
 func Present(raw []byte, home, path string) bool {
 	want := localstate.Resolved(path)
 	for rest := string(raw); rest != ""; {

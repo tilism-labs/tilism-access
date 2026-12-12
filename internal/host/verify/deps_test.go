@@ -3,7 +3,7 @@ package verify
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/nonettest"
+	"github.com/tilism-labs/tlmaccess/internal/nonettest"
 )
 
 // The package is imported by root-run tlmaccess-apply, whose dependency guard bans every network client package.

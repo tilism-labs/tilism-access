@@ -9,28 +9,28 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // Account is the tenant that an account token names and the coordination service that holds it, in the 1 spelling that
 // [AccountOf] makes. Compare accounts with ==, and never the text they were written as.
 type Account struct{ Tenant, URL, Pin string }
 
-const askOperator = "Ask your operator for the account token, and then run tilism init owner --token-file FILE"
+const askOperator = "Ask your operator for the account token, and then run tlmaccess init owner --token-file FILE"
 
-// errBadToken is what `tilism init owner --token-file` says of a token that is not an account's. It never repeats the token.
+// errBadToken is what `tlmaccess init owner --token-file` says of a token that is not an account's. It never repeats the token.
 var errBadToken = errors.New("that is not an account token. It is 3 words, the tenant, the coordination service's URL and its pin, and a 4th, the console's URL, when your operator serves a console. " + askOperator)
 
 // errBadConsole is a token whose 4th word is no console origin. It repeats no word of the token.
 var errBadConsole = fmt.Errorf("that is not an account token. Its 4th word, the console's URL, is not a service URL in its 1 spelling of at most %d bytes. %s", policydoc.MaxConsoleURL, askOperator)
 
-var errAccountSet = errors.New("this device already belongs to an account, and a token can't change that. Use another state directory (tilism --state DIR) for a second account")
+var errAccountSet = errors.New("this device already belongs to an account, and a token can't change that. Use another state directory (tlmaccess --state DIR) for a second account")
 
-var ErrNoAccount = errors.New("this device has no account. Run tilism init owner --token-file FILE with the token from the page that made your account")
+var ErrNoAccount = errors.New("this device has no account. Run tlmaccess init owner --token-file FILE with the token from the page that made your account")
 
 // accountToken is what a new-account token carries. Its console is the origin of the tenant's console, or "", and is no part
 // of the account, so accounts are compared without it.
@@ -201,7 +201,7 @@ func (a Admin) Confirm(in *bufio.Reader, prompt string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
-var errAnchorNoRecoveryKey = errors.New("this device holds no recovery key yet, and a coordinator makes no account whose anchor names none, so there are no flags to give your operator. Run tilism init owner in a terminal to make your 2 recovery keys")
+var errAnchorNoRecoveryKey = errors.New("this device holds no recovery key yet, and a coordinator makes no account whose anchor names none, so there are no flags to give your operator. Run tlmaccess init owner in a terminal to make your 2 recovery keys")
 
 // FirstThreshold is the threshold of an account's first policy. The first document needs the anchor's whole threshold,
 // and the device that makes the account holds only its own keys, so it is 1.
@@ -226,7 +226,7 @@ func AnchorFlags(s State) (string, error) {
 	case errors.Is(err, errAnchorNoRecoveryKey):
 		return "", err
 	case err != nil:
-		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. %s", err, machine.SetUpAgain("to run tilism init owner and make new keys"))
+		return "", fmt.Errorf("the anchor of this device's keys is one that a coordinator refuses, so there are no flags to give your operator: %w. %s", err, machine.SetUpAgain("to run tlmaccess init owner and make new keys"))
 	}
 	flags = append(flags, recovery...)
 	flags = append(flags, "--anchor-read-key "+canon.ShellWord(s.ReadKey), fmt.Sprintf("--anchor-threshold %d", FirstThreshold))
@@ -304,7 +304,7 @@ func (s State) changesConsole(tok accountToken) bool {
 	return s.Tenant != "" && !s.Published && (Account{s.Tenant, s.CoordinatorURL, s.CoordinatorPin}) == tok.Account && s.ConsoleURL != tok.Console
 }
 
-var errConsoleSet = errors.New("this device recorded this account with another console than this token's, or with none, and a token can't change that before the first publish. Use the token that you used first, or use another state directory (tilism --state DIR)")
+var errConsoleSet = errors.New("this device recorded this account with another console than this token's, or with none, and a token can't change that before the first publish. Use the token that you used first, or use another state directory (tlmaccess --state DIR)")
 
 // RecordJoinAccount records a, the account of a device token, as the account of a device that joins it. It never sets
 // [State.NewAccount], because a device that joins signs no first policy, and the caller holds the owner lock.

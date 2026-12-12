@@ -1,4 +1,4 @@
-// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tilism reaches
+// Package testvectors holds the corpus every implementation tests against: signed inputs with the verdict tlmaccess reaches
 // on each, and the verdict that ssh-keygen -Y verify reached on each pinned OpenSSH version. The corpus is embedded, so a
 // test that loads it needs no path, no container and no network.
 package testvectors
@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // The private halves of keys/ are not embedded; a test never needs one.
@@ -40,12 +40,12 @@ type Entry struct {
 	// PublicKey is the key line, without a comment, that a reader must get from a key file that it accepts. Only the
 	// accept cases of the recoverykey family have it.
 	PublicKey string `bundle:"public_key,omitempty"`
-	// Reason is the name of the Go sentinel error that tilism refuses with, without its Err prefix. It is set only for
+	// Reason is the name of the Go sentinel error that tlmaccess refuses with, without its Err prefix. It is set only for
 	// a refusal.
 	Reason string `bundle:"reason,omitempty"`
 	// Source is ssh-keygen when a version of it made the case, and authored when the generator built the bytes.
 	Source string `bundle:"source"`
-	// Want is accept or refuse: tilism's verdict, which is stricter than OpenSSH's in a few places.
+	// Want is accept or refuse: tlmaccess's verdict, which is stricter than OpenSSH's in a few places.
 	Want string `bundle:"want"`
 }
 

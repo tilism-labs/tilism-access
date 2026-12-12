@@ -14,7 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // MaxFileBytes is the largest policy.yaml, 1 MiB, checked before the YAML parser reads a byte.
@@ -47,13 +47,13 @@ var hints = map[string]string{
 	"file.tenant":              `the tenant comes from the owner state`,
 	"file.version":             `the version and the previous hash come from the published head`,
 	"file.previous":            `the version and the previous hash come from the published head`,
-	"file.expires":             `the expiry comes from "tilism publish --policy-life"`,
-	"file.admin_keys":          `admin keys come from "tilism key add"`,
-	"file.admin_threshold":     `the threshold comes from "tilism key require"`,
+	"file.expires":             `the expiry comes from "tlmaccess publish --policy-life"`,
+	"file.admin_keys":          `admin keys come from "tlmaccess key add"`,
+	"file.admin_threshold":     `the threshold comes from "tlmaccess key require"`,
 	"file.read_keys":           `read keys come from the owner state, 1 for each device`,
-	"file.routine_ca":          `the CA comes from "tilism ca host" or "tilism ca managed"`,
-	"file.routine_ca_operator": `the CA comes from "tilism ca host" or "tilism ca managed"`,
-	"file.ca_host":             `the CA comes from "tilism ca host" or "tilism ca managed"`,
+	"file.routine_ca":          `the CA comes from "tlmaccess ca host" or "tlmaccess ca managed"`,
+	"file.routine_ca_operator": `the CA comes from "tlmaccess ca host" or "tlmaccess ca managed"`,
+	"file.ca_host":             `the CA comes from "tlmaccess ca host" or "tlmaccess ca managed"`,
 	"file.narrowing_key":       `the coordinator's keys come from the coordinator, and you approve them in the publish diff`,
 	"file.sync_keys":           `the coordinator's keys come from the coordinator, and you approve them in the publish diff`,
 	"file.services":            `the service pins come from the owner state`,

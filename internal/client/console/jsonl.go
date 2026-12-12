@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // Every line is at most maxLine bytes, its newline included, and a run's whole stdout at most maxOutput. Every line before the
@@ -100,7 +100,7 @@ type (
 	}
 )
 
-// Lines is the [Prompter] of `tilism console --json`: it writes each question as 1 JSON line on out, takes each answer as
+// Lines is the [Prompter] of `tlmaccess console --json`: it writes each question as 1 JSON line on out, takes each answer as
 // 1 line of answers, and never shows a code. Now is the clock of `expires_in_seconds`.
 type Lines struct {
 	answers *Answers

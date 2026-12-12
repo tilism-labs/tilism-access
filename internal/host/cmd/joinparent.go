@@ -10,7 +10,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 // errJoinCodeOutOnTerminal is a confined join with both a terminal and --code-out. Its child runs on a pseudo-terminal of

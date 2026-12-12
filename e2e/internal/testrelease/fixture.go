@@ -19,7 +19,7 @@ const (
 	keysDir    = "keys"
 	releaseID  = "release"
 	otherID    = "other"
-	TilismFile = "tilism"
+	TilismFile = "tlmaccess"
 )
 
 // Fixture is what a host test finds beside its binary: 2 releases that differ in bytes, both signed by Release and

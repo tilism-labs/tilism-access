@@ -19,18 +19,18 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const newDevice = "desktop"
@@ -156,7 +156,7 @@ func TestDeviceAddRefusesBeforeItSigns(t *testing.T) {
 			w.helper.set(t, signertest.SealPubEnv, sealKeyNamed(t, "moved"))
 			return w
 		}},
-		{name: "an open invite under the label", want: "tilism device approve " + newDevice, prepare: func(t *testing.T) *inviteWorld {
+		{name: "an open invite under the label", want: "tlmaccess device approve " + newDevice, prepare: func(t *testing.T) *inviteWorld {
 			w := inviteWorldOn(t, sealedWorld(t))
 			w.inv.hold(strings.Repeat("ab", 16), newDevice, ownerv1.InviteState_INVITE_STATE_OPEN, w.clock.Now())
 			return w
@@ -285,7 +285,7 @@ func TestARefusedInviteLetsANewFileInviteAtOnce(t *testing.T) {
 	if err != nil || res.End != DeviceEndRefused || res.Waiting != "" || !errors.Is(res.Refusal, errInviteRefused) {
 		t.Fatalf("the refused run returned %+v, %v, want the end %q with the service's refusal", res, err, DeviceEndRefused)
 	}
-	if want := "then tilism device add again"; !strings.Contains(res.Refusal.Error(), want) {
+	if want := "then tlmaccess device add again"; !strings.Contains(res.Refusal.Error(), want) {
 		t.Errorf("the refusal says %q, want the device's command %q", res.Refusal, want)
 	}
 	again, err := w.addDevice(t, DeviceArgs{Label: newDevice, File: file})
@@ -1090,7 +1090,7 @@ func TestAnEndThatAddsNoDeviceDropsOnlyThePublishThatItRecorded(t *testing.T) {
 			if tc.end != "" && !tc.kept {
 				_ = w.publish(t)
 				if got := adminLine(w.headDoc(t), newDevice); got != "" {
-					t.Errorf("after tilism publish the head gives %s the admin key %q, want none", newDevice, got)
+					t.Errorf("after tlmaccess publish the head gives %s the admin key %q, want none", newDevice, got)
 				}
 			}
 		})

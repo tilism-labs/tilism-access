@@ -5,15 +5,15 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // withheld reads what the host of server still gives that the owner removed in target. Nothing is read unless the report is
@@ -38,7 +38,7 @@ func (r servedReader) withheld(ctx context.Context, server string, target served
 	return enrol.Withheld(report, removed)
 }
 
-// Withheld is [servedReader.withheld] for `tilism host push`, where sent is the held document that the push sent last, or nil when none is held for
+// Withheld is [servedReader.withheld] for `tlmaccess host push`, where sent is the held document that the push sent last, or nil when none is held for
 // server. It reads the stored head under a short hold of the locks ([keys.Admin.TakeSnapshot]) and compares with no lock held. Any step that fails is 1
 // [enrol.WithheldUnknown] that says why.
 func (p Publisher) Withheld(ctx context.Context, server string, report hostreport.AppliedReport, sent *held.Document) []enrol.Finding {

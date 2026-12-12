@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/console"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/console"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const consoleSite = "https://console.example.com"
@@ -84,12 +84,12 @@ func TestConsoleExitsByItsEnd(t *testing.T) {
 		wantStderr string
 	}{
 		{"done", []string{"--json"}, endsWith(false, nil), ExitDone, 1, `"stage":"done"`, ""},
-		{"a stop", []string{"--json"}, endsWith(false, console.ErrTimeout), ExitFailed, 1, `"stop":"timeout"`, "tilism: console: no browser"},
-		{"a busy lock before any line", []string{"--json"}, endsWith(false, busy), ExitBusy, 1, "", "tilism: "},
-		{"a locked read key before any line", []string{"--json"}, endsWith(false, keys.ErrReadKeyLocked), ExitLocked, 1, "", "tilism: "},
-		{"a busy lock after a line", []string{"--json"}, endsWith(true, busy), ExitFailed, 1, `"stop":"other"`, "tilism: "},
-		{"a path outside its grammar", []string{"--json", "--path", "//elsewhere.example.com"}, endsWith(false, nil), ExitUsage, 0, "", "tilism: console: the page"},
-		{"an argument", []string{"servers"}, endsWith(false, nil), ExitUsage, 0, "", "tilism: console takes no arguments"},
+		{"a stop", []string{"--json"}, endsWith(false, console.ErrTimeout), ExitFailed, 1, `"stop":"timeout"`, "tlmaccess: console: no browser"},
+		{"a busy lock before any line", []string{"--json"}, endsWith(false, busy), ExitBusy, 1, "", "tlmaccess: "},
+		{"a locked read key before any line", []string{"--json"}, endsWith(false, keys.ErrReadKeyLocked), ExitLocked, 1, "", "tlmaccess: "},
+		{"a busy lock after a line", []string{"--json"}, endsWith(true, busy), ExitFailed, 1, `"stop":"other"`, "tlmaccess: "},
+		{"a path outside its grammar", []string{"--json", "--path", "//elsewhere.example.com"}, endsWith(false, nil), ExitUsage, 0, "", "tlmaccess: console: the page"},
+		{"an argument", []string{"servers"}, endsWith(false, nil), ExitUsage, 0, "", "tlmaccess: console takes no arguments"},
 		{"the terminal's form", nil, endsWith(false, nil), ExitDone, 1, "Signed in to the Console at " + consoleSite + ".", ""},
 	}
 	for _, tt := range tests {
@@ -154,7 +154,7 @@ func lastOf(s string) string {
 	return lines[len(lines)-1]
 }
 
-const consoleMoveHeading = "`tilism console move URL --json [--recovery LABEL] [--recovery-key FILE] [--recovery-passphrase-file PATH] [--confirm-move HASH]`"
+const consoleMoveHeading = "`tlmaccess console move URL --json [--recovery LABEL] [--recovery-key FILE] [--recovery-passphrase-file PATH] [--confirm-move HASH]`"
 
 const spareLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJWEDTLDPBpZc8FO8vpSLSvl8BoK4CxXlSKJ5zH2k+Z1"
 

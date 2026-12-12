@@ -13,20 +13,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // DefaultHoldWait is how long a hold waits for another command that holds the owner lock. The run's code lives 60
 // seconds, so a short wait keeps a poll from ending the run.
 const DefaultHoldWait = 10 * time.Second
 
-var errNoPolicy = errors.New("signin: this device follows no published policy, so it has no key that your account trusts to change its sign-in methods. Run tilism publish first")
+var errNoPolicy = errors.New("signin: this device follows no published policy, so it has no key that your account trusts to change its sign-in methods. Run tlmaccess publish first")
 
 // Sender is what [Apply] sends a change under: the account and the read key's call token. The call token carries the
 // change because the document is what counts.

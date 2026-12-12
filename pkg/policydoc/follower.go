@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
 )
 
 // MaxWalk is the most versions that 1 call of [Follower.Advance] verifies, so a reader that is far behind does not hold

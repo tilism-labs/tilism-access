@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/notify"
+	"github.com/tilism-labs/tlmaccess/internal/client/notify"
 )
 
-// notificationsRegisterHandler is `tilism notifications register`. A flag that is missing or spelt wrong is a usage error before
+// notificationsRegisterHandler is `tlmaccess notifications register`. A flag that is missing or spelt wrong is a usage error before
 // any state is read.
 func notificationsRegisterHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("notifications register takes no arguments. Run tilism help notifications register for its form")}
+		return &ExitError{ExitUsage, errors.New("notifications register takes no arguments. Run tlmaccess help notifications register for its form")}
 	}
 	r, err := notify.ParseRegistration(flagValue(c, "apns-token"), flagValue(c, "environment"))
 	if err != nil {
@@ -22,7 +22,7 @@ func notificationsRegisterHandler(ctx context.Context, c *Call) error {
 
 func notificationsUnregisterHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("notifications unregister takes no arguments. Run tilism help notifications unregister for its form")}
+		return &ExitError{ExitUsage, errors.New("notifications unregister takes no arguments. Run tlmaccess help notifications unregister for its form")}
 	}
 	return notifyExit(notify.Notifier{Admin: c.adminFor(), JSON: c.Has("json")}.Unregister(ctx))
 }

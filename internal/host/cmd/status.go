@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegateconf"
-	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegateconf"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegatekey"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 var errNoReport = errors.New(hostanswer.NoReport)
@@ -102,7 +102,7 @@ func noteDelegateConfig(ctx context.Context, e Env) error {
 		return err
 	}
 	if errors.Is(loadErr, fs.ErrNotExist) {
-		note(e, "%s is missing on %s, so %s signs no agent certificates. Run tilism host add %s to write it.", delegateconf.Name, en.Server, en.Server, en.Server)
+		note(e, "%s is missing on %s, so %s signs no agent certificates. Run tlmaccess host add %s to write it.", delegateconf.Name, en.Server, en.Server, en.Server)
 	} else {
 		note(e, "%s on %s cannot be used (%v), so %s signs no agent certificates.", delegateconf.Name, en.Server, loadErr, en.Server)
 	}

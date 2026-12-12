@@ -14,7 +14,7 @@ The audience of a document is the audience of `readauth.md`: the tenant, the URL
 
 ## The console sign-in token
 
-A device of the owner, such as `tilism console` or the Mac app, signs a token with an admin key, and the browser that asked for it presents it to the coordinator. The token carries a challenge that the coordinator gave that browser, so a token works in that browser only, once, and only for 300 seconds after the challenge was made. It also names the console origin that the device opened, so a token made through any other origin is refused.
+A device of the owner, such as `tlmaccess console` or the Mac app, signs a token with an admin key, and the browser that asked for it presents it to the coordinator. The token carries a challenge that the coordinator gave that browser, so a token works in that browser only, once, and only for 300 seconds after the challenge was made. It also names the console origin that the device opened, so a token made through any other origin is refused.
 
 ### How it travels
 

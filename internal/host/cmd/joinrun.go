@@ -10,8 +10,8 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
 )
 
 // runEnrolment is the host's enrolment, or the enrolment of its pending join with that join, read under the state lock taken

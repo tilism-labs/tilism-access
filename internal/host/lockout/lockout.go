@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var (
@@ -28,7 +28,7 @@ var (
 	ErrRefused = errors.New("lockout: sshd refuses an account that the generation gives a way in")
 	// ErrTrapped is an account that sshd lets in whose logins end at once, reach no shell or need more than its key.
 	ErrTrapped = errors.New("lockout: the logins of an account that the generation gives a way in cannot reach it")
-	// ErrOverridden is a setting of tilism's drop-in that another line of sshd's configuration wins over, so that sshd
+	// ErrOverridden is a setting of tlmaccess's drop-in that another line of sshd's configuration wins over, so that sshd
 	// does not read the generation's key files, its KRL or its host certificate for the account, or a HostKeyAlgorithms
 	// that keeps sshd from offering the host certificate that it reads.
 	ErrOverridden = errors.New("lockout: another line of sshd's configuration wins over Tilism Access's drop-in")

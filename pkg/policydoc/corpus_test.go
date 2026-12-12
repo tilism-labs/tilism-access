@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/testvectors"
-	"github.com/tilism-labs/tilism-access/testvectors/vectest"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/testvectors"
+	"github.com/tilism-labs/tlmaccess/testvectors/vectest"
 )
 
 var corpusIDs = []string{

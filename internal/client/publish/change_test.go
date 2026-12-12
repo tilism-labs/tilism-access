@@ -12,14 +12,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (w *world) storeFile() string {
@@ -94,12 +94,12 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 			w := publishedWorld(t)
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 			return w, changedFile
-		}, nil, []string{"needs your recovery key backup-1 or backup-2 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tilism key require 1"}},
+		}, nil, []string{"needs your recovery key backup-1 or backup-2 to sign it as well", "No command adds that key's signature to a kept change yet", "and then run tlmaccess key require 1"}},
 		{"a lowering of the threshold that also lacks admin keys", func(t *testing.T) (*world, string) {
 			w := thresholdTwoWorld(t)
 			w.setState(t, func(s *keys.State) { s.Require = 1 })
 			return w, changedFile
-		}, nil, append([]string{"and then run tilism key require 2 to take back the change of the threshold"}, needsAKey...)},
+		}, nil, append([]string{"and then run tlmaccess key require 2 to take back the change of the threshold"}, needsAKey...)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestAPublishThatNeedsMoreKeysThanItSignsWithIsKeptAndSendsNothing(t *testin
 				t.Errorf("the error is %q, want it to name the change %s", err, kept.ID())
 			}
 			told := w.out.String()
-			for _, s := range append([]string{kept.ID(), "nothing was sent", "tilism change cancel " + kept.ID()}, tc.told...) {
+			for _, s := range append([]string{kept.ID(), "nothing was sent", "tlmaccess change cancel " + kept.ID()}, tc.told...) {
 				if !strings.Contains(told, s) {
 					t.Errorf("the owner was told %q, want it to say %q", told, s)
 				}
@@ -205,8 +205,8 @@ func TestAChangeThatAnotherKeySignedIsHeldAndNeverSent(t *testing.T) {
 	if err := w.publish(t); !errors.Is(err, ErrChangeWaits) || !strings.Contains(err.Error(), foreign.ID()) {
 		t.Fatalf("publish = %v, want %v naming %s", err, ErrChangeWaits, foreign.ID())
 	}
-	if !strings.Contains(w.out.String(), "tilism approve "+foreign.ID()) {
-		t.Errorf("the owner was told %q, want it to name tilism approve %s", w.out.String(), foreign.ID())
+	if !strings.Contains(w.out.String(), "tlmaccess approve "+foreign.ID()) {
+		t.Errorf("the owner was told %q, want it to name tlmaccess approve %s", w.out.String(), foreign.ID())
 	}
 	if !slices.Equal(w.asked(t), asked) || len(w.co.requests) != requests {
 		t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and %d", w.asked(t), len(w.co.requests), asked, requests)

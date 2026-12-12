@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var matching = RuleConfig{Agent: "agent-m", Host: "s1", Account: "deploy", MaxTTL: "1h"}

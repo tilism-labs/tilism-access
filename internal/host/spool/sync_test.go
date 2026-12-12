@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 func TestFetcherKeyIsReadOnlyFromSyncsOwnDirectoryUnderTheOpenRules(t *testing.T) {

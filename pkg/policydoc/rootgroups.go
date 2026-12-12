@@ -1,8 +1,8 @@
 package policydoc
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
 )
 
 // CheckRootGroups is the owner's compile-time refusal of a role in a group that reaches root, kept out of [Parse] because

@@ -10,15 +10,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan/scantest"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/client/scan/scantest"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 var errNoHead = errors.New("this device has not stored a verified policy yet")
@@ -38,7 +38,7 @@ func TestHostPushRefusesBeforeAnySSH(t *testing.T) {
 		{name: "a hop list that makes the chain too long", setup: func(w *world) {
 			w.hops = `{"version":1,"hops":{"web2":["web1"],"web3":["web2"],"web4":["web3"]}}`
 		}, args: []string{"web4"}, want: ErrNeedsLook, wantIn: "web4: not reached: hops.json: "},
-		{name: "a stored head that can't be read", setup: func(w *world) { w.headErr = errNoHead }, want: errNoHead, wantIn: "Run tilism login"},
+		{name: "a stored head that can't be read", setup: func(w *world) { w.headErr = errNoHead }, want: errNoHead, wantIn: "Run tlmaccess login"},
 		{name: "a name that the head lacks", args: []string{"web9"}, wantIn: `the stored policy lists no server ["web9"]`},
 		{name: "a name that is no server name", args: []string{"-oProxyCommand=touch"}, want: ErrUsage, wantIn: `"-oProxyCommand=touch" is not a server name`},
 	}
@@ -220,7 +220,7 @@ func TestHostPushReadsTheAnswerUnderItsCap(t *testing.T) {
 				}
 			}
 			if slices.Contains(tt.want, "web1: failed") {
-				for _, want := range []string{"the host may have taken the push that was sent", "Run tilism status web1 to read what it runs."} {
+				for _, want := range []string{"the host may have taken the push that was sent", "Run tlmaccess status web1 to read what it runs."} {
 					if !strings.Contains(out, want) {
 						t.Errorf("the output is %q, want it to hold %q, because the push was sent", out, want)
 					}
@@ -255,7 +255,7 @@ func TestHostPushSaysNothingWasSentWhenSSHDoesNotStart(t *testing.T) {
 	if !errors.Is(err, ErrNeedsLook) || !strings.Contains(out, "web1: nothing was sent: ssh failed") {
 		t.Errorf("host push = %v and printed %q, want %v and a line that says nothing was sent", err, out, ErrNeedsLook)
 	}
-	if strings.Contains(out, "may have taken") || strings.Contains(out, "tilism status") {
+	if strings.Contains(out, "may have taken") || strings.Contains(out, "tlmaccess status") {
 		t.Errorf("the output is %q, but no push was sent that the host could have taken", out)
 	}
 }
@@ -394,7 +394,7 @@ func TestHostPushCases(t *testing.T) {
 			w.keepGrants("web2", 1)
 			w.servers["web1"].script = []reply{{stderr: "Connection closed by host\n", status: 255}}
 		}, want: ErrNeedsLook, pushed: map[string]int{"web1": 1, "web2": 1},
-			lines: []string{`web1: failed, and the host may have taken the push that was sent: ssh failed (exit status 255): "Connection closed by host". Run tilism status web1`,
+			lines: []string{`web1: failed, and the host may have taken the push that was sent: ssh failed (exit status 255): "Connection closed by host". Run tlmaccess status web1`,
 				"web2: sent; ", "  sent 1 set of access rules"}},
 		{name: "a held file that does not read is named and the rest is sent", setup: func(w *world) {
 			w.keepGrants("web1", 1)

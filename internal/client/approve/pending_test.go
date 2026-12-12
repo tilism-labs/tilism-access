@@ -17,19 +17,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const goodID = "fedcba9876543210fedcba9876543210"
@@ -166,7 +166,7 @@ func TestPendingQuotesWhatAnAgentSaid(t *testing.T) {
 const ciToken = "ci-job-token_0123456789.abcdef" //nolint:gosec // G101: a made-up value that no CI system honours
 
 func TestPendingJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism pending --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess pending --json`")
 	if len(examples) != 3 {
 		t.Fatalf("the pending --json section holds %d json examples, want the full one, the empty one and the removed one of rule 12", len(examples))
 	}
@@ -198,7 +198,7 @@ func TestPendingJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			tc.setup(t, w)
 			got := w.pending(true)
 			if want := examples[tc.block]; want != got {
-				t.Errorf("pending --json printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", got, want)
+				t.Errorf("pending --json printed\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", got, want)
 			}
 			if strings.Contains(got, ciToken) {
 				t.Error("pending --json holds the CI token of a request, which is a secret and no fact of the listing")
@@ -208,7 +208,7 @@ func TestPendingJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 }
 
 func TestPendingEndsAtTheRemovedStopOnlyForAnErrorBodyThatSaysRemoved(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism pending --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess pending --json`")
 	tests := []struct {
 		name    string
 		answer  rawAnswer
@@ -354,7 +354,7 @@ func TestPendingPrintsWhatThisDeviceKnowsWhenTheServiceFails(t *testing.T) {
 				case form.json && screen != "":
 					t.Errorf("pending --json printed %q on an error, want nothing", screen)
 				case !form.json:
-					for _, want := range []string{"r-" + reqID + "  tilism approve r-" + reqID + " sends it", held.ID() + tc.held} {
+					for _, want := range []string{"r-" + reqID + "  tlmaccess approve r-" + reqID + " sends it", held.ID() + tc.held} {
 						if !strings.Contains(screen, want) {
 							t.Errorf("the screen lacks %q:\n%s", want, screen)
 						}
@@ -379,7 +379,7 @@ func TestPendingNeverOffersARequestThatThisDeviceSigned(t *testing.T) {
 		unsent int
 	}{
 		{"the certificate was sent", true, "r-" + reqID + " was signed and sent from this device, and the coordination service still lists it", 0},
-		{"the certificate was not sent", false, "tilism approve r-" + reqID + " sends it", 1},
+		{"the certificate was not sent", false, "tlmaccess approve r-" + reqID + " sends it", 1},
 	}
 	for _, tc := range tests {
 		for _, form := range forms {
@@ -562,7 +562,7 @@ func TestPendingNoFollowShowsNothingForAnAnswerThatIsNotThePendingRequestAsked(t
 		{name: "an old request with another ID than the one asked", answer: request(t, edSigner(1), func(r *agentdoc.Request) { r.ID, r.TS = goodID, epochTS-901 }), approveAgrees: true},
 		{name: "an answer that no agent of the stored head signed", answer: request(t, edSigner(2), func(r *agentdoc.Request) { r.ID = goodID }), notShown: []hiddenDoc{{1, "no-agent"}}},
 	}
-	examples := jsondoctest.Examples(t, "`tilism pending --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess pending --json`")
 	if len(examples) != 3 {
 		t.Fatalf("the pending --json section holds %d json examples, want the full one, the empty one and the removed one of rule 12", len(examples))
 	}

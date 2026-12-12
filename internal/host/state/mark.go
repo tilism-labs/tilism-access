@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
 )
 
 func (s *Store) mark(ctx context.Context) (report.Mark, error) {

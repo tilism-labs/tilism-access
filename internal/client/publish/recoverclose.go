@@ -6,11 +6,11 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // recoveryDone is what a finished recovery reports to the owner. EachAlone means the helper signed the recovery publish each
@@ -53,7 +53,7 @@ func doneReportOf(owner string, s keys.State) recoveryDone {
 }
 
 // recoveryRetiredOf is the `retired` of the done document for dir, the directory that the recovery's swap retired. It is nil
-// for no dir and once dir no longer exists, as after `tilism state remove-retired`.
+// for no dir and once dir no longer exists, as after `tlmaccess state remove-retired`.
 func recoveryRetiredOf(owner, dir string) *recoverAppRetired {
 	if dir == "" {
 		return nil

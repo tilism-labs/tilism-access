@@ -13,27 +13,27 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-var errRecoverNoTerminal = errors.New("recovering asks you to confirm the account and to unlock your backup key, which needs a terminal. Run tilism init --recover in one")
+var errRecoverNoTerminal = errors.New("recovering asks you to confirm the account and to unlock your backup key, which needs a terminal. Run tlmaccess init --recover in one")
 
-var errRecoverNotConfirmed = errors.New("not confirmed, so nothing was written. Run tilism init --recover again with the account that you want to recover")
+var errRecoverNotConfirmed = errors.New("not confirmed, so nothing was written. Run tlmaccess init --recover again with the account that you want to recover")
 
 // errBackupRefused is the coordination service's refusal of the read token that the backup key signed. The service answers
 // the same way to a dropped key, a wrong clock and a wrong account, so the message names the three and does not claim
@@ -42,7 +42,7 @@ var errBackupRefused = errors.New("the coordination service refused the read tok
 
 // errRecordOfAnotherAnchor is an earlier recovery's follower record that started from another key list. It is never
 // replaced, because the record is the trust that this device holds.
-var errRecordOfAnotherAnchor = errors.New("an earlier tilism init --recover on this device started from another key list. Run it with another state directory (tilism --state DIR)")
+var errRecordOfAnotherAnchor = errors.New("an earlier tlmaccess init --recover on this device started from another key list. Run it with another state directory (tlmaccess --state DIR)")
 
 var errNoLostDevice = errors.New("you did not choose any of those devices as lost")
 
@@ -118,14 +118,14 @@ func (p Publisher) askAgain(err error) error {
 		return keys.Saved(p.Admin.Err, keys.Save(paths.Owner, *s))
 	})
 	if clearErr != nil {
-		return fmt.Errorf("%w. The recovery is not finished, and the device that you chose as lost could not be forgotten, so the rerun of tilism init --recover with the same flags holds to it: %w", err, clearErr)
+		return fmt.Errorf("%w. The recovery is not finished, and the device that you chose as lost could not be forgotten, so the rerun of tlmaccess init --recover with the same flags holds to it: %w", err, clearErr)
 	}
-	return fmt.Errorf("%w. The recovery is not finished: run tilism init --recover again with the same flags, which asks again which device was lost", err)
+	return fmt.Errorf("%w. The recovery is not finished: run tlmaccess init --recover again with the same flags, which asks again which device was lost", err)
 }
 
 // unfinished says that the recovery goes on with the same command, and returns err.
 func (p Publisher) unfinished(err error) error {
-	say(p.Admin.Out, "The recovery is not finished. Run tilism init --recover again with the same flags to go on from here.\n")
+	say(p.Admin.Out, "The recovery is not finished. Run tlmaccess init --recover again with the same flags to go on from here.\n")
 	return err
 }
 
@@ -270,7 +270,7 @@ func (p Publisher) surveyHead(ctx context.Context, paths localstate.Paths, backu
 	case err != nil:
 		return recoveryPlan{}, err
 	case expired:
-		say(p.Admin.Out, "The policy expired at %s. Run tilism publish --republish to renew it, and then tilism init --recover again with the same flags, which pins your servers and revokes the key of the device that you lost.\n", expiryOf(head.Doc()))
+		say(p.Admin.Out, "The policy expired at %s. Run tlmaccess publish --republish to renew it, and then tlmaccess init --recover again with the same flags, which pins your servers and revokes the key of the device that you lost.\n", expiryOf(head.Doc()))
 		return recoveryPlan{}, machine.ErrSetupWaiting
 	}
 	doc := head.Doc()
@@ -363,7 +363,7 @@ func noLostDevice(kept []policydoc.AdminKey) error {
 	for i, k := range kept {
 		labels[i] = canon.Quote([]byte(k.Label))
 	}
-	return fmt.Errorf("%w, so nothing was pinned, published or removed, and the admin keys %s all remain. If a device that you lost is not among them, run tilism key revoke LABEL on a device that you still hold. Keeping every device is the job of tilism device add, not of a recovery", errNoLostDevice, strings.Join(labels, ", "))
+	return fmt.Errorf("%w, so nothing was pinned, published or removed, and the admin keys %s all remain. If a device that you lost is not among them, run tlmaccess key revoke LABEL on a device that you still hold. Keeping every device is the job of tlmaccess device add, not of a recovery", errNoLostDevice, strings.Join(labels, ", "))
 }
 
 // distrustedKeys is the predicate for the keys that vouch for nothing in this recovery: each lost key and each admin key that
@@ -500,10 +500,10 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	} else {
 		say(w, "To pin %s, take these steps for each server:\n", joinAnd(unpinned))
 	}
-	say(w, "  1. Reach the server without tilism: with its break-glass key if the account has one, otherwise at its console.\n")
+	say(w, "  1. Reach the server without tlmaccess: with its break-glass key if the account has one, otherwise at its console.\n")
 	say(w, "  2. Read the fingerprint of its host key there with %s.\n", hosts.KeyCommand)
-	say(w, "  3. Run tilism host add NAME --fingerprint FP, which pins its ssh host key.\n")
-	say(w, "  4. Run tilism login.\n")
+	say(w, "  3. Run tlmaccess host add NAME --fingerprint FP, which pins its ssh host key.\n")
+	say(w, "  4. Run tlmaccess login.\n")
 	switch len(again) {
 	case 0:
 		return
@@ -512,7 +512,7 @@ func tellUnpinned(w io.Writer, unpinned []string, addAgain []keyDocHost) {
 	default:
 		say(w, "To add %s again, so that they can report, go on for each of them:\n", joinAnd(again))
 	}
-	say(w, "  5. Run tilism host remove NAME, reinstall Tilism Access on the server, which clears what it stored, and run tilism host add NAME --target USER@HOST over ssh.\n")
+	say(w, "  5. Run tlmaccess host remove NAME, reinstall Tilism Access on the server, which clears what it stored, and run tlmaccess host add NAME --target USER@HOST over ssh.\n")
 }
 
 // recovered ends a recovery in which every owed step returned nil: it retakes the locks, drops the sign-in methods that the owner picks ([Publisher.dropMethods]) and marks
@@ -561,7 +561,7 @@ func (p Publisher) recovered(ctx context.Context, in machine.SetupInput, plan re
 		}
 	}
 	if len(stays) > 0 {
-		say(out, "Your other admin keys, %s, stay. Run tilism key revoke LABEL for each device that you lost.\n", strings.Join(stays, ", "))
+		say(out, "Your other admin keys, %s, stay. Run tlmaccess key revoke LABEL for each device that you lost.\n", strings.Join(stays, ", "))
 	}
 	if s.Keys[0].Signer.Kind == signer.KindFile {
 		say(out, "The recovery key signed this device's first policy, so its file need not stay here now:\n")

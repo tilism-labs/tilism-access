@@ -34,9 +34,9 @@ jobs:
           set -eu
           b() { CGO_ENABLED=0 GOOS=${1%/*} GOARCH=${1#*/} go build -trimpath -ldflags=-buildid= -o "dist/${2}_${1%/*}_${1#*/}" "./cmd/$2"; }
           for p in linux/amd64 linux/arm64 freebsd/amd64; do
-            for c in tilism tlmaccess-apply tlmaccess-syncd tlmaccess-ca tlmaccess-approver; do b "$p" "$c"; done
+            for c in tlmaccess tlmaccess-apply tlmaccess-syncd tlmaccess-ca tlmaccess-approver; do b "$p" "$c"; done
           done
-          b darwin/arm64 tilism
+          b darwin/arm64 tlmaccess
           (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

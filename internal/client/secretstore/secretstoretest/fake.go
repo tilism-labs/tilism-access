@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
 )
 
 // Fake is a [secretstore.Finder] and a [secretstore.Store] in 1. It seals a key with AES-GCM under a random key that lives

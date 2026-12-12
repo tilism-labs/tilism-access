@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 type Layout struct {
 	// StateDir is the CA user's 0700 directory: its keys, lock, spends and the owner's anchor and policy head.
 	StateDir string
-	// LegacyStateDir is the state directory that `tilism ca host` installed before the pair moved into the spool. It may
+	// LegacyStateDir is the state directory that `tlmaccess ca host` installed before the pair moved into the spool. It may
 	// still hold an old CA's keys, and only an uninstall reads it.
 	LegacyStateDir string
 	// ConfigDir is root's directory of the CA's config, a private file of the CA user.

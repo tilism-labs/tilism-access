@@ -67,7 +67,7 @@ type Platform interface {
 	// Sudoers is the main sudoers file, which sudo reads first and which includes the rest. sudo-rs reads the file of the
 	// same name with "-rs" after it in its place, when that file is there.
 	Sudoers() string
-	// SecurePath is the PATH that tilism's sudoers drop-ins give their commands, in order: the OS's standard directories
+	// SecurePath is the PATH that tlmaccess's sudoers drop-ins give their commands, in order: the OS's standard directories
 	// of programs, which only root may change. A directory of it that someone else can change leaves out every sudo
 	// command.
 	SecurePath() []string

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const recoverCall Mode = "recover"
@@ -92,7 +92,7 @@ func TestInit(t *testing.T) {
 		{name: "typed words answer it too", terminal: true, input: "Owner server\n", calls: []Mode{Owner, Server}},
 		{name: "a bad answer is asked again", terminal: true, input: "9\nowner x\n\n3\n", calls: []Mode{Server},
 			says: "Type one or more numbers from 1 to 3, separated by spaces.\n> "},
-		{name: "plain init on a machine with modes prints them", stored: Stored{Owner: Done, Agent: Started}, says: "This machine: owner, agent\nTo add a mode, run: tilism mode add MODE\n"},
+		{name: "plain init on a machine with modes prints them", stored: Stored{Owner: Done, Agent: Started}, says: "This machine: owner, agent\nTo add a mode, run: tlmaccess mode add MODE\n"},
 		{name: "a done mode is not run again", args: []string{"owner"}, stored: Stored{Owner: Done}, says: "already set up as owner"},
 		{name: "a done owner refuses the owner's token, which the device-token form's skip of done modes does not reach", args: []string{"owner", "--token-file", "F"}, stored: Stored{Owner: Done}, err: ErrUsage},
 		{name: "a mode whose setup started runs again", args: []string{"owner"}, stored: Stored{Owner: Started}, calls: []Mode{Owner}},
@@ -179,7 +179,7 @@ func TestInitRefusesATokenOnTheCommandLineWithoutRepeatingIt(t *testing.T) {
 		next string
 	}{
 		{"a word that is no mode, which names the modes", []string{"agent", secret}, "the modes are owner, agent and server"},
-		{"a value joined to --token", []string{"agent", "--token=" + secret}, "tilism init --token to be asked"},
+		{"a value joined to --token", []string{"agent", "--token=" + secret}, "tlmaccess init --token to be asked"},
 		{"a value joined to a flag that is no flag of init", []string{"--tokn=" + secret}, "unknown flag --tokn."},
 		{"a token that starts with a dash, which has no flag's shape", []string{"-" + secret}, "unknown flag (not shown)."},
 		{"a --token-file with an empty value joined to it", []string{"agent", "--token-file="}, "--token-file needs a file"},
@@ -222,7 +222,7 @@ func TestASetupReadsItsTokenFromWhereTheCommandLineSaid(t *testing.T) {
 		{"a file", []string{"owner", "--token-file", file}, false, "", "from a file", ""},
 		{"stdin", []string{"owner", "--token-file", "-"}, false, "from stdin\n", "from stdin", ""},
 		{"the terminal's no-echo prompt", []string{"owner", "--token"}, true, "", "typed", ""},
-		{"the prompt with no terminal", []string{"owner", "--token"}, false, "", "", "this is not one. Put the token in a file and run tilism init owner --token-file FILE"},
+		{"the prompt with no terminal", []string{"owner", "--token"}, false, "", "", "this is not one. Put the token in a file and run tlmaccess init owner --token-file FILE"},
 		{"a file over the cap", []string{"owner", "--token-file", big}, false, "", "", "no token is"},
 		{"stdin over the cap", []string{"owner", "--token-file", "-"}, false, strings.Repeat("x", MaxToken+1), "", "no token is"},
 		{"a file that is missing, named like a token", []string{"owner", "--token-file", secret}, false, "", "", "can't be read"},
@@ -298,11 +298,11 @@ func TestInitWithATokenAloneRunsTheSetupOfItsKind(t *testing.T) {
 		wantErr  string
 	}{
 		{"an agent's token from stdin", []string{"--token-file", "-"}, agentToken + "\n", isAgent, nil, []Mode{Agent}, ""},
-		{"a token of another kind", []string{"--token-file", "-"}, "an account token\n", isAgent, nil, nil, "tilism init owner --token-file FILE for your account's token"},
+		{"a token of another kind", []string{"--token-file", "-"}, "an account token\n", isAgent, nil, nil, "tlmaccess init owner --token-file FILE for your account's token"},
 		{"a machine that knows no kinds", []string{"--token-file", "-"}, agentToken + "\n", nil, nil, nil, "init can't tell which mode this token is for"},
-		{"a prompt with no terminal", []string{"--token"}, "", isAgent, nil, nil, "tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE"},
+		{"a prompt with no terminal", []string{"--token"}, "", isAgent, nil, nil, "tlmaccess init agent --token-file FILE for an agent's join token, or tlmaccess init owner --token-file FILE"},
 		{"an agent that is done takes no token", []string{"--token-file", "-"}, agentToken + "\n", isAgent, Stored{Agent: Done}, nil,
-			"Run tilism mode remove agent, and then run this again with the token. A token of another owner's account needs another agent directory (tilism --agent-dir DIR)."},
+			"Run tlmaccess mode remove agent, and then run this again with the token. A token of another owner's account needs another agent directory (tlmaccess --agent-dir DIR)."},
 		{"a token that is over its cap", []string{"--token-file", "-"}, strings.Repeat("x", MaxToken+1), isAgent, nil, nil, "no token is"},
 	}
 	for _, tc := range tests {
@@ -426,8 +426,8 @@ func TestTheAdviceOfADoneOwnerSetsTheMachineUpAgain(t *testing.T) {
 	r.m.State = filepath.Join(t.TempDir(), "again")
 	args := []string{"owner", "--token-file", "F"}
 	err := r.m.Init(t.Context(), args)
-	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "tilism mode remove owner") || !strings.Contains(err.Error(), "tilism --state DIR") {
-		t.Fatalf("a token on a done owner in a new state directory = %v, want a usage error that says tilism mode remove owner and tilism --state DIR", err)
+	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "tlmaccess mode remove owner") || !strings.Contains(err.Error(), "tlmaccess --state DIR") {
+		t.Fatalf("a token on a done owner in a new state directory = %v, want a usage error that says tlmaccess mode remove owner and tlmaccess --state DIR", err)
 	}
 	if err := r.m.Remove(Owner); err != nil {
 		t.Fatal(err)
@@ -487,7 +487,7 @@ func TestShowListsTheModesOwnerFirst(t *testing.T) {
 		stored Stored
 		want   string
 	}{
-		{nil, "This machine has no modes yet. Run tilism init to set it up.\n"},
+		{nil, "This machine has no modes yet. Run tlmaccess init to set it up.\n"},
 		{Stored{Server: Done, Owner: Started}, "This machine: owner, server\n"},
 	}
 	for _, tc := range tests {

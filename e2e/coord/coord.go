@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/capped"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
 )
 
 // The coordinator's interface, which this package assumes and nothing else names: each subcommand, flag and variable. A

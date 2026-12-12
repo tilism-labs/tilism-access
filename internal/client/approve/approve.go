@@ -1,4 +1,4 @@
-// Package approve is `tilism approve r-…`: the owner's answer to an agent's request, verified under the agent's key in
+// Package approve is `tlmaccess approve r-…`: the owner's answer to an agent's request, verified under the agent's key in
 // the head that this device follows and signed by an admin key through the gate. It takes nothing from the coordination
 // service's word: not the state of a request, not an approval's count.
 package approve
@@ -14,20 +14,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/approval"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/approval"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -42,11 +42,11 @@ const (
 )
 
 var (
-	ErrNoTerminal = errors.New("approving shows you the certificate and asks you to confirm it, which needs a terminal. Run tilism approve in one, or give --yes to answer that question yourself. --yes never replaces the touch of your key")
+	ErrNoTerminal = errors.New("approving shows you the certificate and asks you to confirm it, which needs a terminal. Run tlmaccess approve in one, or give --yes to answer that question yourself. --yes never replaces the touch of your key")
 	// ErrSigned is a request that this device has signed a certificate for already. A request gets 1 certificate whatever the
 	// coordination service lists.
 	ErrSigned = errors.New("this device has signed a certificate for that request already, and a request gets only 1")
-	// ErrChangeID is a change's ID (c-…), which `tilism approve` does not answer. `tilism deny` hands it to `tilism
+	// ErrChangeID is a change's ID (c-…), which `tlmaccess approve` does not answer. `tlmaccess deny` hands it to `tlmaccess
 	// change cancel`.
 	ErrChangeID = errors.New("changes are not built yet")
 	ErrNotFound = errors.New("no pending request that an agent of your policy signed has that ID")
@@ -55,10 +55,10 @@ var (
 	// denial. It is no failure of the signer: the request is denied, and nothing was signed.
 	ErrDeniedInHelper = errors.New("you declined in your signing helper")
 
-	errNoPolicy = errors.New("this device follows no published policy, so it can't tell which agent signed a request. Run tilism publish first")
+	errNoPolicy = errors.New("this device follows no published policy, so it can't tell which agent signed a request. Run tlmaccess publish first")
 )
 
-// Approver is `tilism approve r-…`, with `tilism pending` and `tilism deny r-…`, which share its session and its
+// Approver is `tlmaccess approve r-…`, with `tlmaccess pending` and `tlmaccess deny r-…`, which share its session and its
 // verification of requests. Yes answers only whether to sign, and a nil Verifier means the one that [publish.Publisher]
 // makes from the ssh-keygen on the PATH, or in a call into the app from the app's own check.
 type Approver struct {
@@ -338,9 +338,9 @@ func (a Approver) uploader(service *svc.Service, tenant string, sign coordinator
 		resp, err := coordinator.ApproveRequest(ctx, service, tenant, sign, id, cert)
 		switch {
 		case coordinator.Unauthenticated(err):
-			return coordinator.RefusedToken("the certificate's upload", fmt.Sprintf("The signed certificate is kept, and tilism approve %s%s sends it again with a new token", idPrefix, id), err)
+			return coordinator.RefusedToken("the certificate's upload", fmt.Sprintf("The signed certificate is kept, and tlmaccess approve %s%s sends it again with a new token", idPrefix, id), err)
 		case err != nil:
-			return fmt.Errorf("the certificate could not be sent. It is kept, and tilism approve %s%s sends it again: %w", idPrefix, id, err)
+			return fmt.Errorf("the certificate could not be sent. It is kept, and tlmaccess approve %s%s sends it again: %w", idPrefix, id, err)
 		}
 		return answer(resp)
 	}

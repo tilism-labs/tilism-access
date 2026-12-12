@@ -3,8 +3,8 @@ package keys
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 // A removal's drops are a recovery's drops with 2 more kinds of file: the host key documents that the drops re-vouch

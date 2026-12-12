@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func pendingTenant(t *testing.T, docs func(key string) []policydoc.Signed, calls *int) (*tenantRun, *Store, PendingKey) {

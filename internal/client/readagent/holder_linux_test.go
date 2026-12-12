@@ -37,7 +37,7 @@ func startHolder(t *testing.T, pub ssh.PublicKey, key []byte) (sock string, pid 
 
 func holderPID(t *testing.T, sock string) int {
 	t.Helper()
-	want := []byte("tilism\x00read-agent\x00--socket\x00" + sock + "\x00")
+	want := []byte("tlmaccess\x00read-agent\x00--socket\x00" + sock + "\x00")
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		t.Fatal(err)

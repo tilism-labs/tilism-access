@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/internal/seam"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/internal/seam"
 )
 
 const maxLinks = 40

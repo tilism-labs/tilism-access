@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func bundleTags(t reflect.Type) (all, required []string) {
@@ -131,7 +131,7 @@ func TestDecodeRefusesWhatTheFileMayNotSay(t *testing.T) {
 		}},
 		{"a key twice", "hosts:\n  web1: {}\n  web1: {}\n", []string{`policy.yaml:3: key "web1" appears twice, first at line 2`}},
 		{"a field that has another source of record", "hosts: {}\nadmin_keys: []\n", []string{
-			`policy.yaml:2: unknown field "admin_keys" in the top level of the file (admin keys come from "tilism key add")`,
+			`policy.yaml:2: unknown field "admin_keys" in the top level of the file (admin keys come from "tlmaccess key add")`,
 		}},
 		{"the document's spelling of a duration", "hosts: {}\ngrants:\n  - {who: owner, as: ops, on: \"*\", ttl_s: 3600}\n", []string{
 			`policy.yaml:3: unknown field "ttl_s" in grants[0] (write "ttl" as a duration, such as 1h)`,
