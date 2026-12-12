@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegateconf"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegateconf"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 const (
@@ -80,7 +80,7 @@ func delegatingTo(t *testing.T, key string) func(*bundle.Grants) {
 }
 
 func TestStatusNotesAMissingDelegateConfigOnlyWhereTheAppliedDocumentDelegatesToAHeldKey(t *testing.T) {
-	const missing = "delegate.json is missing on web1, so web1 signs no agent certificates. Run tilism host add web1 to write it."
+	const missing = "delegate.json is missing on web1, so web1 signs no agent certificates. Run tlmaccess host add web1 to write it."
 	otherKey := keyLine(pubKey(t, "another delegate"))
 	for _, c := range []struct {
 		name   string

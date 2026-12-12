@@ -7,22 +7,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/ensure"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/login"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/tty"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/ensure"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/login"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/tty"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// ensureHandler is `tilism ensure [--state DIR | --agent-dir DIR] HOST`, which ssh runs before it connects. It passes only
+// ensureHandler is `tlmaccess ensure [--state DIR | --agent-dir DIR] HOST`, which ssh runs before it connects. It passes only
 // Stderr to the package and gives the signing an empty stdin, so that nothing under it reads stdin or writes stdout.
 func ensureHandler(ctx context.Context, c *Call) error {
 	switch {
 	case len(c.Args) != 1:
-		return &ExitError{ExitUsage, errors.New("ensure takes 1 host. Run tilism help ensure for its form")}
+		return &ExitError{ExitUsage, errors.New("ensure takes 1 host. Run tlmaccess help ensure for its form")}
 	case c.State != "" && c.AgentDir != "":
 		return &ExitError{ExitUsage, errors.New("ensure takes --state or --agent-dir, not both")}
 	case c.AgentDir != "":

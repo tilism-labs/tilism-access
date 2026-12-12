@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const devicePendingVersion = 1
@@ -96,7 +96,7 @@ func newPendingIdentityDoc(id publish.PendingIdentity) pendingIdentityDoc {
 	return pendingIdentityDoc{MethodID: id.MethodID, Method: id.Method, Email: id.Email, Login: id.Login, PasskeyLabel: id.PasskeyLabel}
 }
 
-// devicePendingHandler is `tilism device pending --json`, which has no terminal form. It prints the document in 1 write
+// devicePendingHandler is `tlmaccess device pending --json`, which has no terminal form. It prints the document in 1 write
 // after the read, so that an error leaves stdout empty.
 func devicePendingHandler(ctx context.Context, c *Call) error {
 	return devicePendingWith(ctx, c, publish.Publisher{Admin: c.adminFor(), Life: publish.DefaultLife}.DevicePending)
@@ -105,9 +105,9 @@ func devicePendingHandler(ctx context.Context, c *Call) error {
 func devicePendingWith(ctx context.Context, c *Call, read func(context.Context) (publish.Pending, error)) error {
 	switch {
 	case len(c.Args) > 0:
-		return &ExitError{ExitUsage, errors.New("device pending takes no arguments. Run tilism help device pending for its form")}
+		return &ExitError{ExitUsage, errors.New("device pending takes no arguments. Run tlmaccess help device pending for its form")}
 	case !c.Has("json"):
-		return &ExitError{ExitUsage, errors.New("device pending is the app's read of what waits for approval, so it takes --json. Run tilism help device pending for its form")}
+		return &ExitError{ExitUsage, errors.New("device pending is the app's read of what waits for approval, so it takes --json. Run tlmaccess help device pending for its form")}
 	}
 	pending, err := read(ctx)
 	if err != nil {

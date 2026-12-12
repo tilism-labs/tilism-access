@@ -10,8 +10,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 type Mode string
@@ -66,7 +66,7 @@ func Read(path string) (Stored, error) {
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
-	// A newer tilism may add fields, modes or longer values, which the strict decode below refuses, so the version is
+	// A newer tlmaccess may add fields, modes or longer values, which the strict decode below refuses, so the version is
 	// read first and leniently.
 	var head struct {
 		Version int64 `json:"version"`

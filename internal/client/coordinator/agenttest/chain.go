@@ -9,11 +9,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/approval"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/approval"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // Key is a key of a test. It signs only through a [Chain], and no exported name of this package hands out the signer, so that

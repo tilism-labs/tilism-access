@@ -11,18 +11,18 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func hashOf(version uint64) string { return fmt.Sprintf("sha256:%064x", version) }
@@ -271,7 +271,7 @@ func TestHostPushSaysWhereAChainStopped(t *testing.T) {
 	}{
 		{name: "a 2nd session that ssh ends with 255", second: reply{stderr: "Connection closed\n", status: 255},
 			want: []string{"web1: failed after the host answered 1 push (1 set of access rules and 0 records), and it may have taken the push that was sent next: ",
-				"Run tilism status web1 to read what it runs."}},
+				"Run tlmaccess status web1 to read what it runs."}},
 		{name: "a 2nd session whose ssh does not start", noSSH: true,
 			want: []string{"web1: stopped after the host answered 1 push (1 set of access rules and 0 records), and nothing more was sent: ssh failed"}},
 	}

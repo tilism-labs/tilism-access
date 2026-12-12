@@ -4,9 +4,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // Bounds of a ts, in seconds, against the clock of the party that checks it. The window is short on the behind side

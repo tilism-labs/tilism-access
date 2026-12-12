@@ -1,4 +1,4 @@
-// Package push is `tilism host push`: it sends each server the grants documents and revocation records that this device holds
+// Package push is `tlmaccess host push`: it sends each server the grants documents and revocation records that this device holds
 // for it, through the host's `receive` over the owner's own ssh config. A push signs nothing and adds no trust, and a line
 // says "applied" only for a fresh signed applied-state report that verifies, never from the host's answer.
 package push
@@ -9,17 +9,17 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Refusals that the command gives their own exit codes: a command line that no server name fits is exit 2, and a run that
@@ -122,7 +122,7 @@ func (p Pusher) prepare(ctx context.Context, paths localstate.Paths, floors map[
 	owner := paths.Owner
 	head, err := p.Head(ctx, paths)
 	if err != nil {
-		return prepared{}, fmt.Errorf("the policy that this device last stored can't be read, so nothing was sent. Run tilism login: %w", err)
+		return prepared{}, fmt.Errorf("the policy that this device last stored can't be read, so nothing was sent. Run tlmaccess login: %w", err)
 	}
 	servers, err := serversOf(head, wanted)
 	if err != nil {

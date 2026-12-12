@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/host/netdenial"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 func TestTheAppliedReportSaysWhenKernelDenialIsNotInForce(t *testing.T) {

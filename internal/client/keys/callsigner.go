@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // CallSigner makes the call tokens that this device's admin key signs, and is their 1 owner on the client: an admin-only

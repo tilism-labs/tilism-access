@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 func TestDeviceApproveRequestJSONMatchesTheExamplesOfJSONMd(t *testing.T) {

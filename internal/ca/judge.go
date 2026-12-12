@@ -13,15 +13,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/routinecert"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/routinecert"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // Signer is the routine CA's key. Check 2 holds its public key to the head's routine_ca.

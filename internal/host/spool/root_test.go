@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
 )
 
 func TestRootDrainRefusesAFileThatSyncDoesNotOwn(t *testing.T) {

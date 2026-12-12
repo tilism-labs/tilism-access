@@ -15,10 +15,10 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // manifestFile is the generation's record of its own files, written by Install after the check. A caller cannot give a

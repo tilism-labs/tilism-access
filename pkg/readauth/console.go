@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // ConsoleNamespace is the SSHSIG namespace of a console sign-in token. Nothing else is signed in it, so no read token,

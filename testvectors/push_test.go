@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 const specExamplePush = "3f426cddff6de23f62157224384310fac9bd2347b1dd050eabfe3489df98cbee"

@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type fakeAgent struct{ key *sshsigtest.SK }

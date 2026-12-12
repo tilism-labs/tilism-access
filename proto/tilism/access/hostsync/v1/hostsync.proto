@@ -6,7 +6,7 @@ import "tilism/access/common/v1/common.proto";
 import "tilism/access/common/v1/options.proto";
 import "tilism/access/owner/v1/owner.proto";
 
-option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1;hostsyncv1";
+option go_package = "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1;hostsyncv1";
 
 // HostSyncService is what tlmaccess-syncd calls. The host authenticates by mTLS, so no request names the host: the
 // coordinator takes the host from the key that the client certificate binds to it. Every call is unary and the host

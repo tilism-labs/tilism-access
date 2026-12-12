@@ -5,18 +5,18 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-const askOperator = "No tilism command goes past that yet: ask the operator of the coordination service whether this server's chain is yours"
+const askOperator = "No tlmaccess command goes past that yet: ask the operator of the coordination service whether this server's chain is yours"
 
 // servedReader decides which of the grants documents that the coordination service serves for the servers of 1 owner a
 // publish may follow. It holds the 1 policy chain that every document is tied through.

@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/auditlog"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/auditlog"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const StateFile = localstate.AuditStateFile

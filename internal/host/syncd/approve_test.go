@@ -9,9 +9,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (f *fixture) writeApprovals(n int) {

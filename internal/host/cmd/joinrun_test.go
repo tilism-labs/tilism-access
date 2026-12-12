@@ -15,14 +15,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var joinSID = bytes.Repeat([]byte{7}, wire.JoinSIDSize)

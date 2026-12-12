@@ -3,9 +3,9 @@ package integrationsshd
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
 )
 
 const breakGlassOwner = "sshdowner"

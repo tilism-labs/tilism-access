@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 const okAnswer = `{"applied":"","dangers":0,"grants":{"accepted":1},"records":{},"refused":[],"unread":0,"v":1}`

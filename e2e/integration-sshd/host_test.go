@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/drive"
-	"github.com/tilism-labs/tilism-access/e2e/images"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/packaging"
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/e2e/drive"
+	"github.com/tilism-labs/tlmaccess/e2e/images"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/packaging"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 // applyBinary is the tlmaccess-apply that every container runs. A test that needs it without the flag fails, since a skip would

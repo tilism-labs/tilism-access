@@ -11,9 +11,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
 )
 
 const (

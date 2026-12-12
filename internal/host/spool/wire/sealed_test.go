@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 func TestSealedCapHoldsTheLargestLegalReport(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // ErrSafetyNet is a record that the host does not keep because its room, or the host, would pass the safety net. The

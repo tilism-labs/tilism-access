@@ -1,4 +1,4 @@
-// Package hostanchor is the enrolment anchor that `tilism host add` writes to the standard input of `sudo -n tlmaccess-apply enroll`:
+// Package hostanchor is the enrolment anchor that `tlmaccess host add` writes to the standard input of `sudo -n tlmaccess-apply enroll`:
 // who signs the server's first grants document, and where its sync process finds the coordinator. Its 1 rule of its own is that a
 // key line has no comment.
 package hostanchor
@@ -9,11 +9,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const FormatVersion = 1

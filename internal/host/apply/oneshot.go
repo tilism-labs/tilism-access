@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/revert"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/revert"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 var (
@@ -209,7 +209,7 @@ func (p *Pipeline) reverted(ctx context.Context, res revert.Result, err error, v
 }
 
 // whileRolledBack is the whole of a run on a host marked as rolled back, which keeps the revocation records that sync delivers and applies no grants document. While the rollback is
-// pending, sshd may still serve tilism's lines, so the kept records are rendered into its KRL.
+// pending, sshd may still serve tlmaccess's lines, so the kept records are rendered into its KRL.
 func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	err := p.withdrawn(ctx, t)
 	if merr := p.advanceMark(ctx); merr != nil {
@@ -232,8 +232,8 @@ func (p *Pipeline) whileRolledBack(ctx context.Context, t Trigger) error {
 	return errors.Join(err, ierr, p.enforce(ctx))
 }
 
-// withdrawn has sshd serve no drop-in of tilism's, and records in the mark whether it does. A file at the drop-in path that
-// is not tilism's link is damage that keeps the rollback pending, since removing it could break the host's own
+// withdrawn has sshd serve no drop-in of tlmaccess's, and records in the mark whether it does. A file at the drop-in path that
+// is not tlmaccess's link is damage that keeps the rollback pending, since removing it could break the host's own
 // configuration.
 func (p *Pipeline) withdrawn(ctx context.Context, t Trigger) error {
 	var danger string

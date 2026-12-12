@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
 )
 
 // ErrAgentKeyNotHeld is an agent key that no login holder keeps, when the caller did not allow a start. Nothing was opened or

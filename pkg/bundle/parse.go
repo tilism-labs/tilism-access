@@ -3,8 +3,8 @@ package bundle
 import (
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // The namespaces of the signed objects. A namespace names the signer's role, so a verifier fixes which keys may have

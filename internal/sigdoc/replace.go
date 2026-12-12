@@ -3,7 +3,7 @@ package sigdoc
 import (
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // TSRules is how 1 kind of owner-signed document answers whether a new document may replace the one held, by its `ts`.

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/cakey"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/cakey"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 // ErrConfig is a config file or a start that the CA refuses for what the owner wrote, as opposed to a key, directory or

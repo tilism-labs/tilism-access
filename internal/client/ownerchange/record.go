@@ -13,9 +13,9 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // maxWaitingBytes and maxEndedBytes are the 2 rooms of [localstate.OwnerChangesFile], which never take from each other, so that a
@@ -89,7 +89,7 @@ type endedEntry struct {
 }
 
 // LoadRecord reads the record of the owner state directory owner, and a record that is not there is empty. A damaged one is
-// an error that names the file and its remedy, because it stops every `tilism pending`.
+// an error that names the file and its remedy, because it stops every `tlmaccess pending`.
 func LoadRecord(owner string) (Record, error) {
 	path := filepath.Join(owner, localstate.OwnerChangesFile)
 	raw, err := localstate.ReadFile(path, maxRecordFile)

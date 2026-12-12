@@ -8,11 +8,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/local"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/client/local"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
-// rollbackWarning is what `tilism local rollback` says before it asks. A rollback withdraws tilism's whole drop-in, and the
+// rollbackWarning is what `tlmaccess local rollback` says before it asks. A rollback withdraws tlmaccess's whole drop-in, and the
 // break-glass keys are in the key files that it names, so they go too.
 const rollbackWarning = `This takes Tilism Access out of sshd on this server, and once your access rules have applied here, Tilism Access
 can't enrol it again yet. sshd then reads only this server's own key files, as it did before enrolment:
@@ -23,7 +23,7 @@ working here. If none of your keys is in the accounts' own authorized_keys, you 
 const (
 	rollbackQuestion = "Roll this server back?"
 	rolledBackLine   = "Tilism Access is out of sshd on this server, which serves its own sshd configuration now."
-	statusSealed     = "This server holds a signed applied-state report. tilism status NAME on an owner device reads it verified."
+	statusSealed     = "This server holds a signed applied-state report. tlmaccess status NAME on an owner device reads it verified."
 	statusNeedsRoot  = "The rest needs root, through sudo."
 )
 
@@ -32,9 +32,9 @@ const (
 const noReportNote = hostanswer.NotePrefix + "status: " + hostanswer.NoReport
 
 var (
-	errRollbackNoTerminal = errors.New("rolling back this server asks you to confirm it, which needs a terminal. Run tilism local rollback in one, or give --yes to answer that question yourself")
+	errRollbackNoTerminal = errors.New("rolling back this server asks you to confirm it, which needs a terminal. Run tlmaccess local rollback in one, or give --yes to answer that question yourself")
 	errRollbackDeclined   = errors.New("not confirmed, so nothing was changed")
-	errRollbackPending    = errors.New("The rollback is pending, and every run of the host service tries sshd's reload again. Run tilism local status to see when it lands.") //nolint:staticcheck // ST1005: the message is a whole sentence, which ends with a full stop
+	errRollbackPending    = errors.New("The rollback is pending, and every run of the host service tries sshd's reload again. Run tlmaccess local status to see when it lands.") //nolint:staticcheck // ST1005: the message is a whole sentence, which ends with a full stop
 	errRollbackNeedsRoot  = errors.New("the rollback needs root, through sudo, and sudo did not run it")
 	errNotInstalled       = errors.New("tlmaccess-apply is not installed on this server")
 )
@@ -64,11 +64,11 @@ func localStatusHandler(ctx context.Context, c *Call) error {
 }
 
 // localRollback reports success only for exit 0 with an answer that decodes as rolled_back; everything else, a pending
-// rollback included, is exit 1, and a note after a success is exit 3. tilism writes nothing itself: the host's mark is the
+// rollback included, is exit 1, and a note after a success is exit 3. tlmaccess writes nothing itself: the host's mark is the
 // commit point, and running the command again finishes a rollback that a crash or a failed reload left.
 func localRollback(ctx context.Context, c *Call, r local.Runner) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("local rollback takes no arguments. Run tilism help local rollback for its form")}
+		return &ExitError{ExitUsage, errors.New("local rollback takes no arguments. Run tlmaccess help local rollback for its form")}
 	}
 	if err := checkLocal(r); err != nil {
 		return err
@@ -119,7 +119,7 @@ func localRollback(ctx context.Context, c *Call, r local.Runner) error {
 // as exit 0, and any other failure of root's status is exit 1.
 func localStatus(ctx context.Context, c *Call, r local.Runner) error {
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("local status takes no arguments. Run tilism help local status for its form")}
+		return &ExitError{ExitUsage, errors.New("local status takes no arguments. Run tlmaccess help local status for its form")}
 	}
 	if err := checkLocal(r); err != nil {
 		return err

@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
 )
 
 // QueryLiveKRL asks the live generation's key revocation list, with 1 `ssh-keygen -Q`, whether it revokes each of keys,

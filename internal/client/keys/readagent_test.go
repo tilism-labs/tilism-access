@@ -14,9 +14,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestReadAgentRefusesToSignAPolicyDocument(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
 )
 
 // A report is signed with the host key in the namespace of its kind, so a signed login report cannot be presented as a

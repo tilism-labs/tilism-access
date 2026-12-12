@@ -16,14 +16,14 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // holderRig is an agent directory with a key, over a short path, because a unix socket's path is limited and t.TempDir()

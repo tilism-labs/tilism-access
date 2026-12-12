@@ -10,24 +10,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // removalBehind, keptNoDocument, grantsTooLarge, lagBehind and noDocumentBehind are what the owner is told of a server whose
@@ -38,7 +38,7 @@ const (
 	grantsTooLarge   = "no access rules were made for %s, because the access rules of this policy need more of your admin keys than this device signs with and are over the cap of a kept change, so they can't go out while they need more keys; revoke for anything urgent"
 	lagBehind        = "the access rules that the coordination service holds for %s follow an older policy than your published one"
 	noDocumentBehind = "the coordination service holds no access rules for %s"
-	resendAdvice     = "Their documents go with the next publish that can send them, and tilism publish --republish makes one."
+	resendAdvice     = "Their documents go with the next publish that can send them, and tlmaccess publish --republish makes one."
 )
 
 // unfollowed holds the servers whose chain this device can't follow, each with what the owner is told of it. Such a server
@@ -392,7 +392,7 @@ func (p Publisher) refuseLaggingServers(ctx context.Context, paths localstate.Pa
 	return p.refuseLagging(head, heads, stuck, lines)
 }
 
-// keepGrants holds the documents of pub for `tilism host push`, and a keep that fails never stops the upload. Whatever
+// keepGrants holds the documents of pub for `tlmaccess host push`, and a keep that fails never stops the upload. Whatever
 // finishes a change that waits for more admin keys must keep the finished document with this function, so that the 1-signature
 // copy, which a host would refuse, is not left held.
 func (p Publisher) keepGrants(paths localstate.Paths, doc policydoc.Doc, grants []signedGrants) {
@@ -401,11 +401,11 @@ func (p Publisher) keepGrants(paths localstate.Paths, doc policydoc.Doc, grants 
 	}
 }
 
-// dropGrants removes the held copies of grants, which the coordination service refused, so that `tilism host push` never
+// dropGrants removes the held copies of grants, which the coordination service refused, so that `tlmaccess host push` never
 // sends a document that the service did not take.
 func (p Publisher) dropGrants(paths localstate.Paths, grants []signedGrants) {
 	if err := held.DropGrants(paths.Owner, grantEntries(grants)); err != nil {
-		say(p.Admin.Err, "tilism host push may still send access rules that the coordination service refused: %v\n", err)
+		say(p.Admin.Err, "tlmaccess host push may still send access rules that the coordination service refused: %v\n", err)
 	}
 }
 
@@ -422,10 +422,10 @@ func grantEntries(grants []signedGrants) []*commonv1.Entry {
 func sayKeepFailed(w io.Writer, what string, err error) {
 	var pruned *held.PruneError
 	if errors.As(err, &pruned) {
-		say(w, "tilism host push has what this device signed, and the store could not be pruned: %v\n", pruned.Err)
+		say(w, "tlmaccess host push has what this device signed, and the store could not be pruned: %v\n", pruned.Err)
 		return
 	}
-	say(w, "tilism host push can't deliver %s from this device: %v\n", what, err)
+	say(w, "tlmaccess host push can't deliver %s from this device: %v\n", what, err)
 }
 
 // sendGrants sends each server's grants document once the coordination service has the policy, and returns the hash that it
@@ -459,7 +459,7 @@ func (p Publisher) sendGrants(ctx context.Context, service *svc.Service, paths l
 }
 
 // sendHeld uploads, before a later publish plans, the held grants documents above each server's floor that the service never
-// took, oldest first, so the publish does not sign a fork beside one that `tilism host push` delivered. Only a document that
+// took, oldest first, so the publish does not sign a fork beside one that `tlmaccess host push` delivered. Only a document that
 // ties to the head and meets [heldQuorum] goes, and a refusal ends its server's run while only an upload with no verdict stops
 // the publish. Nothing is sent while a change is kept in [localstate.PendingPublishFile].
 func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths localstate.Paths, s *keys.State, read, sign coordinator.Signer) error {
@@ -485,11 +485,11 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 	for _, server := range hostNames(head) {
 		chain, skipped, err := held.Load(paths.Owner, s.Tenant, server)
 		if err != nil {
-			say(p.Admin.Err, "tilism publish could not read the access rules that this device holds for %s, so it sends none of them: %v\n", server, err)
+			say(p.Admin.Err, "tlmaccess publish could not read the access rules that this device holds for %s, so it sends none of them: %v\n", server, err)
 			continue
 		}
 		for _, f := range skipped {
-			say(p.Admin.Err, "tilism publish did not send the held file %s for %s: %v\n", canon.Quote([]byte(filepath.Base(f.File))), server, f.Why)
+			say(p.Admin.Err, "tlmaccess publish did not send the held file %s for %s: %v\n", canon.Quote([]byte(filepath.Base(f.File))), server, f.Why)
 		}
 		floor := s.Grants[server]
 		above := slices.DeleteFunc(slices.Clone(chain.Grants), func(d held.Document) bool { return d.Version <= floor.Version })
@@ -498,7 +498,7 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 		}
 		follows, err := policies.floorRule(ctx, head, floor)
 		if err != nil {
-			say(p.Admin.Err, "tilism publish did not send the access rules that this device holds for %s, because the policy that they were made for could not be read: %v\n", server, err)
+			say(p.Admin.Err, "tlmaccess publish did not send the access rules that this device holds for %s, because the policy that they were made for could not be read: %v\n", server, err)
 			continue
 		}
 		for _, d := range above {
@@ -511,14 +511,14 @@ func (p Publisher) sendHeld(ctx context.Context, service *svc.Service, paths loc
 			}
 			next, err := heldQuorum(ctx, v, follows, g)
 			if err != nil {
-				say(p.Admin.Err, "tilism publish did not send the access rules of %s, which this device holds: %v%s\n", server, err, quorumAdvice(err))
+				say(p.Admin.Err, "tlmaccess publish did not send the access rules of %s, which this device holds: %v%s\n", server, err, quorumAdvice(err))
 				break
 			}
-			_, err = p.sendOne(ctx, service, paths, s, g, head.Version, "Run tilism publish again to send it", sign)
+			_, err = p.sendOne(ctx, service, paths, s, g, head.Version, "Run tlmaccess publish again to send it", sign)
 			var refusal *refusedUpload
 			if errors.As(err, &refusal) {
 				p.report.refuse(server)
-				say(p.Admin.Err, "the coordination service refused version %d of the access rules of %s, which this device holds and may have pushed: %s. The host may be on access rules that the service lacks; tilism status shows it.\n", g.version, server, refusal.why)
+				say(p.Admin.Err, "the coordination service refused version %d of the access rules of %s, which this device holds and may have pushed: %s. The host may be on access rules that the service lacks; tlmaccess status shows it.\n", g.version, server, refusal.why)
 				break
 			}
 			if err != nil {
@@ -649,19 +649,19 @@ func resendFrom(unsent []signedGrants, next string) string {
 		names[i] = g.server
 	}
 	if next == "" {
-		next = "Run tilism publish to send the documents that this device holds, or tilism publish --republish to sign them again"
+		next = "Run tlmaccess publish to send the documents that this device holds, or tlmaccess publish --republish to sign them again"
 	}
 	return fmt.Sprintf("The policy is published, and these servers hold no new access rules: %s. %s", strings.Join(names, ", "), next)
 }
 
 // refusedGrants is the 1 error for a grants document that the service refused, with advice for refusals the owner can act on.
 // REFUSAL_QUORUM needs a document signed by enough admin keys that the service holds. REFUSAL_SCOPE replaces the advice to
-// publish again, which would be refused the same way, because only `tilism host add` sends a host key document.
+// publish again, which would be refused the same way, because only `tlmaccess host add` sends a host key document.
 func refusedGrants(g signedGrants, why ownerv1.Refusal, advice string) error {
 	meaning := ""
 	switch {
 	case why == ownerv1.Refusal_REFUSAL_SCOPE:
-		return fmt.Errorf("the coordination service refused version %d of the access rules of %s with %s, which means that it holds no host key document for this server. Run tilism host add %s to send one, because tilism publish is refused the same way until then", g.version, g.server, why, g.server)
+		return fmt.Errorf("the coordination service refused version %d of the access rules of %s with %s, which means that it holds no host key document for this server. Run tlmaccess host add %s to send one, because tlmaccess publish is refused the same way until then", g.version, g.server, why, g.server)
 	case why == ownerv1.Refusal_REFUSAL_QUORUM:
 		meaning = ", which means that they lack the signatures of enough admin keys of the access rules that the service holds for this server now. They go out only when admin keys that those rules list sign them, and a host that no such key can reach is removed and enrolled again"
 	case why == ownerv1.Refusal_REFUSAL_CHAIN && g.reverted:

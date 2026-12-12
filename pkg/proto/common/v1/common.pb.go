@@ -144,7 +144,7 @@ const file_tilism_access_common_v1_common_proto_rawDesc = "" +
 	"\x04sigs\x18\x02 \x03(\fR\x04sigs\"4\n" +
 	"\x06Signed\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12\x10\n" +
-	"\x03sig\x18\x02 \x01(\fR\x03sigBCZAgithub.com/tilism-labs/tilism-access/pkg/proto/common/v1;commonv1b\x06proto3"
+	"\x03sig\x18\x02 \x01(\fR\x03sigB?Z=github.com/tilism-labs/tlmaccess/pkg/proto/common/v1;commonv1b\x06proto3"
 
 var (
 	file_tilism_access_common_v1_common_proto_rawDescOnce sync.Once

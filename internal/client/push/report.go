@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/pushanswer"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/pushanswer"
 )
 
 // maxShownRefusals caps the refused texts shown after a line, because a host that is not what it says it is can write 16 in
@@ -84,10 +84,10 @@ func (r hostReport) print(w io.Writer) {
 	case r.failure != nil && !r.sentOn:
 		say(w, "%s: stopped after the host answered %s (%s), and nothing more was sent: %v\n", r.name, count(r.pushes, "push"), r.sentWords(), r.failure)
 	case r.failure != nil && r.pushes == 0:
-		say(w, "%s: failed, and the host may have taken the push that was sent: %v. Run tilism status %s to read what it runs.\n",
+		say(w, "%s: failed, and the host may have taken the push that was sent: %v. Run tlmaccess status %s to read what it runs.\n",
 			r.name, r.failure, r.name)
 	case r.failure != nil:
-		say(w, "%s: failed after the host answered %s (%s), and it may have taken the push that was sent next: %v. Run tilism status %s to read what it runs.\n",
+		say(w, "%s: failed after the host answered %s (%s), and it may have taken the push that was sent next: %v. Run tlmaccess status %s to read what it runs.\n",
 			r.name, count(r.pushes, "push"), r.sentWords(), r.failure, r.name)
 	case r.pushes == 0 && len(r.unsent) > 0:
 		say(w, "%s: nothing was sent, because every file held for it was skipped (the reasons are below)\n", r.name)

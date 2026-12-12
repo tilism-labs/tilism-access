@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // Profile is the values-only description of a variant: a name and paths, never a command or an argument, so a profile
@@ -28,7 +28,7 @@ type Profile struct {
 	PrivsepDir string `json:"privsep_dir"`
 }
 
-// Paths are the files and directories tilism reads or writes through the profile, which Select requires to be root-owned.
+// Paths are the files and directories tlmaccess reads or writes through the profile, which Select requires to be root-owned.
 func (p Profile) Paths() []string {
 	return []string{p.SSHDConfig, p.DropIn, p.HostPub, p.SudoersDir, p.PrivsepDir}
 }

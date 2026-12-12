@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 func TestEachCallOfAServiceSignsWithTheTokenKindOfItsProcedure(t *testing.T) {

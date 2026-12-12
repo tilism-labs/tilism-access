@@ -22,14 +22,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/recoverykey/recoverykeytest"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/recoverykey/recoverykeytest"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
 )
 
 const helperEnv = "TILISM_SIGNERTEST_HELPER"
@@ -43,7 +43,7 @@ const (
 
 // TestMain makes the test binary the exec helper for "TESTBINARY --" (signertest), "TESTBINARY -- read" ([readHelper]) and
 // "TESTBINARY -- touch", a read key helper whose key asks for presence. It is also the login holder's process, when
-// [readagent.StartAt] runs it as `tilism login-agent --socket PATH`.
+// [readagent.StartAt] runs it as `tlmaccess login-agent --socket PATH`.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == loginAgentCommand {
 		os.Exit(runTestLoginAgent(os.Args))

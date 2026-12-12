@@ -14,8 +14,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
 )
 
 func u32(n uint32) *uint32 { return &n }

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/cahosted"
-	"github.com/tilism-labs/tilism-access/internal/cakey"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/cahosted"
+	"github.com/tilism-labs/tlmaccess/internal/cakey"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const tenantsName = "tenants"

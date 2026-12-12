@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
 )
 
 func TestAReportWhileRolledBackNamesTheNewestKeptRejection(t *testing.T) {

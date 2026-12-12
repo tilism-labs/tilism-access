@@ -58,7 +58,7 @@ func listPackages(ctx context.Context, root, goos, goarch string) ([]pkg, error)
 }
 
 // openModule is the main module path of this repository, the only graph the pinned exceptions describe.
-const openModule = "github.com/tilism-labs/tilism-access"
+const openModule = "github.com/tilism-labs/tlmaccess"
 
 func mainModulePath(pkgs []pkg) string {
 	for _, p := range pkgs {

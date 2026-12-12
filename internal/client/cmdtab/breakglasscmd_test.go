@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const (
-	breakGlassHeading = "`tilism key break-glass --pub FILE --json`"
+	breakGlassHeading = "`tlmaccess key break-glass --pub FILE --json`"
 	emergencyLine     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY6O3agneXvVUDFvK48Phw+bTMoBmoVxadjTLf+FJ20"
 )
 

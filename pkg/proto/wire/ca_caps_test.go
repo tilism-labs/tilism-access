@@ -8,9 +8,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 func TestCACapsAreTheFormatCapsAndTheLargestLegalMessagesFit(t *testing.T) {

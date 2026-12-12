@@ -5,10 +5,10 @@ package cmd
 import (
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
 )
 
 func TestRollbackAnswersDecode(t *testing.T) {

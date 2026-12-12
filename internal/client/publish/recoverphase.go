@@ -3,9 +3,9 @@ package publish
 import (
 	"context"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // recoveryPhase is where a run of the app's recovery finds the recovery. Nothing stores it, because only the chain says

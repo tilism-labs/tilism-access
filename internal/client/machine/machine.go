@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // Setup runs 1 mode's setup while the mode lock is held. It writes its own progress to the mode file, started first and
@@ -238,7 +238,7 @@ type Machine struct {
 	State, AgentDir string
 	In              io.Reader
 	Out             io.Writer
-	// IsAgentToken says whether text is an agent's join token, which routes `tilism init --token` with no mode named to the
+	// IsAgentToken says whether text is an agent's join token, which routes `tlmaccess init --token` with no mode named to the
 	// agent setup. The program sets it because the join token's decoder imports this package.
 	IsAgentToken  func(text string) bool
 	IsDeviceToken func(text string) bool
@@ -286,7 +286,7 @@ func (m Machine) showModes(stored Stored) {
 		}
 	}
 	if len(names) == 0 {
-		m.say("This machine has no modes yet. Run tilism init to set it up.\n")
+		m.say("This machine has no modes yet. Run tlmaccess init to set it up.\n")
 		return
 	}
 	m.say("This machine: %s\n", strings.Join(names, ", "))
@@ -320,12 +320,12 @@ var ErrOwnerDone = Usage("this machine is already set up as owner, so its key fl
 // owner's mode mark sits beside the default owner directory whatever --state names, so another state directory alone still
 // reads a done owner.
 func SetUpAgain(purpose string) string {
-	return "Run tilism mode remove owner, which leaves the owner files where they are, and then use another state directory" +
-		" (tilism --state DIR) " + purpose
+	return "Run tlmaccess mode remove owner, which leaves the owner files where they are, and then use another state directory" +
+		" (tlmaccess --state DIR) " + purpose
 }
 
 // Add runs the setup of each of modes that isn't done, in the order owner, server, agent, and stops at the first that
-// fails: `tilism mode add MODE`.
+// fails: `tlmaccess mode add MODE`.
 func (m Machine) Add(ctx context.Context, modes ...Mode) error {
 	return m.add(ctx, nil, modes, initFlags{})
 }
@@ -378,13 +378,13 @@ func tokenAgain(mode Mode) string {
 	case Owner:
 		return SetUpAgain("to set it up again from a token")
 	case Agent:
-		return removeThenRun(mode) + " A token of another owner's account needs another agent directory (tilism --agent-dir DIR)."
+		return removeThenRun(mode) + " A token of another owner's account needs another agent directory (tlmaccess --agent-dir DIR)."
 	}
 	return removeThenRun(mode)
 }
 
 func removeThenRun(mode Mode) string {
-	return fmt.Sprintf("Run tilism mode remove %s, and then run this again with the token.", mode)
+	return fmt.Sprintf("Run tlmaccess mode remove %s, and then run this again with the token.", mode)
 }
 
 // setupOf gives `--recover` the setup [Machine.Recover], or [Machine.RecoverApp] for the app's form, so that it never

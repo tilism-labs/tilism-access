@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/tty/ttytest"
+	"github.com/tilism-labs/tlmaccess/internal/tty/ttytest"
 )
 
 func testTerminal(t *testing.T) *os.File {

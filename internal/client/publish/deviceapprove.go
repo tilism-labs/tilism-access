@@ -9,15 +9,15 @@ import (
 	"io"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 var (
@@ -36,16 +36,16 @@ var deviceRules = flowRules{valid: validDeviceLabel, fits: checkDeviceJoin, befo
 
 var deviceFlowWords = flowWords{
 	party:    "new device",
-	add:      "tilism device add",
-	approve:  "tilism device approve",
-	revoke:   "tilism key revoke",
+	add:      "tlmaccess device add",
+	approve:  "tlmaccess device approve",
+	revoke:   "tlmaccess key revoke",
 	noPolicy: "an invite names a device that your policy will hold",
-	cancel:   func(label string) string { return "tilism device approve " + label + " --json --cancel" },
+	cancel:   func(label string) string { return "tlmaccess device approve " + label + " --json --cancel" },
 	cancelOne: func(label string) string {
-		return "tilism device approve " + label + " --json --cancel, then run tilism device add " + label + " again"
+		return "tlmaccess device approve " + label + " --json --cancel, then run tlmaccess device add " + label + " again"
 	},
 	cancelEach: func(label string) string {
-		return "tilism device approve " + label + " --json --invite-id ID --cancel for each open invite, then run tilism device add " + label + " again"
+		return "tlmaccess device approve " + label + " --json --invite-id ID --cancel for each open invite, then run tlmaccess device add " + label + " again"
 	},
 }
 
@@ -136,7 +136,7 @@ func refuseHelperQuorum(head policydoc.Parsed, state keys.State) error {
 	return nil
 }
 
-// ApproveDevice is `tilism device approve LABEL --json`: the approval, on this device, of a device invite for args.Label that
+// ApproveDevice is `tlmaccess device approve LABEL --json`: the approval, on this device, of a device invite for args.Label that
 // any owner device made. args.InviteID, when it is set, is the ID of the invite that every run acts on. Steps 3 and 4 run under
 // 1 hold of the owner lock, and the steps after them hold none.
 func (p Publisher) ApproveDevice(ctx context.Context, args DeviceArgs) (DeviceResult, error) {
@@ -144,7 +144,7 @@ func (p Publisher) ApproveDevice(ctx context.Context, args DeviceArgs) (DeviceRe
 	return p.approveDevice(ctx, args)
 }
 
-// ApproveDeviceInTerminal is `tilism device approve LABEL` in a terminal. When exactly 1 live join request asks for label and
+// ApproveDeviceInTerminal is `tlmaccess device approve LABEL` in a terminal. When exactly 1 live join request asks for label and
 // the head does not hold its device it runs that request, and more than 1 is refused because the terminal can't tell which the
 // owner means; otherwise it runs [Publisher.ApproveDevice] on the invite that the first run finds. Everything is said on
 // Admin.Err, and Admin.Out holds nothing.
@@ -209,7 +209,7 @@ func (p Publisher) inTerminal(ctx context.Context, in *bufio.Reader, res DeviceR
 			}
 		case DeviceWaitFollow:
 			if !p.Admin.Now().Before(res.Invite.Expires.Add(waitGrace)) {
-				return fmt.Errorf("%w, and the wait for the invite for %s ended at %s, so this command stops trying. Run tilism status to check whether %[2]s was added", res.Refusal, label, Clock(res.Invite.Expires.Add(waitGrace)))
+				return fmt.Errorf("%w, and the wait for the invite for %s ended at %s, so this command stops trying. Run tlmaccess status to check whether %[2]s was added", res.Refusal, label, Clock(res.Invite.Expires.Add(waitGrace)))
 			}
 			say(p.Admin.Err, "%v. Trying again.\n", res.Refusal)
 		case DeviceWaitHeadMoved:
@@ -260,7 +260,7 @@ func (p Publisher) endInTerminal(res DeviceResult) error {
 		if res.Refusal != nil {
 			say(p.Admin.Err, "%v\n", res.Refusal)
 		}
-		say(p.Admin.Err, "%s is in your policy. On the new device, tilism init finishes the setup.\n", label)
+		say(p.Admin.Err, "%s is in your policy. On the new device, tlmaccess init finishes the setup.\n", label)
 		return nil
 	case DeviceEndApproveElsewhere:
 		ended = fmt.Errorf("the new device shows the pairing code of %q, whose reveal came first, so run %s %s on %[1]q and not here", res.Approver, deviceFlowWords.approve, label)
@@ -306,9 +306,9 @@ func (r *deviceRun) findInvite(ctx context.Context, paths localstate.Paths, s *k
 	case err != nil:
 		return err
 	case !found && r.args.InviteID != "":
-		return fmt.Errorf("this device holds no record of the invite %s for %s, which only a document that this device printed names, so it acts on nothing. Run tilism device approve %s with no --invite-id", id, label, label)
+		return fmt.Errorf("this device holds no record of the invite %s for %s, which only a document that this device printed names, so it acts on nothing. Run tlmaccess device approve %s with no --invite-id", id, label, label)
 	case !found && !openRow(row):
-		return fmt.Errorf("%w for %s. Run tilism device add %[2]s to make one", ErrNoOpenInvite, label)
+		return fmt.Errorf("%w for %s. Run tlmaccess device add %[2]s to make one", ErrNoOpenInvite, label)
 	case found:
 		r.rec, r.step = rec, deviceShow
 		if rec.End != "" && (!r.args.Cancel || !openRow(row)) {
@@ -382,7 +382,7 @@ func (r *deviceRun) takeListed(ctx context.Context, a *Approval, paths localstat
 	return nil
 }
 
-// sealVersion is the version of the head that stored's seal was made under, or 0 for a seal that no tilism makes.
+// sealVersion is the version of the head that stored's seal was made under, or 0 for a seal that no tlmaccess makes.
 func sealVersion(stored *ownerv1.StoredInvite) uint64 {
 	seal, err := agentdoc.DecodeSeal(stored.GetSeal())
 	if err != nil {
@@ -431,7 +431,7 @@ func isAgentInvite(stored *ownerv1.StoredInvite) bool {
 func (r *Approval) verifyDeviceInvite(ctx context.Context, stored *ownerv1.StoredInvite, want join.Want) (agentdoc.VerifiedInvite, string, error) {
 	label := canon.ShellWord(r.name)
 	if isAgentInvite(stored) {
-		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the open invite for %s is an agent's invite, so this device approves no device for it. Run tilism agent approve %[1]s, which approves it", label)
+		return agentdoc.VerifiedInvite{}, "", fmt.Errorf("the open invite for %s is an agent's invite, so this device approves no device for it. Run tlmaccess agent approve %[1]s, which approves it", label)
 	}
 	want.Tenant, want.Label = r.sess.tenant, r.name
 	verified, by, err := want.VerifyInvite(ctx, r.v, r.head.Doc(), stored)
@@ -472,13 +472,13 @@ func pickDeviceInvite(rows []*ownerv1.InviteRow, label, id string, cancel bool) 
 		case len(rows) > 0:
 			return rows[0], nil
 		}
-		return nil, fmt.Errorf("%w for %s. Run tilism device add %[2]s to make one", ErrNoOpenInvite, quoted)
+		return nil, fmt.Errorf("%w for %s. Run tlmaccess device add %[2]s to make one", ErrNoOpenInvite, quoted)
 	}
 	switch {
 	case len(named) > 1:
 		return nil, fmt.Errorf("the coordination service lists the invite %s for %s twice, which no service does, so this device acts on nothing", id, quoted)
 	case other != nil && (!cancel || len(named) == 0 || !openRow(named[0])):
-		return nil, fmt.Errorf("the coordination service lists the open invite %s for %s, which is not the invite %s, so this device acts on nothing. Run tilism device approve %[2]s with no --invite-id to see it", other.GetInviteId(), quoted, id)
+		return nil, fmt.Errorf("the coordination service lists the open invite %s for %s, which is not the invite %s, so this device acts on nothing. Run tlmaccess device approve %[2]s with no --invite-id to see it", other.GetInviteId(), quoted, id)
 	case len(named) == 0:
 		return nil, fmt.Errorf("the coordination service lists no invite %s for %s, so this device acts on nothing", id, quoted)
 	}

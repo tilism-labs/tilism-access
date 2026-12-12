@@ -14,14 +14,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
-	"github.com/tilism-labs/tilism-access/internal/host/runner/runnertest"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner/runnertest"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // TestMain makes the test user stand in for root and points TMPDIR at a place rootowned accepts, because the store refuses

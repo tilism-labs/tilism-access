@@ -10,12 +10,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // maxAgentLogins is the most routine aliases and approved logins that 1 write of the agent's config holds. Without a cap a
@@ -40,7 +40,7 @@ func (l Login) Name() string {
 }
 
 type AgentInput struct {
-	// Dir is the agent directory, and Exe is the tilism binary that ssh runs as `ensure`. Both go into the config, so both
+	// Dir is the agent directory, and Exe is the tlmaccess binary that ssh runs as `ensure`. Both go into the config, so both
 	// pass [CheckPath].
 	Dir, Exe string
 	// Head is a policy head that the caller has verified. The writer trusts it, using it for the admin keys that ssh accepts

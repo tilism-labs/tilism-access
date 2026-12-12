@@ -13,13 +13,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (w *walkWorld) holdBaseline(t *testing.T, doc policydoc.Doc) {
@@ -98,15 +98,15 @@ func TestASignerRefusalThatWaitsForTheOwnerIsPrintedAtOnce(t *testing.T) {
 			if doc := w.doc(t); doc.Retry == nil || *doc.Retry != tc.retry || w.paused != 0 {
 				t.Errorf("the rerun waited %v and printed %s, want no wait and follow with retry %s", w.paused, w.out.String(), tc.retry)
 			}
-			if n := strings.Count(stderr.String(), "tilism: "); n != 1 {
-				t.Errorf("stderr holds %d tilism: lines, want 1", n)
+			if n := strings.Count(stderr.String(), "tlmaccess: "); n != 1 {
+				t.Errorf("stderr holds %d tlmaccess: lines, want 1", n)
 			}
 		})
 	}
 }
 
 func TestAStopAtTheEndOfStep7RerunsToJoinedWithTheKeyListSignedOnce(t *testing.T) {
-	namesAPairFile := regexp.MustCompile(`kept in [,.:]|kept in $|beside the pair|tilism publish|change cancel`)
+	namesAPairFile := regexp.MustCompile(`kept in [,.:]|kept in $|beside the pair|tlmaccess publish|change cancel`)
 	tests := []struct {
 		name    string
 		stop    string

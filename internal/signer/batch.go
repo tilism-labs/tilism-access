@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle/tie"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle/tie"
 )
 
 // A batch is signed only by the signer that [Load] returned for an exec key, and a wrapper around the signer hides it.

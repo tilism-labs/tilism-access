@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // ErrSeqReused is a set of login reports in which 2 different reports of 1 host have 1 seq. A reader cannot tell which

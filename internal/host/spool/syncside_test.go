@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/flock/flocktest"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/flock/flocktest"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 func (f *fixture) withSyncDir(t *testing.T) *fixture {

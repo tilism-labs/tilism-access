@@ -11,6 +11,16 @@ breaking:
   # an owner change (spec/proto.md, "Owner changes"), in place of an AccessRequest. Versions are checkpoints with no
   # backward compatibility, so devices and coordinator move together. The fork point of the next schema PR already
   # holds the change, so that PR deletes this block.
+  # The Go module is now github.com/tilism-labs/tlmaccess, so every go_package changes. It names no wire field. The fork
+  # point of the next schema PR already holds the new path, so that PR deletes this block.
   ignore_only:
     FIELD_SAME_TYPE:
+      - proto/tilism/access/owner/v1/owner.proto
+    FILE_SAME_GO_PACKAGE:
+      - proto/tilism/access/agent/v1/agent.proto
+      - proto/tilism/access/approver/v1/approver.proto
+      - proto/tilism/access/ca/v1/ca.proto
+      - proto/tilism/access/common/v1/common.proto
+      - proto/tilism/access/common/v1/options.proto
+      - proto/tilism/access/hostsync/v1/hostsync.proto
       - proto/tilism/access/owner/v1/owner.proto

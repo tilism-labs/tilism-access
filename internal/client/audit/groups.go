@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 type Kind string
@@ -146,7 +146,7 @@ func dayOf(at uint64) string {
 	return time.UnixMicro(int64(at)).UTC().Format(groupDayLayout) //nolint:gosec // G115: at is held to 2^53-1 by the state's decode
 }
 
-// GroupID is the ID that `tilism audit dismiss` takes: "a-" and the first 32 hexadecimal digits of the SHA-256 of the host, 1
+// GroupID is the ID that `tlmaccess audit dismiss` takes: "a-" and the first 32 hexadecimal digits of the SHA-256 of the host, 1
 // NUL, the kind, 1 NUL and the day. It is the 1 spelling, so a group has the same ID whenever it exists.
 func GroupID(host string, kind Kind, day string) string {
 	sum := sha256.Sum256([]byte(host + groupKeySep + string(kind) + groupKeySep + day))

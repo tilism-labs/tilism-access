@@ -6,7 +6,7 @@ import "tilism/access/common/v1/common.proto";
 import "tilism/access/common/v1/options.proto";
 import "tilism/access/owner/v1/owner.proto";
 
-option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1;agentv1";
+option go_package = "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1;agentv1";
 
 // AgentService is what an agent's tlmaccess client calls. A procedure marked NO_SIDE_EFFECTS takes a read token and every
 // other procedure takes a call token (readauth.md). The coordinator accepts a token only from the key of an agent in

@@ -8,14 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 var (
-	ErrNoSuchMethod = errors.New("signin: your account has no sign-in method of that number. Run tilism signin remove with no --method to see the list")
+	ErrNoSuchMethod = errors.New("signin: your account has no sign-in method of that number. Run tlmaccess signin remove with no --method to see the list")
 	ErrNoMethods    = errors.New("signin: the coordination service lists no sign-in method on your account, so there is nothing to remove")
 )
 
@@ -29,7 +29,7 @@ const (
 	onEnds  = "Signing in with Google, GitHub and Apple works again for the identities that your account holds."
 )
 
-// Remove is `tilism signin remove [--method N]`: it takes method number n of the account's listed methods, or asks for it
+// Remove is `tlmaccess signin remove [--method N]`: it takes method number n of the account's listed methods, or asks for it
 // when n is 0, builds the removal from the listed method alone, and on the owner's yes signs and sends it. A number that
 // the list doesn't hold is [ErrNoSuchMethod] before anything is shown or signed.
 func (o Owner) Remove(ctx context.Context, n int) error {
@@ -50,7 +50,7 @@ func (o Owner) Remove(ctx context.Context, n int) error {
 	})
 }
 
-// RemoveMethod is `tilism signin remove --method-id ID --json`: [Owner.Remove] with the method whose listed `id` equals
+// RemoveMethod is `tlmaccess signin remove --method-id ID --json`: [Owner.Remove] with the method whose listed `id` equals
 // id byte for byte. An id that the list doesn't hold is [ErrNotListed] before anything is shown or signed.
 func (o Owner) RemoveMethod(ctx context.Context, id string) error {
 	return o.removeListed(ctx, func(methods []*ownerv1.SignInMethod) (*ownerv1.SignInMethod, error) {
@@ -79,7 +79,7 @@ func (o Owner) removeListed(ctx context.Context, pick func([]*ownerv1.SignInMeth
 	return o.confirmAndApply(ctx, c, startedRemoval, removalEnds(m))
 }
 
-// Toggle is `tilism signin providers off` (on false) and `on` (on true). Its document is shown, signed and sent as
+// Toggle is `tlmaccess signin providers off` (on false) and `on` (on true). Its document is shown, signed and sent as
 // every change is.
 func (o Owner) Toggle(ctx context.Context, on bool) error {
 	aud, err := o.ownAudience(ctx)

@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/procgroup"
-	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
+	"github.com/tilism-labs/tlmaccess/e2e/procgroup"
+	"github.com/tilism-labs/tlmaccess/internal/client/cmdtab"
 )
 
 const (
@@ -45,7 +45,7 @@ type Result struct {
 	Output []byte
 }
 
-// Tilism runs the built tilism binary under a pseudo-terminal, as a person at a keyboard does. Its child gets the
+// Tilism runs the built tlmaccess binary under a pseudo-terminal, as a person at a keyboard does. Its child gets the
 // environment that [childEnv] builds, with every state directory under 1 home directory.
 type Tilism struct {
 	// Redact, when set, is applied to the output before any error of this driver cuts and quotes its end, so a cut inside a
@@ -65,7 +65,7 @@ type Tilism struct {
 // variable is refused.
 func NewTilism(bin, home string, extra ...string) (*Tilism, error) {
 	if !filepath.IsAbs(bin) {
-		return nil, fmt.Errorf("journey: the tilism binary %q is not an absolute path", bin)
+		return nil, fmt.Errorf("journey: the tlmaccess binary %q is not an absolute path", bin)
 	}
 	env, err := childEnv(os.Environ(), home, extra)
 	if err != nil {
@@ -74,11 +74,11 @@ func NewTilism(bin, home string, extra ...string) (*Tilism, error) {
 	return &Tilism{bin: bin, home: home, env: env, poll: statusPoll, idle: promptIdle}, nil
 }
 
-// Environ is a copy of the environment of the tilism child, KEY=value entries, for a program that the journey starts and that
+// Environ is a copy of the environment of the tlmaccess child, KEY=value entries, for a program that the journey starts and that
 // must run with the same HOME and state directories.
 func (t *Tilism) Environ() []string { return slices.Clone(t.env) }
 
-// Run runs tilism with args and types each answer when its prompt appears. A nonzero exit is a result, and a prompt that never
+// Run runs tlmaccess with args and types each answer when its prompt appears. A nonzero exit is a result, and a prompt that never
 // appears, a prompt that no answer covers, a run that outlasts ctx and a run that a signal ended are errors. The error repeats
 // the last 1 KiB of the output, with [Tilism].Redact applied.
 func (t *Tilism) Run(ctx context.Context, answers []Answer, args ...string) (Result, error) {
@@ -114,7 +114,7 @@ func (t *terminal) reply(line string) error {
 	return err
 }
 
-// drive runs tilism with args under a pseudo-terminal, lets talk hold the conversation, and then waits for the process. A
+// drive runs tlmaccess with args under a pseudo-terminal, lets talk hold the conversation, and then waits for the process. A
 // talk that waits on the output returns its own error when the output stops at a prompt that it has no reply for.
 func (t *Tilism) drive(ctx context.Context, args []string, talk func(context.Context, *terminal) error) (Result, error) {
 	ctx, cancel := bounded(ctx, runTimeout)
@@ -160,13 +160,13 @@ func (t *Tilism) drive(ctx context.Context, args []string, talk func(context.Con
 	// Before the exit code, which the same error may hold: a group that could not be killed leaves a process that outlives the
 	// run, and a nonzero exit is a result that a test expects.
 	case errors.Is(waitErr, procgroup.ErrKill):
-		return res, fmt.Errorf("journey: tilism %q: %w; its output ends %s", args, waitErr, quoteTail(res.Output, t.Redact))
+		return res, fmt.Errorf("journey: tlmaccess %q: %w; its output ends %s", args, waitErr, quoteTail(res.Output, t.Redact))
 	case errors.As(waitErr, &exit) && exit.ExitCode() >= 0:
 		res.Exit = exit.ExitCode()
 	case ctx.Err() != nil:
-		return res, fmt.Errorf("journey: tilism %q did not end: %w; its output ends %s", args, ctx.Err(), quoteTail(res.Output, t.Redact))
+		return res, fmt.Errorf("journey: tlmaccess %q did not end: %w; its output ends %s", args, ctx.Err(), quoteTail(res.Output, t.Redact))
 	default:
-		return res, fmt.Errorf("journey: tilism %q: %w; its output ends %s", args, waitErr, quoteTail(res.Output, t.Redact))
+		return res, fmt.Errorf("journey: tlmaccess %q: %w; its output ends %s", args, waitErr, quoteTail(res.Output, t.Redact))
 	}
 	return res, nil
 }
@@ -175,7 +175,7 @@ func (t *Tilism) drive(ctx context.Context, args []string, talk func(context.Con
 func abandon(cancel context.CancelFunc, exited <-chan struct{}, args []string, err error) error {
 	cancel()
 	<-exited
-	return fmt.Errorf("journey: tilism %q: %w", args, err)
+	return fmt.Errorf("journey: tlmaccess %q: %w", args, err)
 }
 
 var errNoPTY = errors.New("journey: a pseudo-terminal is made on Linux only")
@@ -337,7 +337,7 @@ func lookLine(host string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(host) + `: `)
 }
 
-// WaitApplied runs `tilism status HOST` every 2 s until the host's line says it applied the version it should run and status
+// WaitApplied runs `tlmaccess status HOST` every 2 s until the host's line says it applied the version it should run and status
 // exits 0, or exits 3 with no look line under that host. A ctx without a deadline gets 5 minutes, and a host that never gets
 // there is an error with the last status.
 func (t *Tilism) WaitApplied(ctx context.Context, host string) error {

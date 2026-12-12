@@ -4,7 +4,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/host/progtab"
+	"github.com/tilism-labs/tlmaccess/internal/host/progtab"
 )
 
 // shellWords are the shell's words that name another command that root runs, beside progtab's table, and both are read

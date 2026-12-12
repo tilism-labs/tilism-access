@@ -9,14 +9,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // Binder answers the coordinator's bind jobs of the vendor tenant: for each it makes a new key into the tenant's pending

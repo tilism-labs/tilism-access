@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
 )
 
 func TestTheSignInCodeIsTheSpecsFormula(t *testing.T) {

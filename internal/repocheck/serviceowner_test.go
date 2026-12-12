@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const svcPkg = "github.com/tilism-labs/tilism-access/pkg/svc"
+const svcPkg = "github.com/tilism-labs/tlmaccess/pkg/svc"
 
 // serviceFences keep the client's Service in 1 owner. Only the pin of a join token, a device token, an account or a
 // sign-up's --pin takes its root from the handshake ([svc.FromToken]), and any other CA pin keeps the root of a signed
@@ -38,8 +38,8 @@ func TestTheServiceRuleCatchesWhatItNames(t *testing.T) {
 		rel, src string
 		want     []string
 	}{
-		{"internal/client/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, []string{"internal/client/x/x.go:1: svc.New in f"}},
-		{"internal/host/x/x.go", `package p; import "github.com/tilism-labs/tilism-access/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, nil},
+		{"internal/client/x/x.go", `package p; import "github.com/tilism-labs/tlmaccess/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, []string{"internal/client/x/x.go:1: svc.New in f"}},
+		{"internal/host/x/x.go", `package p; import "github.com/tilism-labs/tlmaccess/pkg/svc"; func f() { _, _ = svc.New("", "", "", "") }`, nil},
 	}
 	for _, r := range rows {
 		t.Run(r.rel+" "+r.src, func(t *testing.T) {

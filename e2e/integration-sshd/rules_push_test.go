@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/drive"
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/e2e/drive"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
 )
 
 func (r *rig) requireRecordCopy(record fixture.Document) {

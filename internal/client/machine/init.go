@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // ErrUsage marks a refusal that exits 2, because the command line or the answer was wrong and not the machine.
@@ -33,14 +33,14 @@ func Usage(msg string) error { return usageError(msg) }
 // starts with the program's name, so the caller prints it as it is.
 //
 //nolint:staticcheck // ST1005: the closing full stop is part of cli.md's sentence
-var ErrNoTerminal = errors.New("tilism init needs to know what this machine does. Run it in a terminal, or name the modes:" +
-	" tilism init owner, tilism init agent --token-file FILE, tilism init server --token-file FILE" +
-	" (combine them, e.g. tilism init owner agent --token-file FILE).")
+var ErrNoTerminal = errors.New("tlmaccess init needs to know what this machine does. Run it in a terminal, or name the modes:" +
+	" tlmaccess init owner, tlmaccess init agent --token-file FILE, tlmaccess init server --token-file FILE" +
+	" (combine them, e.g. tlmaccess init owner agent --token-file FILE).")
 
 // errTokenArgument refuses a token on the command line. The argument list reaches shell history, process listings and
 // agent transcripts, and a token carries an invite secret, so the refusal never holds what was typed.
 var errTokenArgument = usageError("a token is never an argument, because a command line is kept in shell history and process listings." +
-	" Run tilism init --token to be asked for it, or tilism init --token-file FILE to read it from a file (- for stdin)")
+	" Run tlmaccess init --token to be asked for it, or tlmaccess init --token-file FILE to read it from a file (- for stdin)")
 
 // errNotAMode refuses a word that is no mode, and never repeats it.
 var errNotAMode = usageError("that word is not a mode, and the modes are owner, agent and server. If it was a token: " + string(errTokenArgument))
@@ -54,7 +54,7 @@ const (
 	badAnswer    = "Type one or more numbers from 1 to 3, separated by spaces.\n"
 )
 
-// Init sets the machine up: `tilism init`. With neither modes nor a token it prints the modes when the machine has some
+// Init sets the machine up: `tlmaccess init`. With neither modes nor a token it prints the modes when the machine has some
 // and otherwise asks, which it refuses to do when stdin is not a terminal, whatever stdout is.
 func (m Machine) Init(ctx context.Context, args []string) error {
 	modes, fl, err := parseInit(args, signer.InProcess(ctx))
@@ -75,7 +75,7 @@ func (m Machine) Init(ctx context.Context, args []string) error {
 	}
 	if len(stored) > 0 {
 		m.showModes(stored)
-		m.say("To add a mode, run: tilism mode add MODE\n")
+		m.say("To add a mode, run: tlmaccess mode add MODE\n")
 		return nil
 	}
 	if !m.Terminal {
@@ -89,7 +89,7 @@ func (m Machine) Init(ctx context.Context, args []string) error {
 
 // errTokenKindUnknown is `init` with a token alone whose kind has no setup to route to. It names the form of each mode that
 // takes a token.
-var errTokenKindUnknown = errors.New("init can't tell which mode this token is for. Run tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE for your account's token")
+var errTokenKindUnknown = errors.New("init can't tell which mode this token is for. Run tlmaccess init agent --token-file FILE for an agent's join token, or tlmaccess init owner --token-file FILE for your account's token")
 
 // addForToken reads the token once and sets up the mode it is for, so that the setup is given the very text that was classified
 // and a token from standard input is not drained twice. Beside the helper's flags, a --token-file FILE that can't be read or
@@ -120,8 +120,8 @@ func (m Machine) addForToken(ctx context.Context, args []string, fl initFlags) e
 var (
 	// errDeviceTokenOnStdin is a device token that came from standard input, where the y/N that confirms its account is read too.
 	// It refuses before anything is asked or written.
-	errDeviceTokenOnStdin       = usageError("a device token is confirmed with y/N, which is read from stdin, so the token can't come from stdin. Run tilism init --token in a terminal, or tilism init --token-file FILE")
-	errHelperWithoutDeviceToken = usageError("--signer-cmd and --pub go with a device token alone. Run tilism help init for the forms")
+	errDeviceTokenOnStdin       = usageError("a device token is confirmed with y/N, which is read from stdin, so the token can't come from stdin. Run tlmaccess init --token in a terminal, or tlmaccess init --token-file FILE")
+	errHelperWithoutDeviceToken = usageError("--signer-cmd and --pub go with a device token alone. Run tlmaccess help init for the forms")
 )
 
 // addForDeviceToken is the terminal's device join, which asks the person to confirm the account. A token from stdin is
@@ -137,7 +137,7 @@ func (m Machine) addForDeviceToken(ctx context.Context, args []string, fl initFl
 	return m.add(ctx, args, []Mode{Owner}, fl)
 }
 
-var errTokenFile = usageError("--token-file needs a file, or - for stdin. Run tilism help init for the forms")
+var errTokenFile = usageError("--token-file needs a file, or - for stdin. Run tlmaccess help init for the forms")
 
 // SplitFlag cuts a flag word, "-name", "--name" or "--name=value", into its name, its value and whether it had a value.
 // It is the 1 place that decides how many dashes a flag takes.
@@ -200,12 +200,12 @@ type OwnerKey struct {
 }
 
 // errRepeatedConfirmDrops is a second --confirm-drops; the owner gives 1 yes to 1 policy.
-var errRepeatedConfirmDrops = usageError("--confirm-drops comes once, with the hash of the 1 policy that the owner agrees to. Run tilism help init for the forms")
+var errRepeatedConfirmDrops = usageError("--confirm-drops comes once, with the hash of the 1 policy that the owner agrees to. Run tlmaccess help init for the forms")
 
 // errRepeatedConfirmMethods is a second --confirm-methods; the owner gives 1 yes to 1 set of methods.
-var errRepeatedConfirmMethods = usageError("--confirm-methods comes once, with the hash of the sign-in methods that the owner agrees to drop. Run tilism help init for the forms")
+var errRepeatedConfirmMethods = usageError("--confirm-methods comes once, with the hash of the sign-in methods that the owner agrees to drop. Run tlmaccess help init for the forms")
 
-var errThirdRecoveryPub = usageError("--recovery-pub comes exactly twice, once for each of the 2 recovery keys. Run tilism help init for the forms")
+var errThirdRecoveryPub = usageError("--recovery-pub comes exactly twice, once for each of the 2 recovery keys. Run tlmaccess help init for the forms")
 
 // flag is the field that the flag called name sets. --recovery-pub sets the first of [OwnerKey.RecoveryPubs] that is empty,
 // and the parser refuses a third before this.
@@ -288,7 +288,7 @@ func (f *initFlags) signinFlags() *SigninJoinFlags {
 var errSigninJoinForm = usageError("--join-signin runs as --begin --label LABEL --confirm-url U --confirm-pin P --console ORIGIN --json, with" +
 	" --signer-cmd, --read-signer-cmd and --pub outside a call, as --finish with --app-code-stdin outside a call or --app-code-file PATH" +
 	" in one and --json, as --finish --confirm-tenant T --json, or as --finish --json with at most 1 of --code-stdin or --scan-stdin" +
-	" outside a call and --code-file PATH or --scan-file PATH in one. Run tilism help init for the forms")
+	" outside a call and --code-file PATH or --scan-file PATH in one. Run tlmaccess help init for the forms")
 
 // signinJoinFormRefusal is the rule for the sign-in join's forms, which only the app runs, each with --json. The begin takes
 // no --confirm-tenant, because the sign-in names the tenant, and no recovery flag, and the finish takes either the code flag
@@ -309,9 +309,9 @@ func signinJoinFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	case !flagsEqual(fl, begin):
 		return errSigninJoinForm
 	case !names.ValidAccount(fl.key.Label):
-		return usageError("--label names the new device by a label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tilism help init for the forms")
+		return usageError("--label names the new device by a label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tlmaccess help init for the forms")
 	case fl.confirm.URL == "" || fl.confirm.Pin == "" || f.Console == "":
-		return usageError("--begin needs --confirm-url, --confirm-pin and --console together. Run tilism help init for the forms")
+		return usageError("--begin needs --confirm-url, --confirm-pin and --console together. Run tlmaccess help init for the forms")
 	case inCall && keys.set() > 0, !inCall && keys.set() < 3:
 		return errSigninJoinForm
 	}
@@ -332,7 +332,7 @@ func signinJoinFinishRefusal(fl initFlags, inCall bool) error {
 	case !flagsEqual(fl, finish) || code == (fl.confirm.Tenant != ""):
 		return errSigninJoinForm
 	case f.AppCodeStdin && f.AppCodeFile != "":
-		return usageError("--finish takes 1 of --app-code-stdin and --app-code-file. Run tilism help init for the forms")
+		return usageError("--finish takes 1 of --app-code-stdin and --app-code-file. Run tlmaccess help init for the forms")
 	}
 	if err := localstate.AppCodeFlags.Check(f.AppCodeStdin, f.AppCodeFile != "", inCall); err != nil {
 		return usageError(err.Error())
@@ -356,7 +356,7 @@ func signinJoinInputRefusal(fl initFlags, inCall bool) error {
 	case !flagsEqual(fl, later):
 		return errSigninJoinForm
 	case given > 1:
-		return usageError("--finish takes 1 input at a time: --code-stdin, --code-file, --scan-stdin or --scan-file. Run tilism help init for the forms")
+		return usageError("--finish takes 1 input at a time: --code-stdin, --code-file, --scan-stdin or --scan-file. Run tlmaccess help init for the forms")
 	}
 	if err := SigninJoinConfirmFlags.Check(f.CodeStdin, f.CodeFile != "", inCall); err != nil {
 		return usageError(err.Error())
@@ -417,15 +417,15 @@ func (f *initFlags) deviceFlags() *DeviceJoinFlags {
 }
 
 var (
-	errRepeatedDeviceFlag = usageError("--device-token-file, --wait-s and --scan-file each come once. Run tilism help init for the forms")
-	errWaitS              = usageError(fmt.Sprintf("--wait-s takes a whole number of seconds from %d to %d. Run tilism help init for the forms", MinWaitS, MaxWaitS))
-	errScanFileRelative   = usageError("--scan-file takes an absolute path. Run tilism help init for the forms")
+	errRepeatedDeviceFlag = usageError("--device-token-file, --wait-s and --scan-file each come once. Run tlmaccess help init for the forms")
+	errWaitS              = usageError(fmt.Sprintf("--wait-s takes a whole number of seconds from %d to %d. Run tlmaccess help init for the forms", MinWaitS, MaxWaitS))
+	errScanFileRelative   = usageError("--scan-file takes an absolute path. Run tlmaccess help init for the forms")
 )
 
 // deviceFlag reads --device-token-file, --scan-file or --wait-s at args[i] and returns the index of the last word that it
 // used. Its refusals repeat no value.
 func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
-	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
+	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tlmaccess help init for the forms"))
 	if err != nil {
 		return i, err
 	}
@@ -461,23 +461,23 @@ func (f *initFlags) deviceFlag(args []string, i int, name, value string, hasValu
 }
 
 var (
-	errSignUpTwoForms     = usageError("init owner takes 1 of --begin and --finish. Run tilism help init for the forms")
-	errRepeatedSignUp     = usageError("each flag of the sign-up comes once. Run tilism help init for the forms")
-	errSignUpPathRelative = usageError("--app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key take an absolute path. Run tilism help init for the forms")
+	errSignUpTwoForms     = usageError("init owner takes 1 of --begin and --finish. Run tlmaccess help init for the forms")
+	errRepeatedSignUp     = usageError("each flag of the sign-up comes once. Run tlmaccess help init for the forms")
+	errSignUpPathRelative = usageError("--app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key take an absolute path. Run tlmaccess help init for the forms")
 )
 
 // signUpFlag reads a sign-up flag that takes a value at args[i]. Each comes once but --recovery-passphrase-file, whose every
 // PATH is kept in the order given, because the setup that takes the files refuses a repeat after it has removed each of them.
 // A PATH is absolute, because the app's working directory is not this run's, and its refusals repeat no value.
 func (f *initFlags) signUpFlag(args []string, i int, name, value string, hasValue bool) (int, error) {
-	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tilism help init for the forms"))
+	value, i, err := flagValue(args, i, value, hasValue, usageError("--"+name+" needs a value. Run tlmaccess help init for the forms"))
 	if err != nil {
 		return i, err
 	}
 	field := f.signUpFlags().flag(name)
 	switch {
 	case field == nil && name != PassphraseFileFlag:
-		return i, usageError(fmt.Sprintf("unknown flag %s. Run tilism help init to list the flags", ShownFlag("--"+name)))
+		return i, usageError(fmt.Sprintf("unknown flag %s. Run tlmaccess help init to list the flags", ShownFlag("--"+name)))
 	case field != nil && *field != "":
 		return i, errRepeatedSignUp
 	case pathFlag(name) && !filepath.IsAbs(value):
@@ -557,7 +557,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			return nil, initFlags{}, errRepeatedConfirmMethods
 		case name == "drop-method" || name == "confirm-methods":
 			var v string
-			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			missing := usageError("--" + name + " needs a value. Run tlmaccess help init for the forms")
 			if v, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
 				return nil, initFlags{}, err
 			}
@@ -583,7 +583,7 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 			return nil, initFlags{}, errRepeatedConfirmDrops
 		case name == "lost" || name == "confirm-drops":
 			var v string
-			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			missing := usageError("--" + name + " needs a value. Run tlmaccess help init for the forms")
 			if v, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
 				return nil, initFlags{}, err
 			}
@@ -608,11 +608,11 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 		case name == "code-stdin" && !hasValue:
 			fl.signinFlags().CodeStdin = true
 		case name == "code-file":
-			if fl.signinFlags().CodeFile, i, err = flagValue(args, i, value, hasValue, usageError("--code-file needs a value. Run tilism help init for the forms")); err != nil {
+			if fl.signinFlags().CodeFile, i, err = flagValue(args, i, value, hasValue, usageError("--code-file needs a value. Run tlmaccess help init for the forms")); err != nil {
 				return nil, initFlags{}, err
 			}
 			if !filepath.IsAbs(fl.signin.CodeFile) {
-				return nil, initFlags{}, usageError("--code-file takes an absolute path. Run tilism help init for the forms")
+				return nil, initFlags{}, usageError("--code-file takes an absolute path. Run tlmaccess help init for the forms")
 			}
 		case name == "scan-stdin" && !hasValue:
 			fl.deviceFlags().ScanStdin = true
@@ -621,17 +621,17 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 				return nil, initFlags{}, err
 			}
 		case valueFlag != nil:
-			missing := usageError("--" + name + " needs a value. Run tilism help init for the forms")
+			missing := usageError("--" + name + " needs a value. Run tlmaccess help init for the forms")
 			if *valueFlag, i, err = flagValue(args, i, value, hasValue, missing); err != nil {
 				return nil, initFlags{}, err
 			}
 		default:
-			return nil, initFlags{}, usageError(fmt.Sprintf("unknown flag %s. Run tilism help init to list the flags", ShownFlag(a)))
+			return nil, initFlags{}, usageError(fmt.Sprintf("unknown flag %s. Run tlmaccess help init to list the flags", ShownFlag(a)))
 		}
 	}
 	switch {
 	case tokens > 1:
-		return nil, initFlags{}, usageError("init takes 1 token. Run tilism help init for the forms")
+		return nil, initFlags{}, usageError("init takes 1 token. Run tlmaccess help init for the forms")
 	case fl.recover && tokens > 0:
 		return nil, initFlags{}, usageError("--recover takes no token. A token makes an account, and a recovering device joins one")
 	}
@@ -672,8 +672,8 @@ func parseInit(args []string, inCall bool) (modes []Mode, fl initFlags, err erro
 	return modes, fl, nil
 }
 
-var errCallForm = usageError("a call into the app runs init only as tilism init owner --begin or --finish with --json," +
-	" or as tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N] [--scan-file PATH], whose keys the app holds." +
+var errCallForm = usageError("a call into the app runs init only as tlmaccess init owner --begin or --finish with --json," +
+	" or as tlmaccess init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json [--wait-s N] [--scan-file PATH], whose keys the app holds." +
 	" Run the other forms of init in a terminal")
 
 // callFormRefusal is the rule for init in a call into the app ([signer.InProcess]): its forms are the app's begin and finish
@@ -697,17 +697,17 @@ func deviceFormRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	keys := OwnerKey{SignerCmd: fl.key.SignerCmd, ReadSignerCmd: fl.key.ReadSignerCmd, Pub: fl.key.Pub}
 	switch {
 	case fl.device.File == "":
-		return usageError("--wait-s, --scan-stdin and --scan-file go with --device-token-file alone. Run tilism help init for the forms")
+		return usageError("--wait-s, --scan-stdin and --scan-file go with --device-token-file alone. Run tlmaccess help init for the forms")
 	case inCall && keys.set() > 0:
 		return errCallForm
 	case len(modes) > 0 || fl != (initFlags{key: keys, confirm: fl.confirm, json: fl.json, device: fl.device}):
-		return usageError("--device-token-file takes no mode, no --token or --token-file, no --recover, --label or --recovery-pub, and no flag of another form. Run tilism help init for the forms")
+		return usageError("--device-token-file takes no mode, no --token or --token-file, no --recover, --label or --recovery-pub, and no flag of another form. Run tlmaccess help init for the forms")
 	case fl.confirm.set() < 3:
-		return usageError("--device-token-file needs --confirm-tenant, --confirm-url and --confirm-pin together. Run tilism help init for the forms")
+		return usageError("--device-token-file needs --confirm-tenant, --confirm-url and --confirm-pin together. Run tlmaccess help init for the forms")
 	case !fl.json:
-		return usageError("--device-token-file needs --json, because only the app runs this form. Run tilism help init for the forms")
+		return usageError("--device-token-file needs --json, because only the app runs this form. Run tlmaccess help init for the forms")
 	case !inCall && keys.set() < 3:
-		return usageError("--device-token-file needs --signer-cmd, --read-signer-cmd and --pub together outside a call. Run tilism help init for the forms")
+		return usageError("--device-token-file needs --signer-cmd, --read-signer-cmd and --pub together outside a call. Run tlmaccess help init for the forms")
 	}
 	if err := ScanSettingRefusal(fl.device.ScanStdin, fl.device.ScanFile, inCall); err != nil {
 		return usageError(err.Error())
@@ -725,13 +725,13 @@ func signUpFormRefusal(modes []Mode, fl initFlags) error {
 	}
 	switch {
 	case f.appFlagsGiven():
-		return usageError("--app-code-stdin, --app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key go with --begin or --finish. Run tilism help init for the forms")
+		return usageError("--app-code-stdin, --app-code-file, --recovery-passphrase-file, --recovery-key-out and --recovery-key go with --begin or --finish. Run tlmaccess help init for the forms")
 	case f.Service == "" || f.Pin == "" || f.Console == "":
-		return usageError("--service, --pin and --console come together. Run tilism help init for the forms")
+		return usageError("--service, --pin and --console come together. Run tlmaccess help init for the forms")
 	case fl.json:
-		return usageError("--service prints no document, so --json is refused. Run tilism help init for the forms")
+		return usageError("--service prints no document, so --json is refused. Run tlmaccess help init for the forms")
 	case !slices.Equal(modes, []Mode{Owner}) || fl != (initFlags{signUp: fl.signUp}):
-		return usageError("--service, --pin and --console set up an owner alone, with no token, no key flag, no --recover and no other mode. Run tilism help init for the forms")
+		return usageError("--service, --pin and --console set up an owner alone, with no token, no key flag, no --recover and no other mode. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -746,10 +746,10 @@ func appSignUpRefusal(modes []Mode, fl initFlags, inCall bool) error {
 		allowed.key.Label = fl.key.Label
 	}
 	if !slices.Equal(modes, []Mode{Owner}) || fl != allowed {
-		return usageError("init owner --begin and --finish take the owner mode and their own flags alone, with no token, no key flag and no --recover. Run tilism help init for the forms")
+		return usageError("init owner --begin and --finish take the owner mode and their own flags alone, with no token, no key flag and no --recover. Run tlmaccess help init for the forms")
 	}
 	if !fl.json {
-		return usageError("init owner --begin and --finish need --json, because only the app runs them. Run tilism help init for the forms")
+		return usageError("init owner --begin and --finish need --json, because only the app runs them. Run tlmaccess help init for the forms")
 	}
 	if err := appPhoneRefusal(f, fl.key.Label != "", inCall); err != nil {
 		return err
@@ -757,14 +757,14 @@ func appSignUpRefusal(modes []Mode, fl initFlags, inCall bool) error {
 	if f.Form == SignUpBegin {
 		switch {
 		case f.CodeStdin || f.CodeFile != "":
-			return usageError("init owner --begin takes no code, which comes with --finish. Run tilism help init for the forms")
+			return usageError("init owner --begin takes no code, which comes with --finish. Run tlmaccess help init for the forms")
 		case f.Service == "" || f.Pin == "" || f.Console == "":
-			return usageError("init owner --begin needs --service, --pin and --console together. Run tilism help init for the forms")
+			return usageError("init owner --begin needs --service, --pin and --console together. Run tlmaccess help init for the forms")
 		}
 		return nil
 	}
 	if f.Service != "" || f.Pin != "" || f.Console != "" {
-		return usageError("init owner --finish takes no --service, --pin or --console, because it finishes the sign-up that the begin started. Run tilism help init for the forms")
+		return usageError("init owner --finish takes no --service, --pin or --console, because it finishes the sign-up that the begin started. Run tlmaccess help init for the forms")
 	}
 	return appCodeFlagRefusal(f, inCall)
 }
@@ -793,9 +793,9 @@ func appPhoneRefusal(f SignUpFlags, label, inCall bool) error {
 	case !inCall:
 		return PhoneRecoveryFlagsRefusal(passGiven || f.KeyOut != "" || f.RecoveryKey != "", false)
 	case f.Form == SignUpBegin && (f.RecoveryKey != "" || (begin != 0 && begin != 3)):
-		return usageError("init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tilism help init for the forms")
+		return usageError("init owner --begin in a call takes --label, --recovery-passphrase-file and --recovery-key-out together, and a rerun takes none of them. Run tlmaccess help init for the forms")
 	case f.Form == SignUpFinish && (f.KeyOut != "" || f.RecoveryKey == "" || !passGiven):
-		return usageError("init owner --finish in a call takes --recovery-key FILE and --recovery-passphrase-file PATH, because the recovery key signs the sign-up. Run tilism help init for the forms")
+		return usageError("init owner --finish in a call takes --recovery-key FILE and --recovery-passphrase-file PATH, because the recovery key signs the sign-up. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -803,16 +803,16 @@ func appPhoneRefusal(f SignUpFlags, label, inCall bool) error {
 func appCodeFlagRefusal(f SignUpFlags, inCall bool) error {
 	code := localstate.AppCodeFlags
 	if err := code.Check(f.CodeStdin, f.CodeFile != "", inCall); err != nil {
-		return usageError(err.Error() + ". Run tilism help init for the forms")
+		return usageError(err.Error() + ". Run tlmaccess help init for the forms")
 	}
 	if f.CodeStdin == (f.CodeFile != "") {
-		return usageError(fmt.Sprintf("init owner --finish takes the code with --%s outside a call into the app and --%s in one. Run tilism help init for the forms", code.Stdin, code.File))
+		return usageError(fmt.Sprintf("init owner --finish takes the code with --%s outside a call into the app and --%s in one. Run tlmaccess help init for the forms", code.Stdin, code.File))
 	}
 	return nil
 }
 
 var errDropAccountForm = usageError("--drop-account takes owner, --signer-cmd, --read-signer-cmd, --label and --pub together, and --json beside them," +
-	" with no token, no --recovery-pub and no flag of another form. Run tilism help init for the forms")
+	" with no token, no --recovery-pub and no flag of another form. Run tlmaccess help init for the forms")
 
 // dropFormRefusal is the rule for the drop of an account: the owner mode alone, the 4 key flags of the key step together, and --json, which may be left out. A token is
 // refused, because the drop ends waiting for the token of an account that the operator has yet to make, so no token given beside it can be that one.
@@ -830,13 +830,13 @@ func dropFormRefusal(modes []Mode, fl initFlags) error {
 func keyFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	switch set := fl.key.set(); {
 	case fl.key.ReplaceRecoveryKeys && set < 6:
-		return usageError("--replace-recovery-keys goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice. Run tilism help init for the forms")
+		return usageError("--replace-recovery-keys goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice. Run tlmaccess help init for the forms")
 	case set == 0, helperOfDeviceJoin(modes, fl, tokens):
 		return nil
 	case set < 6:
-		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice come together. Run tilism help init for the forms")
+		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub twice come together. Run tlmaccess help init for the forms")
 	case tokens > 0 || fl.recover || !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tilism help init for the forms")
+		return usageError("--signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub set up an owner alone, with no token, no --recover and no other mode. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -856,9 +856,9 @@ func confirmFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 	case set == 0, set == 3 && fl.recover:
 		return nil
 	case set < 3:
-		return usageError("--confirm-tenant, --confirm-url and --confirm-pin come together. Run tilism help init for the forms")
+		return usageError("--confirm-tenant, --confirm-url and --confirm-pin come together. Run tlmaccess help init for the forms")
 	case tokens == 0 || !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--confirm-tenant, --confirm-url and --confirm-pin go with the account token of an owner alone, given with --token or --token-file, and with no other mode. Run tilism help init for the forms")
+		return usageError("--confirm-tenant, --confirm-url and --confirm-pin go with the account token of an owner alone, given with --token or --token-file, and with no other mode. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -869,20 +869,20 @@ func confirmFlagsRefusal(modes []Mode, fl initFlags, tokens int) error {
 func recoverRefusal(modes []Mode, fl initFlags) error {
 	switch {
 	case !fl.recover && fl.recoverKey != "":
-		return usageError("--key goes with --recover alone. Run tilism help init for the forms")
+		return usageError("--key goes with --recover alone. Run tlmaccess help init for the forms")
 	case !fl.recover:
 		return nil
 	case !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--recover sets up an owner alone, with no other mode. Run tilism help init for the forms")
+		return usageError("--recover sets up an owner alone, with no other mode. Run tlmaccess help init for the forms")
 	case fl.recoverKey == "" || fl.confirm.set() < 3:
-		return usageError("--recover needs --key FILE, the backup key's file, and --confirm-tenant, --confirm-url and --confirm-pin, the account to recover. Run tilism help init for the forms")
+		return usageError("--recover needs --key FILE, the backup key's file, and --confirm-tenant, --confirm-url and --confirm-pin, the account to recover. Run tlmaccess help init for the forms")
 	case fl.json:
-		return usageError("--recover prints no document without the app's flags, so --json is refused. Run tilism help init for the forms")
+		return usageError("--recover prints no document without the app's flags, so --json is refused. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
 
-var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods beside them. Run tilism help init for the forms")
+var errAppRecoverForm = usageError("the app's form of --recover takes --key, --signer-cmd, --read-signer-cmd, --label, --pub, --confirm-tenant, --confirm-url, --confirm-pin and --json together, and --lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods beside them. Run tlmaccess help init for the forms")
 
 // appRecoverRefusal is the rule for the app's form of --recover ([initFlags.appRecover]): it sets up an owner alone and
 // takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. --drop-carry
@@ -891,19 +891,19 @@ var errAppRecoverForm = usageError("the app's form of --recover takes --key, --s
 func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 	switch {
 	case !slices.Equal(modes, []Mode{Owner}):
-		return usageError("--recover sets up an owner alone, with no other mode. Run tilism help init for the forms")
+		return usageError("--recover sets up an owner alone, with no other mode. Run tlmaccess help init for the forms")
 	case fl.key.RecoveryPubs != [2]string{} || fl.key.ReplaceRecoveryKeys:
-		return usageError("the app's form of --recover takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. Run tilism help init for the forms")
+		return usageError("the app's form of --recover takes no --recovery-pub and no --replace-recovery-keys, because the account has its recovery keys already. Run tlmaccess help init for the forms")
 	case countGiven(fl.recoverKey, fl.key.SignerCmd, fl.key.ReadSignerCmd, fl.key.Label, fl.key.Pub) < 5 || fl.confirm.set() < 3 || !fl.json:
 		return errAppRecoverForm
 	case slices.ContainsFunc(app.Lost, func(label string) bool { return !names.ValidAccount(label) }):
-		return usageError("--lost names a device by its label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tilism help init for the forms")
+		return usageError("--lost names a device by its label, which starts with a lower-case letter or _ and has up to 32 letters, digits, - and _. Run tlmaccess help init for the forms")
 	case len(slices.Compact(slices.Sorted(slices.Values(app.Lost)))) < len(app.Lost):
-		return usageError("--lost names each device once. Run tilism help init for the forms")
+		return usageError("--lost names each device once. Run tlmaccess help init for the forms")
 	case app.ConfirmDrops != "" && !names.ValidPreviousHash(app.ConfirmDrops):
-		return usageError("--confirm-drops takes the hash of the drops' policy, which is sha256: and 64 lower-case hexadecimal digits. Run tilism help init for the forms")
+		return usageError("--confirm-drops takes the hash of the drops' policy, which is sha256: and 64 lower-case hexadecimal digits. Run tlmaccess help init for the forms")
 	case app.DropCarry && app.ConfirmDrops != "":
-		return usageError("--drop-carry builds new drops and --confirm-drops signs the recorded ones, so a run takes 1 of them. Run tilism help init for the forms")
+		return usageError("--drop-carry builds new drops and --confirm-drops signs the recorded ones, so a run takes 1 of them. Run tlmaccess help init for the forms")
 	}
 	return methodFlagsRefusal(app)
 }
@@ -913,15 +913,15 @@ func appRecoverRefusal(modes []Mode, fl initFlags, app RecoverAppFlags) error {
 func methodFlagsRefusal(app RecoverAppFlags) error {
 	switch {
 	case slices.ContainsFunc(app.DropMethods, func(id string) bool { return !names.ValidHex16(id) }):
-		return usageError("--drop-method takes the id of a sign-in method, which is 32 lower-case hexadecimal digits. Run tilism help init for the forms")
+		return usageError("--drop-method takes the id of a sign-in method, which is 32 lower-case hexadecimal digits. Run tlmaccess help init for the forms")
 	case len(slices.Compact(slices.Sorted(slices.Values(app.DropMethods)))) < len(app.DropMethods):
-		return usageError("--drop-method names each sign-in method once. Run tilism help init for the forms")
+		return usageError("--drop-method names each sign-in method once. Run tlmaccess help init for the forms")
 	case app.KeepMethods && len(app.DropMethods) > 0:
-		return usageError("--keep-methods keeps every sign-in method and --drop-method drops one, so a run takes 1 of them. Run tilism help init for the forms")
+		return usageError("--keep-methods keeps every sign-in method and --drop-method drops one, so a run takes 1 of them. Run tlmaccess help init for the forms")
 	case app.ConfirmMethods != "" && !names.ValidPreviousHash(app.ConfirmMethods):
-		return usageError("--confirm-methods takes the hash of the sign-in methods to drop, which is sha256: and 64 lower-case hexadecimal digits. Run tilism help init for the forms")
+		return usageError("--confirm-methods takes the hash of the sign-in methods to drop, which is sha256: and 64 lower-case hexadecimal digits. Run tlmaccess help init for the forms")
 	case app.ConfirmMethods != "" && len(app.DropMethods) == 0:
-		return usageError("--confirm-methods agrees to the sign-in methods that --drop-method names, so it comes with them. Run tilism help init for the forms")
+		return usageError("--confirm-methods agrees to the sign-in methods that --drop-method names, so it comes with them. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -930,14 +930,14 @@ func methodFlagsRefusal(app RecoverAppFlags) error {
 // value.
 func appOnlyRefusal(fl initFlags) error {
 	if fl.app != nil {
-		return usageError("--lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods belong to the app's form of --recover alone. Run tilism help init for the forms")
+		return usageError("--lost, --confirm-drops, --drop-carry, --fresh-state, --drop-method, --keep-methods and --confirm-methods belong to the app's form of --recover alone. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
 
 func jsonRefusal(fl initFlags) error {
 	if fl.json && fl.key.set() == 0 && fl.confirm.set() == 0 {
-		return usageError("--json goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tilism help init for the forms")
+		return usageError("--json goes with --signer-cmd, --read-signer-cmd, --label, --pub and --recovery-pub, or with --confirm-tenant, --confirm-url and --confirm-pin, because init prints no document without them. Run tlmaccess help init for the forms")
 	}
 	return nil
 }
@@ -992,9 +992,9 @@ func (m Machine) tokenReader(src tokenSource, mode Mode) func() (string, error) 
 
 func tokenFileForm(mode Mode) string {
 	if mode == "" {
-		return "tilism init agent --token-file FILE for an agent's join token, or tilism init owner --token-file FILE for your account's token"
+		return "tlmaccess init agent --token-file FILE for an agent's join token, or tlmaccess init owner --token-file FILE for your account's token"
 	}
-	return fmt.Sprintf("tilism init %s --token-file FILE", mode)
+	return fmt.Sprintf("tlmaccess init %s --token-file FILE", mode)
 }
 
 // readFileCapped reads at most MaxToken+1 bytes of path. Its error leaves out the path and the reason, because a token
@@ -1038,7 +1038,7 @@ func (m Machine) ask() ([]Mode, error) {
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return nil, usageError("no answer was given. Run tilism init again")
+				return nil, usageError("no answer was given. Run tlmaccess init again")
 			}
 			return nil, err
 		}
@@ -1062,7 +1062,7 @@ func parseAnswer(line string) ([]Mode, bool) {
 	return modes, len(words) > 0
 }
 
-// muted dims a line only when stdout is a terminal, so that `tilism init | tee log` writes no escape codes into the
+// muted dims a line only when stdout is a terminal, so that `tlmaccess init | tee log` writes no escape codes into the
 // pipe, and not when NO_COLOR asks for plain output.
 func (m Machine) muted(s string) string {
 	if !m.StdoutTerminal || m.Getenv("NO_COLOR") != "" || m.Getenv("TERM") == "dumb" {

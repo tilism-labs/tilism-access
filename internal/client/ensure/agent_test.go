@@ -19,19 +19,19 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator/agenttest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	"github.com/tilism-labs/tilism-access/pkg/routinecert"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator/agenttest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/routinecert"
 )
 
 const (
@@ -69,7 +69,7 @@ func newAgentRig(t *testing.T) *agentRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	exe := filepath.Join(t.TempDir(), "tilism")
+	exe := filepath.Join(t.TempDir(), "tlmaccess")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a script that the test runs, in its own temporary directory
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestAgentEnsureSaysWhyItCannotRenew(t *testing.T) {
 		{"the hosted CA's Released for a head that names the hosted CA", func(_ *testing.T, r *agentRig) {
 			r.head.CAHost = policydoc.CAHost{Name: names.HostedCAHost, RelayKey: r.head.CAHost.RelayKey}
 			r.answer = refuses(connect.CodePermissionDenied, "Released")
-		}, "Ask your owner to run tilism ca managed."},
+		}, "Ask your owner to run tlmaccess ca managed."},
 		{"the hosted CA's Released for a head that names a server", func(_ *testing.T, r *agentRig) { r.answer = refuses(connect.CodePermissionDenied, "Released") }, "the routine CA refused the certificate for deploy.web1: \"Released\""},
 		{"a failed holder start", func(_ *testing.T, r *agentRig) {
 			r.admin.StartLoginAgent = func(context.Context, string, ssh.PublicKey, []byte) error { return errors.New("no process") }

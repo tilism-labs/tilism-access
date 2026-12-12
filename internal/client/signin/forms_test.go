@@ -9,10 +9,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 func TestTheAppsFormsSignEachChangeInTheSignersWindow(t *testing.T) {

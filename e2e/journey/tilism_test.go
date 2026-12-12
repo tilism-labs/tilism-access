@@ -12,7 +12,7 @@ import (
 func fakeTilism(t *testing.T, script string) *Tilism {
 	t.Helper()
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "tilism")
+	bin := filepath.Join(dir, "tlmaccess")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script), 0o755); err != nil { //nolint:gosec // G306: the script must be executable
 		t.Fatal(err)
 	}

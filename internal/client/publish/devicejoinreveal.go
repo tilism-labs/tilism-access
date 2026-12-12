@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // reveal records the first reveal's device and nonce before it shows anything, so a rerun shows the same code, and then shows

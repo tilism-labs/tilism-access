@@ -3,8 +3,8 @@
 package generationtest
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/generation/internal/seam"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation/internal/seam"
 )
 
 // CrashAt has every named point of s call crash, and a point whose call returns an error stops there with it. A nil

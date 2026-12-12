@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // recordRefusal records in the file that keeps the pair that the coordination service refused it: "final" when [finalRefusal] says the
@@ -14,7 +14,7 @@ import (
 // says that the record is missing, so that no one reads it as "no refusal".
 func recordRefusal(ctx context.Context, file string, r ownerv1.Refusal, failure error) error {
 	if err := markRefused(ctx, file, r); err != nil {
-		return fmt.Errorf("%w. This device could not record the refusal beside the pair, so tilism status --json does not show it: %w", failure, err)
+		return fmt.Errorf("%w. This device could not record the refusal beside the pair, so tlmaccess status --json does not show it: %w", failure, err)
 	}
 	return failure
 }

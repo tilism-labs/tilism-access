@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // signingDelegation returns the ID of the delegation that every signer belongs to and whose quorum they meet. Keys are

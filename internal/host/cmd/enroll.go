@@ -14,19 +14,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var (
-	errEnrolled      = errors.New("this server is enrolled already; tilism host add passes --again to enrol it again")
+	errEnrolled      = errors.New("this server is enrolled already; tlmaccess host add passes --again to enrol it again")
 	errOtherServer   = errors.New("the anchor names another tenant or server than this server enrolled with, and an enrolment is replaced only for the same ones")
 	errAppliedAnchor = errors.New("this server has applied a grants document, so a new anchor would not take effect; " +
 		"re-enrolling a server that has applied a document needs the recovery path, which is not built yet")

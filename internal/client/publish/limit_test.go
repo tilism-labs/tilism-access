@@ -10,7 +10,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
 )
 
 var errLimit = connect.NewError(connect.CodeResourceExhausted, "a policy that no recovery key signed was stored less than 60 seconds ago, so send it again later")

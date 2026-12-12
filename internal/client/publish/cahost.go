@@ -11,15 +11,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // The refusals of [checkCAServer]. Each text is a sentence to the owner and holds no key material.
@@ -47,7 +47,7 @@ func checkCAServer(paths localstate.Paths, server string, mustVouch bool) error 
 	record, added := store[server]
 	switch {
 	case !added:
-		return fmt.Errorf("%w. Run tilism host add %s first", ErrCANotAdded, server)
+		return fmt.Errorf("%w. Run tlmaccess host add %s first", ErrCANotAdded, server)
 	case mustVouch && !record.Pin.Vouches():
 		return fmt.Errorf("%w. Check the key on %s with %s, and confirm it once host add can (it was pinned by %s)", ErrCAPinUnconfirmed, server, hosts.KeyCommand, record.Pin)
 	}
@@ -59,12 +59,12 @@ func checkCAServer(paths localstate.Paths, server string, mustVouch bool) error 
 	case err != nil:
 		return err
 	case !named:
-		return fmt.Errorf("%s names no host %s, so the policy can't name its CA. Put its entry back, as tilism host add made it", policy.FileName, server)
+		return fmt.Errorf("%s names no host %s, so the policy can't name its CA. Put its entry back, as tlmaccess host add made it", policy.FileName, server)
 	}
 	return nil
 }
 
-// HostCAArgs is what `tilism ca host` asks. NoTPM accepts a routine CA key that the server holds in a 0600 file that only the
+// HostCAArgs is what `tlmaccess ca host` asks. NoTPM accepts a routine CA key that the server holds in a 0600 file that only the
 // CA's own user reads, which is not encrypted.
 type HostCAArgs struct {
 	Server string
@@ -74,7 +74,7 @@ type HostCAArgs struct {
 // Command is the command line that runs this ca host again, for advice. It keeps --no-tpm when the run had it, so that a run
 // again is the same run.
 func (a HostCAArgs) Command() string {
-	words := []string{"tilism", "ca", "host", canon.ShellWord(a.Server)}
+	words := []string{"tlmaccess", "ca", "host", canon.ShellWord(a.Server)}
 	if a.NoTPM {
 		words = append(words, "--no-tpm")
 	}
@@ -85,7 +85,7 @@ func (a HostCAArgs) Command() string {
 // keys can't be checked as current.
 var ErrOldReport = errors.New("publish: the server's latest report is more than 10 minutes from this device's clock")
 
-// HostCA is `tilism ca host SERVER`: a publish that makes a server that host add added the routine CA, with the keys of its
+// HostCA is `tlmaccess ca host SERVER`: a publish that makes a server that host add added the routine CA, with the keys of its
 // latest verified report, in 1 approval. The publish checks the report again under its own lock, because another device may
 // have published since. A busy lock and a locked read key are exit 75 and 77.
 func (p Publisher) HostCA(ctx context.Context, a HostCAArgs) error {
@@ -191,7 +191,7 @@ func checkCAHostable(paths localstate.Paths, head policydoc.Doc, server string) 
 	return checkCAServer(paths, server, true)
 }
 
-// hostCAWouldTake is whether `tilism ca host server`, run now with no --no-tpm, would take report as its routine CA's keys. It is
+// hostCAWouldTake is whether `tlmaccess ca host server`, run now with no --no-tpm, would take report as its routine CA's keys. It is
 // the 1 owner of that question for `status --json`'s `ca_ready`, and any refusal, a state that can't be read included, is false.
 func (p Publisher) hostCAWouldTake(paths localstate.Paths, head policydoc.Doc, server string, report hostreport.AppliedReport) bool {
 	if checkCAHostable(paths, head, server) != nil {
@@ -221,12 +221,12 @@ func caOfReport(a HostCAArgs, head policydoc.Doc, report hostreport.AppliedRepor
 	if err != nil {
 		return CAMove{}, err
 	}
-	noKey := fmt.Sprintf("%s has no key for a routine CA yet. It makes one on its next run, unless it can't run a routine CA (it needs Linux with systemd), so run this again in a minute or check tilism status %[1]s", a.Server)
+	noKey := fmt.Sprintf("%s has no key for a routine CA yet. It makes one on its next run, unless it can't run a routine CA (it needs Linux with systemd), so run this again in a minute or check tlmaccess status %[1]s", a.Server)
 	if err := caKeyOf(k, noKey); err != nil {
 		return CAMove{}, err
 	}
 	if isRemoved(k, removed) {
-		return CAMove{}, fmt.Errorf("%w. %s still reports the CA key that tilism ca uninstall removed. Run this again once %[2]s has made its new key, which it does on its next run", ErrCARemoved, a.Server)
+		return CAMove{}, fmt.Errorf("%w. %s still reports the CA key that tlmaccess ca uninstall removed. Run this again once %[2]s has made its new key, which it does on its next run", ErrCARemoved, a.Server)
 	}
 	held := fmt.Sprintf("%s reports a routine CA key that your account already uses, so it wasn't made your routine CA. Reinstall Tilism Access on %[1]s", a.Server)
 	if err := caNotHeld(head, a.Server, k, held); err != nil {
@@ -249,7 +249,7 @@ func checkReportAge(server string, report hostreport.AppliedReport, now time.Tim
 	return nil
 }
 
-// UninstallCAArgs is what `tilism ca uninstall` asks. Yes answers whether to remove the CA, which is otherwise asked on a
+// UninstallCAArgs is what `tlmaccess ca uninstall` asks. Yes answers whether to remove the CA, which is otherwise asked on a
 // terminal, and ssh gets only what [ownerssh.Env] keeps of Environ.
 type UninstallCAArgs struct {
 	Server  string
@@ -258,11 +258,13 @@ type UninstallCAArgs struct {
 }
 
 // Command is the command line that runs this removal again, for advice. It has no --yes, because a run again asks.
-func (a UninstallCAArgs) Command() string { return "tilism ca uninstall " + canon.ShellWord(a.Server) }
+func (a UninstallCAArgs) Command() string {
+	return "tlmaccess ca uninstall " + canon.ShellWord(a.Server)
+}
 
-const caRemovalCost = "the CA's key for good, and agents get no routine certificates on any server until tilism ca host names a new CA. Your own logins and break-glass don't use it. If you think the key was stolen, run tilism ca host on another server now, because your servers trust the old key until a new CA is published."
+const caRemovalCost = "the CA's key for good, and agents get no routine certificates on any server until tlmaccess ca host names a new CA. Your own logins and break-glass don't use it. If you think the key was stolen, run tlmaccess ca host on another server now, because your servers trust the old key until a new CA is published."
 
-// UninstallCA is `tilism ca uninstall SERVER`: it says what removing the routine CA stops, asks, and has the server remove it
+// UninstallCA is `tlmaccess ca uninstall SERVER`: it says what removing the routine CA stops, asks, and has the server remove it
 // over the owner's session. It takes no owner lock, because a refusal would keep a suspected thief's key in place, and writes
 // its ssh config to a private directory, because an unlocked write of the owner's known_hosts could trust a dropped admin key
 // again. The removal mark is written before any ssh runs.
@@ -287,7 +289,7 @@ func (p Publisher) UninstallCA(ctx context.Context, a UninstallCAArgs) (err erro
 	case errors.Is(err, policydoc.ErrExpired):
 		return fmt.Errorf("no ssh config can be written to log in to %s with, and nothing was changed: %w. %s", a.Server, err, republishAdvice)
 	case err != nil:
-		return fmt.Errorf("the policy that this device last stored can't be read, so no ssh config can be written to log in to %s with, and nothing was changed. Run tilism login: %w", a.Server, err)
+		return fmt.Errorf("the policy that this device last stored can't be read, so no ssh config can be written to log in to %s with, and nothing was changed. Run tlmaccess login: %w", a.Server, err)
 	}
 	owner, err := p.writePrivateOwnerConfig(paths, head.Doc())
 	if err != nil {
@@ -315,7 +317,7 @@ func (p Publisher) UninstallCA(ctx context.Context, a UninstallCAArgs) (err erro
 		}
 	}
 	if err := p.markRemoval(ctx, paths, head.Doc(), a.Server, stored); err != nil {
-		return fmt.Errorf("the removal mark of %s could not be written, so nothing was removed, because tilism ca host could name the removed key again without it: %w", a.Server, err)
+		return fmt.Errorf("the removal mark of %s could not be written, so nothing was removed, because tlmaccess ca host could name the removed key again without it: %w", a.Server, err)
 	}
 	session, err := owner.Open(a.Environ, a.Server)
 	if err != nil {
@@ -342,7 +344,7 @@ func (p Publisher) markRemoval(ctx context.Context, paths localstate.Paths, head
 	k, read := p.latestCAKeys(ctx, paths, head, server)
 	switch {
 	case !read:
-		say(p.Admin.Out, "Couldn't read %s's latest report, so for the next 10 minutes tilism ca host %[1]s may not tell its removed key from its new one.\n", server)
+		say(p.Admin.Out, "Couldn't read %s's latest report, so for the next 10 minutes tlmaccess ca host %[1]s may not tell its removed key from its new one.\n", server)
 	case k.Held():
 		marked = append(marked, k.Pub, k.RelayPub)
 	}
@@ -387,12 +389,12 @@ func (p Publisher) latestCAKeys(ctx context.Context, paths localstate.Paths, hea
 func (p Publisher) sayCARemoval(server string, stored []ssh.PublicKey) (closing string) {
 	if len(stored) > 0 {
 		say(p.Admin.Out, "Your policy names %s as your routine CA (key %s). Removing it deletes %s\n", server, ssh.FingerprintSHA256(stored[0]), caRemovalCost)
-		closing = "Your policy still names its key, which nobody holds now. Running tilism ca host on another server names a new one."
+		closing = "Your policy still names its key, which nobody holds now. Running tlmaccess ca host on another server names a new one."
 	} else {
 		say(p.Admin.Out, "Your stored policy names no CA on %s, so removing it stops nothing that the policy uses.\n", server)
 	}
 	if p.signedMoveWaits() {
-		say(p.Admin.Out, "A signed policy waits on this device. If it names %s's CA, run tilism change cancel before tilism publish sends it.\n", server)
+		say(p.Admin.Out, "A signed policy waits on this device. If it names %s's CA, run tlmaccess change cancel before tlmaccess publish sends it.\n", server)
 	}
 	return closing
 }

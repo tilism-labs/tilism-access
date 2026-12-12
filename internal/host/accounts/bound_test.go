@@ -8,7 +8,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
 )
 
 func hangs(tool string) func(runner.Cmd) ([]byte, error) {

@@ -7,12 +7,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// The refusals of a routine CA that a server's own keys would name, which `host add --ca`, `host join --ca` and `tilism ca
+// The refusals of a routine CA that a server's own keys would name, which `host add --ca`, `host join --ca` and `tlmaccess ca
 // host` make before anything is signed. None holds key material.
 var (
 	// ErrCAKey is a server that sent no routine CA key, in its enrol answer, its join's offer or its latest report.
@@ -71,7 +71,7 @@ func caKeyOf(k hostreport.CAKeys, noKey string) error {
 }
 
 func noCAKeyAtAdd(name string) string {
-	return fmt.Sprintf("%s has no key for a routine CA, so it can't sign your agents' certificates. Add it without --ca, and run tilism ca host %[1]s once it can", name)
+	return fmt.Sprintf("%s has no key for a routine CA, so it can't sign your agents' certificates. Add it without --ca, and run tlmaccess ca host %[1]s once it can", name)
 }
 
 // caCustodyOf is [ErrCACustody] for a key in a file that c does not accept with --no-tpm. --no-tpm never refuses a TPM key.
@@ -135,6 +135,6 @@ func (p Publisher) sayCAChoice(head policydoc.Doc, m CAMove) {
 	case HostedCA:
 		say(p.Admin.Out, "Your routine CA is Tilism Access's hosted CA now. Once this publish is out it signs nothing for you, and %s signs in its place.\n", m.Name)
 	default:
-		say(p.Admin.Out, "Your routine CA is on %s now. Once this publish is out %s signs nothing, and tilism ca uninstall %s removes its key.\n", from, from, from)
+		say(p.Admin.Out, "Your routine CA is on %s now. Once this publish is out %s signs nothing, and tlmaccess ca uninstall %s removes its key.\n", from, from, from)
 	}
 }

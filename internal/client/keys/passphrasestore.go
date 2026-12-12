@@ -9,10 +9,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 func readKeyNotice(getenv func(string) string, goos string) string {
@@ -27,7 +27,7 @@ func readKeyNotice(getenv func(string) string, goos string) string {
 
 var ErrHolderFailed = errors.New("the read key is unlocked but its holder did not start, so every command would ask again")
 
-// The 2 ends of a holder, which [readagent.EndsAtLogout] decides between. They are the words of `tilism key unlock
+// The 2 ends of a holder, which [readagent.EndsAtLogout] decides between. They are the words of `tlmaccess key unlock
 // --json`.
 const (
 	endsAtLogout  = "logout"
@@ -206,7 +206,7 @@ func (a Admin) startReadAgent(ctx context.Context, dir string, key []byte, pub s
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("keys: the tilism program that starts the holder: %w", err)
+		return fmt.Errorf("keys: the tlmaccess program that starts the holder: %w", err)
 	}
 	return readagent.Start(ctx, exe, a.Getenv, dir, pub, key)
 }

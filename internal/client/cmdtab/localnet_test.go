@@ -22,7 +22,7 @@ func TestLocalNetworkHint(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := LocalNetworkHint(tc.goos, tc.err, tc.terminal)
-			if (got != "") != tc.want || (tc.want && !strings.Contains(got, "Run tilism once from Terminal")) {
+			if (got != "") != tc.want || (tc.want && !strings.Contains(got, "Run tlmaccess once from Terminal")) {
 				t.Errorf("LocalNetworkHint = %q, want a hint: %v", got, tc.want)
 			}
 		})
@@ -47,7 +47,7 @@ func TestAFailedCommandPrintsTheHintOnALineAfterTheError(t *testing.T) {
 			if tc.hint {
 				wantLines = 2
 			}
-			if lines[0] != "tilism: "+refused || len(lines) != wantLines {
+			if lines[0] != "tlmaccess: "+refused || len(lines) != wantLines {
 				t.Errorf("reportError printed %q, want the error line and a hint line: %v", w.String(), tc.hint)
 			}
 		})

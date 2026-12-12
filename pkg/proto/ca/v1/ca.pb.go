@@ -7,8 +7,8 @@
 package cav1
 
 import (
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	v11 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	v11 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -389,11 +389,11 @@ type BindJob struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// tenant is the tenant that the key is for, a lowercase UUID, and never the vendor tenant.
 	Tenant string `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	// admin_keys are the admin key lines of the anchor that tilism ca managed sent, 1 to 16.
+	// admin_keys are the admin key lines of the anchor that tlmaccess ca managed sent, 1 to 16.
 	AdminKeys []string `protobuf:"bytes,2,rep,name=admin_keys,json=adminKeys,proto3" json:"admin_keys,omitempty"`
 	// threshold is the anchor's admin threshold.
 	Threshold uint32 `protobuf:"varint,3,opt,name=threshold,proto3" json:"threshold,omitempty"`
-	// nonce is 32 random bytes that the tilism ca managed run made. The binding document covers it, and the client
+	// nonce is 32 random bytes that the tlmaccess ca managed run made. The binding document covers it, and the client
 	// refuses a binding whose nonce is not its own run's, so that an old binding cannot answer a new run.
 	Nonce         []byte `protobuf:"bytes,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -901,7 +901,7 @@ const file_tilism_access_ca_v1_ca_proto_rawDesc = "" +
 	"\tGetPolicy\x12..tilism.access.ca.v1.CAServiceGetPolicyRequest\x1a/.tilism.access.ca.v1.CAServiceGetPolicyResponse\"\n" +
 	"\xd0\xf3\x18\x80\x80\xe0\x02\x90\x02\x01\x12b\n" +
 	"\n" +
-	"GetRecords\x12&.tilism.access.ca.v1.GetRecordsRequest\x1a'.tilism.access.ca.v1.GetRecordsResponse\"\x03\x90\x02\x01B;Z9github.com/tilism-labs/tilism-access/pkg/proto/ca/v1;cav1b\x06proto3"
+	"GetRecords\x12&.tilism.access.ca.v1.GetRecordsRequest\x1a'.tilism.access.ca.v1.GetRecordsResponse\"\x03\x90\x02\x01B7Z5github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1;cav1b\x06proto3"
 
 var (
 	file_tilism_access_ca_v1_ca_proto_rawDescOnce sync.Once

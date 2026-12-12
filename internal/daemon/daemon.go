@@ -1,4 +1,4 @@
-// Package daemon holds what the long-running tilism processes do alike when they start: take the lock of their state
+// Package daemon holds what the long-running tlmaccess processes do alike when they start: take the lock of their state
 // directory, read a config file that names no key twice, and open the OpenSSH verifier of their signatures.
 package daemon
 
@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/flock"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/flock"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var ErrLocked = errors.New("daemon: another process holds this lock")

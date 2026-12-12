@@ -12,14 +12,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/console"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/console"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // consoleEntry is not InCall, because it opens the system's browser and listens on 127.0.0.1 for it, which a call into the
@@ -28,8 +28,8 @@ func consoleEntry() Entry {
 	return Entry{Name: "console", Sets: Owner, Summary: "sign 1 browser in to your account's Console",
 		Flags: []Flag{{Name: "path", Kind: String, Value: "PATH",
 			Help: "the Console page that the browser opens once it is signed in, such as /servers, and / when it is not given"}},
-		Output:  "console --json (cmd/tilism/JSON.md)",
-		Example: "tilism console --path /servers", Handler: consoleHandler}
+		Output:  "console --json (cmd/tlmaccess/JSON.md)",
+		Example: "tlmaccess console --path /servers", Handler: consoleHandler}
 }
 
 // consoleSignals end a run as the end of its stdin does: SIGTERM, which the app sends, and the terminal's Ctrl-C.
@@ -49,7 +49,7 @@ func consoleHandler(ctx context.Context, c *Call) error {
 func consoleOver(run consoleRun) Handler {
 	return func(ctx context.Context, c *Call) error {
 		if len(c.Args) > 0 {
-			return &ExitError{ExitUsage, errors.New("console takes no arguments. Run tilism help console for its form")}
+			return &ExitError{ExitUsage, errors.New("console takes no arguments. Run tlmaccess help console for its form")}
 		}
 		path := console.DefaultPath
 		if c.Has("path") {
@@ -73,7 +73,7 @@ func consoleOver(run consoleRun) Handler {
 }
 
 // consoleJSON is the `--json` form: JSON Lines on stdout, answers on stdin, and the end of stdin as a cancel. Exit 0 is `done`
-// and exit 1 is `stop`, whose `tilism:` line says why. A busy lock or a locked read key met before the first line prints
+// and exit 1 is `stop`, whose `tlmaccess:` line says why. A busy lock or a locked read key met before the first line prints
 // no line and exits 75 or 77, and met after one it is a `stop`, at exit 1.
 func consoleJSON(ctx context.Context, c *Call, run consoleRun, path string) error {
 	ctx, answers, cancel := console.StreamAnswers(ctx, c.Stdin)
@@ -90,19 +90,19 @@ func consoleJSON(ctx context.Context, c *Call, run consoleRun, path string) erro
 	return nil
 }
 
-// consoleMoveEntry is InCall, because the app runs its --json form in a call. `resolve` prefers 2 words, so `tilism console`
+// consoleMoveEntry is InCall, because the app runs its --json form in a call. `resolve` prefers 2 words, so `tlmaccess console`
 // keeps taking no argument.
 func consoleMoveEntry() Entry {
 	return inCall(Entry{Name: "console move", Sets: Owner, Args: "URL",
 		Summary: "move your account's Console to URL, which needs your recovery key's signature",
 		Flags: []Flag{
 			{Name: "recovery", Kind: String, Value: "LABEL", Help: "the recovery key of your policy that signs the move, and the first one that this device has the file of when it is not given"},
-			{Name: "recovery-key", Kind: String, Value: "FILE", Help: "the recovery key file that signs the move, as tilism init --recover --key takes one"},
+			{Name: "recovery-key", Kind: String, Value: "FILE", Help: "the recovery key file that signs the move, as tlmaccess init --recover --key takes one"},
 			recoveryPassphraseFileFlag("the app"),
 			{Name: "confirm-move", Kind: String, Value: "HASH", Help: "with --json, the owner's yes to the keys that the recovery key's signature keeps, by the hash that the run before printed"},
 		},
-		Output:  "console move --json (cmd/tilism/JSON.md)",
-		Example: "tilism console move https://console.example.com", Handler: consoleMoveHandler})
+		Output:  "console move --json (cmd/tlmaccess/JSON.md)",
+		Example: "tlmaccess console move https://console.example.com", Handler: consoleMoveHandler})
 }
 
 type consoleMoveRun func(ctx context.Context, a publish.ConsoleMoveArgs) (publish.ConsoleMoved, error)
@@ -156,7 +156,7 @@ func consoleMoveOver(run consoleMoveRun) Handler {
 func (c *Call) consoleMoveArgs(inCall bool) (publish.ConsoleMoveArgs, error) {
 	a := publish.ConsoleMoveArgs{JSON: c.Has("json")}
 	if len(c.Args) != 1 {
-		return a, errors.New("console move takes 1 URL, the new Console's https origin. Run tilism help console move for its form")
+		return a, errors.New("console move takes 1 URL, the new Console's https origin. Run tlmaccess help console move for its form")
 	}
 	a.URL = c.Args[0]
 	if err := publish.CheckConsoleMoveURL(a.URL); err != nil {
@@ -184,7 +184,7 @@ func (c *Call) consoleMoveArgs(inCall bool) (publish.ConsoleMoveArgs, error) {
 	case inCall && !c.Has(publishRecoveryFlags[0]):
 		return a, errors.New("in a call from the app, console move --json takes --recovery-key FILE and --recovery-passphrase-file PATH, because a recovery key file that this device records would ask its passphrase inside the app")
 	case c.Has("confirm-move") && !a.JSON:
-		return a, errors.New("--confirm-move is a flag of console move --json. Run tilism help console move for its forms")
+		return a, errors.New("--confirm-move is a flag of console move --json. Run tlmaccess help console move for its forms")
 	case c.Has("confirm-move") && !names.ValidPreviousHash(a.ConfirmMove):
 		return a, errors.New("--confirm-move takes the hash that the confirm-move stop printed, which is sha256: and 64 lower-case hexadecimal digits")
 	}
@@ -198,7 +198,7 @@ func (c *Call) consoleMoveRecoveryKey(inCall bool) (keys.CallRecoveryKey, error)
 	case inCall:
 		return c.callRecoveryKey()
 	case c.Has(publishRecoveryFlags[1]):
-		return keys.CallRecoveryKey{}, errors.New("--recovery-passphrase-file comes only in a call from the app, and outside one the recovery key file asks its passphrase. Run tilism help console move for its forms")
+		return keys.CallRecoveryKey{}, errors.New("--recovery-passphrase-file comes only in a call from the app, and outside one the recovery key file asks its passphrase. Run tlmaccess help console move for its forms")
 	}
 	return keys.CallRecoveryKey{}, nil
 }

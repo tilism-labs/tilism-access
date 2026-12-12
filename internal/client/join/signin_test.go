@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 func signinExample(t *testing.T) SigninView {

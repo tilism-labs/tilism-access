@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
 )
 
 const (

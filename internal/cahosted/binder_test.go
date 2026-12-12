@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
 )
 
 func TestBinderAnswersABindJobWithABindingThatTheOwnersDeviceAccepts(t *testing.T) {

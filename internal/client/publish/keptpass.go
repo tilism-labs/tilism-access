@@ -8,17 +8,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // tenantPass holds the tenant-wide passes that 1 command reads. before is the IDs that the kept set held when the command began,
@@ -72,7 +72,7 @@ func (t *tenantPass) entries(ctx context.Context, service *svc.Service, tenant s
 // that reads the tenant's whole list holds the owner lock, so this is the only read and write of the file while it runs.
 func (p Publisher) keepSeen(ctx context.Context, owner, tenant string, v sigdoc.Verifier, head policydoc.Doc, seen *tenantPass) {
 	if err := feedKept(ctx, owner, tenant, v, head, seen); err != nil {
-		say(p.Admin.Err, "this device could not add the records that the coordination service listed to the ones that tilism status checks each server by: %v\n", err)
+		say(p.Admin.Err, "this device could not add the records that the coordination service listed to the ones that tlmaccess status checks each server by: %v\n", err)
 	}
 }
 

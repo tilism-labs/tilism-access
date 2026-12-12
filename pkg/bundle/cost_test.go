@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 type tstDoc struct {

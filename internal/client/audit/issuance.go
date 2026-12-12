@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/auditlog"
+	"github.com/tilism-labs/tlmaccess/pkg/auditlog"
 )
 
 // The reasons that a row fails the issuance check. The first that holds is the row's reason.

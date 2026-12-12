@@ -16,23 +16,23 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/followerstore"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/followerstore"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type recoveryWorld struct {
@@ -247,7 +247,7 @@ func TestRecoverRefusesWhatTheBackupKeyCannotCarryToAHead(t *testing.T) {
 		}, says: "already belongs to an account", left: []string{localstate.StateFile}},
 		{name: "an owner setup of this account that stopped before its first publish", prepare: func(t *testing.T, r *recoveryWorld) {
 			r.savedState(t, func(*keys.State) {})
-		}, says: "Run tilism init owner to finish it", left: []string{localstate.StateFile}},
+		}, says: "Run tlmaccess init owner to finish it", left: []string{localstate.StateFile}},
 		{name: "the service holds no list that the backup key signed", prepare: func(_ *testing.T, r *recoveryWorld) {
 			delete(r.old.co.keyLists, sshsig.SecretID(r.old.backupPub))
 		}, is: join.ErrNoKeyList, mode: machine.Started},
@@ -326,7 +326,7 @@ func TestRecoverFromAnExpiredHeadSetsUpAndWaitsForTheRepublish(t *testing.T) {
 	if s := r.state(t); s.Head == nil || s.Head.Version != 2 || len(r.old.co.requests) != 1 || r.mode(t) != machine.Started {
 		t.Errorf("the state's head is %+v with %d policies taken and the mode %q, want the expired policy, version 2, the first policy alone and started", s.Head, len(r.old.co.requests), r.mode(t))
 	}
-	for _, say := range []string{"The policy expired at", "Run tilism publish --republish"} {
+	for _, say := range []string{"The policy expired at", "Run tlmaccess publish --republish"} {
 		if !strings.Contains(r.out.String(), say) {
 			t.Errorf("the output lacks %q:\n%s", say, r.out)
 		}
@@ -430,7 +430,7 @@ func TestRecoverAsksWhichDeviceIsLostAndNeverGuesses(t *testing.T) {
 				t.Fatalf("Recover = %v, want %v", err, tc.is)
 			}
 			if tc.is != nil {
-				if len(r.old.co.requests) != 1 || len(r.old.co.posted) != 0 || r.mode(t) != machine.Started || !strings.Contains(err.Error(), "tilism key revoke LABEL on a device that you still hold") {
+				if len(r.old.co.requests) != 1 || len(r.old.co.posted) != 0 || r.mode(t) != machine.Started || !strings.Contains(err.Error(), "tlmaccess key revoke LABEL on a device that you still hold") {
 					t.Errorf("the run took %d policies and %d records, left mode %q and said %q, want the first policy alone, no record, started and the advice", len(r.old.co.requests), len(r.old.co.posted), r.mode(t), err)
 				}
 				return
@@ -521,7 +521,7 @@ func TestChooseLostTakesOnlyTheDevicesThatTheOwnerSaysAreLost(t *testing.T) {
 			if !errors.Is(err, errNoLostDevice) {
 				t.Fatalf("chooseLost = %v, want %v", err, errNoLostDevice)
 			}
-			for _, say := range []string{`"mac" all remain`, "nothing was pinned, published or removed", "tilism device add"} {
+			for _, say := range []string{`"mac" all remain`, "nothing was pinned, published or removed", "tlmaccess device add"} {
 				if !strings.Contains(err.Error(), say) {
 					t.Errorf("the refusal %q lacks %q", err, say)
 				}
@@ -826,7 +826,7 @@ func TestARecoveryIsDoneOnlyWhenTheServiceTookThePolicyThatLacksTheLostKey(t *te
 			if s := r.state(t); s.Head == nil || s.Head.Version != 2 || !s.ReadKeyStaged || r.mode(t) != machine.Started || len(r.old.co.requests) != 1 {
 				t.Fatalf("the run left the head at %+v, the read key staged = %v, mode %q and %d policies taken, want version 2, staged, started and the first policy alone", s.Head, s.ReadKeyStaged, r.mode(t), len(r.old.co.requests))
 			}
-			if !strings.Contains(r.out.String(), "Run tilism init --recover again with the same flags") {
+			if !strings.Contains(r.out.String(), "Run tlmaccess init --recover again with the same flags") {
 				t.Errorf("the owner was not told how to go on:\n%s", r.out)
 			}
 			var posted []string
@@ -1002,8 +1002,8 @@ func TestARecoveryPinsOnlyWhatTheKeysThatStayVouchFor(t *testing.T) {
 					t.Errorf("the output does not list %s with %q:\n%s", host, why, out)
 				}
 			}
-			if len(tc.unpinned) == 0 != !strings.Contains(out, "These servers are not pinned") || !strings.Contains(out, "tilism host add NAME --fingerprint FP") == (len(tc.unpinned) > 0) {
-				t.Errorf("the advice to pin by hand is there = %v, want it only for a host that is not pinned:\n%s", strings.Contains(out, "tilism host add NAME --fingerprint FP"), out)
+			if len(tc.unpinned) == 0 != !strings.Contains(out, "These servers are not pinned") || !strings.Contains(out, "tlmaccess host add NAME --fingerprint FP") == (len(tc.unpinned) > 0) {
+				t.Errorf("the advice to pin by hand is there = %v, want it only for a host that is not pinned:\n%s", strings.Contains(out, "tlmaccess host add NAME --fingerprint FP"), out)
 			}
 			if h.mode(t) != machine.Done {
 				t.Errorf("the owner mode is %q, want done, because an unpinned host is no failure", h.mode(t))
@@ -1070,7 +1070,7 @@ func TestARecoveryEndsByNamingEachServerWhoseKeyDocumentItDropsAndTheStepsOnce(t
 					t.Errorf("the output names %s as one that can't report %d times, want %d:\n%s", host, got, want, out)
 				}
 			}
-			for _, line := range []string{"ssh-keygen -lf", "tilism host remove NAME", tc.pinLine, tc.add} {
+			for _, line := range []string{"ssh-keygen -lf", "tlmaccess host remove NAME", tc.pinLine, tc.add} {
 				if got := strings.Count(out, line); got != 1 {
 					t.Errorf("the output holds %q %d times, want 1:\n%s", line, got, out)
 				}

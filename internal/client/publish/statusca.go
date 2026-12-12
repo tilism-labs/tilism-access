@@ -1,7 +1,7 @@
 package publish
 
 import (
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // CAOperator is who signs the owner's agents' routine certificates, as `status --json`'s `routine_ca` says it. Only
@@ -23,7 +23,7 @@ type RoutineCA struct {
 	Server   string
 }
 
-// routineCAOf is the [RoutineCA] that head names, the 1 reader that `tilism ca host` and `tilism ca managed` share. A holder
+// routineCAOf is the [RoutineCA] that head names, the 1 reader that `tlmaccess ca host` and `tlmaccess ca managed` share. A holder
 // that is not a server of head is [CAOperatorUnknown], because the owner can't name it as a signer.
 func routineCAOf(head policydoc.Doc) RoutineCA {
 	switch holder := caHolder(head); holder {

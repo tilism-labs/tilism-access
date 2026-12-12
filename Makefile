@@ -40,7 +40,7 @@ endif
 # Host binaries ship for these targets, so every package must build for each.
 PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64
 
-# The owner's tool also ships inside the Mac app, so it builds for the Mac, and cmd/tilism's deps test holds the host
+# The owner's tool also ships inside the Mac app, so it builds for the Mac, and cmd/tlmaccess's deps test holds the host
 # packages that it links to a short list. Only its packages build for these, since a host binary never runs there.
 CLI_PLATFORMS := darwin/arm64
 
@@ -128,8 +128,8 @@ integration-sshd:
 	$(MAKE) download
 	mkdir -p dist/e2e
 	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go build -o /dist/e2e/tlmaccess-apply ./cmd/tlmaccess-apply && go test -c -o /dist/e2e/integration-sshd.test ./e2e/integration-sshd && rm -rf /dist/e2e/install && go run ./e2e/install/mkfixture /dist/e2e/install && go test -c -o /dist/e2e/install/install.test ./e2e/install && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
-	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/integration-sshd dist/e2e/integration-sshd.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m -integration-sshd.apply=dist/e2e/tlmaccess-apply | dist/e2e/rootcheck -prefix TestIntegrationSshd
-	dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/install dist/e2e/install/install.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m | dist/e2e/rootcheck -prefix TestIntegrationSshd
+	dist/e2e/test2json -p github.com/tilism-labs/tlmaccess/e2e/integration-sshd dist/e2e/integration-sshd.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m -integration-sshd.apply=dist/e2e/tlmaccess-apply | dist/e2e/rootcheck -prefix TestIntegrationSshd
+	dist/e2e/test2json -p github.com/tilism-labs/tlmaccess/e2e/install dist/e2e/install/install.test -test.v=test2json -test.run '^TestIntegrationSshd' -test.count=1 -test.timeout=35m | dist/e2e/rootcheck -prefix TestIntegrationSshd
 
 ## e2e-vm: boot a disposable VM for each TestE2eVM test, install the build in it and log the owner in, and fail on any skip (testing tier e2e-vm)
 # Only a tla-ci runner VM that has KVM may run it, so it makes the 2 host checks of integration-sshd above and a third, for /dev/kvm, before any
@@ -148,7 +148,7 @@ e2e-vm:
 	rm -rf dist/e2e/e2e-vm-fixture dist/e2e-vm
 	mkdir -p dist/e2e dist/e2e-vm
 	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; go run ./e2e/install/mkfixture /dist/e2e/e2e-vm-fixture && go test -c -o /dist/e2e/e2e-vm.test ./e2e/e2e-vm && go build -o /dist/e2e/test2json cmd/test2json && go build -o /dist/e2e/rootcheck ./ci/rootcheck'
-	TMPDIR=$(CURDIR)/dist/e2e-vm dist/e2e/test2json -p github.com/tilism-labs/tilism-access/e2e/e2e-vm dist/e2e/e2e-vm.test -test.v=test2json -test.run '^TestE2eVM' -test.count=1 -test.timeout=30m -e2e-vm.os=$(OS) -e2e-vm.fixture=dist/e2e/e2e-vm-fixture | dist/e2e/rootcheck -prefix TestE2eVM
+	TMPDIR=$(CURDIR)/dist/e2e-vm dist/e2e/test2json -p github.com/tilism-labs/tlmaccess/e2e/e2e-vm dist/e2e/e2e-vm.test -test.v=test2json -test.run '^TestE2eVM' -test.count=1 -test.timeout=30m -e2e-vm.os=$(OS) -e2e-vm.fixture=dist/e2e/e2e-vm-fixture | dist/e2e/rootcheck -prefix TestE2eVM
 
 ## e2e-journeys: run every journey (a TestJourney test under e2e) against COORDINATOR_BIN, and fail on any skip
 # The open e2e-journeys suite, which access-coordinator runs from .open/access on every pin bump and nightly (#313, #759): make e2e-journeys
@@ -156,8 +156,8 @@ e2e-vm:
 # It stops before any build when either file is missing. The roles file is the coordinator's own, which e2e/coord's Start runs in
 # Postgres before migrate (Options.RolesSQL), so it comes from the checkout that built the binary. The build image builds what
 # the caller runs: the test binary of each package that holds a TestJourney test, and the fixture of e2e/install/mkfixture
-# with -tilism, whose tilism pins the key that signs the fixture's releases, so that a journey's host add installs v1 the
-# way a shipped tilism installs a real release. The journeys drive Docker, a pseudo-terminal and the coordinator, so they run
+# with -tlmaccess, whose tlmaccess pins the key that signs the fixture's releases, so that a journey's host add installs v1 the
+# way a shipped tlmaccess installs a real release. The journeys drive Docker, a pseudo-terminal and the coordinator, so they run
 # on the caller's machine, which must be Linux on amd64 (testrelease's target). TLA_REQUIRE_COORDINATOR=1 turns a journey's
 # skip for a missing variable into a failure, and rootcheck fails the run on any other skip, as in integration-sshd.
 # The journeys start privileged sshd containers, so the run needs a throwaway rootful VM. The first line stops it anywhere
@@ -169,14 +169,14 @@ e2e-journeys:
 	@test -f "$(COORDINATOR_BIN)" && test -x "$(COORDINATOR_BIN)" || { echo "make e2e-journeys stops: COORDINATOR_BIN=$(COORDINATOR_BIN) is not an executable file"; exit 2; }
 	@test -f "$(COORDINATOR_ROLES_SQL)" || { echo "make e2e-journeys stops: set COORDINATOR_ROLES_SQL to the coordinator's deploy/postgres/roles.sql, which the journeys' Postgres runs"; exit 2; }
 	$(MAKE) e2e-journeys-build
-	set -e; for b in dist/e2e/journeys/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TILISM_BIN="$(CURDIR)/dist/e2e/journeys/fixture/tilism" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/journeys/fixture" dist/e2e/journeys/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/journeys/rootcheck -prefix TestJourney; done
+	set -e; for b in dist/e2e/journeys/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TILISM_BIN="$(CURDIR)/dist/e2e/journeys/fixture/tlmaccess" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/journeys/fixture" dist/e2e/journeys/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/journeys/rootcheck -prefix TestJourney; done
 
 ## e2e-journeys-build: build what make e2e-journeys runs into dist/e2e/journeys, on any machine, and run none of it
 e2e-journeys-build:
 	$(MAKE) download
 	rm -rf dist/e2e/journeys
 	mkdir -p dist/e2e/journeys
-	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./e2e/... | while read -r p d; do grep -qs "^func TestJourney" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make e2e-journeys-build stops: no package under e2e holds a TestJourney test"; exit 1; }; echo "e2e-journeys runs:" $$pkgs; for p in $$pkgs; do go test -c -o "/dist/e2e/journeys/$$(echo "$$p" | tr / _).test" "$$p" || exit 1; done && go run ./e2e/install/mkfixture -tilism /dist/e2e/journeys/fixture && go build -o /dist/e2e/journeys/test2json cmd/test2json && go build -o /dist/e2e/journeys/rootcheck ./ci/rootcheck'
+	$(RUN_E2E) sh -c 'export CGO_ENABLED=0 GOOS=linux; pkgs=$$(go list -f "{{.ImportPath}} {{.Dir}}" ./e2e/... | while read -r p d; do grep -qs "^func TestJourney" "$$d"/*_test.go && echo "$$p"; done | sort) && test -n "$$pkgs" || { echo "make e2e-journeys-build stops: no package under e2e holds a TestJourney test"; exit 1; }; echo "e2e-journeys runs:" $$pkgs; for p in $$pkgs; do go test -c -o "/dist/e2e/journeys/$$(echo "$$p" | tr / _).test" "$$p" || exit 1; done && go run ./e2e/install/mkfixture -tlmaccess /dist/e2e/journeys/fixture && go build -o /dist/e2e/journeys/test2json cmd/test2json && go build -o /dist/e2e/journeys/rootcheck ./ci/rootcheck'
 
 ## clean: remove this checkout's containers and volumes; run it before deleting the clone
 # Compose names every volume after the checkout's project, and nothing removes them when the directory goes, so they pile
@@ -208,7 +208,7 @@ offline: | download
 tidy: | download
 	$(RUN) sh -c 'go mod tidy -diff && go mod verify && for d in ci/lint ci/proto/buf ci/proto/plugins; do (cd $$d && go mod tidy -diff && go mod verify) || exit 1; done'
 
-## lint: lint the module, then cmd/tilism again under the archive tag, because the default run skips archive.go
+## lint: lint the module, then cmd/tlmaccess again under the archive tag, because the default run skips archive.go
 # LINT_GOMEMLIMIT is the Go runtime's soft memory limit for golangci-lint, which halves lint's peak beside the test (see
 # check's budget). Measured by docker stats, which counts more than check's anonymous and tmpfs figures, a run of ./... on 4
 # CPUs with a cold lint cache peaked at 2,300 MiB with GOMEMLIMIT unset and at 1,141 MiB with 1 GiB. The limit is soft, so
@@ -217,7 +217,7 @@ tidy: | download
 LINT_GOMEMLIMIT ?= 1GiB
 lint: | download
 	$(RUN) env GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run ./...
-	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tilism/...
+	$(RUN) env CGO_ENABLED=1 GOMEMLIMIT=$(LINT_GOMEMLIMIT) golangci-lint run --build-tags archive ./cmd/tlmaccess/...
 
 ## test: run every package's tests, or only the packages that ci/test-pkgs.sh says the diff can reach when TEST_SKIP_UNREACHED is set
 # Most of a PR's diff is a few packages, so a PR's check sets TEST_SKIP_UNREACHED. Pushes to main and manual runs leave it
@@ -296,13 +296,13 @@ repeat: | download
 fuzz: | download
 	$(RUN) sh -c 'set -e; go clean -fuzzcache; mkdir /tmp/fuzz-src; tar -C /src --exclude=./.git -cf /tmp/fuzz-src.tar .; tar -C /tmp/fuzz-src -xf /tmp/fuzz-src.tar; touch /tmp/fuzz-start; cd /tmp/fuzz-src; for pkg in $$(go list ./...); do names=$$(go test -list "^Fuzz" $$pkg) || exit 1; for f in $$(echo "$$names" | grep "^Fuzz" || true); do echo "fuzz $$pkg $$f for $(FUZZTIME)"; if ! go test -run "^$$" -fuzz "^$$f$$" -fuzztime $(FUZZTIME) $$pkg; then echo "new fuzz inputs:"; find . -path "*/testdata/fuzz/*" -type f -newer /tmp/fuzz-start -print -exec cat {} \;; exit 1; fi; done; done'
 
-## cross: build every package for each platform, cmd/tilism for the Mac, then the cgo archive for linux/amd64
+## cross: build every package for each platform, cmd/tlmaccess for the Mac, then the cgo archive for linux/amd64
 # The image's gcc targets its own architecture, so on an arm64 host the archive build needs the amd64 cross compiler
 # that ci/install-tools.sh installs. The command is unchanged on amd64.
 cross: | download
 	$(RUN) sh -c 'for p in $(PLATFORMS); do echo "build $$p"; CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} go build ./... || exit 1; done'
-	$(RUN) sh -c 'for p in $(CLI_PLATFORMS); do echo "build cmd/tilism $$p"; CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} go build -o /dev/null ./cmd/tilism/... || exit 1; done'
-	$(RUN) sh -c 'if [ "$$(go env GOARCH)" = amd64 ]; then cc=; else cc=CC=x86_64-linux-gnu-gcc; fi; exec env CGO_ENABLED=1 $$cc GOOS=linux GOARCH=amd64 go build -tags archive -buildmode=c-archive -o /tmp/tilism.a ./cmd/tilism'
+	$(RUN) sh -c 'for p in $(CLI_PLATFORMS); do echo "build cmd/tlmaccess $$p"; CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} go build -o /dev/null ./cmd/tlmaccess/... || exit 1; done'
+	$(RUN) sh -c 'if [ "$$(go env GOARCH)" = amd64 ]; then cc=; else cc=CC=x86_64-linux-gnu-gcc; fi; exec env CGO_ENABLED=1 $$cc GOOS=linux GOARCH=amd64 go build -tags archive -buildmode=c-archive -o /tmp/tlmaccess.a ./cmd/tlmaccess'
 
 vuln: | download
 	$(RUN_DOWNLOAD) govulncheck ./...

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
 )
 
 const (

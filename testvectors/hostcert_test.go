@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func TestTheEncoderAddsAHostCertToABundleAsTheHostcertFamilyHoldsIt(t *testing.T) {

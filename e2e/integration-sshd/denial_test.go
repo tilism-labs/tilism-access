@@ -3,7 +3,7 @@ package integrationsshd
 import (
 	"context"
 
-	"github.com/tilism-labs/tilism-access/e2e/drive"
+	"github.com/tilism-labs/tlmaccess/e2e/drive"
 )
 
 func (h *host) requireDenialInForce() {

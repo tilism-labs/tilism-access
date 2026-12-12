@@ -21,16 +21,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/e2e/coord"
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/internal/testrelease"
-	"github.com/tilism-labs/tilism-access/e2e/journey"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/e2e/coord"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/internal/testrelease"
+	"github.com/tilism-labs/tlmaccess/e2e/journey"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/cmdtab"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
 )
 
 const (
@@ -76,7 +76,7 @@ var recoveryPassphrase = regexp.MustCompile(`shown once:\n\n  ([^\n]+)\n`)
 
 const firstPolicy = "hosts: {}\ngrants:\n  - {who: owner, as: " + journeyAccount + ", on: \"*\"}\n"
 
-// TestJourneyOwner runs the owner's first day, from `tilism init owner` to an ssh into a server with the owner's login
+// TestJourneyOwner runs the owner's first day, from `tlmaccess init owner` to an ssh into a server with the owner's login
 // certificate, against a real coordinator and sshd. Without COORDINATOR_BIN it skips, and with TLA_REQUIRE_COORDINATOR=1 it
 // fails.
 func TestJourneyOwner(t *testing.T) {
@@ -164,7 +164,7 @@ func newJourneyBase(t *testing.T, in journeyInputs) *ownerJourney {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The owner's home is short because tilism's holder sockets are in it and a unix socket's path is limited, and its
+	// The owner's home is short because tlmaccess's holder sockets are in it and a unix socket's path is limited, and its
 	// ancestors pass the verifier's check.
 	home := journey.Home(t)
 	if err := holderSocketsFit(home); err != nil {
@@ -197,7 +197,7 @@ func newJourneyBase(t *testing.T, in journeyInputs) *ownerJourney {
 	return j
 }
 
-// startOwner starts the coordinator, the ssh-agent that holds the first-contact key, and the owner's tilism. It comes after the
+// startOwner starts the coordinator, the ssh-agent that holds the first-contact key, and the owner's tlmaccess. It comes after the
 // journey's servers, which the coordinator's network is made with.
 func (j *ownerJourney) startOwner() {
 	t := j.t
@@ -206,7 +206,7 @@ func (j *ownerJourney) startOwner() {
 	if err := j.useTilism(j.inputs.tilismBin, j.home, "SSH_AUTH_SOCK="+sock); err != nil {
 		t.Fatal(err)
 	}
-	// The holders of the unlocked read key and of the login key outlive the tilism that started them, and end when their
+	// The holders of the unlocked read key and of the login key outlive the tlmaccess that started them, and end when their
 	// socket is gone.
 	t.Cleanup(func() { removeHolderSockets(journey.OwnerDir(j.home)) })
 }
@@ -220,12 +220,12 @@ func holderSocketsFit(home string) error {
 	_, readErr := readagent.SocketPath(func(string) string { return "" }, ownerDir, pub)
 	_, loginErr := readagent.LoginSocketPath(ownerDir)
 	if err := errors.Join(readErr, loginErr); err != nil {
-		return fmt.Errorf("the home %s is too deep for tilism's holder sockets (journey.Home makes it under $XDG_RUNTIME_DIR, or the user's home when that is not set, so a shorter one of those makes a shorter home): %w", home, err)
+		return fmt.Errorf("the home %s is too deep for tlmaccess's holder sockets (journey.Home makes it under $XDG_RUNTIME_DIR, or the user's home when that is not set, so a shorter one of those makes a shorter home): %w", home, err)
 	}
 	return nil
 }
 
-// useTilism makes the journey's own tilism ([ownerJourney.newTilism]).
+// useTilism makes the journey's own tlmaccess ([ownerJourney.newTilism]).
 func (j *ownerJourney) useTilism(bin, home string, extra ...string) error {
 	tl, err := j.newTilism(bin, home, extra...)
 	if err != nil {
@@ -235,7 +235,7 @@ func (j *ownerJourney) useTilism(bin, home string, extra ...string) error {
 	return nil
 }
 
-// newTilism is a tilism of an owner device of the journey, which redacts the recovery passphrase and any join or device token
+// newTilism is a tlmaccess of an owner device of the journey, which redacts the recovery passphrase and any join or device token
 // from every error that quotes its output. It is the 1 place that builds one, so that every device of a journey is built alike.
 func (j *ownerJourney) newTilism(bin, home string, extra ...string) (*journey.Tilism, error) {
 	tl, err := journey.NewTilism(bin, home, extra...)
@@ -292,7 +292,7 @@ func (j *ownerJourney) startServer(name, service, dockerfile string, init lab.In
 }
 
 // failureState is the state of every systemd server for [journey.Journey].OnFail, or "" when there is none. A journal can
-// quote what a step passed to a unit, so it is redacted as the output of tilism is.
+// quote what a step passed to a unit, so it is redacted as the output of tlmaccess is.
 func (j *ownerJourney) failureState() string {
 	var states []string
 	for _, h := range j.systemd {
@@ -399,7 +399,7 @@ func (j *ownerJourney) remember(seen []byte) string {
 	return j.recovery
 }
 
-// redact replaces the recovery passphrase and every join or device token in text with a marker, and every text that holds tilism's output
+// redact replaces the recovery passphrase and every join or device token in text with a marker, and every text that holds tlmaccess's output
 // and goes to a failure message must pass through it. It learns the passphrase from text itself, so a run that ends between the
 // notice and its question is redacted too.
 func (j *ownerJourney) redact(text string) string {
@@ -418,7 +418,7 @@ func tailOf(tl *journey.Tilism, output []byte) string {
 	return tail([]byte(text))
 }
 
-// ownerDevice is 1 owner device of a journey: its tilism, the tilism child's home, and keyFile, the label of the admin key file
+// ownerDevice is 1 owner device of a journey: its tlmaccess, the tlmaccess child's home, and keyFile, the label of the admin key file
 // that it made itself, whose passphrase is [journeyPassphrase], or "" for a device whose only admin key is a recovery key.
 type ownerDevice struct {
 	tilism  *journey.Tilism
@@ -426,7 +426,7 @@ type ownerDevice struct {
 	keyFile string
 }
 
-// self is the device of the owner journey's own tilism, which init owner sets up with the owner key.
+// self is the device of the owner journey's own tlmaccess, which init owner sets up with the owner key.
 func (j *ownerJourney) self() ownerDevice {
 	return ownerDevice{tilism: j.tilism, home: j.home, keyFile: journeyOwnerLabel}
 }
@@ -450,11 +450,11 @@ func runTilism(ctx context.Context, tl *journey.Tilism, want int, contains []str
 		return res, err
 	}
 	if res.Exit != want {
-		return res, fmt.Errorf("tilism %s exited %d, want %d: %s", strings.Join(args, " "), res.Exit, want, tailOf(tl, res.Output))
+		return res, fmt.Errorf("tlmaccess %s exited %d, want %d: %s", strings.Join(args, " "), res.Exit, want, tailOf(tl, res.Output))
 	}
 	for _, text := range contains {
 		if !strings.Contains(string(res.Output), text) {
-			return res, fmt.Errorf("tilism %s printed no %q: %s", strings.Join(args, " "), text, tailOf(tl, res.Output))
+			return res, fmt.Errorf("tlmaccess %s printed no %q: %s", strings.Join(args, " "), text, tailOf(tl, res.Output))
 		}
 	}
 	return res, nil
@@ -556,7 +556,7 @@ func hostAppliesFor(ctx context.Context, d ownerDevice) error {
 
 func (j *ownerJourney) login(ctx context.Context) error { return j.loginOn(ctx, j.self()) }
 
-// loginOn is `tilism login` on the owner device d, which has to sign the owner certificate for the 1 server and leave no server
+// loginOn is `tlmaccess login` on the owner device d, which has to sign the owner certificate for the 1 server and leave no server
 // out of the ssh config.
 func (j *ownerJourney) loginOn(ctx context.Context, d ownerDevice) error {
 	res, err := j.runOn(ctx, d, 0, []string{"Signed in to 1 servers until"}, nil, "login")
@@ -603,24 +603,24 @@ func (j *ownerJourney) sshWithCertificateThrough(ctx context.Context, d ownerDev
 }
 
 // ownerSSHEnv is the environment of the owner's own ssh on the device d. It holds no SSH_AUTH_SOCK, so that no agent can offer
-// the first-contact key. HOME is the tilism child's, as an owner's shell always has it, because the `ensure` that the config runs
+// the first-contact key. HOME is the tlmaccess child's, as an owner's shell always has it, because the `ensure` that the config runs
 // finds its mode file through it (localstate.Resolve), --state or not.
 func ownerSSHEnv(d ownerDevice) []string {
 	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + d.home}
 }
 
-// ownerSSHConfig is the ssh config that `tilism login` writes on the device d.
+// ownerSSHConfig is the ssh config that `tlmaccess login` writes on the device d.
 func ownerSSHConfig(d ownerDevice) string {
 	return filepath.Join(journey.OwnerDir(d.home), "ssh", "config")
 }
 
-// ownerCertPath is the file of the owner certificate that `tilism login` signs on the device d.
+// ownerCertPath is the file of the owner certificate that `tlmaccess login` signs on the device d.
 func ownerCertPath(d ownerDevice) string {
 	return filepath.Join(journey.OwnerDir(d.home), filepath.FromSlash(localstate.LoginCertFile))
 }
 
 func readCertificate(path string) (*ssh.Certificate, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: a file that tilism wrote in the journey's own directory
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: a file that tlmaccess wrote in the journey's own directory
 	if err != nil {
 		return nil, err
 	}

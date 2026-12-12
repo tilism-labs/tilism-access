@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/closure"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/closure"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const closeVersion = 1
@@ -86,7 +86,7 @@ func accountCloseHandler(ctx context.Context, c *Call) error {
 
 // accountCloseOver holds the flags to their rules before anything is read. A --confirm-tenant or --confirm-head that is
 // not the state's or the head's is exit 2 with nothing on stdout, and an end before the head was followed prints only its
-// `tilism:` line.
+// `tlmaccess:` line.
 func accountCloseOver(flow closure.Flow) Handler {
 	return func(ctx context.Context, c *Call) error {
 		in, err := c.closeInput(signer.InProcess(ctx))
@@ -112,7 +112,7 @@ func accountCloseOver(flow closure.Flow) Handler {
 // takes none, and a call into the app, which has no stdin to ask on, runs only the `--json` form.
 func (c *Call) closeInput(inCall bool) (closure.Input, error) {
 	if len(c.Args) > 0 || !c.Has("confirm-tenant") {
-		return closure.Input{}, errors.New("account close takes --confirm-tenant T, the tenant of the account that it closes, and no argument. Run tilism help account close for its form")
+		return closure.Input{}, errors.New("account close takes --confirm-tenant T, the tenant of the account that it closes, and no argument. Run tlmaccess help account close for its form")
 	}
 	in := closure.Input{Tenant: flagValue(c, "confirm-tenant"), ConfirmHead: flagValue(c, "confirm-head")}
 	switch {
@@ -159,7 +159,7 @@ func (c *Call) printClosed(r closure.Result, err error) {
 			_, _ = fmt.Fprintln(c.Stdout, line)
 		}
 	case len(r.Signed) > 0:
-		_, _ = fmt.Fprintf(c.Stdout, "The coordination service holds the closure of your account %s, which needs the approval of more of your devices. Run tilism account close --confirm-tenant %s on another of them within 5 minutes.\n", name, r.Tenant)
+		_, _ = fmt.Fprintf(c.Stdout, "The coordination service holds the closure of your account %s, which needs the approval of more of your devices. Run tlmaccess account close --confirm-tenant %s on another of them within 5 minutes.\n", name, r.Tenant)
 	default:
 		_, _ = fmt.Fprintf(c.Stdout, "This device signed nothing, because closing your account %s needs no signature that its keys can give.\n", name)
 	}

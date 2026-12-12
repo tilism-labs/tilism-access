@@ -14,17 +14,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // SealedSealKeyFile holds the private half of the device's seal key, sealed by the same store as [SealedReadKeyFile]. Whoever
 // holds it opens every later invite's secret sealed to this device, so it is never kept in a plain file.
 const SealedSealKeyFile = "seal-key.sealed"
 
-const plainSealKeyAdvice = "This version refuses a seal key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and a device whose policy has no seal key for it yet makes its own on the next tilism publish."
+const plainSealKeyAdvice = "This version refuses a seal key in a plain file, because no key may sit in a plain file, and it never deletes yours. Move it away, and a device whose policy has no seal key for it yet makes its own on the next tlmaccess publish."
 
 // sealKeyDraws is how many seal keys [Admin.drawSealKey] draws before it gives up. A key from a working random source is
 // none that a policy holds, so a repeat says the source is broken.
@@ -56,7 +56,7 @@ type sealKeyMaker int
 const (
 	sealByCLI sealKeyMaker = iota
 	// sealBySigner is a device whose own admin key's signer holds its seal key and answers `seal-pub` and `open-seal`: an
-	// exec key's helper or the tilism app's callback. The state can't tell the helpers apart.
+	// exec key's helper or the tlmaccess app's callback. The state can't tell the helpers apart.
 	sealBySigner
 	sealByNobody
 )
@@ -90,7 +90,7 @@ func (s State) sealKeyMaker() sealKeyMaker {
 
 func (s State) makesSealKey() bool { return s.sealKeyMaker() == sealByCLI }
 
-// SealKeyBySigner is whether the device's seal key is its signer's: its exec key's helper, or the app's callback. tilism then
+// SealKeyBySigner is whether the device's seal key is its signer's: its exec key's helper, or the app's callback. tlmaccess then
 // never makes or opens the key itself, and every site that records, opens or checks a seal key asks this, so they never
 // disagree.
 func (s State) SealKeyBySigner() bool { return s.sealKeyMaker() == sealBySigner }

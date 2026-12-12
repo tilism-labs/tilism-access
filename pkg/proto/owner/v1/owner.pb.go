@@ -7,7 +7,7 @@
 package ownerv1
 
 import (
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -10104,7 +10104,7 @@ const file_tilism_access_owner_v1_owner_proto_rawDesc = "" +
 	"\vPostClosure\x12*.tilism.access.owner.v1.PostClosureRequest\x1a+.tilism.access.owner.v1.PostClosureResponse\"\x06\xc8\xf3\x18\x80\x80\x06\x12h\n" +
 	"\n" +
 	"GetClosure\x12).tilism.access.owner.v1.GetClosureRequest\x1a*.tilism.access.owner.v1.GetClosureResponse\"\x03\x90\x02\x01\x12k\n" +
-	"\fBindHostedCA\x12+.tilism.access.owner.v1.BindHostedCARequest\x1a,.tilism.access.owner.v1.BindHostedCAResponse\"\x00BAZ?github.com/tilism-labs/tilism-access/pkg/proto/owner/v1;ownerv1b\x06proto3"
+	"\fBindHostedCA\x12+.tilism.access.owner.v1.BindHostedCARequest\x1a,.tilism.access.owner.v1.BindHostedCAResponse\"\x00B=Z;github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1;ownerv1b\x06proto3"
 
 var (
 	file_tilism_access_owner_v1_owner_proto_rawDescOnce sync.Once

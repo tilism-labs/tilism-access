@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 var (
@@ -13,12 +13,12 @@ var (
 	errDropJoining = errors.New("this device is joining its owner's account by a device invite, and only an account that this device made can be dropped, so nothing was written." +
 		" Run " + joinCommand + " with the invite's device token to finish the join")
 	errDropKeptChange = errors.New("this device keeps a change, signed for the account that it records, so the account was not dropped and nothing was written." +
-		" Run tilism change cancel with the change's ID, which tilism status shows, and then run this again")
+		" Run tlmaccess change cancel with the change's ID, which tlmaccess status shows, and then run this again")
 	errNoAccountToDrop = errors.New("this device has no owner key, so it has no account to drop, and nothing was written. " +
-		machine.SetUpAgain("to run tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE for its first key"))
+		machine.SetUpAgain("to run tlmaccess init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE for its first key"))
 	// errDropOtherKey is used and not [errOtherKey], whose message would send a done owner to a state directory that
 	// [machine.Machine] refuses, because the mode mark is beside the default owner directory.
-	errDropOtherKey = errors.New("this device's owner key is not the one that the flags name, so nothing was written. Run tilism key list to see it. " +
+	errDropOtherKey = errors.New("this device's owner key is not the one that the flags name, so nothing was written. Run tlmaccess key list to see it. " +
 		machine.SetUpAgain("for a second owner key"))
 )
 

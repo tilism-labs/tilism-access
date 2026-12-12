@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func approvalID(n int) string { return fmt.Sprintf("%032x", n) }

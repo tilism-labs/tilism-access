@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // ErrSealPubUnsupported is a signer that holds no seal key, such as a helper that answered `unknown command` to `seal-pub`

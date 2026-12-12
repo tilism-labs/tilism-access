@@ -18,16 +18,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/host/krl"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/host/krl"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -475,7 +475,7 @@ func TestACertRevocationHasAnEntryUnderEveryCAOfTheHeadWhateverTheServiceLists(t
 				t.Fatalf("the record holds %+v in %s, want %+v in %s", got, ns, want, bundle.NamespaceRevokeOwner)
 			}
 			told := w.out.String()
-			if !strings.Contains(told, fmt.Sprintf(certWrittenNote, serial, len(want))) || !strings.Contains(told, "tilism agent revoke NAME") {
+			if !strings.Contains(told, fmt.Sprintf(certWrittenNote, serial, len(want))) || !strings.Contains(told, "tlmaccess agent revoke NAME") {
 				t.Errorf("the owner was told %q, want that the posted record has an entry under each of the %d CAs, naming agent revoke", told, len(want))
 			}
 			if strings.Contains(told, "hosts skip its entries under the admin keys") != tc.skipped {

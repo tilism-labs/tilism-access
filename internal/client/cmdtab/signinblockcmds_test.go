@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const (
-	signinBlockHeading   = "`tilism signin block --method ID --json`"
-	signinBlocksHeading  = "`tilism signin blocks --json`"
-	signinUnblockHeading = "`tilism signin unblock BLOCK_ID --json`"
+	signinBlockHeading   = "`tlmaccess signin block --method ID --json`"
+	signinBlocksHeading  = "`tlmaccess signin blocks --json`"
+	signinUnblockHeading = "`tlmaccess signin unblock BLOCK_ID --json`"
 )
 
 func exampleBlocks() []publish.JoinBlock {
@@ -65,7 +65,7 @@ func TestSigninBlockCommandsPrintTheExamplesOfJSONMd(t *testing.T) {
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {
-			t.Errorf("%s: the command printed\n%s\nwant the example of cmd/tilism/JSON.md\n%s", tc.name, tc.got, tc.want)
+			t.Errorf("%s: the command printed\n%s\nwant the example of cmd/tlmaccess/JSON.md\n%s", tc.name, tc.got, tc.want)
 		}
 	}
 }

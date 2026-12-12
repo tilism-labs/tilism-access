@@ -7,11 +7,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // The stops of [Publisher.afterFollow] that no other step gives. Each stop wraps exactly 1 of them, so that the mapper of
@@ -181,7 +181,7 @@ func (p Publisher) takeDeadPublishes(ctx context.Context, run appRecoverRun, s *
 		if err := keys.Saved(p.Admin.Err, keys.Save(run.paths.Owner, *s)); err != nil {
 			return stepOn, fmt.Errorf("%s is dead, because %s, and the recovery record could not let go of it: %w", what, step.dead, err)
 		}
-		say(p.Admin.Err, "tilism: %s is dead, because %s, so the recovery record lets go of it %s\n", what, step.dead, rest)
+		say(p.Admin.Err, "tlmaccess: %s is dead, because %s, so the recovery record lets go of it %s\n", what, step.dead, rest)
 		if s.Recovery == nil || (s.Recovery.Drops == nil && s.Recovery.Publish == nil) {
 			return stepOn, nil
 		}
@@ -208,7 +208,7 @@ func (p Publisher) resend(ctx context.Context, run appRecoverRun, r revocation, 
 
 func (p Publisher) sayAnswer(answer error) {
 	if answer != nil {
-		say(p.Admin.Err, "tilism: %v. The run follows the head again, because only the chain says what the coordination service took\n", answer)
+		say(p.Admin.Err, "tlmaccess: %v. The run follows the head again, because only the chain says what the coordination service took\n", answer)
 	}
 }
 
@@ -241,7 +241,7 @@ func (p Publisher) resendLandedGrants(ctx context.Context, run appRecoverRun, r 
 			if err := p.mark(run, r.s, func(s *keys.State) { s.MarkRefused(g.server, true) }); err != nil {
 				return err
 			}
-			say(p.Admin.Err, "tilism: %v. The recovery goes on, and its report names %s, whose host signs nothing until a later publish ties it to the head\n", refusedGrants(g, refusal.why, resendFrom(grants[i:i+1], dropsGrants)), g.server)
+			say(p.Admin.Err, "tlmaccess: %v. The recovery goes on, and its report names %s, whose host signs nothing until a later publish ties it to the head\n", refusedGrants(g, refusal.why, resendFrom(grants[i:i+1], dropsGrants)), g.server)
 		case err != nil:
 			return err
 		case last && slices.Contains(r.s.Recovery.Refused, g.server):
@@ -313,7 +313,7 @@ func (p Publisher) passCutGate(ctx context.Context, run appRecoverRun, r revocat
 			continue
 		}
 		if cut.Field != keys.CutFieldAgents {
-			say(p.Admin.Err, "tilism: the cut record %s of the drops: %v. The recovery goes on, and its report names the key, which still works on any host that refuses the drops\n", id, refusal)
+			say(p.Admin.Err, "tlmaccess: the cut record %s of the drops: %v. The recovery goes on, and its report names the key, which still works on any host that refuses the drops\n", id, refusal)
 			continue
 		}
 		_, next, err := keys.RecoveryPolicy(run.paths.Owner, d.Version, d.Hash)
@@ -321,7 +321,7 @@ func (p Publisher) passCutGate(ctx context.Context, run appRecoverRun, r revocat
 			return err
 		}
 		_, agents := agentsPairOf(doc, next, time.Time{})
-		say(p.Admin.Err, "tilism: the coordination service refused the record that ends the certificates of the removed keys of %s: %v, so their certificates end at their own expiry. The removal goes on\n", agentCount(agents), refusal)
+		say(p.Admin.Err, "tlmaccess: the coordination service refused the record that ends the certificates of the removed keys of %s: %v, so their certificates end at their own expiry. The removal goes on\n", agentCount(agents), refusal)
 	}
 	return nil
 }

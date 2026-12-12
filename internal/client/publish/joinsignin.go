@@ -7,21 +7,21 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/handoff"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/handoff"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // Refusals of the sign-in join's begin. None repeats a flag's value.
 var (
-	errSigninJoinPublished  = errors.New("this device is already an owner device with a published policy, and a sign-in join adds a new one, so nothing was written. Use another state directory (tilism --state DIR) to join by sign-in")
-	errSigninJoinNewAccount = errors.New("this device is setting up a new account as its owner, and a sign-in join joins an account that exists, so nothing was written. Use another state directory (tilism --state DIR) to join by sign-in")
+	errSigninJoinPublished  = errors.New("this device is already an owner device with a published policy, and a sign-in join adds a new one, so nothing was written. Use another state directory (tlmaccess --state DIR) to join by sign-in")
+	errSigninJoinNewAccount = errors.New("this device is setting up a new account as its owner, and a sign-in join joins an account that exists, so nothing was written. Use another state directory (tlmaccess --state DIR) to join by sign-in")
 	errSigninJoinInvite     = errors.New("this device's join of a device invite has not ended, and a sign-in join never cuts across it, so nothing was written. Run that join again until it ends, or cancel that invite on the inviting device")
 	errSigninJoinLive       = errors.New("this device's sign-in join has not ended, and a second one never replaces it, so nothing was written. Run that sign-in's finish again until it ends")
 )
@@ -45,7 +45,7 @@ type signinJoinBeginDoc struct {
 	URL string `json:"url"`
 }
 
-// SigninJoin is `tilism init --join-signin`, the new device's side of a sign-in join, which runs only in a call or a
+// SigninJoin is `tlmaccess init --join-signin`, the new device's side of a sign-in join, which runs only in a call or a
 // child process of the app. The caller holds the mode lock, and in.SigninJoin is set.
 func (p Publisher) SigninJoin(ctx context.Context, in machine.SetupInput) error {
 	switch f := in.SigninJoin; {

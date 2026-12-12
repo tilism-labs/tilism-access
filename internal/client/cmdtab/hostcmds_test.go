@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/push"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/push"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 func TestHostCommandsRefuseAWrongCommandLineBeforeTouchingAnyState(t *testing.T) {
@@ -63,7 +63,7 @@ func TestHostAddRefusesAReleaseDirectoryUntilTheBinaryPinsAReleaseKey(t *testing
 func TestOwnerEditExitCodes(t *testing.T) {
 	waits := fmt.Errorf("web1 is not set up yet, and policy.yaml keeps the grant: %w", publish.ErrChangeWaits)
 	usage := &publish.UsageError{Err: errors.New("x is not a host name in lower case")}
-	look := &publish.LookError{Text: "web1 is rolled back already, and the publish that follows met another tilism command's lock"}
+	look := &publish.LookError{Text: "web1 is rolled back already, and the publish that follows met another tlmaccess command's lock"}
 	tests := []struct {
 		name string
 		err  error
@@ -118,8 +118,8 @@ func TestHostAddAdviceParsesBackToTheSameRun(t *testing.T) {
 	for _, want := range tests {
 		t.Run(want.Command(), func(t *testing.T) {
 			words := strings.Fields(want.Command())
-			if len(words) < 1 || words[0] != "tilism" {
-				t.Fatalf("the advice %q does not start with tilism", want.Command())
+			if len(words) < 1 || words[0] != "tlmaccess" {
+				t.Fatalf("the advice %q does not start with tlmaccess", want.Command())
 			}
 			p, err := Commands().parse(words[1:])
 			if err != nil {

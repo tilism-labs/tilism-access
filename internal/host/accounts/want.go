@@ -1,6 +1,6 @@
 // Package accounts makes the host's accounts, group memberships and sudoers drop-ins match the verified grants document's
-// roles and root account. It never deletes an account or a group, and takes an account out of a group only when tilism's
-// own record says that tilism put it there. A refusal never blocks a revocation.
+// roles and root account. It never deletes an account or a group, and takes an account out of a group only when tlmaccess's
+// own record says that tlmaccess put it there. A refusal never blocks a revocation.
 package accounts
 
 import (
@@ -9,8 +9,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // ErrFamily is the refusal of a host whose OS has no root-group list.

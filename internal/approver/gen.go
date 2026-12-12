@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 // GenerateKey makes the delegate's ECDSA P-384 key at path and returns its public key line for a delegation. It never

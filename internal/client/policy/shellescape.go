@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // shellKinds is the 1 list of programs that can open a shell, run another program, write any file or change any file's mode

@@ -16,13 +16,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	spoolwire "github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	spoolwire "github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 const pollSecretSize = 32

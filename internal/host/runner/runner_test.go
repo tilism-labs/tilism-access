@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest"
 )
 
 func TestMain(m *testing.M) {

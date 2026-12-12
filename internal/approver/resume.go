@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/approval"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/approval"
 )
 
 // Requests gives the verified request, from the pass's listing, that the journaled certificate for id was signed for, or an

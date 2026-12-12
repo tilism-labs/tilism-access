@@ -12,17 +12,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func addedWorld(t *testing.T) *addWorld {
@@ -157,7 +157,7 @@ func TestCheckCAServerNamesOnlyAServerThatThisDeviceAddedAndThePolicyNames(t *te
 	}{
 		{name: "a server added with a known_hosts pin", server: "web1", pin: hosts.PinKnownHosts, policy: namedPolicy, mustVouch: true},
 		{name: "a name that is no host name", server: "Web 1", pin: hosts.PinKnownHosts, policy: namedPolicy, usage: true, want: "is not a host name"},
-		{name: "a server with no record", server: "web1", policy: namedPolicy, wantErr: ErrCANotAdded, want: "tilism host add web1"},
+		{name: "a server with no record", server: "web1", policy: namedPolicy, wantErr: ErrCANotAdded, want: "tlmaccess host add web1"},
 		{name: "a first-use pin where the server's words are trusted", server: "web1", pin: hosts.PinFirstUse, policy: namedPolicy, mustVouch: true, wantErr: ErrCAPinUnconfirmed},
 		{name: "a first-use pin where nothing of the server is trusted", server: "web1", pin: hosts.PinFirstUse, policy: namedPolicy},
 		{name: "a policy.yaml that no longer names the server", server: "web1", pin: hosts.PinKnownHosts, policy: addPolicy, mustVouch: true, want: "names no host web1"},
@@ -204,7 +204,7 @@ func TestTheCAVerbsRefuseABadNameAndNoTerminalBeforeTheyTouchAnyState(t *testing
 		want    string
 	}{
 		{name: "ca host with a name that is no host name", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "Web 1"}) }, usage: true, want: "is not a host name"},
-		{name: "ca host with no terminal", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1"}) }, wantErr: ErrNeedsTerminal, want: "Run tilism ca host web1 in one"},
+		{name: "ca host with no terminal", run: func() error { return p.HostCA(t.Context(), HostCAArgs{Server: "web1"}) }, wantErr: ErrNeedsTerminal, want: "Run tlmaccess ca host web1 in one"},
 		{name: "ca uninstall with a name that is no host name", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "Web 1", Yes: true}) }, usage: true, want: "is not a host name"},
 		{name: "ca uninstall with no terminal and no --yes", run: func() error { return p.UninstallCA(t.Context(), UninstallCAArgs{Server: "web1"}) }, usage: true, wantErr: ErrNeedsTerminal, want: "or add --yes"},
 	}
@@ -383,7 +383,7 @@ func TestCAHostHoldsTheReportToTheHeadThatItsPublishFollows(t *testing.T) {
 
 func TestTheWordsBeforeTheApprovalNameTheCAThatAMoveReplaces(t *testing.T) {
 	t.Parallel()
-	const other, hosted = "Your routine CA is on ca1 now. Once this publish is out ca1 signs nothing, and tilism ca uninstall ca1 removes its key.", "Your routine CA is Tilism Access's hosted CA now."
+	const other, hosted = "Your routine CA is on ca1 now. Once this publish is out ca1 signs nothing, and tlmaccess ca uninstall ca1 removes its key.", "Your routine CA is Tilism Access's hosted CA now."
 	ca, relay := keyLineOf(t), keyLineOf(t)
 	for _, tc := range []struct {
 		name string
@@ -483,7 +483,7 @@ func TestCAUninstallWithNoReportMarksTheHeadsKeysAndSaysWhatThatLeavesOpen(t *te
 	if err := a.uninstallCA(t, a.uninstallArgs(t, true)); err != nil {
 		t.Fatalf("UninstallCA: %v\n%s", err, a.out)
 	}
-	if !strings.Contains(a.out.String(), "Couldn't read web1's latest report, so for the next 10 minutes tilism ca host web1 may not tell its removed key from its new one.") {
+	if !strings.Contains(a.out.String(), "Couldn't read web1's latest report, so for the next 10 minutes tlmaccess ca host web1 may not tell its removed key from its new one.") {
 		t.Errorf("the run said\n%s\nwant the line on the report that it couldn't read", a.out)
 	}
 	marked, err := caRemoved(a.paths.Owner, "web1")
@@ -566,7 +566,7 @@ func TestCAUninstallReachesOnlyAnAddedServer(t *testing.T) {
 			a.later(2 * DefaultLife)
 			return a
 		}},
-		{name: "a device that has stored no head, which a login brings", wantErr: ErrNoStoredHead, want: "Run tilism login", world: func(t *testing.T) *addWorld {
+		{name: "a device that has stored no head, which a login brings", wantErr: ErrNoStoredHead, want: "Run tlmaccess login", world: func(t *testing.T) *addWorld {
 			a := addedWorld(t)
 			if err := os.Remove(filepath.Join(a.paths.Owner, localstate.FollowerFile)); err != nil {
 				t.Fatal(err)
@@ -624,12 +624,12 @@ func (a *addWorld) uninstalls() []enroltest.Conn { return a.commandsWith(uninsta
 func TestCAUninstallSaysWhatRemovingTheCAStops(t *testing.T) {
 	t.Parallel()
 	const (
-		cost   = "the CA's key for good, and agents get no routine certificates on any server until tilism ca host names a new CA"
+		cost   = "the CA's key for good, and agents get no routine certificates on any server until tlmaccess ca host names a new CA"
 		strong = "Removing it deletes " + cost
 		mild   = "Your stored policy names no CA on web1, so removing it stops nothing that the policy uses."
 		stale  = "Your policy still names its key, which nobody holds now."
 		claim  = "Your policy names web1 as your routine CA"
-		waits  = "A signed policy waits on this device. If it names web1's CA, run tilism change cancel before tilism publish sends it."
+		waits  = "A signed policy waits on this device. If it names web1's CA, run tlmaccess change cancel before tlmaccess publish sends it."
 	)
 	tests := []struct {
 		name      string
@@ -681,7 +681,7 @@ func TestCAUninstallARemovalThatFailsIsAnError(t *testing.T) {
 		wantErr error
 		want    string
 	}{
-		{name: "a sudo that needs a password", reply: enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"}, want: "Running tilism ca uninstall web1 again finishes what it began"},
+		{name: "a sudo that needs a password", reply: enroltest.Reply{Status: 1, Stderr: "sudo: a password is required\n"}, want: "Running tlmaccess ca uninstall web1 again finishes what it began"},
 		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: enrol.ErrCAUserTaken, want: "Nothing was removed on web1, because Tilism Access never deletes an account that it did not make"},
 		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, wantErr: enrol.ErrCAPlatform, want: "Nothing was removed on web1, because a CA runs only on a server that has Linux with systemd"},
 	}

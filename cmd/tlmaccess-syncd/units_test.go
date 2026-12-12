@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 func TestTheSyncUnitIsDescribedByTheHelpLine(t *testing.T) {

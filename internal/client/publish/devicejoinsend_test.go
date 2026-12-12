@@ -20,26 +20,26 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/agent/v1/agentv1connect"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1/agentv1connect"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-const deviceJoinHeading = "`tilism init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`"
+const deviceJoinHeading = "`tlmaccess init --device-token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P [--signer-cmd CMD --read-signer-cmd CMD2 --pub FILE] --json [--wait-s N] [--scan-stdin | --scan-file PATH]`"
 
 const (
 	exampleTenant = "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77"
@@ -312,7 +312,7 @@ func (w *joinWorld) adminSigns(t *testing.T) int {
 func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, deviceJoinHeading)
 	if len(examples) != 10 {
-		t.Fatalf("the section of cmd/tilism/JSON.md holds %d json examples, want 10, the last of them the document of a stop", len(examples))
+		t.Fatalf("the section of cmd/tlmaccess/JSON.md holds %d json examples, want 10, the last of them the document of a stop", len(examples))
 	}
 	tests := []struct {
 		name    string
@@ -380,10 +380,10 @@ func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 			}
 			want := strings.NewReplacer(joinURL, w.acct.URL, joinPin, w.acct.Pin).Replace(examples[tc.example])
 			if w.out.String() != want {
-				t.Errorf("the join printed\n%s\nand example %d of cmd/tilism/JSON.md is\n%s", w.out.String(), tc.example+1, want)
+				t.Errorf("the join printed\n%s\nand example %d of cmd/tlmaccess/JSON.md is\n%s", w.out.String(), tc.example+1, want)
 			}
-			if tc.noLine && strings.Contains(stderr.String(), "tilism: ") {
-				t.Errorf("stderr holds %q, want no `tilism:` line beside this end", stderr.String())
+			if tc.noLine && strings.Contains(stderr.String(), "tlmaccess: ") {
+				t.Errorf("stderr holds %q, want no `tlmaccess:` line beside this end", stderr.String())
 			}
 		})
 	}

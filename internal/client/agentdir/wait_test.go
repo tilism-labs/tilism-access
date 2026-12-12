@@ -13,14 +13,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator/agenttest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator/agenttest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -117,7 +117,7 @@ func (w *waitWorld) approval(cert *ssh.Certificate) Approval {
 
 func (w *waitWorld) accept(t *testing.T, in Approval) (Accepted, error) {
 	t.Helper()
-	return Accept(t.Context(), w.admin, w.paths, w.key, "/usr/bin/tilism", in)
+	return Accept(t.Context(), w.admin, w.paths, w.key, "/usr/bin/tlmaccess", in)
 }
 
 func (w *waitWorld) certFile(t *testing.T) string { return w.certFileFor(t, w.req.Account, w.req.Host) }
@@ -383,7 +383,7 @@ func TestPrepareLoginRefusesALoginWhoseCertificateIsNotKept(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not a certificate\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := sshconfig.AgentInput{Dir: w.dir, Exe: "/usr/bin/tilism", Head: w.chain.Head(), Agent: waitAgent, Key: w.key.PublicKey()}
+	cfg := sshconfig.AgentInput{Dir: w.dir, Exe: "/usr/bin/tlmaccess", Head: w.chain.Head(), Agent: waitAgent, Key: w.key.PublicKey()}
 	err := prepareLogin(t.Context(), w.admin, cfg, sshconfig.Login{Account: w.req.Account, Host: w.req.Host}, w.now())
 	if err == nil || !strings.Contains(err.Error(), "deploy@web1") {
 		t.Errorf("prepareLogin = %v, want a refusal that names deploy@web1", err)

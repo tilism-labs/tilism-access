@@ -14,16 +14,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var ErrReadNamespace = errors.New("keys: the read key signs only read tokens, call tokens, agent revocation records and device invites")
@@ -190,18 +190,18 @@ func (t gateTokens) SignMessage(data, msg []byte) (*ssh.Signature, error) {
 
 func plainReadKeyAdvice() string {
 	return "This version refuses a read key in a plain file, because no key may sit in a plain file, and a later version moves it into your keyring. " +
-		"Until then this device can't sign as the owner. " + machine.SetUpAgain("to make a new owner device with tilism init owner") + "."
+		"Until then this device can't sign as the owner. " + machine.SetUpAgain("to make a new owner device with tlmaccess init owner") + "."
 }
 
 // ErrReadKeyLocked is a read key under a passphrase, with no holder running and nothing here to ask for the passphrase.
 // Nothing was changed, and its message holds no path and no key.
-var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and nothing here can ask for its passphrase. Run tilism key unlock in a terminal")
+var ErrReadKeyLocked = errors.New("keys: this device's read key is locked, and nothing here can ask for its passphrase. Run tlmaccess key unlock in a terminal")
 
 // errReadKeyInCall is a call into the app that would sign this device's tokens with a read key from a store, a holder
 // socket or the Secret Service, so that something other than the app's callback would sign.
 var errReadKeyInCall = errors.New("keys: a call into the app signs only through the app's signer, and this device's tokens are signed by its read key, which a call does not open")
 
-// appReadKeyStore is what state.json records for a read key that the tilism app holds. It names no [secretstore.Store] and no
+// appReadKeyStore is what state.json records for a read key that the tlmaccess app holds. It names no [secretstore.Store] and no
 // sealed file, because the key never leaves the app, and it is a persisted value that never changes.
 const appReadKeyStore = "app"
 

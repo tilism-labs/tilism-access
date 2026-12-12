@@ -11,7 +11,7 @@ import (
 // static text, so nothing a host sends can add script or style to the page.
 var pageTemplate = template.Must(template.New("report").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tilism scan {{.Date}}</title>
+<title>tlmaccess scan {{.Date}}</title>
 <style>
 body { font: 14px/20px system-ui, sans-serif; margin: 0 auto; max-width: 1080px; padding: 24px; color: #1a1a1a; }
 table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }

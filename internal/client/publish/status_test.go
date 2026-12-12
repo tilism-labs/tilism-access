@@ -14,22 +14,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (f *coordinatorFake) reportsAs(host string, edit func(*hostreport.AppliedReport)) {
@@ -425,7 +425,7 @@ func TestStatusLines(t *testing.T) {
 			w.saveStore(t, store)
 		}, applied: "version 1", expected: "1", pin: "first-use", looks: []string{"the pin is first-use", "does not count as applied"}},
 		{name: "a fresh report at the expected hash, for a host that this device holds no record of", state: StateUnconfirmed, hosts: []string{"web2"},
-			applied: "version 1", expected: "1", pin: "no pin on this device", looks: []string{"holds no record of web2", "tilism host add web2"}},
+			applied: "version 1", expected: "1", pin: "no pin on this device", looks: []string{"holds no record of web2", "tlmaccess host add web2"}},
 		{name: "a served document that ties to an older policy than the head", state: StateWaiting, prepare: func(t *testing.T, w *world) {
 			w.later(time.Hour)
 			stored := func() error { return errors.New("the answer is lost") }
@@ -1232,7 +1232,7 @@ func TestStatusKeepsEachKeyDocumentThatItVerifies(t *testing.T) {
 				}
 				return err
 			})
-		}, records: web1Only, says: "did not keep the host key documents that verified, because another tilism command holds the owner lock"},
+		}, records: web1Only, says: "did not keep the host key documents that verified, because another tlmaccess command holds the owner lock"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1398,7 +1398,7 @@ func TestStatusSaysWhatTheAccountHasToSay(t *testing.T) {
 			w.later(DefaultLife + time.Hour)
 			before := w.co.reportReads.Load()
 			st, err := w.publisher().Status(t.Context(), StatusAsk{StopAtLapse: tc.stop})
-			if err != nil || !strings.Contains(st.Expired, "The policy expired at") || !strings.Contains(st.Expired, "tilism publish --republish") || len(st.Notes) != 0 || st.Clean() || len(st.Servers) != tc.servers {
+			if err != nil || !strings.Contains(st.Expired, "The policy expired at") || !strings.Contains(st.Expired, "tlmaccess publish --republish") || len(st.Notes) != 0 || st.Clean() || len(st.Servers) != tc.servers {
 				t.Errorf("Status = %+v, %v, want the lapse and the way to renew it in Expired alone, a look and %d servers", st, err, tc.servers)
 			}
 			if reads := w.co.reportReads.Load() - before; (reads > 0) == tc.stop {

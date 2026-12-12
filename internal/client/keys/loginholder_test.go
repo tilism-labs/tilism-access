@@ -20,16 +20,16 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-// runTestLoginAgent is what `tilism login-agent --socket PATH` does, for the test binary that [readagent.StartAt] runs in its
-// place. It refuses to serve unless it was started as StartAt promises: under the name tilism, with the socket as its only
+// runTestLoginAgent is what `tlmaccess login-agent --socket PATH` does, for the test binary that [readagent.StartAt] runs in its
+// place. It refuses to serve unless it was started as StartAt promises: under the name tlmaccess, with the socket as its only
 // argument and with an empty environment.
 func runTestLoginAgent(args []string) int {
-	if len(args) != 4 || args[0] != "tilism" || args[2] != "--socket" || len(os.Environ()) != 0 {
+	if len(args) != 4 || args[0] != "tlmaccess" || args[2] != "--socket" || len(os.Environ()) != 0 {
 		return 3
 	}
 	key, l, err := readagent.Inherited()

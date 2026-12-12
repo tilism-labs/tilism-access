@@ -7,8 +7,8 @@
 package approverv1
 
 import (
-	v11 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	v1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	v11 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	v1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -879,7 +879,7 @@ const file_tilism_access_approver_v1_approver_proto_rawDesc = "" +
 	"\xd0\xf3\x18\x80\x80\xe0\x02\x90\x02\x01\x12\x83\x01\n" +
 	"\x11ListPendingGrants\x123.tilism.access.approver.v1.ListPendingGrantsRequest\x1a4.tilism.access.approver.v1.ListPendingGrantsResponse\"\x03\x90\x02\x01\x12f\n" +
 	"\x06Cosign\x12(.tilism.access.approver.v1.CosignRequest\x1a).tilism.access.approver.v1.CosignResponse\"\a\xc8\xf3\x18\x80\x80\xe0\x02\x12\x93\x01\n" +
-	"\vPostRecords\x12<.tilism.access.approver.v1.ApproverServicePostRecordsRequest\x1a=.tilism.access.approver.v1.ApproverServicePostRecordsResponse\"\a\xc8\xf3\x18\x80\x80\xd0\x01BGZEgithub.com/tilism-labs/tilism-access/pkg/proto/approver/v1;approverv1b\x06proto3"
+	"\vPostRecords\x12<.tilism.access.approver.v1.ApproverServicePostRecordsRequest\x1a=.tilism.access.approver.v1.ApproverServicePostRecordsResponse\"\a\xc8\xf3\x18\x80\x80\xd0\x01BCZAgithub.com/tilism-labs/tlmaccess/pkg/proto/approver/v1;approverv1b\x06proto3"
 
 var (
 	file_tilism_access_approver_v1_approver_proto_rawDescOnce sync.Once

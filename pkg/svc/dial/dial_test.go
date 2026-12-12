@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const serviceName = "coord.example.com"

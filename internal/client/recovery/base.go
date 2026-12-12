@@ -9,20 +9,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	chainsigner "github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	chainsigner "github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-// Link is 1 version of the policy chain as tilism verified it: what the base of [FindBase] reads of the version, and no
+// Link is 1 version of the policy chain as tlmaccess verified it: what the base of [FindBase] reads of the version, and no
 // document. It is not a [Step], because FindBase also makes Links for fetched versions that the recorder never saw, and a
 // Step holds no hash, `previous` or recovery keys.
 type Link struct {
 	Version        uint64
 	Hash, Previous string
 	// Signers are the key lines of the keys whose signatures verified the version, without each recovery key of the version
-	// before it that the version passes without ([countedSigners]). tilism keeps no record of what it verified when it
+	// before it that the version passes without ([countedSigners]). tlmaccess keeps no record of what it verified when it
 	// first followed a version, so a signature that the coordinator merged in since must not count.
 	Signers  []string
 	Recovery []string
@@ -34,7 +34,7 @@ type Base struct {
 	// reach back to version 1, which leaves no base.
 	Version uint64
 	Hash    string
-	// Reached is the lowest version that tilism verified by its `previous` hash and its signers. It is 1 when there is a
+	// Reached is the lowest version that tlmaccess verified by its `previous` hash and its signers. It is 1 when there is a
 	// base.
 	Reached uint64
 }

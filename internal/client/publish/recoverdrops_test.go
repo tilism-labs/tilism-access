@@ -16,22 +16,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/internal/testtier"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/testtier"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (a *appRecovery) dropsWait(t *testing.T) recoverAppDoc {
@@ -716,7 +716,7 @@ func TestDropsThatDidNotLandWaitAtPublishAndARerunPostsTheSameRecordsAgain(t *te
 		t.Fatalf("the run printed %q: %v", a.stdout, err)
 	}
 	if told := a.out.String(); !doc.Posted || !slices.Equal(doc.WaitingFor, []string{appRecoverWaitPublish}) || doc.Stop == nil || *doc.Stop != stopLostHeld ||
-		!strings.Contains(told, "tilism: "+errAppRecoverLostHeld.Error()) || !strings.Contains(told, dropsNotSent) {
+		!strings.Contains(told, "tlmaccess: "+errAppRecoverLostHeld.Error()) || !strings.Contains(told, dropsNotSent) {
 		t.Errorf("the run printed %q and told %q, want the publish wait, posted, with the stop lost-held and its line with the coordinator's answer on stderr", a.stdout, told)
 	}
 	d, _ := a.recordedDrops(t)

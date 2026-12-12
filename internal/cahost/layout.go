@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
 )
 
 const (

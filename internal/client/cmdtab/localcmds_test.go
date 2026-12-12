@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/local"
+	"github.com/tilism-labs/tlmaccess/internal/client/local"
 )
 
 type hostReply struct {
@@ -89,7 +89,7 @@ func TestLocalRollback(t *testing.T) {
 		{name: "no answer at a terminal is a no", terminal: true, code: ExitFailed, stderr: []string{"nothing was changed"}},
 		{name: "no terminal and no --yes is refused before anything runs", code: ExitFailed, stderr: []string{"needs a terminal", "--yes"}},
 		{name: "a platform that is not Linux is refused before the question", yes: true, goos: "darwin", code: ExitFailed,
-			stderr: []string{"tilism local runs on Linux in v0.1. Run tlmaccess-apply VERB as root."}},
+			stderr: []string{"tlmaccess local runs on Linux in v0.1. Run tlmaccess-apply VERB as root."}},
 		{name: "a server without tlmaccess-apply is refused before the question", terminal: true, stdin: "y\n", missing: true, code: ExitFailed,
 			stderr: []string{"tlmaccess-apply is not installed on this server"}},
 		{name: "a note after a landed rollback is exit 3 and is printed quoted", yes: true, replies: []hostReply{{stdout: rolledBack, stderr: noteSessions}}, code: ExitLook,
@@ -101,7 +101,7 @@ func TestLocalRollback(t *testing.T) {
 		{name: "an answer that is not JSON is no rollback", yes: true, replies: []hostReply{{stdout: "done\n"}}, code: ExitFailed,
 			stderr: []string{"not one that Tilism Access reads"}, runs: [][]string{rollbackAsRoot}},
 		{name: "a pending rollback fails and says so, with the host's note", yes: true, replies: []hostReply{{stdout: pendingAns, stderr: notePending, exit: 1}}, code: ExitFailed,
-			stderr: []string{`"tlmaccess-apply: danger: this server's rollback is pending`, "The rollback is pending, and every run of the host service tries sshd's reload again. Run tilism local status to see when it lands."},
+			stderr: []string{`"tlmaccess-apply: danger: this server's rollback is pending`, "The rollback is pending, and every run of the host service tries sshd's reload again. Run tlmaccess local status to see when it lands."},
 			runs:   [][]string{rollbackAsRoot}},
 		{name: "a pending rollback behind a sudo warning is still pending", yes: true, replies: []hostReply{{stdout: pendingAns, stderr: sudoWarning + notePending, exit: 1}}, code: ExitFailed,
 			stderr: []string{"The rollback is pending, and every run"}, runs: [][]string{rollbackAsRoot}},
@@ -143,7 +143,7 @@ func TestLocalStatus(t *testing.T) {
 	plain := []string{sbin, "status"}
 	asRoot := []string{"/usr/bin/sudo", "-n", sbin, "status"}
 	const running = `{"running":true,"started":1900000000,"v":1,"version":"v-test"}` + "\n"
-	const sealedLine = "This server holds a signed applied-state report. tilism status NAME on an owner device reads it verified."
+	const sealedLine = "This server holds a signed applied-state report. tlmaccess status NAME on an owner device reads it verified."
 	for _, c := range []localRun{
 		{name: "a report, which is named and not shown", replies: []hostReply{{stdout: running}, {stdout: sealed}}, code: ExitDone,
 			stdout: []string{"tlmaccess-apply v-test, last run started 2030-03-17T17:46:40Z, running", sealedLine}, runs: [][]string{plain, asRoot}},
@@ -177,7 +177,7 @@ func TestLocalStatus(t *testing.T) {
 			stderr: []string{`\x1b[2J`, "it exited 1"}, runs: [][]string{plain}},
 		{name: "the host's notes are printed escaped", replies: []hostReply{{stdout: running}, {stdout: sealed, stderr: "tlmaccess-apply: danger: \x1b]0;x\x07\n"}}, code: ExitLook,
 			stdout: []string{`\x1b]0;x\a`}, runs: [][]string{plain, asRoot}},
-		{name: "a platform that is not Linux is refused", goos: "freebsd", code: ExitFailed, stderr: []string{"tilism local runs on Linux in v0.1"}},
+		{name: "a platform that is not Linux is refused", goos: "freebsd", code: ExitFailed, stderr: []string{"tlmaccess local runs on Linux in v0.1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeServer{t: t, replies: c.replies}

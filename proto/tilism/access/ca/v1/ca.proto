@@ -6,7 +6,7 @@ import "tilism/access/common/v1/common.proto";
 import "tilism/access/common/v1/options.proto";
 import "tilism/access/owner/v1/owner.proto";
 
-option go_package = "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1;cav1";
+option go_package = "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1;cav1";
 
 // CAService is what tlmaccess-ca calls. The CA dials the coordinator and accepts no connection, so it takes the asks of
 // AgentService.RequestCert by Poll and answers them by PostResult. A procedure marked NO_SIDE_EFFECTS takes a read token
@@ -91,11 +91,11 @@ message AskJob {
 message BindJob {
   // tenant is the tenant that the key is for, a lowercase UUID, and never the vendor tenant.
   string tenant = 1;
-  // admin_keys are the admin key lines of the anchor that tilism ca managed sent, 1 to 16.
+  // admin_keys are the admin key lines of the anchor that tlmaccess ca managed sent, 1 to 16.
   repeated string admin_keys = 2;
   // threshold is the anchor's admin threshold.
   uint32 threshold = 3;
-  // nonce is 32 random bytes that the tilism ca managed run made. The binding document covers it, and the client
+  // nonce is 32 random bytes that the tlmaccess ca managed run made. The binding document covers it, and the client
   // refuses a binding whose nonce is not its own run's, so that an old binding cannot answer a new run.
   bytes nonce = 4;
 }

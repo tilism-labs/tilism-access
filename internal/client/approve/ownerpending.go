@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // changeFields are the fields that both entries of an owner change carry. Every text that the service chose is quoted by
@@ -52,7 +52,7 @@ const (
 )
 
 // ownerChange is the owner change at position n of the page, and false for one that is not shown. A change that [ownerchange.Parse]
-// refuses, or whose ask is further ahead of this device's clock than its life, is left out with 1 `tilism:` line on Admin.Err. A
+// refuses, or whose ask is further ahead of this device's clock than its life, is left out with 1 `tlmaccess:` line on Admin.Err. A
 // change that is not pending, or is past its end by this device's clock, is left out with none, because a device acts only on a
 // pending change.
 func (a Approver) ownerChange(n int, listed *ownerv1.OwnerChange) (ownerchange.Change, bool) {
@@ -61,7 +61,7 @@ func (a Approver) ownerChange(n int, listed *ownerv1.OwnerChange) (ownerchange.C
 		err = c.CheckAsked(a.Admin.Now())
 	}
 	if err != nil {
-		say(a.Admin.Err, "tilism: the owner change at position %d of the listing is not shown: %v\n", n, err)
+		say(a.Admin.Err, "tlmaccess: the owner change at position %d of the listing is not shown: %v\n", n, err)
 		return ownerchange.Change{}, false
 	}
 	if c.State != ownerv1.RequestState_REQUEST_STATE_PENDING || a.Admin.Now().After(c.ExpiresAt()) {
@@ -118,12 +118,12 @@ func fieldsOf(c ownerchange.Change) changeFields {
 func pointer[T any](v T) *T { return &v }
 
 // decide is the end of each of due that has one, by its ID, from 1 page of the activity log and from head, the head that this
-// device verified. A log that can't be read gives no end and 1 `tilism:` line on Admin.Err, so that the listing still prints
+// device verified. A log that can't be read gives no end and 1 `tlmaccess:` line on Admin.Err, so that the listing still prints
 // and a later read decides the changes.
 func (a Approver) decide(ctx context.Context, sess session, tenant string, head policydoc.Parsed, now time.Time, due []ownerchange.Seen) map[string]ownerchange.Ended {
 	resp, err := coordinator.ListActivity(ctx, sess.service, tenant, sess.read, ownerchange.ActivityKinds()...)
 	if err != nil {
-		say(a.Admin.Err, "tilism: the owner changes that left the listing are decided by a later read, because the activity log could not be read: %v\n", err)
+		say(a.Admin.Err, "tlmaccess: the owner changes that left the listing are decided by a later read, because the activity log could not be read: %v\n", err)
 		return nil
 	}
 	h := ownerchange.HeadOf(resp.GetEvents(), head)

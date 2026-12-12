@@ -3,9 +3,9 @@ package enrol
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 // Verdict is what a verified report says of a grants document that a device sent a host. The zero value is [NotYet], so
@@ -37,7 +37,7 @@ func Judge(report hostreport.AppliedReport, sent string, pin hosts.Pin) (v Verdi
 	case report.Hash != sent:
 		return NotYet, ""
 	case pin == "":
-		return NotConfirmed, fmt.Sprintf("this device holds no record of %s, so nothing here confirms its key, and it does not count as applied. Run tilism host add %s on this device", report.Host, report.Host)
+		return NotConfirmed, fmt.Sprintf("this device holds no record of %s, so nothing here confirms its key, and it does not count as applied. Run tlmaccess host add %s on this device", report.Host, report.Host)
 	case !pin.Vouches():
 		return NotConfirmed, fmt.Sprintf("the pin is %s, so nothing confirms its key, and it does not count as applied. Check it on the server with %s", pin, hosts.KeyCommand)
 	}

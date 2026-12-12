@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
 )
 
 func TestHostKeyRefusesWhatIsNotOneEd25519KeyLine(t *testing.T) {

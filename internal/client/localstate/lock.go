@@ -10,13 +10,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/flock"
+	"github.com/tilism-labs/tlmaccess/internal/flock"
 )
 
-// ErrBusy is returned when another tilism command holds the lock. Its text is the whole message.
+// ErrBusy is returned when another tlmaccess command holds the lock. Its text is the whole message.
 //
 //nolint:staticcheck // ST1005: the closing full stop is part of cli.md's sentence
-var ErrBusy = errors.New("another tilism command is changing this machine's setup. Wait for it to finish, then try again.")
+var ErrBusy = errors.New("another tlmaccess command is changing this machine's setup. Wait for it to finish, then try again.")
 
 // lock is a held flock(2) on a lock file. The lock ends when the file is closed, or when the process dies, so a
 // crash never leaves one behind.
@@ -34,7 +34,7 @@ type AgentLock struct{ lock }
 
 const EnsureLockFile = "ensure.lock"
 
-// EnsureLock is the lock of the owner's login certificate, which `tilism login` and `tilism ensure` take so that only 1 of them
+// EnsureLock is the lock of the owner's login certificate, which `tlmaccess login` and `tlmaccess ensure` take so that only 1 of them
 // signs it at a time. `login` takes it after the owner lock and keeps it while it lets the owner lock go, and `ensure` takes it
 // alone.
 type EnsureLock struct{ lock }
@@ -74,7 +74,7 @@ func (*ModeLock) LockAgent(p Paths) (*AgentLock, error) {
 	return &AgentLock{*l}, nil
 }
 
-// TryAgent takes the lock of the agent directory agent without waiting and without the mode lock, for `tilism ensure`. A held
+// TryAgent takes the lock of the agent directory agent without waiting and without the mode lock, for `tlmaccess ensure`. A held
 // lock is [ErrBusy], and a missing directory is never made and is an error that wraps [fs.ErrNotExist]. Every take of the 3 locks
 // is without waiting, so no order of them can deadlock.
 func TryAgent(agent string) (*AgentLock, error) {
@@ -92,8 +92,8 @@ func agentLockPath(agent string) string { return filepath.Join(agent, "lock") }
 func (*OwnerLock) LockEnsure(p Paths) (*EnsureLock, error) { return TryEnsure(p.Owner) }
 
 // TryEnsure takes the lock of the login certificate in owner without waiting, and without the mode lock or the owner lock, for
-// `tilism ensure` and [OwnerLock.LockEnsure]. It never makes the directory, and a missing one is an error that wraps
-// [fs.ErrNotExist], so an ensure that waited on `tilism state end-account` does not make it again. A held lock is [ErrBusy].
+// `tlmaccess ensure` and [OwnerLock.LockEnsure]. It never makes the directory, and a missing one is an error that wraps
+// [fs.ErrNotExist], so an ensure that waited on `tlmaccess state end-account` does not make it again. A held lock is [ErrBusy].
 func TryEnsure(owner string) (*EnsureLock, error) {
 	l, err := takeIn(filepath.Join(owner, EnsureLockFile))
 	if err != nil {

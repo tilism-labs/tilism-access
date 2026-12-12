@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func TestNewDelegateKeyRotatesAndPrintsTheKeyItMade(t *testing.T) {

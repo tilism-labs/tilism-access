@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // SignOut is 1 ACTIVITY_KIND_SESSION_ENDED row of the activity log: its time, the ended session's public ID, and what its

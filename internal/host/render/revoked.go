@@ -10,8 +10,8 @@ import (
 	"io"
 	"iter"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // RevokedFile is the revoked set of the render that made a generation, which package generation writes beside the manifest and reads back only while a record is quarantined. Its

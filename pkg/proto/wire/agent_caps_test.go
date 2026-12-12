@@ -8,13 +8,13 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	approverv1 "github.com/tilism-labs/tilism-access/pkg/proto/approver/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	approverv1 "github.com/tilism-labs/tlmaccess/pkg/proto/approver/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
 )
 
 type capCase struct {

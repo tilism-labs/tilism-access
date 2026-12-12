@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 // joinCause is err with the id of the stop that it names, and it says and unwraps err as it is. The id travels in the error
@@ -57,7 +57,7 @@ func loadState(owner string) (keys.State, error) {
 	return s, causedBy(stopState, err)
 }
 
-// LockedOut reports whether err is an end that exits 75 or 77: another tilism command's lock, or this device's read key
+// LockedOut reports whether err is an end that exits 75 or 77: another tlmaccess command's lock, or this device's read key
 // under a passphrase that nothing here can ask for. Both promise that stdout holds nothing, so commands that print a
 // document at their other exits return these ends as they are.
 func LockedOut(err error) bool {

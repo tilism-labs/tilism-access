@@ -19,15 +19,15 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/journey"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/cmdtab"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/journey"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/cmdtab"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
 )
 
 const (
@@ -954,7 +954,7 @@ func TestSSHAsTakesTheAccountFromStandardOutputAlone(t *testing.T) {
 		name, script, want, wantErr string
 		options                     []string
 	}{
-		{name: "a login that prints a renewal on standard error", script: "echo 'tilism: certificate for build.web1 until 10:00' >&2\necho build", want: "build"},
+		{name: "a login that prints a renewal on standard error", script: "echo 'tlmaccess: certificate for build.web1 until 10:00' >&2\necho build", want: "build"},
 		{name: "a login that is refused", script: "echo 'Permission denied (publickey).' >&2\nexit 255", wantErr: "Permission denied"},
 		{name: "a login with options", script: `echo "$@"`, options: []string{"IdentitiesOnly=yes", "CertificateFile=/c"},
 			want: "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o CertificateFile=/c build@web1 id -un"},

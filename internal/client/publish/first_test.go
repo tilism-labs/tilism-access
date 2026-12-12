@@ -35,30 +35,30 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator/waittest"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/owner/v1/ownerv1connect"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
-	"github.com/tilism-labs/tilism-access/pkg/svc/dial"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator/waittest"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1/ownerv1connect"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc/dial"
 )
 
 const (
@@ -1192,13 +1192,13 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a head is recorded with no published policy", mutate: func(s *keys.State) { s.Head = &keys.Head{Version: 1, Threshold: 1} }, want: []string{"no head"}},
 		{name: "a device that did not make the account, as a joining device before its first head", mutate: func(s *keys.State) {
 			s.NewAccount, s.Keys = false, s.Keys[1:2]
-		}, wantErr: errJoinUnfinished, want: []string{"tilism init --device-token-file"}},
+		}, wantErr: errJoinUnfinished, want: []string{"tlmaccess init --device-token-file"}},
 		{name: "a device that did not make an account and holds none", mutate: func(s *keys.State) {
 			s.NewAccount, s.Tenant = false, ""
-		}, wantErr: keys.ErrNoAccount, want: []string{"tilism init owner"}},
+		}, wantErr: keys.ErrNoAccount, want: []string{"tlmaccess init owner"}},
 		{name: "a CA pin that the coordinator's chain does not meet", wantErr: dial.ErrPinMismatch, want: []string{"nothing was signed"},
 			mutate: func(s *keys.State) { s.CoordinatorPin = "ca-sha256:" + strings.Repeat("0", 64) }},
-		{name: "a device that has 1 recovery key of 2", want: []string{"tilism init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
+		{name: "a device that has 1 recovery key of 2", want: []string{"tlmaccess init owner"}, wantErr: keys.ErrBackupWaiting, mutate: func(s *keys.State) {
 			s.Keys = slices.DeleteFunc(s.Keys, func(k keys.Key) bool { return k.Label == "backup-1" })
 		}},
 		{name: "2 recovery keys that are a key and its FIDO twin", wantErr: keys.ErrRecoveryKeyIsAnother, mutate: func(s *keys.State) {
@@ -1209,7 +1209,7 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a life of 0 on the publisher", prepare: func(_ *testing.T, w *world) { w.life = 0 }, wantErr: ErrLife},
 		{name: "a policy file that has an error", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {}\ntenant: x\n") }, want: []string{"nothing was signed"}},
 		{name: "a policy that names a server", prepare: func(t *testing.T, w *world) { w.writePolicy(t, "hosts: {web1: {}}\n") },
-			want: []string{"nothing was signed", "names 1 servers", "tilism host add"}},
+			want: []string{"nothing was signed", "names 1 servers", "tlmaccess host add"}},
 		{name: "no policy file", prepare: func(t *testing.T, w *world) {
 			if err := os.Remove(filepath.Join(w.paths.Owner, policyFile)); err != nil {
 				t.Fatal(err)
@@ -1221,7 +1221,7 @@ func TestFirstPublishRefusals(t *testing.T) {
 		{name: "a pair refused as invalid after the recovery keys were replaced names the steps to a new tenant", prepare: refusedAsInvalid,
 			mutate: func(s *keys.State) { s.RecoveryReplaced = true },
 			want:   []string{"REFUSAL_INVALID", "may name the recovery keys from before this device replaced them"},
-			inOrder: []string{"tilism change cancel ", "forget-first-publish", "--drop-account", "tenant create again with these flags: --anchor-key '",
+			inOrder: []string{"tlmaccess change cancel ", "forget-first-publish", "--drop-account", "tenant create again with these flags: --anchor-key '",
 				"import the token of that tenant"},
 			helperRan: true, asked: firstAsked, requests: 1, saved: true},
 		{name: "a pair refused as invalid with no replacement of the recovery keys keeps the reset of the baseline", prepare: refusedAsInvalid,
@@ -1230,9 +1230,9 @@ func TestFirstPublishRefusals(t *testing.T) {
 			want:      []string{"refused the call token", "refused this device's read key", "anchor must name it", "Ask your operator", "tenant create again with these flags: --anchor-key '", "--anchor-read-key '", "--anchor-threshold 1. The signed pair"},
 			helperRan: true, asked: firstAsked, saved: true},
 		{name: "an upload that the coordinator fails is told apart from a refused call token", prepare: func(_ *testing.T, w *world) { w.co.downPublish.Store(true) },
-			want: []string{"could not be sent", "tilism publish sends it again"}, helperRan: true, asked: firstAsked, saved: true},
+			want: []string{"could not be sent", "tlmaccess publish sends it again"}, helperRan: true, asked: firstAsked, saved: true},
 		{name: "a service that always holds the policy back with resource_exhausted ends the publish after the retries", prepare: func(_ *testing.T, w *world) { w.co.policyLimited.Store(100) },
-			want: []string{"could not be sent", "tilism publish sends it again", "resource_exhausted"}, helperRan: true, asked: firstAsked, requests: 1 + coordinator.LimitRetries, saved: true},
+			want: []string{"could not be sent", "tlmaccess publish sends it again", "resource_exhausted"}, helperRan: true, asked: firstAsked, requests: 1 + coordinator.LimitRetries, saved: true},
 		{name: "an answer of another version than 1 is not recorded", prepare: func(_ *testing.T, w *world) { w.co.version.Store(4) },
 			want: []string{"answered version 4"}, helperRan: true, asked: firstAsked, requests: 1, saved: true},
 	}
@@ -1445,7 +1445,7 @@ func TestAFirstPublishThatARecoveryKeyDoesNotSignKeepsThePairAndAsksOnlyTheKeysT
 			keptBy: []string{"mac"}, want: []string{"backup-1 did not sign the key list", "Nothing was published", "kept with the pair", "asks only the keys that have not signed"}},
 		{name: "a recovery key whose file was moved offline",
 			prepare: func(t *testing.T, w *world) func() { return removeKeyFile(t, w.backupFile) },
-			keptBy:  []string{"mac"}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back", "forget-first-publish", "tilism change cancel c-"}},
+			keptBy:  []string{"mac"}, want: []string{"backup-1 did not sign the key list", "its key file ", "keys/backup-1 is not there", "Put the file back", "forget-first-publish", "tlmaccess change cancel c-"}},
 		{name: "the second recovery key's file moved offline, after the first signed",
 			prepare: func(t *testing.T, w *world) func() {
 				return removeKeyFile(t, filepath.Join(filepath.Dir(w.backupFile), "backup-2"))
@@ -1589,8 +1589,8 @@ func TestAKeptFirstPairWithAKeyListSignatureThatIsNotItsKeysIsRefused(t *testing
 			w.co.downPublish.Store(false)
 			before := w.state(t)
 			err := w.publish(t)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "tilism change cancel c-") {
-				t.Fatalf("the retry = %v, want an error saying %q and naming tilism change cancel", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "tlmaccess change cancel c-") {
+				t.Fatalf("the retry = %v, want an error saying %q and naming tlmaccess change cancel", err, tc.want)
 			}
 			if !slices.Equal(w.asked(t), firstAsked) || len(w.co.requests) != 0 {
 				t.Errorf("the helper was asked %v and the coordinator took %d requests, want %v and none", w.asked(t), len(w.co.requests), firstAsked)

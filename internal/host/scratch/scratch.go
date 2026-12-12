@@ -1,4 +1,4 @@
-// Package scratch is where root-run host code keeps its short-lived files, inside tilism's own state tree and never the
+// Package scratch is where root-run host code keeps its short-lived files, inside tlmaccess's own state tree and never the
 // shared temporary directory. What lives here is later believed, so the whole path must pass rootowned before anything
 // is written into it.
 package scratch
@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 const probeRoot = "probe"

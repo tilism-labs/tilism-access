@@ -12,12 +12,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // maxRetireRecords is the most owner records that 1 run signs, each naming at most the 256 records that [bundle.PackRetires]
@@ -40,14 +40,14 @@ type reviewInput struct {
 	answer   *ReviewAnswer
 }
 
-// Review is `tilism key review [--json]`: the review after a drop, run on its own. With answer nil it asks at the terminal,
+// Review is `tlmaccess key review [--json]`: the review after a drop, run on its own. With answer nil it asks at the terminal,
 // and with an answer it asks nothing. doc is nil when the owner lock or the state could not be opened, and otherwise its
 // `stop` names the cause of err.
 func (p Publisher) Review(ctx context.Context, answer *ReviewAnswer) (*ReviewDoc, error) {
 	run := p
 	if answer != nil {
 		run.Admin.Out, run.Admin.Terminal = io.Discard, false
-	} else if err := p.needTerminal("the review asks which records to retire", "tilism key review"); err != nil {
+	} else if err := p.needTerminal("the review asks which records to retire", "tlmaccess key review"); err != nil {
 		return nil, err
 	}
 	var doc *ReviewDoc
@@ -89,17 +89,17 @@ func (reviewServiceStop) Is(target error) bool { return target == errReviewServi
 
 // retireDropped is the review that follows a publish, under the owner lock that the publish holds. It never changes the
 // publish's own result: a failure is said in 1 line and the review stays open. With no terminal and nothing approved it asks
-// nothing and says in 1 line that `tilism key review` runs the review.
+// nothing and says in 1 line that `tlmaccess key review` runs the review.
 func (p Publisher) retireDropped(ctx context.Context, paths localstate.Paths, s *keys.State, approved map[string]bool) {
 	if !p.Admin.Terminal && len(approved) == 0 {
-		// A file that can't be read owes nothing here, and tilism key review names it.
+		// A file that can't be read owes nothing here, and tlmaccess key review names it.
 		if owed, _ := loadOwed(paths.Owner, p.maxOwed()); len(owed.Owed) > 0 {
-			say(p.Admin.Err, "This device owes the review of the keys that were dropped, which needs a terminal. Run tilism key review to see the records that they signed.\n")
+			say(p.Admin.Err, "This device owes the review of the keys that were dropped, which needs a terminal. Run tlmaccess key review to see the records that they signed.\n")
 		}
 		return
 	}
 	if _, err := p.reviewDrops(ctx, paths, s, reviewInput{publish: true, approved: approved}); err != nil {
-		say(p.Admin.Err, "Tilism Access did not finish the review of the keys that were dropped, which tilism key review runs again: %v\n", err)
+		say(p.Admin.Err, "Tilism Access did not finish the review of the keys that were dropped, which tlmaccess key review runs again: %v\n", err)
 	}
 }
 
@@ -202,7 +202,7 @@ func (rv *review) answer(ctx context.Context, paths localstate.Paths, in reviewI
 			}
 			shown, answered = asked, len(asked)+len(approved) == len(all)
 		} else if len(asked) > 0 {
-			say(p.Admin.Err, "%d records of the keys that were dropped wait for your answer. Run tilism key review to see them.\n", len(asked))
+			say(p.Admin.Err, "%d records of the keys that were dropped wait for your answer. Run tlmaccess key review to see them.\n", len(asked))
 		}
 		chosen = append(approved, chosen...)
 	}
@@ -262,7 +262,7 @@ func (rv *review) ask(asked []*reviewed) ([]*reviewed, error) {
 	case "a", "all":
 		return asked, nil
 	case "", "n", "no":
-		say(p.Admin.Out, "Nothing was signed, and tilism key review offers these records again.\n")
+		say(p.Admin.Out, "Nothing was signed, and tlmaccess key review offers these records again.\n")
 		return nil, nil
 	case "c", "choose":
 	default:
@@ -335,7 +335,7 @@ func (rv *review) sign(ctx context.Context, chosen []*reviewed) ([]string, error
 		}
 	}
 	if rv.waiting > 0 {
-		say(rv.r.p.Admin.Err, "%d more records wait for the next tilism key review.\n", rv.waiting)
+		say(rv.r.p.Admin.Err, "%d more records wait for the next tlmaccess key review.\n", rv.waiting)
 	}
 	// postRetires packs signing into these same groups, in order, so its i-th stored owner record is groups[i].
 	retired, err := rv.r.postRetires(ctx, signing)

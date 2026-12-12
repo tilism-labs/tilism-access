@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/routinecert"
+	"github.com/tilism-labs/tlmaccess/pkg/routinecert"
 )
 
 func TestRoutineLoginIsTheCertificateThatTheRoutineCheckAccepts(t *testing.T) {

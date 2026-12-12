@@ -9,26 +9,26 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// StatusAsk is what `tilism status` asks of an owner device: the servers to show, or every server of the head when it names
+// StatusAsk is what `tlmaccess status` asks of an owner device: the servers to show, or every server of the head when it names
 // none. StopAtLapse ends the call at a lapsed head before any server's report is read, and with Kept a kept pair that can't be
 // read fails the call.
 type StatusAsk struct {
@@ -47,7 +47,7 @@ const (
 	noPin         = "no pin on this device"
 )
 
-// Status is what `tilism status` shows an owner. Info needs no look; Expired, "" for a head that has not lapsed, and Notes come
+// Status is what `tlmaccess status` shows an owner. Info needs no look; Expired, "" for a head that has not lapsed, and Notes come
 // before the servers, Expired first, and each needs a look. Servers has 1 line for each server that was asked for, in the order of
 // their names.
 type Status struct {
@@ -117,7 +117,7 @@ func signInsOf(ctx context.Context, s *svc.Service, tenant string, read coordina
 }
 
 // RetiredDir is a state directory that a recovery with --fresh-state retired on this device: its absolute path, the time of
-// the swap in its name, and whether `tilism state remove-retired` would remove it now.
+// the swap in its name, and whether `tlmaccess state remove-retired` would remove it now.
 type RetiredDir struct {
 	Dir       string
 	Since     time.Time
@@ -139,7 +139,7 @@ func retiredOf(owner string, acct keys.Account, head policydoc.Doc) ([]RetiredDi
 	return out, nil
 }
 
-// retiredRemovable tests `removable` of the retired state directory dir, opened as `tilism state remove-retired` opens it
+// retiredRemovable tests `removable` of the retired state directory dir, opened as `tlmaccess state remove-retired` opens it
 // ([localstate.OpenPrivateRoot]), so a dir that the command refuses as a link or as reachable by others is not removable.
 func retiredRemovable(dir string, acct keys.Account, head policydoc.Doc) bool {
 	root, err := localstate.OpenPrivateRoot(dir)
@@ -151,7 +151,7 @@ func retiredRemovable(dir string, acct keys.Account, head policydoc.Doc) bool {
 	return err == nil
 }
 
-// Removing is the removal that `tilism key revoke` started on this device: the label of the lost device and the labels of the
+// Removing is the removal that `tlmaccess key revoke` started on this device: the label of the lost device and the labels of the
 // devices that the owner keeps.
 type Removing struct {
 	Label string
@@ -351,7 +351,7 @@ func (p Publisher) readStatusLocal(ctx context.Context, paths localstate.Paths, 
 	case err != nil:
 		return statusLocal{}, err
 	case waits:
-		local.notes = append(local.notes, fmt.Sprintf("A policy that this device signed waits in %s. Run tilism publish.", filepath.Join(paths.Owner, localstate.PendingPublishFile)))
+		local.notes = append(local.notes, fmt.Sprintf("A policy that this device signed waits in %s. Run tlmaccess publish.", filepath.Join(paths.Owner, localstate.PendingPublishFile)))
 	}
 	if local.store, err = hosts.Load(paths.Owner); err != nil {
 		return statusLocal{}, err
@@ -545,7 +545,7 @@ func (f statusRead) keepOf(name string, recorded bool, kept, doc *hosts.KeptKeyD
 func (p Publisher) keepAfterReads(paths localstate.Paths, s *keys.State, f statusRead, keeps []keyDocKeep, checked *checklistKeep) error {
 	docsKept, guardErr := keepsUnderReads(paths, *s, f.headHash)
 	if err := f.records.keep(paths.Owner, f.head, guardErr == nil && docsKept); err != nil {
-		say(p.Admin.Err, "this device could not keep what tilism status found of the records that it checks each server by, so those servers can't be checked this time: %v\n", err)
+		say(p.Admin.Err, "this device could not keep what tlmaccess status found of the records that it checks each server by, so those servers can't be checked this time: %v\n", err)
 		f.records.keepFailed = true
 	} else {
 		p.dropQueued(paths.Owner, f.records.keptQueue())

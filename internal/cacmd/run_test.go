@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/internal/cakey"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/cakey"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func TestStartRefusesWhatTheFilesAndTheWiringCannotBelieve(t *testing.T) {

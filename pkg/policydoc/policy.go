@@ -1,6 +1,6 @@
 package policydoc
 
-import "github.com/tilism-labs/tilism-access/internal/canon"
+import "github.com/tilism-labs/tlmaccess/internal/canon"
 
 // Namespace is the SSHSIG namespace of a policy document. It names the signer role, which is the admin keys of the
 // head, so a verifier fixes the keys before anything is parsed.

@@ -6,7 +6,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
 )
 
 // codeLabel is the label of the sign-in code's hash. It is fixed, because a device and a console have no way to agree on

@@ -9,15 +9,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const JoinRefused = "refusing to sign this join"
 
 // TokenEnv is the text that the owner gives the helper on its own surface in `read-token`, for a test that stands in
 // for the owner. A real helper never takes the token from its environment, an argument, a file or stdin, because
-// `tilism` names all of them.
+// `tlmaccess` names all of them.
 const TokenEnv = "TILISM_SIGNERTEST_TOKEN" //nolint:gosec // G101: the name of a variable, which holds no credential
 
 const (

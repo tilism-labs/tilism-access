@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/pushanswer"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/pushanswer"
 )
 
 // The host stops a run at 36 minutes, so the device waits 37 for the answer, and gives itself 2 minutes to write the push

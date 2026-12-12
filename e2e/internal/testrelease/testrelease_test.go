@@ -13,10 +13,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/e2e/internal/testrelease"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/e2e/internal/testrelease"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestBuiltReleaseVerifiesUnderItsOwnKey(t *testing.T) {
@@ -79,7 +79,7 @@ func TestBuiltReleaseVerifiesUnderItsOwnKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(body, bytes.TrimSpace(pub)) {
-		t.Error("tilism does not carry the signer's key, so it would not verify the release that a journey installs")
+		t.Error("tlmaccess does not carry the signer's key, so it would not verify the release that a journey installs")
 	}
 	if err := testrelease.BuildTilism(t.Context(), cli, signer); err == nil {
 		t.Error("BuildTilism wrote over a file that was there")

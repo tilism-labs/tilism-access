@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
 )
 
 // ErrFirstRefused is why a first document that withdraw took back counts as refused: the login probe refused it, and no

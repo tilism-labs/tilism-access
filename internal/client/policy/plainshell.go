@@ -3,8 +3,8 @@ package policy
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // plainShellGrants are the routine grants of d that open a plain shell ([plainShell]) while the vendor holds d's routine CA,
@@ -45,7 +45,7 @@ func PlainShellWarnings(head, next policydoc.Doc) []string {
 }
 
 // HostedCAWarnings is [PlainShellWarnings] of head and head's own grants under a routine CA that Tilism Access holds. It
-// needs no key for the hosted CA, so `tilism ca managed --json` asks it before the hosted CA is asked to make one.
+// needs no key for the hosted CA, so `tlmaccess ca managed --json` asks it before the hosted CA is asked to make one.
 func HostedCAWarnings(head policydoc.Doc) []string {
 	return newPlainShellLines(plainShellGrants(head), openingPlainShell(head))
 }

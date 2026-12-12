@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
-	"github.com/tilism-labs/tilism-access/internal/host/sessions"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/host/sessions"
 )
 
 // The row runs [sessions.ScopeKillArgv] on the scope of a real login and not Enforce, because Enforce kills only a scope whose cgroup path

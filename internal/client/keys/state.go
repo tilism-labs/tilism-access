@@ -1,5 +1,5 @@
 // Package keys is the owner's keys on this device: the admin keys kept in state.json, the device's read key, the key
-// and backup steps of `tilism init owner`, and the `tilism key` commands. Every signature an admin key makes here
+// and backup steps of `tlmaccess init owner`, and the `tlmaccess key` commands. Every signature an admin key makes here
 // passes the gate in internal/client/gate.
 package keys
 
@@ -16,13 +16,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const stateVersion = 1
@@ -31,7 +31,7 @@ const stateVersion = 1
 // not know.
 const kindDevice = "device"
 
-// kindRecovery is the policydoc kind of a recovery key, whose admin changes `tilism status` flags. An owner setup ends with 2,
+// kindRecovery is the policydoc kind of a recovery key, whose admin changes `tlmaccess status` flags. An owner setup ends with 2,
 // under [recoveryLabels], which [Admin.checkLabel] keeps from every other key.
 const kindRecovery = "recovery"
 
@@ -42,7 +42,7 @@ type State struct {
 	// ([SealedReadKeyFile]). It is kept apart from the admin keys.
 	ReadKey string `json:"read_key,omitempty"`
 	// ReadKeyStore is the name of the [secretstore.Store] that sealed the read key, the only store that opens it again, or
-	// [appReadKeyStore] or [helperReadKeyStore] for a read key that the tilism app or a signer helper holds. A state with a
+	// [appReadKeyStore] or [helperReadKeyStore] for a read key that the tlmaccess app or a signer helper holds. A state with a
 	// ReadKey and no ReadKeyStore is from before the read key was sealed, and [Admin.readKeyStore] refuses it.
 	ReadKeyStore string `json:"read_key_store,omitempty"`
 	// ReadKeySigner is the pinned config of the helper that holds the read key, and is set exactly when ReadKeyStore is
@@ -104,13 +104,13 @@ type State struct {
 	// carries nothing, after a moved head or expired drops included, until the recovery is done.
 	RecoveryDropCarry bool      `json:"recovery_drop_carry,omitempty"`
 	Recovery          *Recovery `json:"recovery,omitempty"`
-	// RecoveryForm is [RecoveryFormApp] or [RecoveryFormTerminal] on a state that `tilism init --recover` wrote in that form. Nothing
+	// RecoveryForm is [RecoveryFormApp] or [RecoveryFormTerminal] on a state that `tlmaccess init --recover` wrote in that form. Nothing
 	// clears it, because status reads it only while the owner mode is not done.
 	RecoveryForm string `json:"recovery_form,omitempty"`
 	// RetiredDir is the absolute path of the state directory that this device's recovery with --fresh-state retired, or empty
 	// when it retired none.
 	RetiredDir string `json:"retired_dir,omitempty"`
-	// Removal is the record of the removal that `tilism key revoke` started, which `status --json` shows as `removing`. That
+	// Removal is the record of the removal that `tlmaccess key revoke` started, which `status --json` shows as `removing`. That
 	// form's run is its 1 writer and its 1 clearer.
 	Removal     *RemovalRecord `json:"removal,omitempty"`
 	Dismissed   []Dismissal    `json:"restore_dismissed,omitempty"`
@@ -319,7 +319,7 @@ func (s State) HelperSignsAlone() bool {
 	return i >= 0 && s.Keys[i].Signer.CanBatch()
 }
 
-// AppHoldsKeys reports whether the tilism app holds this device's keys: an exec helper signs for it and a helper or the app
+// AppHoldsKeys reports whether the tlmaccess app holds this device's keys: an exec helper signs for it and a helper or the app
 // holds its read key. A terminal setup whose signer is an exec helper of its own, with a sealed read key, is not the app's.
 func (s State) AppHoldsKeys() bool {
 	return s.HelperSignsAlone() && (s.ReadKeyStore == helperReadKeyStore || s.ReadKeyStore == appReadKeyStore)
@@ -332,7 +332,7 @@ func (s State) SignerLabel() string {
 	return ""
 }
 
-// SignsWithKeyFile reports whether the key that signs for this device is a key file, which tilism signs with itself
+// SignsWithKeyFile reports whether the key that signs for this device is a key file, which tlmaccess signs with itself
 // once its passphrase is typed, so no platform prompt or touch approves its signature.
 func (s State) SignsWithKeyFile() bool {
 	i := s.signerIndex()
@@ -404,7 +404,7 @@ func parseState(raw []byte) (State, error) {
 	return s, nil
 }
 
-// validate holds s to the rules of a state that this tilism reads and writes. [Load] runs it on what it reads and [Save]
+// validate holds s to the rules of a state that this tlmaccess reads and writes. [Load] runs it on what it reads and [Save]
 // on what it writes, so that no state is saved that no load reads.
 func (s State) validate() error {
 	if s.Head != nil && s.Head.Threshold == 0 {
@@ -542,7 +542,7 @@ func (s *State) holder(pub string) (name string, ok bool) {
 
 // ErrRecoveryKeyIsAnother is a state whose recovery key is 1 identity with another of its admin keys or with its read
 // key, so that the first document would hold 1 key twice.
-var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothing was signed. " + machine.SetUpAgain("to set up the account again with tilism init owner"))
+var ErrRecoveryKeyIsAnother = errors.New("a policy holds each key once, so nothing was signed. " + machine.SetUpAgain("to set up the account again with tlmaccess init owner"))
 
 // CheckRecoveryKeys refuses s with [ErrRecoveryKeyIsAnother] when a recovery key is a key that the rest of s holds, by the
 // rule of [State.holds]. The first publish runs it before it builds the first document, because a state that this device

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/progtab"
+	"github.com/tilism-labs/tlmaccess/internal/host/progtab"
 )
 
 // sword is a word of a command line or a unit setting with its quotes removed. cut is the index of its first character

@@ -13,14 +13,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -75,7 +75,7 @@ type Change struct {
 	// the pair so that a retry posts the records that were signed and signs no others.
 	Records []Record
 	Refused Refusal
-	// OwnerChange is the ID of the owner change that `tilism approve o-…` built the pair for, and "" for a pair that any other
+	// OwnerChange is the ID of the owner change that `tlmaccess approve o-…` built the pair for, and "" for a pair that any other
 	// command kept. A rerun of the same ID sends the pair first, as its own, and every other run reads it as another change.
 	OwnerChange string
 	// Revoke is the name of the agent whose revocation the pair owes, and "" for a pair that owes none. No publish sends a
@@ -88,7 +88,7 @@ type Change struct {
 
 func (c *Change) ClearRevoke() { c.Revoke, c.RevokeKey = "", "" }
 
-// Refusal is what became of the coordination service's refusal of a kept pair, in the words that `tilism status --json` gives
+// Refusal is what became of the coordination service's refusal of a kept pair, in the words that `tlmaccess status --json` gives
 // the app.
 type Refusal string
 

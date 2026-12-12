@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/scan"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/scan"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // The handlers of scan and inventory read each server over the owner's own ssh, and check every name before the first
@@ -20,7 +20,7 @@ import (
 // read.
 func scanHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) == 0 {
-		return &ExitError{ExitUsage, errors.New("scan takes 1 or more hosts. Run tilism help scan for its form")}
+		return &ExitError{ExitUsage, errors.New("scan takes 1 or more hosts. Run tlmaccess help scan for its form")}
 	}
 	for _, host := range c.Args {
 		if !scan.ValidTarget(host) {
@@ -53,11 +53,11 @@ func scanHandler(ctx context.Context, c *Call) error {
 	return nil
 }
 
-// inventoryHandler is the hidden `tilism inventory NAME[=TARGET]...`, where TARGET is what ssh is given and is NAME when
+// inventoryHandler is the hidden `tlmaccess inventory NAME[=TARGET]...`, where TARGET is what ssh is given and is NAME when
 // left out. Every name is checked before the first ssh runs.
 func inventoryHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) == 0 {
-		return &ExitError{ExitUsage, errors.New("inventory takes 1 or more NAME[=TARGET]. Run tilism help inventory for its form")}
+		return &ExitError{ExitUsage, errors.New("inventory takes 1 or more NAME[=TARGET]. Run tlmaccess help inventory for its form")}
 	}
 	type spec struct{ name, target string }
 	specs := make([]spec, len(c.Args))

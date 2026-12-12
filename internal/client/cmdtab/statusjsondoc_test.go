@@ -6,17 +6,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism status --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess status --json`")
 	if len(examples) != 8 {
 		t.Fatalf("the status --json section holds %d json examples, want the full one, the one for an incomplete setup, the 2 of a device with no stored head, the 2 of rule 15 and the not-known and removed ones of rule 17", len(examples))
 	}
@@ -79,7 +79,7 @@ func TestStatusJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			}
 			err := statusWith(t.Context(), c, func(context.Context, *Call) (publish.Status, error) { return tc.status, nil })
 			if code := exitCode(err); code != tc.code || out.String() != examples[i] {
-				t.Errorf("status --json printed (exit %d, %v)\n%s\nand the example of cmd/tilism/JSON.md is\n%s", code, err, out.String(), examples[i])
+				t.Errorf("status --json printed (exit %d, %v)\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", code, err, out.String(), examples[i])
 			}
 		})
 	}

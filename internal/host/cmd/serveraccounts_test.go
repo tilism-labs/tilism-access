@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 func TestTheAppliedReportListsTheUserDatabaseOrSaysWhyItCannot(t *testing.T) {

@@ -20,21 +20,21 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/agentdir"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator/agenttest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/keys/keystest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/agentdir"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator/agenttest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys/keystest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 const (
@@ -226,7 +226,7 @@ func TestRequestKeepsItsSignedRequestBeforeItSends(t *testing.T) {
 	if code != ExitFailed || stdout != "" || len(ids) != 1 {
 		t.Fatalf("request = %d, stdout %q, %d records kept, want 1, nothing, 1\nstderr: %s", code, stdout, len(ids), stderr)
 	}
-	if want := "tilism wait r-" + ids[0]; !strings.Contains(stderr, want) {
+	if want := "tlmaccess wait r-" + ids[0]; !strings.Contains(stderr, want) {
 		t.Errorf("stderr %q does not name %q", stderr, want)
 	}
 	kept, err := agentdir.LoadRequest(r.paths.Agent, ids[0])
@@ -340,10 +340,10 @@ func TestRequestExitCodes(t *testing.T) {
 		stdout bool
 		says   string
 	}{
-		{"stored", rqOptions{}, nil, ExitWaiting, true, "tilism approve r-"},
+		{"stored", rqOptions{}, nil, ExitWaiting, true, "tlmaccess approve r-"},
 		{"a duplicate", rqOptions{}, func(_ *testing.T, r *rqRig) {
 			r.fake.OnCreate(answers(ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, ""))
-		}, ExitWaiting, true, "Then run tilism wait r-"},
+		}, ExitWaiting, true, "Then run tlmaccess wait r-"},
 		{"the queue is full", rqOptions{}, func(_ *testing.T, r *rqRig) { r.fake.OnCreate(refused(ownerv1.Refusal_REFUSAL_CAP)) },
 			ExitFailed, false, "has 10 of your requests waiting"},
 		{"the clock is wrong", rqOptions{}, func(_ *testing.T, r *rqRig) { r.fake.OnCreate(refused(ownerv1.Refusal_REFUSAL_WINDOW)) },
@@ -653,11 +653,11 @@ func TestWaitExitCodes(t *testing.T) {
 			if err := agentdir.Save(r.paths.Agent, rec); err != nil {
 				t.Fatal(err)
 			}
-		}, ExitFailed, "", ". Run tilism wait {id} again. If the same error comes back, a rerun will not mend it, because the coordination service serves " +
+		}, ExitFailed, "", ". Run tlmaccess wait {id} again. If the same error comes back, a rerun will not mend it, because the coordination service serves " +
 			"a different policy at the version that this machine's join token names, or the token names an older policy than this machine has " +
 			"already followed. Ask your owner to check that the service serves their current policy. A new token then needs your owner to run " +
-			"tilism agent revoke " + rqAgent + " and then tilism agent add " + rqAgent + ", because the owner's tool refuses a name that is still " +
-			"in the policy. You then run tilism init agent with that token", 0},
+			"tlmaccess agent revoke " + rqAgent + " and then tlmaccess agent add " + rqAgent + ", because the owner's tool refuses a name that is still " +
+			"in the policy. You then run tlmaccess init agent with that token", 0},
 		{"the holder cannot start", func(_ *testing.T, r *rqRig, id string) {
 			r.admin.StartLoginAgent = func(context.Context, string, ssh.PublicKey, []byte) error { return errors.New("no process") }
 			r.decide(id, approved, r.approvedBy(r.chain.Admin, 0), "")
@@ -808,7 +808,7 @@ func TestWaitEndsAfterTwoMinutesWithNoLockHeld(t *testing.T) {
 				}}, nil
 			})
 			code, _, stderr := r.wait(id)
-			if code != ExitWaiting || !strings.Contains(stderr, "hasn't decided yet. Run tilism wait "+id+" again") {
+			if code != ExitWaiting || !strings.Contains(stderr, "hasn't decided yet. Run tlmaccess wait "+id+" again") {
 				t.Errorf("wait = %d, stderr %q, want exit %d and the line that says to run it again", code, stderr, ExitWaiting)
 			}
 			if got := r.waitCalls(); got != tc.calls {

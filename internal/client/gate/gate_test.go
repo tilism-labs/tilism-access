@@ -13,15 +13,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
 	testNamespace = "test-ns"
 
 	sshPath    = "golang.org/x/crypto/ssh"
-	sshsigPath = "github.com/tilism-labs/tilism-access/pkg/sshsig"
-	signerPath = "github.com/tilism-labs/tilism-access/internal/signer"
+	sshsigPath = "github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	signerPath = "github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 type exemptKey struct{ file, decl string }
@@ -82,7 +82,7 @@ func TestTheScanFlagsEveryTypeThatCanSign(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			src := "package p\nimport (\n\"golang.org/x/crypto/ssh\"\n\"github.com/tilism-labs/tilism-access/pkg/sshsig\"\n)\n" + tc.decl
+			src := "package p\nimport (\n\"golang.org/x/crypto/ssh\"\n\"github.com/tilism-labs/tlmaccess/pkg/sshsig\"\n)\n" + tc.decl
 			fset := token.NewFileSet()
 			f, err := parser.ParseFile(fset, "leak.go", src, 0)
 			if err != nil {

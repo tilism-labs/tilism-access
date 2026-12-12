@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/capped"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/capped"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 type Verb string
@@ -46,7 +46,7 @@ const (
 var childEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 
 var (
-	ErrNotLinux = errors.New("tilism local runs on Linux in v0.1. Run tlmaccess-apply VERB as root.") //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
+	ErrNotLinux = errors.New("tlmaccess local runs on Linux in v0.1. Run tlmaccess-apply VERB as root.") //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
 	ErrTooLong  = errors.New("the output is longer than the cap")
 	ErrDeadline = errors.New("the server did not finish before the deadline")
 	ErrMissing  = errors.New("the program is not there")

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/nonettest"
+	"github.com/tilism-labs/tlmaccess/internal/nonettest"
 )
 
 type issued struct {

@@ -1,6 +1,6 @@
 package ownerv1
 
-import "github.com/tilism-labs/tilism-access/pkg/auditlog"
+import "github.com/tilism-labs/tlmaccess/pkg/auditlog"
 
 const (
 	// clearOverhead is what a non-empty clear adds to [EventLen] for `"clear":{},` and the white space that protojson

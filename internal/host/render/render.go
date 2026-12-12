@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/krl"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/krl"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const (
@@ -43,11 +43,11 @@ type Input struct {
 	// Live is the path that sshd sees the current generation at, a symlink that the host swaps by rename.
 	Live string
 	// Static are the AuthorizedKeysFile values in effect before enrolment, which a host that was not enrolled strictly
-	// keeps after tilism's own. None means strict: only tilism's keys files are read.
+	// keeps after tlmaccess's own. None means strict: only tlmaccess's keys files are read.
 	Static []string
 	// Seeds are the accounts that reach root by the groups they join on this host, which Parse never reads.
 	Seeds []names.Seed
-	// RoutineAccounts are the accounts that tilism created and re-checked, which are the only ones that get a line of the
+	// RoutineAccounts are the accounts that tlmaccess created and re-checked, which are the only ones that get a line of the
 	// routine CA, whatever the document says. The exception is a bounded line on root.
 	RoutineAccounts map[string]bool
 	// HostCert is the host certificate that sshd serves, as the file's bytes, which apply fills only from a certificate

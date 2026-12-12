@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
 )
 
 // Admit verifies at least 1 signature of s under admitting alone before it reads a byte, so that a document's own admin

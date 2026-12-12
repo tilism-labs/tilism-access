@@ -14,10 +14,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
 )
 
 func TestTheLoginCursorMovesOnlyPastWhatTheCoordinatorSettled(t *testing.T) {

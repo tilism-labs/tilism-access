@@ -17,13 +17,13 @@ import (
 	"github.com/google/go-tpm/tpm2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/delegatekey"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/internal/host/delegatekey"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
 )
 
 const (

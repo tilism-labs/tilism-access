@@ -7,16 +7,16 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 const ownerChangeID = "o-00112233445566778899aabbccddeeff"
 
-const ownerChangeSection = "`tilism approve o-… --json` and `tilism deny o-… --json`"
+const ownerChangeSection = "`tlmaccess approve o-… --json` and `tlmaccess deny o-… --json`"
 
 const coveredDoc = `{"v":1,"id":"` + ownerChangeID + `","changes":[],"policy":null,"posted_to":[],"refused":[],"waiting_for":[],"end":null,"stop":"still-covered","covered_by":"\"tag:web\""}` + "\n"
 

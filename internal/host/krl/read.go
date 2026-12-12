@@ -8,7 +8,7 @@ import (
 	"golang.org/x/crypto/cryptobyte"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // maxFile is the most bytes that OpenSSH holds in 1 buffer, so the largest KRL file that sshd loads.

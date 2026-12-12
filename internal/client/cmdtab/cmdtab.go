@@ -1,4 +1,4 @@
-// Package cmdtab is the tilism command table and what reads it: the parser, the help text and the exit codes. The table
+// Package cmdtab is the tlmaccess command table and what reads it: the parser, the help text and the exit codes. The table
 // is data, each entry only points at a hand-written handler, and feature packages never import this one.
 package cmdtab
 
@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const Description = "Tilism Access: the owner and agent command line"
@@ -173,8 +173,8 @@ func exitCodes() []exitInfo {
 		{ExitWaiting, "still waiting (wait, and request without --wait, and publish of a change that needs more of your admin keys)"},
 		{ExitDenied, "denied (your owner denied your request, or you declined an approval in your signing helper and so denied it)"},
 		{ExitExpired, "expired"},
-		{ExitBusy, "another tilism command holds this machine's lock: try again when it ends"},
-		{ExitLocked, "this device's read key is locked, before anything was changed: run tilism key unlock"},
+		{ExitBusy, "another tlmaccess command holds this machine's lock: try again when it ends"},
+		{ExitLocked, "this device's read key is locked, before anything was changed: run tlmaccess key unlock"},
 	}
 }
 
@@ -205,7 +205,7 @@ var (
 func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 	p, err := t.parse(args)
 	if err != nil {
-		say(env.Stderr, "tilism: %v\n", err)
+		say(env.Stderr, "tlmaccess: %v\n", err)
 		if errors.Is(err, ErrUnknownCommand) {
 			t.writeHelp(env.Stderr, env.Modes)
 		}
@@ -213,7 +213,7 @@ func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 	}
 	if signer.InProcess(ctx) {
 		if err := t.callRefusal(env, p, args); err != nil {
-			say(env.Stderr, "tilism: %v\n", err)
+			say(env.Stderr, "tlmaccess: %v\n", err)
 			return ExitUsage
 		}
 	}
@@ -272,7 +272,7 @@ func (t Table) inCallNames() string {
 }
 
 func reportError(w io.Writer, goos, msg string, terminal bool) {
-	say(w, "tilism: %s\n", msg)
+	say(w, "tlmaccess: %s\n", msg)
 	if hint := LocalNetworkHint(goos, msg, terminal); hint != "" {
 		say(w, "%s\n", hint)
 	}
@@ -283,7 +283,7 @@ func reportError(w io.Writer, goos, msg string, terminal bool) {
 func (t Table) answerHelp(env Env, p *parsed) (code int, asked bool) {
 	switch {
 	case p.noun != "" && !p.help:
-		say(env.Stderr, "tilism: %s needs a command. Run tilism help %s to list them.\n", p.noun, p.noun)
+		say(env.Stderr, "tlmaccess: %s needs a command. Run tlmaccess help %s to list them.\n", p.noun, p.noun)
 		return ExitUsage, true
 	case p.noun != "":
 		t.writeNoun(env.Stdout, p.noun)

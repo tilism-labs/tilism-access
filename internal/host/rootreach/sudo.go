@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
 )
 
 func splitRunAs(l string) (users, groups []string, isRule bool) {
@@ -28,7 +28,7 @@ func commaList(s string) []string {
 	return out
 }
 
-// ruleCommands are the commands of a `sudo -l` rule line, with the tags and the CWD=/ of tilism's drop-in removed. Any
+// ruleCommands are the commands of a `sudo -l` rule line, with the tags and the CWD=/ of tlmaccess's drop-in removed. Any
 // other option stays, so that a rule with one is not the role's grant.
 func ruleCommands(l string) []string {
 	_, rest, _ := strings.Cut(l, ")")

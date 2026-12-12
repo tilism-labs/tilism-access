@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 func TestVendorBreachesListsEachGrantOnceInTheOrderOfTheGrants(t *testing.T) {

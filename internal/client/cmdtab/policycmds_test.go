@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 func TestCheckOfflineJudgesTheFileOfTheOwnerStateOrOfItsFlag(t *testing.T) {
@@ -60,7 +60,7 @@ func TestCheckOfflineJudgesTheFileOfTheOwnerStateOrOfItsFlag(t *testing.T) {
 		{"the example of policy-file.md", string(example), []string{"check", "--offline"}, ExitDone, "also checks it against your published policy", ""},
 		{"a key of the file that is the device's read key", "hosts: {}\nagents:\n  a: {key: " + readKey + "}\n", []string{"check", "--offline"}, ExitFailed, "(Key)", ""},
 		{"a finding in the owner state's file", "hosts: {}\nadmin_keys: []\n", []string{"check", "--offline"}, ExitFailed,
-			`policy.yaml:2: unknown field "admin_keys" in the top level of the file (admin keys come from "tilism key add")`, ""},
+			`policy.yaml:2: unknown field "admin_keys" in the top level of the file (admin keys come from "tlmaccess key add")`, ""},
 		{"a warning of the grants compile", "hosts:\n  web1: {}\n  db1: {root_account: rescue}\ngrants:\n  - {who: owner, as: root, on: \"*\"}\n", []string{"check", "--offline"}, ExitLook,
 			`policy.yaml:5: warning: host "db1" has the root account "rescue"`, ""},
 		{"a warning beside a refusal", "hosts:\n  db1: {root_account: rescue}\ngrants:\n  - {who: owner, as: root, on: db1}\n", []string{"check", "--offline"}, ExitFailed,

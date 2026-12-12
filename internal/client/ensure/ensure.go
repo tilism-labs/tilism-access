@@ -1,4 +1,4 @@
-// Package ensure is `tilism ensure HOST`, which ssh runs before it connects, and renews the owner's login certificate when it
+// Package ensure is `tlmaccess ensure HOST`, which ssh runs before it connects, and renews the owner's login certificate when it
 // can't log in to HOST. With nobody at a terminal it never waits, never starts the holder and never signs.
 package ensure
 
@@ -18,14 +18,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/login"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/login"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -36,7 +36,7 @@ const (
 	// RecordFile is the record of the last failure, in the owner state directory: 1 line of the Unix time and the reason.
 	RecordFile = "ensure-failed"
 
-	// certCap caps the read of the certificate. A certificate over this cap is not one that tilism signed, and it is renewed.
+	// certCap caps the read of the certificate. A certificate over this cap is not one that tlmaccess signed, and it is renewed.
 	certCap = 16 << 10
 	// recordCap caps the read of the record, which holds 1 line of at most [reasonCap] bytes and a time.
 	recordCap     = 1 << 10
@@ -50,9 +50,9 @@ const (
 	lockPoll          = 100 * time.Millisecond
 )
 
-var ErrHost = errors.New("ensure takes the host name or the address that ssh was given. Run tilism help ensure for its form")
+var ErrHost = errors.New("ensure takes the host name or the address that ssh was given. Run tlmaccess help ensure for its form")
 
-var errNoRenewer = errors.New("this build can't renew the owner login certificate. Run tilism login")
+var errNoRenewer = errors.New("this build can't renew the owner login certificate. Run tlmaccess login")
 
 // Input is what [Run] works on. Every field is required but Quiet, ByHand, Terminal and Renew; a nil Renew is a build that
 // can't renew.
@@ -315,9 +315,9 @@ func (in Input) cannotTell(host string, err error) error {
 
 func (in Input) cannotTellMessage(host string, err error) string {
 	if errors.As(err, &headError{}) {
-		return fmt.Sprintf("ensure can't read the verified policy, so it can't tell whether %s is yours: %s. Run tilism publish to fetch it.", host, names.Plain(err.Error(), reasonCap))
+		return fmt.Sprintf("ensure can't read the verified policy, so it can't tell whether %s is yours: %s. Run tlmaccess publish to fetch it.", host, names.Plain(err.Error(), reasonCap))
 	}
-	return fmt.Sprintf("ensure can't check your login for %s: %s. Run tilism login.", host, names.Plain(err.Error(), reasonCap))
+	return fmt.Sprintf("ensure can't check your login for %s: %s. Run tlmaccess login.", host, names.Plain(err.Error(), reasonCap))
 }
 
 // noTerminal ends a run that needs a renewal or a holder and has nobody to touch a key: it tries the lock once, never waits,
@@ -338,9 +338,9 @@ func (in Input) noTerminal(ctx context.Context, host string, v verdict) error {
 	}
 	// The advice is a command that a person runs by hand, which ignores the record that this line writes. Telling the owner to
 	// run ssh again would renew nothing for [pauseAfterFailure], because ssh runs ensure with stdin on /dev/null.
-	msg := "your owner login certificate needs renewing, and nobody is here to touch the key. Run tilism ensure " + host + " in a terminal, or run tilism login."
+	msg := "your owner login certificate needs renewing, and nobody is here to touch the key. Run tlmaccess ensure " + host + " in a terminal, or run tlmaccess login."
 	if v == needsHolder {
-		msg = "your login key isn't held on this device, and nobody is here to start it. Run tilism ensure " + host + " in a terminal, or run tilism login."
+		msg = "your login key isn't held on this device, and nobody is here to start it. Run tlmaccess ensure " + host + " in a terminal, or run tlmaccess login."
 	}
 	in.line(msg)
 	in.record(msg)
@@ -357,7 +357,7 @@ func (in Input) renewWithTerminal(ctx context.Context, host string) error {
 	defer cancel()
 	lock, err := localstate.WaitEnsure(ctx, in.State, lockPoll)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("another tilism command held %s for the whole %s that ensure waits, so your owner login certificate was not renewed. Try again when it ends", localstate.EnsureLockFile, in.Budget)
+		return fmt.Errorf("another tlmaccess command held %s for the whole %s that ensure waits, so your owner login certificate was not renewed. Try again when it ends", localstate.EnsureLockFile, in.Budget)
 	} else if err != nil {
 		return fmt.Errorf("ensure could not take %s, so your owner login certificate was not renewed: %w", localstate.EnsureLockFile, err)
 	}
@@ -403,7 +403,7 @@ func (in Input) skipsAFreshFailure() bool {
 	return !in.ByHand && recordIsFresh(in.State, in.Now())
 }
 
-func (in Input) line(msg string) { _, _ = fmt.Fprintf(in.Err, "tilism: %s\n", msg) }
+func (in Input) line(msg string) { _, _ = fmt.Fprintf(in.Err, "tlmaccess: %s\n", msg) }
 
 func (in Input) release(l *localstate.EnsureLock) {
 	if err := l.Release(); err != nil {

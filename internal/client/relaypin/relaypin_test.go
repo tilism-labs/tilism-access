@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (

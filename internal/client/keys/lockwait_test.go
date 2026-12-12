@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 func TestLockedStateWaitsForAnotherCommandsLockForItsBound(t *testing.T) {

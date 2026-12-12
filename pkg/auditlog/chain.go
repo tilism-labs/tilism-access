@@ -3,7 +3,7 @@ package auditlog
 import (
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // Chain checks rows, a run in ascending seq of from's tenant, and returns the head of the run's last row with the rows

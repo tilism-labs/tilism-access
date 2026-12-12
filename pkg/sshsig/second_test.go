@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 type checkFunc func(ctx context.Context, key ssh.PublicKey, namespace string, message, armored []byte) Verdict

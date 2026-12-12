@@ -15,14 +15,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/nonettest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/nonettest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // Fixtures go through rootowned, which refuses /tmp, so they live in a trusted root.
@@ -42,11 +42,11 @@ const build = "v1-test"
 var now = time.Unix(1_800_000_000, 0)
 
 func TestImportsNoNetworkClientPackage(t *testing.T) {
-	nonettest.NoNetworkClientImports(t, "github.com/tilism-labs/tilism-access/internal/host/spool")
+	nonettest.NoNetworkClientImports(t, "github.com/tilism-labs/tlmaccess/internal/host/spool")
 }
 
 func TestOwnFilesImportNoSocketPackage(t *testing.T) {
-	nonettest.NoSocketImports(t, "github.com/tilism-labs/tilism-access/internal/host/spool")
+	nonettest.NoSocketImports(t, "github.com/tilism-labs/tlmaccess/internal/host/spool")
 }
 
 type fixture struct {

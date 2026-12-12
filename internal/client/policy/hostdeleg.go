@@ -7,9 +7,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // ErrHostDelegation is a policy that carries a delegation that a host holds, which this device can't vouch for
@@ -43,7 +43,7 @@ func checkRecordedKey(id string, d policydoc.Delegation, recorded ssh.PublicKey)
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: the delegation %s gives host %s the key %s, and this device recorded %s's delegate key as %s. Run tilism host add %s again, or write that key in policy.yaml",
+	return fmt.Errorf("%w: the delegation %s gives host %s the key %s, and this device recorded %s's delegate key as %s. Run tlmaccess host add %s again, or write that key in policy.yaml",
 		ErrHostDelegation, Verbatim(id), Verbatim(d.Host), fingerprints(d.Keys), Verbatim(d.Host), ssh.FingerprintSHA256(recorded), Verbatim(d.Host))
 }
 
@@ -59,7 +59,7 @@ func checkCarriedForward(head, next policydoc.Doc, id, host string) error {
 	if delegation && entry {
 		return nil
 	}
-	return fmt.Errorf("%w: this device has no record of host %s's delegate key, so it publishes the delegation %s only as the published policy holds it, with host %s unchanged. Publish this from the device that ran tilism host add %s, or remove the delegation",
+	return fmt.Errorf("%w: this device has no record of host %s's delegate key, so it publishes the delegation %s only as the published policy holds it, with host %s unchanged. Publish this from the device that ran tlmaccess host add %s, or remove the delegation",
 		ErrHostDelegation, Verbatim(host), Verbatim(id), Verbatim(host), Verbatim(host))
 }
 

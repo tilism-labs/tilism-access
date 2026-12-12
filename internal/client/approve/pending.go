@@ -9,21 +9,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/approvaljournal"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/approvaljournal"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -34,7 +34,7 @@ const (
 	stopRemoved     = "removed"
 )
 
-// Pending is `tilism pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored window, and one with a signed line in the journal is never offered for
+// Pending is `tlmaccess pending`. A request is shown only when an agent of the followed head signed it and its ts is inside the stored window, and one with a signed line in the journal is never offered for
 // `approve` or `deny` again. No lock is held across a call to the service, and with a.JSON the rows are printed in 1 write, so any error leaves Admin.Out empty.
 func (a Approver) Pending(ctx context.Context) error {
 	var (
@@ -143,7 +143,7 @@ func (a Approver) readJournal(paths localstate.Paths) (journalRead, error) {
 	return journalRead{unsent: unsent, fate: journaled(j, unsent)}, nil
 }
 
-// PendingNoFollow is `tilism pending --json --request ID --no-follow`, for a process such as the app's push extension that may be
+// PendingNoFollow is `tlmaccess pending --json --request ID --no-follow`, for a process such as the app's push extension that may be
 // ended at any point. It judges request id under the head that this device stored, asks the service only with GetRequest, with no
 // lock held, and rewrites no file but the journal. A request that is unknown, not pending or another ID than the one asked is the
 // empty document.
@@ -231,7 +231,7 @@ func (a Approver) heldLine(ctx context.Context, v sigdoc.Verifier, head policydo
 	case errors.Is(err, sshsig.ErrCannotVerify):
 		return uncounted(kept, "ssh-keygen could not be run"), fmt.Errorf("the change that this device holds could not be verified: %w", err)
 	case err != nil:
-		return fmt.Sprintf("%s can't be completed, because %s. Run tilism change cancel %s to drop it", kept.ID(), policy.Verbatim(err.Error()), kept.ID()), nil
+		return fmt.Sprintf("%s can't be completed, because %s. Run tlmaccess change cancel %s to drop it", kept.ID(), policy.Verbatim(err.Error()), kept.ID()), nil
 	}
 	name := fmt.Sprintf("%s (version %d)", kept.ID(), verified.Doc.Version)
 	switch missing, short := changes.Lacking(head.Doc(), verified.Doc, len(kept.Grants), verified.Signers, verified.Policy); {
@@ -400,13 +400,13 @@ func (a Approver) listPending(rows []row, asked []shownChange, unsent []approval
 		say(w, "Nothing waits for you.\n")
 	}
 	if len(offered) > 0 {
-		say(w, "Requests that wait for you (tilism approve r-… or tilism deny r-…):\n")
+		say(w, "Requests that wait for you (tlmaccess approve r-… or tlmaccess deny r-…):\n")
 	}
 	for _, r := range offered {
 		say(w, "%s", r.text())
 	}
 	if len(asked) > 0 {
-		say(w, "Changes that a Console session asked for (tilism approve o-… --json or tilism deny o-… --json):\n")
+		say(w, "Changes that a Console session asked for (tlmaccess approve o-… --json or tlmaccess deny o-… --json):\n")
 	}
 	for _, c := range asked {
 		say(w, "%s", c.text())
@@ -429,7 +429,7 @@ func (a Approver) listLocal(unsent []approvaljournal.Signed, held string) {
 		say(w, "Certificates that this device signed and did not send:\n")
 	}
 	for _, c := range unsent {
-		say(w, "  %s%s  tilism approve %s%s sends it\n", idPrefix, c.ID, idPrefix, c.ID)
+		say(w, "  %s%s  tlmaccess approve %s%s sends it\n", idPrefix, c.ID, idPrefix, c.ID)
 	}
 	if held != "" {
 		say(w, "The change that this device holds:\n  %s\n", held)

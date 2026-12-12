@@ -3,8 +3,8 @@ package policydoc
 import (
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // ChangeAction is what an owner change does. Its zero value is no action, and no document holds a change that has it.

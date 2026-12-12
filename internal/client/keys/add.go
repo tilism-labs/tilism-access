@@ -11,22 +11,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
-var errPublished = errors.New("a policy is published, and from now on a new key waits for your next publish. Add it with tilism key add, and run tilism publish")
+var errPublished = errors.New("a policy is published, and from now on a new key waits for your next publish. Add it with tlmaccess key add, and run tlmaccess publish")
 
 // Add stages the key called label for the next publish, and nothing is signed or published. It refuses while a signed
 // policy waits, for the coordination service or for more of the head's admin keys.
 func (a Admin) Add(ctx context.Context, label, pubFile string) error {
-	a.command = "tilism key add"
+	a.command = "tlmaccess key add"
 	if err := a.checkLabel(label); err != nil {
 		return err
 	}
 	return a.lockedKeyChange(func(p localstate.Paths, s *State) error {
 		if s.find(label) != nil {
-			return fmt.Errorf("an admin key is already called %q. Pick another name, or run tilism key list to see your keys", label)
+			return fmt.Errorf("an admin key is already called %q. Pick another name, or run tlmaccess key list to see your keys", label)
 		}
 		k, err := a.stagedKey(ctx, p.Owner, label, pubFile)
 		if err != nil {
@@ -35,7 +35,7 @@ func (a Admin) Add(ctx context.Context, label, pubFile string) error {
 		k.Staged = s.Published
 		switch err := s.add(k); {
 		case errors.Is(err, errKeyHeld):
-			return errors.New("that key is already one of yours, as an admin key under another name or as this device's read key, and a policy holds each key once. Run tilism key list to see your keys")
+			return errors.New("that key is already one of yours, as an admin key under another name or as this device's read key, and a policy holds each key once. Run tlmaccess key list to see your keys")
 		case err != nil:
 			return err
 		}
@@ -70,7 +70,7 @@ func deviceKey(label, file string) (Key, error) {
 		return Key{}, err
 	}
 	if !names.DeviceKey.Allows(pub) {
-		return Key{}, fmt.Errorf("%s holds a %s key, and --pub takes one of %s. A device with a software key enrols itself, where its own key step checks that the key is encrypted: run tilism init owner on it, or run tilism device add LABEL on one of your devices and give the new device its token",
+		return Key{}, fmt.Errorf("%s holds a %s key, and --pub takes one of %s. A device with a software key enrols itself, where its own key step checks that the key is encrypted: run tlmaccess init owner on it, or run tlmaccess device add LABEL on one of your devices and give the new device its token",
 			file, pub.Type(), strings.Join(names.DeviceKey.Types(), ", "))
 	}
 	return Key{Label: label, Pub: keyLine(pub), Storage: kindDevice, Kind: kindDevice}, nil

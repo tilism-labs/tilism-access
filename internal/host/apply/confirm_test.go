@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
 )
 
 func TestAnOwnersConfirmNeedsTheProbesPassBeforeItsDeadline(t *testing.T) {

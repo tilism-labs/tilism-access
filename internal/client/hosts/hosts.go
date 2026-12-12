@@ -13,9 +13,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 const File = "hosts.json"
@@ -25,7 +25,7 @@ const version = 1
 // maxFile bounds the read of the file, so that a file that something else has filled can't cost the read.
 const maxFile = 16 << 20
 
-// ErrInvalid is a file that this tilism does not read, or a store that it would not write. Its text says which host and
+// ErrInvalid is a file that this tlmaccess does not read, or a store that it would not write. Its text says which host and
 // which rule.
 var ErrInvalid = errors.New("hosts: the host store is not valid")
 
@@ -72,7 +72,7 @@ func (p Pin) VouchesAlone() bool { return p == PinKnownHosts || p == PinFingerpr
 type Host struct {
 	// Key is the pinned key line of sshd's host key, an ssh-ed25519 key, which the pin and the host certificate are about.
 	Key string `json:"key" bundle:"key"`
-	// ReportKey is the host's report key, an ecdsa-sha2-nistp384 key line, tilism's own and not sshd's. Only a pin that
+	// ReportKey is the host's report key, an ecdsa-sha2-nistp384 key line, tlmaccess's own and not sshd's. Only a pin that
 	// [Pin.VouchesAlone] may lack it, and the host then stays unreported until a document that counts and is newer than the floor
 	// names its key.
 	ReportKey string `json:"report_key,omitempty" bundle:"report_key,omitempty"`
@@ -301,7 +301,7 @@ func (h Host) validate(name string) error {
 		if err != nil {
 			return fmt.Errorf("%w: host %s, report_key: %w", ErrInvalid, at, err)
 		}
-		// The report key is tilism's own key, made at enrolment, so a report key equal to sshd's host key is a record that
+		// The report key is tlmaccess's own key, made at enrolment, so a report key equal to sshd's host key is a record that
 		// confused the 2.
 		if report == key {
 			return fmt.Errorf("%w: host %s has the same key as its key and its report_key", ErrInvalid, at)

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 func backupMedia(t *testing.T, pub string) (file string) {
@@ -293,7 +293,7 @@ func TestRecoveredStateRefusesAFileThatWasSwappedAfterTheKeyCheck(t *testing.T) 
 			if err := os.Remove(file + ".pub"); err != nil {
 				t.Fatal(err)
 			}
-		}, "no such file or directory. Run tilism init --recover again with the file of your recovery key"},
+		}, "no such file or directory. Run tlmaccess init --recover again with the file of your recovery key"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

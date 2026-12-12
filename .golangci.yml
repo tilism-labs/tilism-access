@@ -37,13 +37,13 @@ linters:
           files:
             - "!$test"
           deny:
-            - pkg: github.com/tilism-labs/tilism-access/internal/testtier
+            - pkg: github.com/tilism-labs/tlmaccess/internal/testtier
               desc: it sorts tests into CI tiers, and only a test may import it
         helperentry:
           files:
-            - "!**/cmd/tilism/archive.go"
+            - "!**/cmd/tlmaccess/archive.go"
           deny:
-            - pkg: github.com/tilism-labs/tilism-access/cmd/tilism/internal/helper
+            - pkg: github.com/tilism-labs/tlmaccess/cmd/tlmaccess/internal/helper
               desc: only TilismHelper in archive.go calls the apps' approval helper
     nolintlint:
       require-explanation: true
@@ -53,7 +53,7 @@ linters:
         type: module
         description: static nil-panic analysis
         settings:
-          include-pkgs: github.com/tilism-labs/tilism-access
+          include-pkgs: github.com/tilism-labs/tlmaccess
   exclusions:
     generated: strict
 
@@ -64,4 +64,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/tilism-labs/tilism-access
+        - github.com/tilism-labs/tlmaccess

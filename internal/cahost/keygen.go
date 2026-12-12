@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 // Keygen makes this machine's routine CA key pair when it holds none, as root, and returns the pair; a pair that is there is

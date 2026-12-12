@@ -10,11 +10,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // signsKeyList is whether this device can have k sign the first key list: every admin key but another device's, whose signer is
@@ -217,14 +217,14 @@ func (a Admin) retryPassphrase(ctx context.Context, prompt, retry string, open f
 // keyListRefusal is the error for a key that did not sign the first key list. A recovery key whose file is gone or whose
 // passphrase was wrong is a [KeyListKeyGone], because the owner may never get the file or the passphrase back.
 func (a Admin) keyListRefusal(k Key, err error) error {
-	const kept = "Nothing was published, and the signatures made so far are kept with the pair, so that a rerun of tilism publish asks only the keys that have not signed."
+	const kept = "Nothing was published, and the signatures made so far are kept with the pair, so that a rerun of tlmaccess publish asks only the keys that have not signed."
 	switch {
 	case k.Kind == kindRecovery && errors.Is(err, fs.ErrNotExist):
 		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: its key file %s is not there. %s Put the file back for this publish, and move it offline again afterwards: %w", k.Label, k.Signer.Path, kept, err)}
 	case errors.Is(err, ErrPassphraseWrong):
-		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: %w for its key file %s. %s Find the passphrase that you saved for it, and run tilism publish again", k.Label, err, k.Signer.Path, kept)}
+		return keyListKeyGone{fmt.Errorf("%s did not sign the key list: %w for its key file %s. %s Find the passphrase that you saved for it, and run tlmaccess publish again", k.Label, err, k.Signer.Path, kept)}
 	}
-	return fmt.Errorf("%s did not sign the key list. %s Plug it in or fix what the error says, and run tilism publish again: %w", k.Label, kept, err)
+	return fmt.Errorf("%s did not sign the key list. %s Plug it in or fix what the error says, and run tlmaccess publish again: %w", k.Label, kept, err)
 }
 
 type keyListKeyGone struct{ error }

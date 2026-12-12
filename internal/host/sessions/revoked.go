@@ -1,7 +1,7 @@
 package sessions
 
 import (
-	"github.com/tilism-labs/tilism-access/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
 )
 
 // revocations is what the KRL that apply renders revokes, indexed to answer for a login that sshd logged. sshd's log line

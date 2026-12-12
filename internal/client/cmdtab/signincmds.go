@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/loopback"
-	"github.com/tilism-labs/tilism-access/internal/client/signin"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/loopback"
+	"github.com/tilism-labs/tlmaccess/internal/client/signin"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
-const signinOutput = "signin add PROVIDER --begin --json (cmd/tilism/JSON.md)"
+const signinOutput = "signin add PROVIDER --begin --json (cmd/tlmaccess/JSON.md)"
 
 var signinAddJSONOnly = []string{"begin", "finish", signinCodeFlags.Stdin, signinCodeFlags.File}
 
@@ -24,7 +24,7 @@ func signinAddEntry() Entry {
 			{Name: signinCodeFlags.Stdin, Kind: Bool, Help: "with --finish, outside a call into the app, read the code from the first line of stdin"},
 			{Name: signinCodeFlags.File, Kind: String, Value: "PATH", Help: "with --finish, in a call into the app, read the code from the first line of the private file at the absolute PATH"},
 		},
-		Output: signinOutput, Example: "tilism signin add github", InCall: true, Handler: signinAddHandler}
+		Output: signinOutput, Example: "tlmaccess signin add github", InCall: true, Handler: signinAddHandler}
 }
 
 // signinAddHandler sends the screen and the questions to stderr, and the result to stdout.
@@ -32,11 +32,11 @@ func signinAddHandler(ctx context.Context, c *Call) error {
 	if c.Has("json") {
 		return signinAddJSON(ctx, c, signinFormsOf(ctx, c))
 	}
-	if err := c.signinInTerminal(ctx, "tilism signin add PROVIDER --begin --json", signinAddJSONOnly...); err != nil {
+	if err := c.signinInTerminal(ctx, "tlmaccess signin add PROVIDER --begin --json", signinAddJSONOnly...); err != nil {
 		return err
 	}
 	if len(c.Args) != 1 {
-		return &ExitError{ExitUsage, errors.New("signin add takes 1 provider: google, github, apple or passkey. Run tilism help signin add for its form")}
+		return &ExitError{ExitUsage, errors.New("signin add takes 1 provider: google, github, apple or passkey. Run tlmaccess help signin add for its form")}
 	}
 	err := signin.NewOwner(c.adminFor(), nil, loopback.OpenBrowser).Add(ctx, c.Args[0])
 	if errors.Is(err, signin.ErrUnknownProvider) {
@@ -45,7 +45,7 @@ func signinAddHandler(ctx context.Context, c *Call) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(c.Stdout, "The coordination service added the sign-in method to your account. A Google, GitHub or Apple sign-in works only while signing in with them is on, which tilism status shows.")
+	_, err = fmt.Fprintln(c.Stdout, "The coordination service added the sign-in method to your account. A Google, GitHub or Apple sign-in works only while signing in with them is on, which tlmaccess status shows.")
 	return err
 }
 
@@ -53,14 +53,14 @@ func signinRemoveEntry() Entry {
 	return Entry{Name: "signin remove", Sets: Owner, Summary: "remove a way to sign in to your account's Console, signed by this device's key",
 		Flags: []Flag{
 			{Name: "method", Kind: Int, Value: "N", Help: "remove method N of the list that the command shows, with no question of which"},
-			{Name: "method-id", Kind: String, Value: "ID", Help: "with --json, remove the method whose id tilism status --json lists as ID"},
+			{Name: "method-id", Kind: String, Value: "ID", Help: "with --json, remove the method whose id tlmaccess status --json lists as ID"},
 		},
-		Output: signinOutput, Example: "tilism signin remove --method 2", InCall: true, Handler: signinRemoveHandler}
+		Output: signinOutput, Example: "tlmaccess signin remove --method 2", InCall: true, Handler: signinRemoveHandler}
 }
 
 func signinProvidersEntry() Entry {
 	return Entry{Name: "signin providers", Sets: Owner, Args: "off|on", Summary: "turn signing in with Google, GitHub and Apple off or on for your account, signed by this device's key",
-		Output: signinOutput, Example: "tilism signin providers off", InCall: true, Handler: signinProvidersHandler}
+		Output: signinOutput, Example: "tlmaccess signin providers off", InCall: true, Handler: signinProvidersHandler}
 }
 
 // signinRemoveHandler treats a number that the account's list doesn't hold as a usage error, before anything is signed.
@@ -68,11 +68,11 @@ func signinRemoveHandler(ctx context.Context, c *Call) error {
 	if c.Has("json") {
 		return signinRemoveJSON(ctx, c, signinFormsOf(ctx, c))
 	}
-	if err := c.signinInTerminal(ctx, "tilism signin remove --method-id ID --json", "method-id"); err != nil {
+	if err := c.signinInTerminal(ctx, "tlmaccess signin remove --method-id ID --json", "method-id"); err != nil {
 		return err
 	}
 	if len(c.Args) > 0 {
-		return &ExitError{ExitUsage, errors.New("signin remove takes no arguments. Run tilism help signin remove for its form")}
+		return &ExitError{ExitUsage, errors.New("signin remove takes no arguments. Run tlmaccess help signin remove for its form")}
 	}
 	n := c.Int("method")
 	if c.Has("method") && n < 1 {
@@ -91,13 +91,13 @@ func signinRemoveHandler(ctx context.Context, c *Call) error {
 
 func signinProvidersHandler(ctx context.Context, c *Call) error {
 	if len(c.Args) != 1 || c.Args[0] != "off" && c.Args[0] != "on" {
-		return &ExitError{ExitUsage, errors.New("signin providers takes off or on. Run tilism help signin providers for its form")}
+		return &ExitError{ExitUsage, errors.New("signin providers takes off or on. Run tlmaccess help signin providers for its form")}
 	}
 	on := c.Args[0] == "on"
 	if c.Has("json") {
 		return signinProvidersJSON(ctx, c, signinFormsOf(ctx, c), on)
 	}
-	if err := c.signinInTerminal(ctx, "tilism signin providers off|on --json"); err != nil {
+	if err := c.signinInTerminal(ctx, "tlmaccess signin providers off|on --json"); err != nil {
 		return err
 	}
 	if err := signin.NewOwner(c.adminFor(), nil, loopback.OpenBrowser).Toggle(ctx, on); err != nil {

@@ -16,17 +16,17 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	coordclient "github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	cav1 "github.com/tilism-labs/tilism-access/pkg/proto/ca/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/ca/v1/cav1connect"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	protowire "github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/routinecert"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	coordclient "github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	cav1 "github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/ca/v1/cav1connect"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	protowire "github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/routinecert"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 type fakeClock struct {

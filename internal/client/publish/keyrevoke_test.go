@@ -14,17 +14,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 type keyWorld struct {
@@ -311,8 +311,8 @@ func TestKeyRevokeBesideAChangeThatWaitsPostsTheRecordAndKeepsTheMark(t *testing
 	w.keepAWaitingChange(t)
 	w.answer("y", "y")
 	err := w.publisher().RevokeKey(t.Context(), "phone")
-	if err == nil || !AfterRecord(err) || !strings.Contains(err.Error(), "tilism change cancel c-") {
-		t.Fatalf("RevokeKey = %v, want an error after the record that names tilism change cancel", err)
+	if err == nil || !AfterRecord(err) || !strings.Contains(err.Error(), "tlmaccess change cancel c-") {
+		t.Fatalf("RevokeKey = %v, want an error after the record that names tlmaccess change cancel", err)
 	}
 	s := w.state(t)
 	if len(w.co.posted) != 1 || len(w.co.requests) != 1 || len(s.Removing) != 1 {
@@ -330,7 +330,7 @@ func TestKeyRevokeThatCannotPostMarksNothing(t *testing.T) {
 	before := w.state(t)
 	err := w.publisher().RevokeKey(t.Context(), "phone")
 	if err == nil || AfterRecord(err) || errors.Is(err, ErrRecordHeld) ||
-		!strings.Contains(err.Error(), "the key is not marked") || !strings.Contains(err.Error(), "the next tilism publish posts it") ||
+		!strings.Contains(err.Error(), "the key is not marked") || !strings.Contains(err.Error(), "the next tlmaccess publish posts it") ||
 		!strings.Contains(err.Error(), "revokes every key that you chose in the review") {
 		t.Fatalf("RevokeKey = %v, want a plain error that says the key is not marked, that the held record waits for the next publish and that it already revokes the keys of the review", err)
 	}
@@ -409,7 +409,7 @@ func TestKeyRevokeRefusesBeforeAnythingIsSigned(t *testing.T) {
 			w.serveKeyLists(t, false, true)
 			return w.world
 		}, "phone", "may be withholding it"},
-		{"a device whose keys the tilism app holds, whose helper refuses the record", func(t *testing.T) *world {
+		{"a device whose keys the tlmaccess app holds, whose helper refuses the record", func(t *testing.T) *world {
 			w := newKeyWorld(t, false).world
 			pin, err := signer.Pin(signertest.OtherPublicKey())
 			if err != nil {

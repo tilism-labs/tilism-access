@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 func publishedWithBothKeys(t *testing.T) *world {
@@ -57,7 +57,7 @@ func TestKeyChangesRefuseAndLeaveTheStateAlone(t *testing.T) {
 		{"key require while a signed pair waits", pending, func(a Admin) error { return a.Require(2) }, "a signed policy waits"},
 		{"key require before the first policy", func(t *testing.T, w *world) {
 			w.setState(t, func(s *State) { s.Published, s.Head = false, nil })
-		}, func(a Admin) error { return a.Require(2) }, "Run tilism publish first"},
+		}, func(a Admin) error { return a.Require(2) }, "Run tlmaccess publish first"},
 		{"a threshold of 0", nil, func(a Admin) error { return a.Require(0) }, "a key change can't need 0 of your 2 admin keys"},
 		{"a raise of a head's threshold over 1, which needs the head's threshold of signatures", func(t *testing.T, w *world) {
 			w.setState(t, func(s *State) { s.Head.Threshold = 2 })
@@ -134,7 +134,7 @@ func TestKeyRequireSaysBeforeItSavesThatAChangeOfTheThresholdWaitsForTheRecovery
 	}
 	told := w.out.String()
 	warning := strings.Index(told, "needs your recovery key "+recoveryLabels[0]+" to sign it as well")
-	if warning < 0 || !strings.Contains(told, "until you run tilism key require 1, which takes the change back") || warning > strings.Index(told, "Your next publish asks for 2") {
+	if warning < 0 || !strings.Contains(told, "until you run tlmaccess key require 1, which takes the change back") || warning > strings.Index(told, "Your next publish asks for 2") {
 		t.Errorf("key require told the owner %q, want the warning about the recovery key with the command that takes the change back, before it says the threshold is saved", told)
 	}
 }

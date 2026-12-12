@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // DismissalsFile is where the owner state directory keeps the warnings that the owner hid. A dismissal comes from this
@@ -67,7 +67,7 @@ func Dismiss(p localstate.Paths, path string, s Sources, role, command string) (
 	}
 	a := analyse(data, s, nil)
 	if hasError(a.found) {
-		return nil, fmt.Errorf("policy: %s has errors, so no warning can be named. Run tilism check --offline", FileName)
+		return nil, fmt.Errorf("policy: %s has errors, so no warning can be named. Run tlmaccess check --offline", FileName)
 	}
 	var hit []Escape
 	var said []string

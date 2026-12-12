@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/raceflag"
-	"github.com/tilism-labs/tilism-access/internal/testtier"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/raceflag"
+	"github.com/tilism-labs/tlmaccess/internal/testtier"
 )
 
 const (

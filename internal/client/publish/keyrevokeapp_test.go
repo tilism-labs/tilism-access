@@ -9,20 +9,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (w *keyWorld) removal(t *testing.T, fn func(*Removal) error) error {
@@ -445,7 +445,7 @@ func TestARemovalSignsOnlyWhatItsDropsShow(t *testing.T) {
 				head := w.state(t).Head.Hash
 				w.answer("y")
 				err = w.publish(t)
-				if n := w.signPublishes(t) - asked; !errors.Is(err, ErrRemovalHold) || !strings.Contains(err.Error(), "tilism key revoke phone") || n != 1 || w.state(t).Head.Hash != head {
+				if n := w.signPublishes(t) - asked; !errors.Is(err, ErrRemovalHold) || !strings.Contains(err.Error(), "tlmaccess key revoke phone") || n != 1 || w.state(t).Head.Hash != head {
 					t.Errorf("the publish = %v after %d sign-publish calls, want the removal's refusal after the yes's 1 with the head as it was", err, n)
 				}
 			},
@@ -634,7 +634,7 @@ func TestTheAgentsPairLeavesOutAKeyThatThePolicyHolds(t *testing.T) {
 func (w *keyWorld) told() []string {
 	var lines []string
 	for line := range strings.Lines(w.out.String()) {
-		if strings.HasPrefix(line, "tilism: ") {
+		if strings.HasPrefix(line, "tlmaccess: ") {
 			lines = append(lines, strings.TrimSuffix(line, "\n"))
 		}
 	}

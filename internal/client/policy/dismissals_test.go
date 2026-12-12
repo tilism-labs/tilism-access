@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 func paths(t *testing.T, text string) (p localstate.Paths, file string) {

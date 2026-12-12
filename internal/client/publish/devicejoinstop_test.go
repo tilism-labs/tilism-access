@@ -12,12 +12,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func (w *joinWorld) stopID(t *testing.T) string {
@@ -167,7 +167,7 @@ func TestAnExitAfterTheRecordPrintsTheDocumentOfItsStop(t *testing.T) {
 			}
 			if tc.example > 0 {
 				if want := strings.NewReplacer(joinURL, w.acct.URL, joinPin, w.acct.Pin).Replace(examples[tc.example-1]); w.out.String() != want {
-					t.Errorf("the stop printed\n%s\nand example %d of cmd/tilism/JSON.md is\n%s", w.out.String(), tc.example, want)
+					t.Errorf("the stop printed\n%s\nand example %d of cmd/tlmaccess/JSON.md is\n%s", w.out.String(), tc.example, want)
 				}
 			}
 		})

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 func TestAnchorPolicyDropsThePolicyMarkerStagedFilesAndPolicyJSON(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/tty"
+	"github.com/tilism-labs/tlmaccess/internal/tty"
 )
 
 const joinPoll = time.Second

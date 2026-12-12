@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 const StatusName = "status.json"

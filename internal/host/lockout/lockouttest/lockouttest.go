@@ -8,8 +8,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
 )
 
 const defaults = "permitrootlogin prohibit-password\npubkeyauthentication yes\nauthenticationmethods any\nforcecommand none\n" +

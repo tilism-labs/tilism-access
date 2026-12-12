@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // MaxWalkedItems is the most items that a [RemovalWalk] holds, [maxChecklistItems]. A walk that would hold more is not kept.
 const MaxWalkedItems = maxChecklistItems
 
-// RemovalWalk is what `tilism status` keeps of its walk of the policy chain, so that the next call walks only the versions after
+// RemovalWalk is what `tlmaccess status` keeps of its walk of the policy chain, so that the next call walks only the versions after
 // Version. A resume walks from Version to the head that the follower verified, which refuses a cache of another fork
 // ([policydoc.ErrChain]).
 type RemovalWalk struct {

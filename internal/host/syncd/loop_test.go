@@ -10,8 +10,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	hostsyncv1 "github.com/tilism-labs/tilism-access/pkg/proto/hostsync/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	hostsyncv1 "github.com/tilism-labs/tlmaccess/pkg/proto/hostsync/v1"
 )
 
 func TestRoundStartsAreAtLeastTheGapApart(t *testing.T) {

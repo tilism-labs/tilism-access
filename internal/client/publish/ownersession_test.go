@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
 )
 
 type ownerCommand struct {
@@ -73,7 +73,7 @@ func TestOwnerCommandsRefuseAServerThatTheOwnersSessionCannotReach(t *testing.T)
 				store["web1"] = record
 				a.saveStore(t, store)
 			}},
-		{name: "a server that has not applied its first grants document", conns: 1, want: "Run tilism status",
+		{name: "a server that has not applied its first grants document", conns: 1, want: "Run tlmaccess status",
 			prepare: func(_ *testing.T, a *addWorld) { a.host.AcceptCertificatesFrom(nil) }},
 	}
 	for _, c := range ownerCommands() {

@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/e2e/lab"
-	"github.com/tilism-labs/tilism-access/internal/citier"
-	"github.com/tilism-labs/tilism-access/internal/host/lockout"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/e2e/lab"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
+	"github.com/tilism-labs/tlmaccess/internal/host/lockout"
 )
 
 const (
-	// siteConfig is read before tilism's drop-in (10-tlmaccess.conf), and its Match block ends with the file. A block
+	// siteConfig is read before tlmaccess's drop-in (10-tlmaccess.conf), and its Match block ends with the file. A block
 	// appended to the main config after the Include could not override the drop-in, since sshd keeps the first value of an
 	// option.
 	siteConfig    = "/etc/ssh/sshd_config.d/00-integration-sshd-site.conf"

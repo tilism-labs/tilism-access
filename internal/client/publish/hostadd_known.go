@@ -9,16 +9,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // ErrOtherReportKey is a record of a host whose report key is not the one that the coordination service's key document
@@ -34,7 +34,7 @@ var ErrFileBehindHead = errors.New("publish: policy.yaml is not the published po
 func (ad *addition) known(ctx context.Context, f followed) error {
 	name := ad.a.Name
 	if ad.a.Service != "" {
-		return fmt.Errorf("%w: host %s. To enrol it under the new URL, run tilism host remove %s and then %s --service URL, and to go on with this run, leave --service off",
+		return fmt.Errorf("%w: host %s. To enrol it under the new URL, run tlmaccess host remove %s and then %s --service URL, and to go on with this run, leave --service off",
 			ErrServiceOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name), ad.addAgain())
 	}
 	// The head already names the host as its CA, so --ca asks for nothing more. A CA key that the server offers now is never
@@ -43,7 +43,7 @@ func (ad *addition) known(ctx context.Context, f followed) error {
 		ad.a.CA = false
 	}
 	if ad.a.CA {
-		return fmt.Errorf("%w: host %s. Run tilism ca host %s to make it your routine CA, and leave --ca off host add", ErrCAOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name))
+		return fmt.Errorf("%w: host %s. Run tlmaccess ca host %s to make it your routine CA, and leave --ca off host add", ErrCAOfKnownHost, canon.Quote([]byte(name)), canon.ShellWord(name))
 	}
 	record, held := f.store[name]
 	if !held {
@@ -111,7 +111,7 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	if err := ad.holdFileToHead(ctx, f, needsCert(pinned, "")); err != nil {
 		return err
 	}
-	// The document that a `tilism status` or a recovery kept for the host is the floor, so that the pin never lowers it.
+	// The document that a `tlmaccess status` or a recovery kept for the host is the floor, so that the pin never lowers it.
 	floor := f.s.HostKeyDocs[name]
 	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, floor))
 	if errors.Is(err, enrol.ErrKeyDocUncounted) {
@@ -238,7 +238,7 @@ func (ad *addition) keepKeyDoc(ctx context.Context, f followed, record hosts.Hos
 }
 
 func (ad *addition) otherKeyWayOut() string {
-	return fmt.Sprintf("The service's document may be one that a lost key uploaded, and not another device's. To enrol the host under another key, run tilism host remove %s and then %s. If the service then refuses the document as not newer, the server's report key is that of a retired document, which only a reinstall of the server replaces, or the service's floor for the host is at most %.0f minutes past the service's clock, which clears by waiting",
+	return fmt.Sprintf("The service's document may be one that a lost key uploaded, and not another device's. To enrol the host under another key, run tlmaccess host remove %s and then %s. If the service then refuses the document as not newer, the server's report key is that of a retired document, which only a reinstall of the server replaces, or the service's floor for the host is at most %.0f minutes past the service's clock, which clears by waiting",
 		canon.ShellWord(ad.a.Name), ad.addAgain(), hostreport.ClockWindow.Minutes())
 }
 
@@ -249,7 +249,7 @@ func (ad *addition) addAgain() string {
 	if policydoc.ValidTarget(ad.target) {
 		target = canon.ShellWord(ad.target)
 	}
-	return "tilism host add " + canon.ShellWord(ad.a.Name) + " --target " + target
+	return "tlmaccess host add " + canon.ShellWord(ad.a.Name) + " --target " + target
 }
 
 // signKeyDoc has the owner sign a new key document for the record's report key, alone and in 1 approval, and uploads it. The
@@ -334,7 +334,7 @@ func (ad *addition) holdFileToHead(ctx context.Context, f followed, republishes 
 	case err != nil:
 		return err
 	case !same:
-		return fmt.Errorf("%w (version %d): the new version that host add publishes for host %s would sign the file as it is, so nothing was signed. Bring %s up to the published policy, or run tilism publish, and then run %s again",
+		return fmt.Errorf("%w (version %d): the new version that host add publishes for host %s would sign the file as it is, so nothing was signed. Bring %s up to the published policy, or run tlmaccess publish, and then run %s again",
 			ErrFileBehindHead, f.head.Doc().Version, canon.Quote([]byte(ad.a.Name)), policy.FileName, ad.a.Command())
 	}
 	return nil
@@ -366,7 +366,7 @@ func (ad *addition) finishKnown(ctx context.Context) error {
 }
 
 func (ad *addition) noReportKey() string {
-	return fmt.Sprintf("Its key document was signed by a key that the policy dropped, so tilism status and tilism host push can't check what it applied. The next tilism status or %s takes its report key once the service holds a newer document that an admin key signed, and tilism host remove %s and then %s enrols it with a new one",
+	return fmt.Sprintf("Its key document was signed by a key that the policy dropped, so tlmaccess status and tlmaccess host push can't check what it applied. The next tlmaccess status or %s takes its report key once the service holds a newer document that an admin key signed, and tlmaccess host remove %s and then %s enrols it with a new one",
 		ad.a.Command(), canon.ShellWord(ad.a.Name), ad.addAgain())
 }
 

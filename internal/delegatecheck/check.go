@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Check is one of the owner's local checks on a request that the delegation's scope already allows. A nil error means no

@@ -1,2 +1,2 @@
 # Release prep writes here the line of the release's signed SHA256SUMS that names the installer (install-VERSION.sh).
-# Until then this file holds no line, and tilism host install-command prints no command.
+# Until then this file holds no line, and tlmaccess host install-command prints no command.

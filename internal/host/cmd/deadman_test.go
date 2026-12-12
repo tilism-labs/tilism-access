@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/packaging"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
 func TestARunThatOutlivesItsHardBoundExitsAndOneThatEndsFirstNeverDoes(t *testing.T) {

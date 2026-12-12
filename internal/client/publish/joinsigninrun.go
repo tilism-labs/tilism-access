@@ -9,15 +9,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -34,7 +34,7 @@ var (
 // signinGaveUp is the line of a run that ended with no matching confirmation. The approver may have published the key when
 // the codes matched, so the owner is told where it may be and how to remove it.
 func signinGaveUp(label string) string {
-	return fmt.Sprintf("This device took no policy from this join. Its key may already be in your policy, because your other device publishes it when the codes match: run tilism key revoke %s on another of your devices to remove it", label)
+	return fmt.Sprintf("This device took no policy from this join. Its key may already be in your policy, because your other device publishes it when the codes match: run tlmaccess key revoke %s on another of your devices to remove it", label)
 }
 
 // signinJoinRunDoc always prints every key, with null for a value that the stop gives none, the label of a device that
@@ -167,7 +167,7 @@ func (r *signinRun) revealOnce(ctx context.Context, served *ownerv1.StoredJoinRe
 
 // input sends the camera's bytes with 8 fields to the role swap ([signinRun.swap]) and every other input to the confirmation,
 // which only the signer reads ([signinRun.confirm]). The run never judges a typed line, because a code that the owner typed
-// into `tilism` is one that the coordinator can compute.
+// into `tlmaccess` is one that the coordinator can compute.
 func (r signinRun) input(ctx context.Context, revealed bool) error {
 	view, err := r.rec.View()
 	if err != nil {
@@ -254,7 +254,7 @@ func (r signinRun) end(end string, reason error) error {
 	return r.printEnd(reason)
 }
 
-// printEnd prints the end that the record keeps. `joined` is exit 0, and every other end is exit 3 with 1 `tilism:` line of
+// printEnd prints the end that the record keeps. `joined` is exit 0, and every other end is exit 3 with 1 `tlmaccess:` line of
 // reason, when there is one.
 func (r signinRun) printEnd(reason error) error {
 	doc := signinJoinRunDoc{Stop: r.rec.Ended}
@@ -284,7 +284,7 @@ func (r signinRun) show(doc signinJoinRunDoc, line error) error {
 
 func (r signinRun) write(doc signinJoinRunDoc, line error) error {
 	if line != nil {
-		say(r.p.Admin.Err, "tilism: %v\n", line)
+		say(r.p.Admin.Err, "tlmaccess: %v\n", line)
 	}
 	doc.V, doc.Label = 1, nullIfEmpty(r.rec.Label)
 	return jsondoc.Write(r.p.Admin.Out, doc)

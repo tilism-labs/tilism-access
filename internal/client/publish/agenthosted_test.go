@@ -7,11 +7,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/relaypin"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/relaypin"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func TestAddingAnAgentGivesTheRoutineCAToTheHostedCAOnlyWhereItCanHoldItAndSaysOtherwise(t *testing.T) {
@@ -46,14 +46,14 @@ func TestAddingAnAgentGivesTheRoutineCAToTheHostedCAOnlyWhereItCanHoldItAndSaysO
 			}
 		}},
 		{name: "a routine grant that a vendor-held CA can't have, which no CA-less policy compiles either", file: vendorRefused, wantBinds: 0, wantErr: policy.ErrRefused,
-			says:      []string{"policy.yaml:", "can't hold your routine CA while policy.yaml has these grants", "nothing was published and the agent was not added", "tilism ca managed", "tilism ca host SERVER"},
+			says:      []string{"policy.yaml:", "can't hold your routine CA while policy.yaml has these grants", "nothing was published and the agent was not added", "tlmaccess ca managed", "tlmaccess ca host SERVER"},
 			neverSays: []string{"adds the agent with no routine CA"}},
 		{name: "a service that the release has no key for", unpinned: true, wantBinds: 0,
-			says: []string{"Your coordination service hosts no routine CA. This publish adds the agent with no routine CA", "tilism ca host SERVER"}},
+			says: []string{"Your coordination service hosts no routine CA. This publish adds the agent with no routine CA", "tlmaccess ca host SERVER"}},
 		{name: "a service that hosts no CA", wantBinds: 1, answer: unimplemented,
-			says: []string{"Your coordination service hosts no routine CA. This publish adds the agent with no routine CA", "tilism ca host SERVER"}},
+			says: []string{"Your coordination service hosts no routine CA. This publish adds the agent with no routine CA", "tlmaccess ca host SERVER"}},
 		{name: "a service that hosts no CA, and a routine grant that no CA-less policy compiles", file: boundedGrant, wantBinds: 1, wantErr: policy.ErrRefused, answer: unimplemented,
-			says:      []string{"Your coordination service hosts no routine CA.", "nothing was published and the agent was not added", "tilism ca host SERVER"},
+			says:      []string{"Your coordination service hosts no routine CA.", "nothing was published and the agent was not added", "tlmaccess ca host SERVER"},
 			neverSays: []string{"adds the agent with no routine CA"}},
 		{name: "a binding that is not the hosted CA's", wantBinds: 1, wantErr: sshsig.ErrUntrustedKey,
 			answer: func(h hostedCA) func(*ownerv1.BindHostedCARequest) (*ownerv1.BindHostedCAResponse, error) {

@@ -18,15 +18,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/netdenial"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/netdenial"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
 )
 
 const (
@@ -136,7 +136,7 @@ type verb struct {
 }
 
 var verbs = map[string]verb{
-	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tilism host add.", true, confined, enroll},
+	"enroll": {"enroll [--again] < ANCHOR", "Enrol this server from the anchor on standard input and print its host keys, and its delegate key when it has a TPM. Run by tlmaccess host add.", true, confined, enroll},
 	"join": {"join --coordinator URL --pin PIN [--expect-account CHECK] [--code-out FILE]", "Join an owner's account from this server: show a code to type in the owner's Tilism Access app, " +
 		"and keep the account's answer once its account check matches --expect-account when given, and you confirm it when the join runs on a terminal. " +
 		"A join with no terminal needs --expect-account. Run by hand or by the installer.", true, confined, join},
@@ -144,16 +144,16 @@ var verbs = map[string]verb{
 	"pull":   {"pull", "Ask tlmaccess-syncd to fetch updates now, and wait up to 30 seconds for a run to answer. Run by Tilism Access or by hand.", true, confined, pull},
 	"run":    {"run", "Apply what tlmaccess-syncd delivered, and finish or revert what an earlier run left. Run by the units and cron.", true, confined, run},
 	"receive": {"receive < PUSH", "Apply the owner's push on standard input, which needs no coordinator, and print what came of each object. " +
-		"Run by tilism host push.", true, confined, receive},
+		"Run by tlmaccess host push.", true, confined, receive},
 	"confirm": {"confirm", "Keep the change that waits for your confirmation, with every document of its window. Run by Tilism Access or by hand.", true, confined,
 		confirm},
 	"revert": {"revert", "Go back to the last confirmed document now, before the change's deadline. Run by Tilism Access or by hand.", true, confined, revertNow},
 	"rollback": {"rollback", "Take Tilism Access out of sshd until this server enrols again, which after a grants document needs the recovery path (#339). " +
-		"Run by tilism host remove or by hand.", true, confined, rollback},
+		"Run by tlmaccess host remove or by hand.", true, confined, rollback},
 	"write-delegate-config": {"write-delegate-config < CONFIG", "Write the owner's checks on what this server's delegate key signs, from standard input, to " +
-		"delegate.json. Run by tilism host add.", true, confined, writeDelegateConfig},
+		"delegate.json. Run by tlmaccess host add.", true, confined, writeDelegateConfig},
 	"anchor-policy": {"anchor-policy < ANCHOR", "Store the policy anchor on standard input as the record that this server's policy follower starts from, and print the " +
-		"version and hash that it read back. Run by tilism host add.", true, confined, anchorPolicy},
+		"version and hash that it read back. Run by tlmaccess host add.", true, confined, anchorPolicy},
 	"new-delegate-key": {"new-delegate-key", "Make this server's next delegate key in its TPM, and print it as enroll does. The keys that no delegation names " +
 		"and that do not wait go in the same write, and a key that a later document stops naming goes at the end of a run. Run by Tilism Access when it rotates the key.", true, confined, newDelegateKey},
 	"install-units": {"install-units", "Write this binary's systemd units, reload systemd, and start tlmaccess-apply's path, timer and one run. Run by install.sh.", true,
@@ -254,6 +254,6 @@ func note(e Env, format string, a ...any) {
 	_, _ = fmt.Fprintf(e.Stderr, "%s%s\n", hostanswer.NotePrefix, strings.TrimSpace(fmt.Sprintf(format, a...)))
 }
 
-// noteDanger writes a note that begins [hostanswer.DangerNote], by which `tilism host push` and `tilism local status` find a
+// noteDanger writes a note that begins [hostanswer.DangerNote], by which `tlmaccess host push` and `tlmaccess local status` find a
 // host that is rolled back or not safe.
 func noteDanger(e Env, format string, a ...any) { note(e, hostanswer.DangerLead+format, a...) }

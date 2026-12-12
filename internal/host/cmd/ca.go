@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // The CA runs exactly while the applied grants document names this server's pair's ca_pub as its routine_ca. Keys are unique
@@ -36,7 +36,7 @@ func caRetryAfter(tries uint64) time.Duration {
 }
 
 // keygenFault is the fault of a keygen that failed with err. A TPM that fails, or that refuses a key that it made, is
-// ca-key-tpm, and an account that tilism did not make is ca-key-account. Any other failure has no kind and is the zero
+// ca-key-tpm, and an account that tlmaccess did not make is ca-key-account. Any other failure has no kind and is the zero
 // Refusal.
 func keygenFault(err error) hostreport.Refusal {
 	switch {

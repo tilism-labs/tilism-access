@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// RetiredLock is the 2 locks of a retired state directory, or of a directory that `tilism state end-account` deletes: its owner
+// RetiredLock is the 2 locks of a retired state directory, or of a directory that `tlmaccess state end-account` deletes: its owner
 // lock and the lock of the login certificate in it, so while they are held nothing writes a state into it. It also holds the
 // directory opened as a root ([RetiredLock.Root]), through which its holder reads and deletes it.
 type RetiredLock struct {

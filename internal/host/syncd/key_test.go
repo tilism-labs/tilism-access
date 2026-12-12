@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 func pemOf(t *testing.T, key any) []byte {

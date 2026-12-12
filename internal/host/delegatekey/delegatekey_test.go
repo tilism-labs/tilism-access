@@ -12,9 +12,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey/tpmtest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey/tpmtest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 var testNow = time.Unix(1_900_000_000, 0)

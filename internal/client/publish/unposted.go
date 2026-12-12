@@ -5,17 +5,17 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/kept"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/kept"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -75,7 +75,7 @@ func (p Publisher) postEntries(ctx context.Context, service *svc.Service, tenant
 // unposted so that the next publish posts it again.
 func (p Publisher) settle(owner, id string) {
 	if err := held.Settle(owner, id); err != nil {
-		say(p.Admin.Err, "this device could not mark the record %s as posted, so tilism publish posts it again: %v\n", id, err)
+		say(p.Admin.Err, "this device could not mark the record %s as posted, so tlmaccess publish posts it again: %v\n", id, err)
 	}
 }
 
@@ -88,9 +88,9 @@ func (p Publisher) postsFull(owner string, posts []kept.Post) {
 	switch pool, stubs := kept.PostedRoom(owner, posts); {
 	case !pool:
 	case stubs:
-		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in and the room of their IDs, so tilism status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
+		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in and the room of their IDs, so tlmaccess status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
 	default:
-		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in, so tilism status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
+		say(p.Admin.Err, "The revocations that this device posted fill the room that it keeps them in, so tlmaccess status can't check the servers that this one is for until a policy drops the keys that signed them, whose carry packs their entries into fewer records. It is signed and posted all the same.\n")
 	}
 }
 
@@ -115,11 +115,11 @@ func postsOf(records [][]byte) []kept.Post {
 func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, service *svc.Service, s *keys.State) error {
 	recs, skipped, err := held.Unposted(paths.Owner, s.Tenant)
 	if err != nil {
-		say(p.Admin.Err, "tilism publish could not read the revocations that this device holds, so it posts none of them: %v\n", err)
+		say(p.Admin.Err, "tlmaccess publish could not read the revocations that this device holds, so it posts none of them: %v\n", err)
 		return nil
 	}
 	for _, f := range skipped {
-		say(p.Admin.Err, "tilism publish did not post the held file %s: %v\n", canon.Quote([]byte(f.File)), f.Why)
+		say(p.Admin.Err, "tlmaccess publish did not post the held file %s: %v\n", canon.Quote([]byte(f.File)), f.Why)
 	}
 	if len(recs) == 0 {
 		return nil
@@ -136,7 +136,7 @@ func (p Publisher) postUnposted(ctx context.Context, paths localstate.Paths, ser
 		}
 		verdicts, err := p.postEntries(ctx, service, s.Tenant, key.Call, paths.Owner, entries)
 		if err != nil {
-			say(p.Admin.Err, "tilism publish could not post the revocations that this device holds (%v). They stay held, and the publish goes on.\n", err)
+			say(p.Admin.Err, "tlmaccess publish could not post the revocations that this device holds (%v). They stay held, and the publish goes on.\n", err)
 			return nil
 		}
 		for i, v := range verdicts {
@@ -167,7 +167,7 @@ func (p Publisher) unpostedEntries(batch []held.Record) []*commonv1.Entry {
 	for _, r := range batch {
 		e, err := r.Entry()
 		if err != nil {
-			say(p.Admin.Err, "tilism publish did not post the held revocation %s: %v\n", r.ID, err)
+			say(p.Admin.Err, "tlmaccess publish did not post the held revocation %s: %v\n", r.ID, err)
 			continue
 		}
 		entries = append(entries, e)

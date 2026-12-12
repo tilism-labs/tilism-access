@@ -6,13 +6,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
-// Stop is a reason that `tilism approve o-…` publishes nothing for a change. Its text is a sentence to the owner and holds
+// Stop is a reason that `tlmaccess approve o-…` publishes nothing for a change. Its text is a sentence to the owner and holds
 // no field of the change, which is the service's word.
 type Stop struct {
 	ID        string
@@ -36,16 +36,16 @@ var (
 	// StopStillCovered is an access_take that would change nothing, because another routine grant of the agent for the
 	// role's account still covers a server that the change covers.
 	StopStillCovered = &Stop{ID: "still-covered", text: "another grant still gives that access, so nothing changed"}
-	// StopCAHost is a ca_server: `tilism ca host` signs the CA key and the relay key that its own install reads on the server,
+	// StopCAHost is a ca_server: `tlmaccess ca host` signs the CA key and the relay key that its own install reads on the server,
 	// and the change carries no CA key and a relay key that is only the service's word.
-	StopCAHost = &Stop{ID: "ca-host", text: "a server becomes your CA only through tilism ca host SERVER in Terminal, so nothing changed"}
+	StopCAHost = &Stop{ID: "ca-host", text: "a server becomes your CA only through tlmaccess ca host SERVER in Terminal, so nothing changed"}
 )
 
 // ErrAlready is a change that the verified head already holds, which `approve` ends at `already` with nothing signed or sent.
 var ErrAlready = errors.New("your policy already has this change, so nothing was signed")
 
 // Edit is what makes the head hold a change, and exactly 1 of its fields is set. Apply is an edit of policy.yaml, and Revoke
-// is the agent that an agent_remove takes out by `tilism agent revoke`'s own path, so that its agent record is posted before
+// is the agent that an agent_remove takes out by `tlmaccess agent revoke`'s own path, so that its agent record is posted before
 // policy.yaml changes.
 type Edit struct {
 	Apply  func(old []byte) ([]byte, error)

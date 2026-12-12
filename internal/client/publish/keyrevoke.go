@@ -15,15 +15,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // AfterRecordError is the error of a step of a revoke command that ran after its record was posted, so that the command
@@ -39,11 +39,11 @@ func AfterRecord(err error) bool {
 }
 
 // ErrMarkNotSaved is wrapped by the error of a key revoke whose record is posted and whose mark could not be saved. Nothing
-// is marked then, so a publish would still hold the key; the step that goes on is `tilism key revoke` again.
+// is marked then, so a publish would still hold the key; the step that goes on is `tlmaccess key revoke` again.
 var ErrMarkNotSaved = errors.New("the owner state could not be saved")
 
 // ErrHeadHoldsKey is wrapped by the error of a key revoke whose publish returned nil while the head still holds the key.
-// The step that goes on is `tilism publish`, because the revoke again would ask the owner again, cost a touch and post a
+// The step that goes on is `tlmaccess publish`, because the revoke again would ask the owner again, cost a touch and post a
 // second record.
 var ErrHeadHoldsKey = errors.New("the head still holds the key")
 
@@ -51,13 +51,13 @@ var ErrHeadHoldsKey = errors.New("the head still holds the key")
 // `init --recover` tells it from the other ends of a revoke, because it is the only one that the owner chose.
 var errRevokeNotConfirmed = errors.New("not confirmed, so nothing was revoked")
 
-// errAppHoldsKeys refuses the terminal's key revoke on a device whose keys the tilism app holds, before any question, touch
+// errAppHoldsKeys refuses the terminal's key revoke on a device whose keys the tlmaccess app holds, before any question, touch
 // or signature, because the app's helper refuses to sign a record that revokes an admin key.
 var errAppHoldsKeys = errors.New("This Mac's keys are in the Tilism Access app. Use Remove… on the device's row.") //nolint:staticcheck // ST1005: the message is whole sentences, which end with a full stop
 
 const readsUntilHead = "The lost device's read key keeps reading every document and posting agent records until the head holds the policy without it.\n"
 
-// RevokeKey is `tilism key revoke LABEL`: it drops the admin key called label, and its device's read key, from the policy.
+// RevokeKey is `tlmaccess key revoke LABEL`: it drops the admin key called label, and its device's read key, from the policy.
 // Every refusal, a failed review included, comes before the record is signed, posted or saved and changes nothing, and every
 // error after the post is an [AfterRecord] one. It is done only when the stored head lacks the key, else the error wraps
 // [ErrHeadHoldsKey].
@@ -69,7 +69,7 @@ func (p Publisher) RevokeKey(ctx context.Context, label string) error {
 // next, which a recovery revokes after it. A later revoke can't find those keys, because this publish moves its walk's anchor
 // past their versions.
 func (p Publisher) revokeKeyBefore(ctx context.Context, label string, next []string) error {
-	if err := p.needTerminal("key revoke shows you what it drops and asks you to confirm it", "tilism key revoke "+canon.ShellWord(label)); err != nil {
+	if err := p.needTerminal("key revoke shows you what it drops and asks you to confirm it", "tlmaccess key revoke "+canon.ShellWord(label)); err != nil {
 		return err
 	}
 	// The question here and the publish's own share 1 reader, so that the buffer of the first does not swallow the answer to
@@ -84,7 +84,7 @@ func (p Publisher) revokeKeyBefore(ctx context.Context, label string, next []str
 			return errAppHoldsKeys
 		}
 		if !s.Published || s.Head == nil {
-			return errors.New("this account has no published policy yet, so there is no admin key to revoke. Run tilism publish first")
+			return errors.New("this account has no published policy yet, so there is no admin key to revoke. Run tlmaccess publish first")
 		}
 		r, err := p.openRevocation(ctx, paths, s, "")
 		if err != nil {
@@ -109,11 +109,11 @@ func (p Publisher) revokeKeyBefore(ctx context.Context, label string, next []str
 	}
 	switch {
 	case earlier:
-		say(p.Admin.Out, "%sA policy that you signed before the key was revoked is kept and still holds the key. The next step is %s, and then tilism publish again for the policy without the key.\n", readsUntilHead, SavedPairNext)
+		say(p.Admin.Out, "%sA policy that you signed before the key was revoked is kept and still holds the key. The next step is %s, and then tlmaccess publish again for the policy without the key.\n", readsUntilHead, SavedPairNext)
 	case errors.Is(err, ErrChangeWaits):
 		say(p.Admin.Out, "%s", readsUntilHead)
 	default:
-		say(p.Admin.Out, "%sThe key stays marked and never signs again on this device, so tilism publish goes on from here.\n", readsUntilHead)
+		say(p.Admin.Out, "%sThe key stays marked and never signs again on this device, so tlmaccess publish goes on from here.\n", readsUntilHead)
 	}
 	return AfterRecordError{Err: err}
 }
@@ -137,7 +137,7 @@ func (p Publisher) doneIfHeadLacks(ctx context.Context, revoked, label string) e
 			return AfterRecordError{Err: fmt.Errorf("%w: the head is version %d, a policy that was signed before the key was revoked, so the policy without the key %s is not published", ErrHeadHoldsKey, head.Doc().Version, quoted)}
 		}
 	}
-	say(p.Admin.Out, "Published the policy without the key %s and the read key of its device. Hosts stop trusting the key when they apply it, and tilism status shows the hosts that have.\n", quoted)
+	say(p.Admin.Out, "Published the policy without the key %s and the read key of its device. Hosts stop trusting the key when they apply it, and tlmaccess status shows the hosts that have.\n", quoted)
 	return nil
 }
 
@@ -183,7 +183,7 @@ func (r revocation) revokeKey(ctx context.Context, label string, next []string) 
 		var unsent *notSent
 		if errors.As(err, &unsent) {
 			err = fmt.Errorf("the record could not be sent to the coordination service, so nothing is revoked yet and the key is not marked. "+
-				"The record stays held on this device, and the next tilism publish posts it and tilism host push sends it to your servers. "+
+				"The record stays held on this device, and the next tlmaccess publish posts it and tlmaccess host push sends it to your servers. "+
 				"Once it is posted, the held record revokes every key that you chose in the review, and answering no to one of them on the next run does not take that back. "+
 				"Run the command again once the service is back: %w", unsent.err)
 		}
@@ -409,7 +409,7 @@ func (r revocation) keyToRevoke(label string) (policydoc.AdminKey, error) {
 	left := adminsStaying(doc, *r.s, found.Key)
 	switch {
 	case found.Key == "":
-		return policydoc.AdminKey{}, fmt.Errorf("your published policy has no admin key called %s, so nothing was revoked. An agent is revoked with tilism agent revoke, and a key that waits for your next publish is in no policy yet", quoted)
+		return policydoc.AdminKey{}, fmt.Errorf("your published policy has no admin key called %s, so nothing was revoked. An agent is revoked with tlmaccess agent revoke, and a key that waits for your next publish is in no policy yet", quoted)
 	case left == 0:
 		return policydoc.AdminKey{}, fmt.Errorf("%s is the only admin key of the policy that is not being revoked, so nothing was revoked: a policy needs 1 admin key", quoted)
 	case doc.AdminThreshold > uint64(left): //nolint:gosec // G115: left is a count of at most 16 keys
@@ -602,7 +602,7 @@ func (p Publisher) publishWithout(ctx context.Context, paths localstate.Paths, c
 	}
 	remove := func(file []byte) ([]byte, error) { return fileWithout(file, chosen) }
 	words := editWords{lead: "the key is revoked", kept: "is left without the agents and break-glass keys", change: "Their removal", restored: func([]byte) string {
-		return ". The record revokes their keys, and they stay in the file until tilism agent revoke takes each agent out and you take each break-glass key out of break_glass"
+		return ". The record revokes their keys, and they stay in the file until tlmaccess agent revoke takes each agent out and you take each break-glass key out of break_glass"
 	}}
 	return p.withPolicyEdit(ctx, paths, remove, p.Publish, words)
 }

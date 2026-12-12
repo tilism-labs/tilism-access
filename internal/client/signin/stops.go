@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/console"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/console"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // None of these errors holds the document, its signature, the code, the verifier or a run ID.
@@ -22,7 +22,7 @@ var (
 	ErrSpent          = errors.New("signin: the coordination service says another change used this change's ID already, so this one was not applied. Run the command again")
 	ErrFull           = errors.New("signin: your account holds 64 sign-in methods, the most that it can, so the coordination service added none. Remove a method first")
 	ErrRefused        = errors.New("signin: the coordination service refused the change, so nothing changed")
-	ErrUnknownOutcome = errors.New("signin: the coordination service didn't answer whether the change applied. Run tilism status to see your sign-in methods, and run the command again if the change isn't there")
+	ErrUnknownOutcome = errors.New("signin: the coordination service didn't answer whether the change applied. Run tlmaccess status to see your sign-in methods, and run the command again if the change isn't there")
 )
 
 type stop struct {

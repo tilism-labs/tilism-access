@@ -12,11 +12,11 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 type command struct {
@@ -322,7 +322,7 @@ func TestNotificationsMapEachAnswerOfTheServiceToItsExit(t *testing.T) {
 }
 
 func TestNotificationsJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism notifications register --json` and `unregister --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess notifications register --json` and `unregister --json`")
 	if len(examples) != len(commands) {
 		t.Fatalf("the section holds %d json examples, want %d, the register's and the unregister's", len(examples), len(commands))
 	}
@@ -330,7 +330,7 @@ func TestNotificationsJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, false, nil)
 			if err := c.run(w); err != nil || w.out.String() != examples[i] {
-				t.Errorf("%s printed %q (%v), and the example of cmd/tilism/JSON.md is %q", c.name, w.out, err, examples[i])
+				t.Errorf("%s printed %q (%v), and the example of cmd/tlmaccess/JSON.md is %q", c.name, w.out, err, examples[i])
 			}
 		})
 	}

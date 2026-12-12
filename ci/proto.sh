@@ -11,11 +11,11 @@ mode=${1:?usage: proto.sh lint|breaking|generated|generate}
 base=${BUF_BASE:-origin/main}
 # The template is here and not in a buf.gen.yaml because a plugin entry runs any program it names, so a template that
 # lives in the tree would run tree-controlled code in `make generate`'s writable container. go_package is set in each
-# file because the Go import path has no tilism/access/ prefix, and module= drops github.com/tilism-labs/tilism-access
+# file because the Go import path has no tilism/access/ prefix, and module= drops github.com/tilism-labs/tlmaccess
 # from it, so files land under pkg/proto.
 template='{"version":"v2","plugins":[
-  {"local":"protoc-gen-go","out":".","opt":["module=github.com/tilism-labs/tilism-access"]},
-  {"local":"protoc-gen-connect-go","out":".","opt":["module=github.com/tilism-labs/tilism-access"]}]}'
+  {"local":"protoc-gen-go","out":".","opt":["module=github.com/tilism-labs/tlmaccess"]},
+  {"local":"protoc-gen-connect-go","out":".","opt":["module=github.com/tilism-labs/tlmaccess"]}]}'
 log() { printf 'proto.sh: %s\n' "$*" >&2; }
 
 # buf lint and buf breaking run every program that a buf.yaml names under plugins:, and the tree names that file. buf

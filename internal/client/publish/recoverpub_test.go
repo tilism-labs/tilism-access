@@ -11,14 +11,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func withoutThePhonesReadKey(d *policydoc.Doc) { withoutTheReadKeyOf("phone")(d) }
@@ -49,7 +49,7 @@ func sealedAs(reads []policydoc.ReadKey, seal string) []policydoc.ReadKey {
 }
 
 func (a *appRecovery) saidOnStderr() []string {
-	return slices.DeleteFunc(strings.Split(a.out.String(), "\n"), func(l string) bool { return !strings.HasPrefix(l, "tilism:") })
+	return slices.DeleteFunc(strings.Split(a.out.String(), "\n"), func(l string) bool { return !strings.HasPrefix(l, "tlmaccess:") })
 }
 
 func (a *appRecovery) recoveryCalls(t *testing.T) int {

@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/e2e/fixture"
-	"github.com/tilism-labs/tilism-access/internal/citier"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/e2e/fixture"
+	"github.com/tilism-labs/tlmaccess/internal/citier"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func krlSerials() []uint64 {

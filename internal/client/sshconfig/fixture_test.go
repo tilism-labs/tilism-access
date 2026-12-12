@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const testTenant = "0b1f4c9e-7a3d-4e52-9c86-3d2a1f0e5b74"
@@ -40,7 +40,7 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{
 		t:     t,
 		state: filepath.Join(root, "state"),
-		exe:   script(t, filepath.Join(root, "tilism"), "exit 0"),
+		exe:   script(t, filepath.Join(root, "tlmaccess"), "exit 0"),
 		hosts: map[string]policydoc.Host{},
 		pins:  hosts.Hosts{},
 		admin: []policydoc.AdminKey{{Key: edLine(t), Label: "laptop", Kind: "software"}},

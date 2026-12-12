@@ -6,18 +6,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
-// inherited are the only variables of the test process that reach tilism, so the child sees neither the developer's HOME,
+// inherited are the only variables of the test process that reach tlmaccess, so the child sees neither the developer's HOME,
 // which would put a journey's state in a real account, nor any variable that makes a program load another one.
 var inherited = []string{"PATH", "LANG"}
 
-// childTerm is the TERM of every child, whatever the test process has. tilism colours its text when TERM is not "dumb", and
+// childTerm is the TERM of every child, whatever the test process has. tlmaccess colours its text when TERM is not "dumb", and
 // a journey's patterns must see the same bytes in a developer's shell and in a CI VM.
 const childTerm = "TERM=dumb"
 
-// passable are the only variables that a journey may pass to tilism itself: SSH_ASKPASS and SSH_ASKPASS_REQUIRE for an
+// passable are the only variables that a journey may pass to tlmaccess itself: SSH_ASKPASS and SSH_ASKPASS_REQUIRE for an
 // unattended passphrase, and SSH_AUTH_SOCK for the agent that the owner's own ssh asks.
 var passable = []string{"SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "SSH_AUTH_SOCK"}
 
@@ -31,11 +31,11 @@ func fakeEnv(name string) bool {
 	return strings.HasPrefix(name, "TILISM_SIGNERTEST_")
 }
 
-// OwnerDir is the owner state directory of a tilism child whose home is home (TILISM_STATE). A journey reads the files there
+// OwnerDir is the owner state directory of a tlmaccess child whose home is home (TILISM_STATE). A journey reads the files there
 // that the owner's tool made and writes the 1 file that the owner writes, policy.yaml.
 func OwnerDir(home string) string { return filepath.Join(home, "owner") }
 
-// childEnv builds a tilism child's environment from the [inherited] variables of environ, [childTerm], a HOME and tilism's
+// childEnv builds a tlmaccess child's environment from the [inherited] variables of environ, [childTerm], a HOME and tlmaccess's
 // state directories under home, then extra. It fails closed: a variable of environ that [fakeEnv] names, an entry of extra
 // that is not KEY=value of a [passable] name, and an empty home are errors.
 func childEnv(environ []string, home string, extra []string) ([]string, error) {

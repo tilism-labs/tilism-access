@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned/rootownedtest"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned/rootownedtest"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // TestMain makes the test user stand in for root and points TMPDIR at a place rootowned accepts, since the fake changes
@@ -188,7 +188,7 @@ func TestPlanRefusals(t *testing.T) {
 	}
 }
 
-// A refusal has 1 of 3 kinds: a login refusal takes all of tilism's access from the account, an inspection refusal only
+// A refusal has 1 of 3 kinds: a login refusal takes all of tlmaccess's access from the account, an inspection refusal only
 // what the document dropped, and a grant refusal only the refused membership.
 func TestPlanTreatsARefusalByItsKind(t *testing.T) {
 	uptime := Access{Groups: []string{"www"}, Sudo: []string{"/usr/bin/uptime"}}

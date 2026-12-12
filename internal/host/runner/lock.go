@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/flock"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/flock"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 var ErrLocked = errors.New("runner: the lock is held by another process")

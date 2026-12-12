@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/tilism-labs/tilism-access/testvectors"
+	"github.com/tilism-labs/tlmaccess/testvectors"
 )
 
 const (

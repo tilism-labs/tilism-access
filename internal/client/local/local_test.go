@@ -129,7 +129,7 @@ func TestAnUnattendedRunLeadsItsOwnProcessGroup(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if got := strings.TrimSpace(out.String()); (got == strconv.Itoa(syscall.Getpgrp())) != c.sameAsT {
-			t.Errorf("%s: the child's process group is %s, and tilism's is %d, want the same group: %v", c.name, got, syscall.Getpgrp(), c.sameAsT)
+			t.Errorf("%s: the child's process group is %s, and tlmaccess's is %d, want the same group: %v", c.name, got, syscall.Getpgrp(), c.sameAsT)
 		}
 	}
 }

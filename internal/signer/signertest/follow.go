@@ -14,11 +14,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // ScratchEnv is the directory under which `follow` makes the working directory of the verifier that checks each entry's
@@ -661,7 +661,7 @@ func (s state) bases() (map[string]string, error) {
 }
 
 // Bases is the hash of the base that the helper with the state directory stateDir holds for each server, for a test of
-// what `tilism` sends it.
+// what `tlmaccess` sends it.
 func Bases(stateDir string) (map[string]string, error) {
 	b, err := state(stateDir).bases()
 	if err != nil {

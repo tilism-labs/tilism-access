@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 // removalVersion is the `v` of `key revoke --json`. A change to a key, a type or a meaning of it is the next version.
@@ -55,7 +55,7 @@ func writeRemovalDoc(w io.Writer, doc removalDoc) error {
 }
 
 // removalStop is an end that exits 1 with the document of the stop: the id of the stop, and the error whose text is the
-// `tilism:` line that stays on stderr beside the document. An error that is no removalStop is the stop `other`.
+// `tlmaccess:` line that stays on stderr beside the document. An error that is no removalStop is the stop `other`.
 type removalStop struct {
 	ID  string
 	Err error

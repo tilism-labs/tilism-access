@@ -17,13 +17,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/recoverykey"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/recoverykey"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // OfAccount reports whether s is a state of the account acct, by the tenant, the URL and the pin that name it.
@@ -54,7 +54,7 @@ func (a Admin) RetireDevice(ctx context.Context, dir string, s State, keep []ssh
 }
 
 // stateDir is a state directory read by its path alone, or, when root is set, only through root, so that nothing put at its
-// path after `tilism state remove-retired` judged it is read and nothing that it names is ended.
+// path after `tlmaccess state remove-retired` judged it is read and nothing that it names is ended.
 type stateDir struct {
 	path string
 	root *os.Root
@@ -109,7 +109,7 @@ func (a Admin) RetireKeeping(ctx context.Context, root *os.Root, dir string, s S
 	return a.retire(ctx, stateDir{path: dir, root: root}, s, keep)
 }
 
-// CheckRetiredRemovable reports nil when `tilism state remove-retired` may delete every file in dir, read only through root, and
+// CheckRetiredRemovable reports nil when `tlmaccess state remove-retired` may delete every file in dir, read only through root, and
 // returns the state that it judged. dir is removable when it holds only lock files, or when its state is of acct and neither
 // that state's device keys nor any key file in it holds a key of head. Other files with no state, or a state that can't be read,
 // keep dir.

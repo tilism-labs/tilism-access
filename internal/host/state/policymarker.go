@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
 )
 
 // policyMarkerName is the host's policy marker, which only the policy pass writes and `anchor-policy` and a tenant change

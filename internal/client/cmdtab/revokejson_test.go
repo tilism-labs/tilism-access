@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 const (
-	keyRevokeHeading = "`tilism key revoke [LABEL] --json [--keep LABEL]... [--confirm-drops HASH | --drop-carry]`"
+	keyRevokeHeading = "`tlmaccess key revoke [LABEL] --json [--keep LABEL]... [--confirm-drops HASH | --drop-carry]`"
 	someHash         = "sha256:101bfc496e2fc0dd92cb91b00b6f0a84ddc8574f28a7d379b9ae3f7bbed0ee34"
 )
 

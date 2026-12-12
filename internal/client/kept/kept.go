@@ -1,5 +1,5 @@
 // Package kept is the owner device's kept set of 1 tenant: every record that a list pass showed this device or that it posted,
-// so that a coordinator that withholds from a host a record the owner has seen shows in `tilism status`. Nothing here verifies
+// so that a coordinator that withholds from a host a record the owner has seen shows in `tlmaccess status`. Nothing here verifies
 // a signature: Keys holds the keys whose signatures the caller verified.
 package kept
 
@@ -18,11 +18,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 // MaxServers is the most servers of a head, the bound of a policy document's hosts.

@@ -14,15 +14,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 func TestEveryStopOfTheRemovalHasItsID(t *testing.T) {
@@ -312,7 +312,7 @@ func TestARemovalGoesOnFromItsPhase(t *testing.T) {
 			step: resend,
 			check: func(t *testing.T, w *keyWorld, r stepped) {
 				told := w.told()
-				if s := w.state(t); r.err != nil || s.Removal != nil || r.end.Restore == nil || len(r.end.Restore) != 0 || len(told) != 1 || !containsSub(told, "tilism status --json reads it again") {
+				if s := w.state(t); r.err != nil || s.Removal != nil || r.end.Restore == nil || len(r.end.Restore) != 0 || len(told) != 1 || !containsSub(told, "tlmaccess status --json reads it again") {
 					t.Errorf("Resend = %v with the removal %+v and restore %+v, and the owner was told %q, want the removal finished, restore [] and 1 line that says so",
 						r.err, s.Removal, r.end.Restore, told)
 				}

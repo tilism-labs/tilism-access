@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
 )
 
 // A step that only takes access away still changes what the live render's scan read, so retryRoles marks the applied

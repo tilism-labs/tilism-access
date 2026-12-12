@@ -8,15 +8,15 @@ import (
 	"flag"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/hostspool"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 type Pipeline interface {
@@ -213,7 +213,7 @@ func (h *host) pipelineRun(ctx context.Context, t apply.Trigger, asked bool, bod
 }
 
 // reportRun writes the applied report when asked or when it is due. A rolled-back host writes none, since one that
-// named the applied document would say that tilism's access is in force. Every run reads the login log first all the
+// named the applied document would say that tlmaccess's access is in force. Every run reads the login log first all the
 // same, so that a rolled-back host's logins are still reported and every report follows a read.
 func (h *host) reportRun(ctx context.Context, rep apply.Report, asked bool) error {
 	now := h.e.Clock()

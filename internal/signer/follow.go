@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 var (
@@ -22,7 +22,7 @@ var (
 	// ErrOffChain is a helper whose baseline or anchor is not on the chain that this device follows, or that refused a
 	// document this device verified and sent as a fork. A fork at the version the helper's answer named, when 2 or above,
 	// comes in a [HeldError], since the helper's `forget-first-publish` may clear it. Otherwise the key is removed with
-	// `tilism key revoke` and the device invited again.
+	// `tlmaccess key revoke` and the device invited again.
 	ErrOffChain = errors.New("signer: the helper's baseline is not on your account's chain")
 	// ErrRecoveryNotOnChain is a helper whose baseline is an unmatched recovery publish that the chain does not hold. It
 	// wraps neither [ErrFollowRefused] nor [ErrOffChain], so no caller retries it as a plain refusal or treats it as final.
@@ -100,7 +100,7 @@ func (r FollowRequest) Stdin() []byte {
 }
 
 // check holds r to the caps of 1 request, which [FollowChain] splits a walk by, so that a helper never answers
-// `bad follow framing` to a request that tilism should not have sent.
+// `bad follow framing` to a request that tlmaccess should not have sent.
 func (r FollowRequest) check() error {
 	if len(r.Policies) > MaxFollowPolicies || len(r.Grants) > MaxFollowGrants {
 		return fmt.Errorf("%w: a follow request of %d policies and %d grants documents, and a helper takes %d and %d", ErrShape, len(r.Policies), len(r.Grants), MaxFollowPolicies, MaxFollowGrants)

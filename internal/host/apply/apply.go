@@ -16,23 +16,23 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/hostspool"
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/revert"
-	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
-	"github.com/tilism-labs/tilism-access/internal/host/sessions"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/host/verify"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/hostspool"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/revert"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootreach"
+	"github.com/tilism-labs/tlmaccess/internal/host/sessions"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/host/verify"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 var (
@@ -177,7 +177,7 @@ type Report struct {
 	// Kept is how many records the inbox step wrote to the host's state, which changes the digest that a sync proof must
 	// hold. Pulled's tally is no stand-in, since it counts a record that was kept and not rendered as failed.
 	Kept int
-	// RollBackPending is that the host is rolled back and sshd may still serve tilism's drop-in, and RolledBack that the
+	// RollBackPending is that the host is rolled back and sshd may still serve tlmaccess's drop-in, and RolledBack that the
 	// run found the rollback done. A run that failed before it could tell has neither.
 	RollBackPending, RolledBack bool
 	// Signings are the signer step's lines for the host's log, 1 for each request that it signed or refused. None holds

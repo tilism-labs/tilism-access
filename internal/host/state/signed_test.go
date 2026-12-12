@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/host/signedjournal"
+	"github.com/tilism-labs/tlmaccess/internal/host/signedjournal"
 )
 
 func TestTheSignedJournalReadsBackAsItWasWritten(t *testing.T) {

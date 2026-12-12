@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -148,7 +148,7 @@ func TestHostRemove(t *testing.T) {
 	}{
 		{name: "a reachable host is rolled back, published without, and its record dropped", delegate: true, rollbacks: 1, outcome: outcomeRemoved,
 			reply:   enroltest.Reply{Text: rolledBackAnswer, Stderr: hostanswer.DangerNote + hostanswer.RolledBackDanger + "\n"},
-			wantOut: []string{"web1 confirmed its rollback", "web1 is out of the policy, and serves its own sshd configuration", "sudo sh uninstall.sh", "Its last host certificate lapses at", "Tilism Access can't add web1 again yet", "Run tilism login to rewrite your ssh config without web1"},
+			wantOut: []string{"web1 confirmed its rollback", "web1 is out of the policy, and serves its own sshd configuration", "sudo sh uninstall.sh", "Its last host certificate lapses at", "Tilism Access can't add web1 again yet", "Run tlmaccess login to rewrite your ssh config without web1"},
 			notOut:  []string{"web1 said"}},
 		{name: "a confirmed rollback beside a danger note shows the note and publishes", rollbacks: 1, outcome: outcomeRemoved,
 			reply:   enroltest.Reply{Text: rolledBackAnswer, Stderr: "Welcome to web1\n" + hostanswer.DangerNote + "the drop-ins may still be there\n"},
@@ -197,7 +197,7 @@ func TestHostRemove(t *testing.T) {
 				*force = true
 			}},
 		{name: "a rollback that is pending publishes nothing", reply: enroltest.Reply{Text: pendingAnswer, Status: 1}, wantErr: enrol.ErrRollbackPending, rollbacks: 1, outcome: outcomeUntouched,
-			failText: "tilism local status on web1"},
+			failText: "tlmaccess local status on web1"},
 		{name: "a host whose sudo needs a password publishes nothing", reply: enroltest.Reply{Stderr: "sudo: a password is required\n", Status: 1}, wantErr: enrol.ErrNotRolledBack, rollbacks: 1,
 			outcome: outcomeUntouched, failText: `"sudo: a password is required"`},
 		{name: "a record with another key than the host presents, which ssh refuses before any command", wantErr: enrol.ErrNotRolledBack, outcome: outcomeUntouched, failText: "host remove web1 --force",
@@ -208,10 +208,10 @@ func TestHostRemove(t *testing.T) {
 				store["web1"] = record
 				a.saveStore(t, store)
 			}},
-		{name: "a policy.yaml that lacks web1, published by tilism publish, which drops a host that did not confirm", wantErr: ErrDropsHost, outcome: outcomeUntouched, failText: "tilism host remove web1",
+		{name: "a policy.yaml that lacks web1, published by tlmaccess publish, which drops a host that did not confirm", wantErr: ErrDropsHost, outcome: outcomeUntouched, failText: "tlmaccess host remove web1",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) { a.writePolicy(t, "hosts: {}\n") },
 			run:     func(t *testing.T, a *addWorld) error { return a.publisher().Publish(t.Context()) }},
-		{name: "the same file through the publish of agent revoke", wantErr: ErrDropsHost, outcome: outcomeUntouched, failText: "tilism host remove web1",
+		{name: "the same file through the publish of agent revoke", wantErr: ErrDropsHost, outcome: outcomeUntouched, failText: "tlmaccess host remove web1",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
 				a.writePolicy(t, "hosts: {}\nroles:\n  deploy: {account: deploy}\nagents:\n  bot: {key: "+keyLineOf(t)+"}\n")
 			},
@@ -238,15 +238,15 @@ func TestHostRemove(t *testing.T) {
 			}},
 		{name: "the CA's server whose CA still runs, which is refused before its rollback and names the command that takes the CA off", caChecks: 1,
 			outcome: outcomeUntouched, failText: "web1 runs your routine CA", prepare: caServer(enroltest.Reply{})},
-		{name: "the same server with --force, which is refused alike", caChecks: 1, outcome: outcomeUntouched, failText: "Run tilism ca uninstall web1 first",
+		{name: "the same server with --force, which is refused alike", caChecks: 1, outcome: outcomeUntouched, failText: "Run tlmaccess ca uninstall web1 first",
 			prepare: caServer(enroltest.Reply{}, withForce)},
 		{name: "the CA's server that answers no CA, which is rolled back and removed with the CA host while the routine CA stays", caChecks: 1, rollbacks: 1,
 			outcome: outcomeRemoved, caDropped: true, prepare: caServer(enroltest.Reply{Status: 3}),
-			wantOut: []string{"web1 answered that it runs no routine CA", "until tilism ca host on another server moves the CA"}},
+			wantOut: []string{"web1 answered that it runs no routine CA", "until tlmaccess ca host on another server moves the CA"}},
 		{name: "the CA's server whose check fails on the server, which is refused", caChecks: 1, outcome: outcomeUntouched, failText: "whether the CA still runs there could not be read",
 			prepare: caServer(enroltest.Reply{Status: 1, Stderr: "the server says so\n"})},
 		{name: "a forced removal of the CA's server with no record of it, whose check can't reach it, which is refused", outcome: outcomeUntouched,
-			failText: "Run tilism ca host on another server first", notFail: []string{"again once"},
+			failText: "Run tlmaccess ca host on another server first", notFail: []string{"again once"},
 			prepare: caServer(enroltest.Reply{Status: 3}, withForce, func(t *testing.T, a *addWorld, _ *bool) {
 				store := a.hostStore(t)
 				delete(store, "web1")
@@ -254,7 +254,7 @@ func TestHostRemove(t *testing.T) {
 			})},
 		{name: "the CA's server whose record is marked rolled back, which runs no check and is removed", outcome: outcomeRemoved, caDropped: true,
 			prepare: caServer(enroltest.Reply{}, func(t *testing.T, a *addWorld, _ *bool) { a.markRolledBack(t) })},
-		{name: "the CA's server whose removal pair could not be sent, which tilism publish sends without the CA host", caChecks: 1, rollbacks: 1,
+		{name: "the CA's server whose removal pair could not be sent, which tlmaccess publish sends without the CA host", caChecks: 1, rollbacks: 1,
 			outcome: outcomeRemoved, caDropped: true, wantOut: []string{"Your policy names no server for your routine CA"},
 			prepare: caServer(enroltest.Reply{Status: 3}, func(_ *testing.T, a *addWorld, _ *bool) { a.co.downPublish.Store(true) }),
 			run: func(t *testing.T, a *addWorld) error {
@@ -273,7 +273,7 @@ func TestHostRemove(t *testing.T) {
 				delete(store, "web1")
 				a.saveStore(t, store)
 			}},
-		// The document that a `tilism status` kept for a host with no record would otherwise stand as the floor of a host added
+		// The document that a `tlmaccess status` kept for a host with no record would otherwise stand as the floor of a host added
 		// again under the same name.
 		{name: "a forced removal on a device with no record of web1 that keeps its key document drops the document too", outcome: outcomeRemoved,
 			prepare: func(t *testing.T, a *addWorld, force *bool) {
@@ -293,7 +293,7 @@ func TestHostRemove(t *testing.T) {
 		{name: "a publish that keeps a change that waits for another admin key, which keeps the record", wantErr: ErrChangeWaits, rollbacks: 1, outcome: outcomeKept, marked: true, prepare: waits,
 			failText: "The record of web1 stays on this device"},
 		{name: "another command's lock met when the rollback is recorded is a look and never a busy lock, since 75 says that nothing was done", look: true, rollbacks: 1,
-			outcome: outcomeUntouched, failText: "recording that met another tilism command's lock. Run it again when that command ends: tilism host remove web1 --force",
+			outcome: outcomeUntouched, failText: "recording that met another tlmaccess command's lock. Run it again when that command ends: tlmaccess host remove web1 --force",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
 				a.host.OnCommand(func(command string) {
 					if !strings.Contains(command, rollbackMarker) {
@@ -312,7 +312,7 @@ func TestHostRemove(t *testing.T) {
 				})
 			}},
 		{name: "another command's lock met by the publish of a rerun that finds the record marked is a look", look: true, outcome: outcomeUntouched,
-			failText: "the publish that follows met another tilism command's lock. Run it again when that command ends: tilism host remove web1.",
+			failText: "the publish that follows met another tlmaccess command's lock. Run it again when that command ends: tlmaccess host remove web1.",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
 				a.markRolledBack(t)
 				holdModeLock(t, a)
@@ -327,7 +327,7 @@ func TestHostRemove(t *testing.T) {
 				*force = true
 			}},
 		{name: "another command's lock met when the record is dropped is a look, which keeps the record", look: true,
-			outcome: outcomeUntouched, failText: "dropping the record met another tilism command's lock. Run it again when that command ends: tilism host remove web1.",
+			outcome: outcomeUntouched, failText: "dropping the record met another tlmaccess command's lock. Run it again when that command ends: tlmaccess host remove web1.",
 			prepare: func(t *testing.T, a *addWorld, _ *bool) {
 				a.saveStore(t, removeOnce(t, a))
 				holdModeLock(t, a)

@@ -3,7 +3,7 @@ package console
 import (
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 // Pins keeps the origin of the last console that the device signed a browser in to, and Pinned is "" when there is none.

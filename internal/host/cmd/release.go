@@ -10,13 +10,13 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/release"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/release"
 )
 
 // errNoState is a verify-release on a host that was never installed. The verb looks for state first because
 // Env.Verifier would make state/ for its scratch directory.
-var errNoState = errors.New("this server has no Tilism Access state, so there is nothing to upgrade; a first install is checked by tilism host add before upload")
+var errNoState = errors.New("this server has no Tilism Access state, so there is nothing to upgrade; a first install is checked by tlmaccess host add before upload")
 
 type verified struct {
 	Files  []string `bundle:"files"`

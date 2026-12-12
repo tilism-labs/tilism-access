@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/recoverykey/internal/seam"
+	"github.com/tilism-labs/tlmaccess/internal/client/recoverykey/internal/seam"
 )
 
 var (

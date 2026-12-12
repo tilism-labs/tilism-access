@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -35,14 +35,14 @@ func notStaged(change string) error {
 }
 
 // ErrNoHeadToRenew is a renewal in the app form before the account's first publish, when there is no head to sign again. The
-// terminal's `tilism publish --republish` makes the first policy there.
+// terminal's `tlmaccess publish --republish` makes the first policy there.
 var ErrNoHeadToRenew = errors.New("no policy is published yet, so there is no head to renew and nothing was signed")
 
 var errOtherChanges = errors.New("publish: other changes are staged beside the named one")
 
 var errMoveRun = errors.New("a staged move of this device's key is published by publish --json's own move run, which this build does not have yet, so nothing was signed")
 
-// AppResult is what [Publisher.PublishApp] found, which `tilism publish --json` prints as its document. Policy is nil when the
+// AppResult is what [Publisher.PublishApp] found, which `tlmaccess publish --json` prints as its document. Policy is nil when the
 // run published none, and PostedTo and Refused are in the policy's order, each server once, and never nil.
 type AppResult struct {
 	Changes  []keys.StagedChange
@@ -212,7 +212,7 @@ func removalChanges(staged []keys.StagedChange, head, pair policydoc.Doc) ([]key
 	return slices.Concat(staged, carried), carried, nil
 }
 
-// PublishApp is `tilism publish --json [--change ID | --republish]`: it publishes exactly the staged changes that [choose] names,
+// PublishApp is `tlmaccess publish --json [--change ID | --republish]`: it publishes exactly the staged changes that [choose] names,
 // or with p.Republish renews the head, behind the helper's 1 approval, and never asks a question. A pair that an earlier run kept
 // is sent first, before anything is classified or chosen, and nothing new is signed. Otherwise nothing is signed before [choose]
 // has returned, and a key that shows the owner nothing refuses at the gate.
@@ -376,7 +376,7 @@ func (p Publisher) leftAfterKept(paths localstate.Paths, service *svc.Service, s
 			left, err = p.stagedOn(ctx, paths, service, s, pl.read, head, before(ctx))
 		}
 		if err != nil {
-			say(p.Admin.Err, "tilism: the changes that are still staged could not be looked up after the publish, so only those that were staged before it are listed: %v\n", err)
+			say(p.Admin.Err, "tlmaccess: the changes that are still staged could not be looked up after the publish, so only those that were staged before it are listed: %v\n", err)
 			return before(ctx)
 		}
 		return left
@@ -395,10 +395,10 @@ func (p Publisher) sendApp(ctx context.Context, paths localstate.Paths, service 
 		return AppResult{}, err
 	}
 	if _, err := p.sendGrants(ctx, service, paths, s, doc, pub, pl.call); err != nil {
-		say(p.Admin.Err, "tilism: %v\n", err)
+		say(p.Admin.Err, "tlmaccess: %v\n", err)
 	}
 	// The app's copy has no terminal, so the review signs only what the change approved, through the helper's own prompt, and
-	// leaves every other record for `tilism key review --json`.
+	// leaves every other record for `tlmaccess key review --json`.
 	p.retireDropped(ctx, paths, s, pub.approved)
 	return p.published(s, doc, left(ctx), pick), nil
 }
@@ -427,7 +427,7 @@ func (p Publisher) stagedOn(ctx context.Context, paths localstate.Paths, service
 		}
 	}
 	if err != nil {
-		say(p.Admin.Err, "tilism: policy.yaml could not be compiled over the new head, so its edit is listed as the run found it before: %v\n", err)
+		say(p.Admin.Err, "tlmaccess: policy.yaml could not be compiled over the new head, so its edit is listed as the run found it before: %v\n", err)
 	}
 	if edit {
 		staged = append(staged, policyEdit)

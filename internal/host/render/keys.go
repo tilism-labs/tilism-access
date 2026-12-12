@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // maxExpiry is 9999-12-30T23:59:59Z, a day short of the last 4-digit year, so that expiry-time has 4 digits of year in
@@ -246,7 +246,7 @@ func (r *renderer) routineLines(name string, b *strings.Builder) error {
 }
 
 // routineAllowed is the 1 gate of every routine line, so that a principal and a line under it can never differ. Only
-// accounts that tilism created get routine lines, and a vendor-held CA on an account that reaches root is a no with a
+// accounts that tlmaccess created get routine lines, and a vendor-held CA on an account that reaches root is a no with a
 // danger line, never a failed render, because a revocation must still reach sshd.
 func (r *renderer) routineAllowed(name string, line bool, what string) bool {
 	if r.expired || r.in.SyncDropped {
@@ -263,7 +263,7 @@ func (r *renderer) routineAllowed(name string, line bool, what string) bool {
 }
 
 // boundedLines trust a CA for 1 principal with options that hold even if the CA is compromised. A delegation's line on
-// an account that reaches root, and any line on an account that tilism did not create, has to force a command, so that
+// an account that reaches root, and any line on an account that tlmaccess did not create, has to force a command, so that
 // 1 stolen key cannot open a root shell. Such a line is left out and listed, and never refuses the render, because a
 // revocation must still reach sshd.
 func (r *renderer) boundedLines(name string, b *strings.Builder) error {

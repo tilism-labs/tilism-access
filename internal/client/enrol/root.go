@@ -1,6 +1,6 @@
 package enrol
 
-import "github.com/tilism-labs/tilism-access/packaging"
+import "github.com/tilism-labs/tlmaccess/packaging"
 
 // What the owner's device runs as root on a host is 1 `sudo -n /bin/sh -c '...'` that first sets [rootPath] and names
 // programs by directory, never letting a PATH find one: Debian's secure_path starts at /usr/local/sbin, which group staff

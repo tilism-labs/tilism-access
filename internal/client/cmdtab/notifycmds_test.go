@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/notify"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/notify"
 )
 
 func TestNotificationsRegisterRefusesAFlagThatIsNotInItsSpellingAndNeverShowsTheToken(t *testing.T) {

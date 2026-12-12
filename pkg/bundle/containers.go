@@ -1,6 +1,6 @@
 package bundle
 
-import "github.com/tilism-labs/tilism-access/internal/canon"
+import "github.com/tilism-labs/tlmaccess/internal/canon"
 
 // List is a read-only array of a document. A [Parsed] hands out Lists where a Go slice would let a caller write through a
 // copy to the object that was verified.

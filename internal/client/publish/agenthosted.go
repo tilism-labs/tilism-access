@@ -5,17 +5,17 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-const hostCAAdvice = "tilism ca host SERVER makes a server of yours the routine CA"
+const hostCAAdvice = "tlmaccess ca host SERVER makes a server of yours the routine CA"
 
 type hostedDefault struct {
 	call     coordinator.Signer
@@ -23,7 +23,7 @@ type hostedDefault struct {
 }
 
 // hostedDefaultFor is nil when p does not give the hosted CA by default or head names a routine CA already, because a head
-// with a CA is moved by `tilism ca managed` and `tilism ca host` and by nothing else.
+// with a CA is moved by `tlmaccess ca managed` and `tlmaccess ca host` and by nothing else.
 func (p Publisher) hostedDefaultFor(head policydoc.Doc, call coordinator.Signer, v sigdoc.Verifier) *hostedDefault {
 	if !p.hostedByDefault || head.RoutineCA != "" {
 		return nil

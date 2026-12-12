@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // recordLimits hold a record of every pair that a grants document of the largest size can ask for, and no more.
@@ -56,7 +56,7 @@ func (r *Record) Ran(s Step) bool {
 }
 
 // Forget takes the accounts that the host lacks out of Created, so that an account of the same name that someone else
-// makes later is not taken for tilism's. It says whether r changed.
+// makes later is not taken for tlmaccess's. It says whether r changed.
 func (r *Record) Forget(lost []string) bool {
 	kept := slices.DeleteFunc(slices.Clone(r.Created), func(a string) bool { return slices.Contains(lost, a) })
 	if len(kept) == len(r.Created) {

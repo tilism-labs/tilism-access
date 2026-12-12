@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 func TestCallSignerSignsWithTheAdminKeyThatSignsForThisDevice(t *testing.T) {

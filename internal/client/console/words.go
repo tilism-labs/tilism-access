@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
-// Words is the [Prompter] of the terminal's `tilism console [--path PATH]`: it asks the questions in sentences on out, which
+// Words is the [Prompter] of the terminal's `tlmaccess console [--path PATH]`: it asks the questions in sentences on out, which
 // is stderr, takes each answer as 1 typed line, and never shows the device's own code.
 type Words struct {
 	answers *Answers

@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 func adminLine(t *testing.T) string {

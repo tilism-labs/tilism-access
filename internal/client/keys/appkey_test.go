@@ -15,20 +15,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
 )
 
-const appKeyHeading = "`tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
+const appKeyHeading = "`tlmaccess init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --recovery-pub FILE --recovery-pub FILE --json`"
 
 func appKeyExamples(t *testing.T) (replacement, keyStep string) {
 	t.Helper()
 	examples := jsondoctest.Examples(t, appKeyHeading)
 	if len(examples) != 2 {
-		t.Fatalf("the init owner section of cmd/tilism/JSON.md holds %d json examples, want 2", len(examples))
+		t.Fatalf("the init owner section of cmd/tlmaccess/JSON.md holds %d json examples, want 2", len(examples))
 	}
 	return examples[0], examples[1]
 }
@@ -187,7 +187,7 @@ func TestInitOwnerWithTheAppsKeyRefusals(t *testing.T) {
 				pubs := w.appRecoveryPubs(t, "app", appRecoveryPrefix)
 				return [2]string{pubs[0], strings.TrimSuffix(pubs[1], ".pub")}
 			})},
-		{name: "a recovery key file that the reader refuses", label: "mac", text: "is not one that tilism init --recover reads",
+		{name: "a recovery key file that the reader refuses", label: "mac", text: "is not one that tlmaccess init --recover reads",
 			run: withRecoveryPubs(func(t *testing.T, w *world) [2]string {
 				pubs := w.appRecoveryPubs(t, "app", appRecoveryPrefix)
 				block, err := ssh.MarshalPrivateKey(appRecoveryKey(recoveryLabels[1]), "")
@@ -291,7 +291,7 @@ func TestInitOwnerWithTheAppsKeyMatchesJSONMd(t *testing.T) {
 			t.Fatalf("%s = %v, want the setup to wait for the account token", run, err)
 		}
 		if got := w.out.String(); got != keyStepDoc {
-			t.Errorf("%s printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", run, got, keyStepDoc)
+			t.Errorf("%s printed\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", run, got, keyStepDoc)
 		}
 		if strings.Contains(w.out.String(), "PRIVATE KEY") || strings.Contains(w.prompt.String(), "PRIVATE KEY") {
 			t.Errorf("%s printed a private key", run)

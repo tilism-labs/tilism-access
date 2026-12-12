@@ -13,12 +13,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/recovery"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/recovery"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // RecoverySigning is 1 policy that a recovery key of the head that the run follows signs on this device. In the app's form
@@ -58,7 +58,7 @@ func (s ConfirmMoveStop) Error() string { return s.Err.Error() }
 
 func (s ConfirmMoveStop) Unwrap() error { return s.Err }
 
-// SignByRecoveryKey is the 1 way that a recovery key signs on a device outside `tilism init --recover`. Because a signature
+// SignByRecoveryKey is the 1 way that a recovery key signs on a device outside `tlmaccess init --recover`. Because a signature
 // makes the policy the base of later recoveries, the owner is first shown each key that a recovery today would not keep, and
 // the key signs only on a yes or, in the app's form, on a ConfirmMove that is still the policy's hash.
 func (p Publisher) SignByRecoveryKey(ctx context.Context, paths localstate.Paths, s keys.State, head *policydoc.Parsed, r RecoverySigning) (RecoverySignature, error) {

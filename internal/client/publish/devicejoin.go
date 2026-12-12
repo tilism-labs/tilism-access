@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 // Refusals of the device-token form's steps 2 and 3. None repeats a byte of the token, of FILE or of what the helper
@@ -21,14 +21,14 @@ var (
 	errOtherDeviceInvite = errors.New("this device has joined the owner's account already through another device invite, so this token is not needed and was not used")
 	errJoinWaits         = errors.New("this device's join of another device invite has not ended, and a second token never cuts across a join that waits, so this token was not used. Run the join of that invite again until it ends, or cancel that invite on the inviting device and run it once more")
 	errSignerFork        = errors.New("this device's last join ended off the owner's chain at a version that its signer refused as a fork, so this token was not used")
-	errPublishedOwner    = errors.New("this device is already an owner device with a published policy, and a device token joins a new one, so nothing was written. Use another state directory (tilism --state DIR) to join with this token")
-	errNewAccountOwner   = errors.New("this device is setting up a new account as its owner, and a device token joins an account that exists, so nothing was written. Use another state directory (tilism --state DIR) to join with this token")
+	errPublishedOwner    = errors.New("this device is already an owner device with a published policy, and a device token joins a new one, so nothing was written. Use another state directory (tlmaccess --state DIR) to join with this token")
+	errNewAccountOwner   = errors.New("this device is setting up a new account as its owner, and a device token joins an account that exists, so nothing was written. Use another state directory (tlmaccess --state DIR) to join with this token")
 	errAnchorOfAnother   = errors.New("the signer holds the anchor of another join than this one, so nothing was joined. Run the join again from its start on this device")
 	errSignerFollows     = errors.New("the signer already follows a policy, and the key of a new device follows none, so nothing was joined. Use a signer that has not followed a chain")
 	errReadTokenOther    = errors.New("the signer read another device token than the one in the token file, so nothing was joined. Give the app the token that the inviting device shows")
 )
 
-const joinConfirmAgain = "Show the owner the account of the token in the token file, and run tilism init --device-token-file again with the account that the owner confirms"
+const joinConfirmAgain = "Show the owner the account of the token in the token file, and run tlmaccess init --device-token-file again with the account that the owner confirms"
 
 // JoinDevice runs the new device's side of a device invite. It prints the document of a join that is done again, and
 // otherwise ends at exit 0 with the document of `joined` or at exit 3 with the document of a join that waits or has ended.
@@ -126,7 +126,7 @@ func (p Publisher) startDeviceJoin(ctx context.Context, in machine.SetupInput) (
 
 func (p Publisher) jsonShow(doc deviceJoinDoc, refusal error) error {
 	if refusal != nil {
-		say(p.Admin.Err, "tilism: %v\n", refusal)
+		say(p.Admin.Err, "tlmaccess: %v\n", refusal)
 	}
 	return writeDeviceJoinDoc(p.Admin.Out, doc)
 }

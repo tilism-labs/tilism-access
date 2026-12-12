@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/client/scan/scantest"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/client/scan/scantest"
 )
 
 func TestRunExitReturnsTheStatusOfACommandAndFailsOnlyWhenSSHDid(t *testing.T) {

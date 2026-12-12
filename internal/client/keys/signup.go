@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 // maxSignIns is how many sign-ins 1 run of the sign-up starts at most, so that a coordination service that keeps losing its
@@ -25,15 +25,15 @@ const maxSignIns = 3
 const codeLife = 60 * time.Second
 
 var (
-	errSignUpNoTerminal    = errors.New("tilism init owner --service signs up in your browser and asks you to confirm the service, which needs a terminal. Run it in one")
+	errSignUpNoTerminal    = errors.New("tlmaccess init owner --service signs up in your browser and asks you to confirm the service, which needs a terminal. Run it in one")
 	errSignUpNotConfirmed  = errors.New("not confirmed, so nothing was made. Copy the line again from your Console's sign-up page")
-	errSignUpDeclined      = errors.New("you didn't sign in again, so no account was recorded. Run tilism init owner again with the same flags, and it uses the same keys")
-	errSignUpTries         = fmt.Errorf("%d sign-ins didn't make your account, so Tilism Access stopped. Run tilism init owner again with the same flags later, and it uses the same keys", maxSignIns)
-	errSignUpTwoBrowsers   = errors.New("2 browsers sent a sign-in code for this sign-up, so it ended and no account was recorded. Run tilism init owner again with the same flags, and it uses the same keys")
+	errSignUpDeclined      = errors.New("you didn't sign in again, so no account was recorded. Run tlmaccess init owner again with the same flags, and it uses the same keys")
+	errSignUpTries         = fmt.Errorf("%d sign-ins didn't make your account, so Tilism Access stopped. Run tlmaccess init owner again with the same flags later, and it uses the same keys", maxSignIns)
+	errSignUpTwoBrowsers   = errors.New("2 browsers sent a sign-in code for this sign-up, so it ended and no account was recorded. Run tlmaccess init owner again with the same flags, and it uses the same keys")
 	errSignUpLimited       = errors.New("your coordination service is limiting sign-ups from your network right now, so no account was recorded. Try again later")
 	errSignUpUnavailable   = errors.New("your coordination service can't make accounts right now, so no account was recorded. Try again later")
 	errSignUpAnchorRefused = errors.New("your coordination service refused this device's keys, which is a bug of Tilism Access, so no account was recorded. Please report it")
-	errSignUpNoNet         = errors.New("this build of Tilism Access can't sign up in the browser. Ask your operator for an account token, and run tilism init owner --token-file FILE")
+	errSignUpNoNet         = errors.New("this build of Tilism Access can't sign up in the browser. Ask your operator for an account token, and run tlmaccess init owner --token-file FILE")
 	errSignUpBadAnswer     = errors.New("your coordination service's answer names no account that Tilism Access can record, so nothing was recorded")
 	// errSignUpAnswerLost is a SignUp that got no answer, or one that this device could not read and record, so the
 	// coordination service may have made the account.
@@ -162,7 +162,7 @@ func (e existingAccount) Error() string {
 	return fmt.Sprintf("the account that you signed in with already holds a Tilism Access account, made %s. "+
 		"If you didn't make that account, your sign-in with that account is compromised, so secure it with its provider and sign up with another. "+
 		"If you made it and still have one of its devices, add this device from that one. "+
-		"If you made it and have lost every device, recover it with tilism init --recover and your recovery key's file", e.created.Local().Format("2 January 2006 at 15:04 MST"))
+		"If you made it and have lost every device, recover it with tlmaccess init --recover and your recovery key's file", e.created.Local().Format("2 January 2006 at 15:04 MST"))
 }
 
 func (existingAccount) Is(target error) bool { return target == errSignUpExisting }
@@ -225,7 +225,7 @@ func (a Admin) signUp(ctx context.Context, in machine.SetupInput, input *bufio.R
 		o := a.signIn(ctx, in, s, anchor, service)
 		switch o.end {
 		case signUpRecord:
-			a.say(a.Out, "Your Tilism Access account is made, and this device is its owner. Next, run tilism publish to publish its first policy.\n")
+			a.say(a.Out, "Your Tilism Access account is made, and this device is its owner. Next, run tlmaccess publish to publish its first policy.\n")
 			return nil
 		case signUpOperator:
 			return a.operatorMakesAccounts(in.Paths.Owner)

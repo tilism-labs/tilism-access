@@ -10,16 +10,16 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-// ImportChange is `tilism change import FILE`: under the owner lock it keeps the change that another device exported in FILE
+// ImportChange is `tlmaccess change import FILE`: under the owner lock it keeps the change that another device exported in FILE
 // once [changes.Verify] holds every signature to a distinct admin key of the head that this device follows. Nothing is signed
-// or sent; the change waits for `tilism approve`.
+// or sent; the change waits for `tlmaccess approve`.
 func (p Publisher) ImportChange(ctx context.Context, file string) error {
 	return p.Admin.LockedState(func(paths localstate.Paths, s *keys.State) error {
 		store := filepath.Join(paths.Owner, localstate.PendingPublishFile)
@@ -30,7 +30,7 @@ func (p Publisher) ImportChange(ctx context.Context, file string) error {
 		case err != nil:
 			return err
 		case !later:
-			return errors.New("this account has no published policy yet, so a change has no head to follow. Run tilism publish first")
+			return errors.New("this account has no published policy yet, so a change has no head to follow. Run tlmaccess publish first")
 		}
 		service, err := s.Service()
 		if err != nil {
@@ -51,7 +51,7 @@ func (p Publisher) ImportChange(ctx context.Context, file string) error {
 		// A debt of a revocation ([changes.Change.Revoke]) is paid only by the device that approved the owner change, so a
 		// change that owes one is never kept here, where nothing would post it first.
 		if imported.Revoke != "" {
-			return fmt.Errorf("nothing was kept, because the change owes the revocation of the agent %s. Run tilism approve %s on the device that approved it, which posts the revocation and sends the change",
+			return fmt.Errorf("nothing was kept, because the change owes the revocation of the agent %s. Run tlmaccess approve %s on the device that approved it, which posts the revocation and sends the change",
 				canon.Quote([]byte(imported.Revoke)), imported.OwnerChange)
 		}
 		verified, err := changes.Verify(ctx, v, head, imported, p.Admin.Now())
@@ -87,7 +87,7 @@ func refuseWhileHeld(ctx context.Context, paths localstate.Paths, store string) 
 	if err != nil {
 		return fmt.Errorf("this device holds a change that can't be read, so nothing was imported: %w", err)
 	}
-	return fmt.Errorf("this device holds change %s already, and holds 1 at a time, so nothing was imported. Run tilism change cancel %s to drop it", kept.ID(), kept.ID())
+	return fmt.Errorf("this device holds change %s already, and holds 1 at a time, so nothing was imported. Run tlmaccess change cancel %s to drop it", kept.ID(), kept.ID())
 }
 
 // readImport reads the change in file, which must be a regular file on the handle that is read, within the cap of a change file.
@@ -119,6 +119,6 @@ func (p Publisher) saysImported(id string, head policydoc.Doc, v changes.Verifie
 	default:
 		say(p.Admin.Out, "It has every signature that it needs.\n")
 	}
-	say(p.Admin.Out, "Nothing was signed or sent. It waits for tilism approve %s, which is not built yet. It ends when another change is published first, or at its expiry, %s. To drop it, run tilism change cancel %s.\n",
+	say(p.Admin.Out, "Nothing was signed or sent. It waits for tlmaccess approve %s, which is not built yet. It ends when another change is published first, or at its expiry, %s. To drop it, run tlmaccess change cancel %s.\n",
 		id, expiryOf(v.Doc), id)
 }

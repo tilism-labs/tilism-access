@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 // reviewDocVersion is the `v` of `key review --json`. A change to a key, a type or a meaning of it is the next version.
 const reviewDocVersion = 1
 
-// ReviewDoc is the document of `tilism key review --json`. Every key is always present and every list is `[]` when empty
+// ReviewDoc is the document of `tlmaccess key review --json`. Every key is always present and every list is `[]` when empty
 // ([ReviewDoc.Write]). It holds only public facts.
 type ReviewDoc struct {
 	V          int            `json:"v"`
@@ -182,7 +182,7 @@ func (rv *review) document(retired []string) (ReviewDoc, error) {
 		doc.Lines = strings.Split(text, "\n")
 	}
 	if n := len(doc.Earlier.Records); n > 0 {
-		line := strconv.Itoa(n) + " records that this device showed before can still act on a server. They are in this offer, and tilism key review offers them too."
+		line := strconv.Itoa(n) + " records that this device showed before can still act on a server. They are in this offer, and tlmaccess key review offers them too."
 		doc.Earlier.Line = &line
 	}
 	if all := rv.offered(false); len(all) > 0 {
@@ -263,7 +263,7 @@ func (rv *review) say(w io.Writer, in reviewInput, doc ReviewDoc) {
 		}
 	}
 	if n := len(doc.Earlier.Records); n > 0 && in.publish {
-		say(w, "%d records that this device showed before can still act on a server. Run tilism key review to retire them.\n", n)
+		say(w, "%d records that this device showed before can still act on a server. Run tlmaccess key review to retire them.\n", n)
 	} else if n > 0 {
 		say(w, "%s\n", *doc.Earlier.Line)
 	}

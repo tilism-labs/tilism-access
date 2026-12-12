@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // doasRules are the permit lines of every doas.conf that the host has, resolved by id as doas resolves them. A numeric

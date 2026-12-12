@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/closure"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/closure"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func TestAccountCloseExitsByItsFormBeforeAnythingIsSigned(t *testing.T) {
@@ -58,7 +58,7 @@ func TestAccountCloseDocumentIsJSONMdsExample(t *testing.T) {
 		CreatedAt: time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC), Methods: []closure.Method{{Kind: "google", Name: "owner@example.test"}},
 		Servers: 3, Agents: 1, Devices: 2, Threshold: 1, SignedBy: []string{"mac"}, Met: true, Signs: "mac", Closes: true,
 		Signed: []string{"mac"}, Deleted: true, Ended: &publish.EndReport{Ended: true, Removed: []string{"/home/me/.config/tilism/owner-ended-20261126T020000Z"}}}
-	examples := jsondoctest.Examples(t, "`tilism account close --confirm-tenant T --json [--confirm-head HASH]`")
+	examples := jsondoctest.Examples(t, "`tlmaccess account close --confirm-tenant T --json [--confirm-head HASH]`")
 	if len(examples) != 1 {
 		t.Fatalf("the account close section holds %d json examples, want 1", len(examples))
 	}

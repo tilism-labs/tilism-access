@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	agentv1 "github.com/tilism-labs/tilism-access/pkg/proto/agent/v1"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	agentv1 "github.com/tilism-labs/tlmaccess/pkg/proto/agent/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 
 	MaxBindingDoc = hostedca.MaxBinding
 
-	// NonceLen is the length of the random nonce that a tilism ca managed run sends in its bind job, which the binding
+	// NonceLen is the length of the random nonce that a tlmaccess ca managed run sends in its bind job, which the binding
 	// document covers.
 	NonceLen = hostedca.NonceLen
 )

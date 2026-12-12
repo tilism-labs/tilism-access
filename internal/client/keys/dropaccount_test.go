@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
-// initDrop runs `tilism init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account --json` with
+// initDrop runs `tlmaccess init owner --signer-cmd CMD --read-signer-cmd CMD2 --label LABEL --pub FILE --drop-account --json` with
 // no terminal. CMD and CMD2 name no program, so a drop that ran either helper fails.
 func (w *world) initDrop(t *testing.T, label, pubFile string) error {
 	t.Helper()
@@ -103,7 +103,7 @@ func TestInitOwnerDropAccountWaitsForANewAccountsToken(t *testing.T) {
 	}
 }
 
-const removeOwner = "tilism mode remove owner"
+const removeOwner = "tlmaccess mode remove owner"
 
 func TestInitOwnerDropAccountRefusals(t *testing.T) {
 	tests := []struct {

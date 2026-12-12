@@ -19,19 +19,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/proto/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const changedFile = "hosts: {}\nroles:\n  deploy: {account: deploy}\n"
@@ -403,7 +403,7 @@ func TestNothingToPublishSignsAndSendsNothing(t *testing.T) {
 		want    []string
 	}{
 		{"a head that is current", false, []string{"Nothing to publish"}},
-		{"a head that has expired", true, []string{"expired at", "tilism publish --republish"}},
+		{"a head that has expired", true, []string{"expired at", "tlmaccess publish --republish"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -673,13 +673,13 @@ func TestLaterPublishRefusals(t *testing.T) {
 			w.follow(t)
 			w.setState(t, func(s *keys.State) { s.Require = 2 })
 			w.writePolicy(t, changedFile)
-		}, wantErr: keys.ErrAllKeys, want: []string{"nothing was signed", "tilism key add"}, asked: firstAsked, requests: 1, follows: true},
+		}, wantErr: keys.ErrAllKeys, want: []string{"nothing was signed", "tlmaccess key add"}, asked: firstAsked, requests: 1, follows: true},
 		{name: "a call token that the coordinator refuses keeps the saved pair and says that a new run sends it with a new token", failed: true, prepare: func(_ *testing.T, w *world) { w.co.deny.Store(true) },
-			want: []string{"refused the call token", "tilism publish sends it again with a new token"}, asked: later, requests: 1, saved: true},
+			want: []string{"refused the call token", "tlmaccess publish sends it again with a new token"}, asked: later, requests: 1, saved: true},
 		{name: "a saved pair that expired", failed: true, prepare: func(_ *testing.T, w *world) {
 			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
 			w.co.now = w.admin.Now
-		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tlmaccess change cancel c-"}, asked: later, requests: 1, saved: true},
 		{name: "a kept change that waits for more keys, and expired", prepare: func(t *testing.T, w *world) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 			w.follow(t)
@@ -687,18 +687,18 @@ func TestLaterPublishRefusals(t *testing.T) {
 			w.keepAWaitingChange(t)
 			w.admin.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
 			w.co.now = w.admin.Now
-		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		}, wantErr: policydoc.ErrExpired, want: []string{"can't be sent", "tlmaccess change cancel c-"}, asked: later, requests: 1, saved: true},
 		{name: "a kept change that waits for more keys, beside the policy that another device published after the same head", prepare: func(t *testing.T, w *world) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.AdminThreshold = 2 })
 			w.follow(t)
 			w.keepAWaitingChange(t)
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
-		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tlmaccess change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
 		{name: "a kept change of another layout", failed: true, prepare: func(t *testing.T, w *world) { w.rewriteStore(t, `{"v":1,`, `{"v":2,`) },
 			wantErr: changes.ErrFormat, want: []string{localstate.PendingPublishFile, "layout 2"}, asked: later, requests: 1, saved: true},
 		{name: "a saved pair beside the policy that another device published after the same head", failed: true, prepare: func(t *testing.T, w *world) {
 			w.phonePublishes(t, func(d *policydoc.Doc) { d.Expires++ })
-		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
+		}, wantErr: policydoc.ErrChain, want: []string{"can't be sent", "tlmaccess change cancel c-"}, asked: later, requests: 1, saved: true, follows: true},
 		{name: "a saved pair whose key list is another policy's", failed: true, prepare: func(t *testing.T, w *world) {
 			req := w.savedPair(t)
 			req.Keylist = w.co.requests[0].GetKeylist()
@@ -708,7 +708,7 @@ func TestLaterPublishRefusals(t *testing.T) {
 			w.setState(t, func(s *keys.State) {
 				s.Keys = append(s.Keys, keys.Key{Label: "added", Pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(breakGlass))), Storage: "device", Kind: "device", Staged: true})
 			})
-		}, wantErr: policy.ErrNotCurrent, want: []string{"can't be sent", "tilism change cancel c-"}, asked: later, requests: 1, saved: true},
+		}, wantErr: policy.ErrNotCurrent, want: []string{"can't be sent", "tlmaccess change cancel c-"}, asked: later, requests: 1, saved: true},
 		{name: "a file that gives a host's delegation another key than the one that this device recorded", prepare: func(t *testing.T, w *world) {
 			w.writePolicy(t, hostHeldFile(lineOf(p256Key(t)), ""))
 		}, build: func(t *testing.T) *world { w, _ := hostHeldWorld(t); return w },
@@ -846,7 +846,7 @@ func TestAPublishThatTheCoordinatorStoredAndThisDeviceNeverRecordedIsRecordedFro
 			w.admin.Now = func() time.Time { return time.Now().Add(2 * DefaultLife) }
 			w.co.now = w.admin.Now
 			return nil
-		}, "could not be sent", "tilism publish --republish"},
+		}, "could not be sent", "tlmaccess publish --republish"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

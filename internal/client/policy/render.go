@@ -9,8 +9,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // ErrNotRenderable is a policy that policy.yaml can't say, because a time of it is past [policydoc.MaxExpires] or because
@@ -36,7 +36,7 @@ func Render(doc policydoc.Doc) ([]byte, error) {
 		return nil, r.err
 	}
 	out, err := encode(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{top},
-		HeadComment: fmt.Sprintf("Rendered from policy version %d by tilism init.", doc.Version)})
+		HeadComment: fmt.Sprintf("Rendered from policy version %d by tlmaccess init.", doc.Version)})
 	if err != nil {
 		return nil, err
 	}

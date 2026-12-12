@@ -6,21 +6,21 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-var errNoPolicy = errors.New("console: this device follows no published policy, so your account names no Console to sign in to. Run tilism publish first")
+var errNoPolicy = errors.New("console: this device follows no published policy, so your account names no Console to sign in to. Run tlmaccess publish first")
 
 var errNotAdminKey = errors.New("console: the key that signs for this device is not an admin key of the policy that you follow, so it can't sign you in to the Console")
 
-// Owner is `tilism console`: [Flow.Run] over the owner state of Admin. A nil Verifier means the one that
+// Owner is `tlmaccess console`: [Flow.Run] over the owner state of Admin. A nil Verifier means the one that
 // [publish.Publisher] makes.
 type Owner struct {
 	Admin    keys.Admin

@@ -11,13 +11,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // ErrStateMoved is the save of a read that [Snapshot.Keep] dropped, because another command changed the stored state after the
 // read took its snapshot. Nothing is lost: the next read reads again.
-var ErrStateMoved = errors.New("another tilism command changed the owner state since this command read it, so what it read was not kept")
+var ErrStateMoved = errors.New("another tlmaccess command changed the owner state since this command read it, so what it read was not kept")
 
 // Dropped reports whether err is a save that [Snapshot.Keep] dropped, because the stored state moved ([ErrStateMoved]) or another
 // command held the locks for all of the wait ([localstate.ErrBusy]). Neither ends the read: the next read saves what this one
@@ -31,7 +31,7 @@ func Dropped(err error) bool {
 // reads again what this one could not keep.
 func SayDropped(w io.Writer, command, what string, err error) bool {
 	if errors.Is(err, localstate.ErrBusy) {
-		_, _ = fmt.Fprintf(w, "This %s did not keep %s, because another tilism command holds the owner lock. The next tilism %s keeps what it read.\n", command, what, command)
+		_, _ = fmt.Fprintf(w, "This %s did not keep %s, because another tlmaccess command holds the owner lock. The next tlmaccess %s keeps what it read.\n", command, what, command)
 	}
 	return Dropped(err)
 }
@@ -45,7 +45,7 @@ func storedFiles() []string {
 	}
 }
 
-// Snapshot is the owner state of a command that only reads it and asks the coordination service or, for `tilism login`, the
+// Snapshot is the owner state of a command that only reads it and asks the coordination service or, for `tlmaccess login`, the
 // person, so that no lock is held while they answer. The command takes it under a short hold ([Admin.TakeSnapshot]), makes its
 // calls with no lock, and saves under a second short hold ([Snapshot.Keep]) only when the stored state is still the one that it
 // read.
@@ -116,9 +116,9 @@ func (a Admin) LockedLogin(ctx context.Context, ask func(snap *Snapshot) (keep f
 	return nil
 }
 
-// errLoginMoved is [ErrStateMoved] for `tilism login`, in the words the owner reads at the terminal, because a login is made
+// errLoginMoved is [ErrStateMoved] for `tlmaccess login`, in the words the owner reads at the terminal, because a login is made
 // again only by the owner.
-var errLoginMoved = stateMoved("another tilism command changed this device's setup while tilism login waited for you, so this login was not kept. Run tilism login again")
+var errLoginMoved = stateMoved("another tlmaccess command changed this device's setup while tlmaccess login waited for you, so this login was not kept. Run tlmaccess login again")
 
 type stateMoved string
 

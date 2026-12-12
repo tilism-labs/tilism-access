@@ -10,10 +10,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 func promptLoggingAskpass(t *testing.T, answer string, fail bool) (program, log string) {
@@ -137,7 +137,7 @@ func TestUnlockJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 			want = append(want, tc.out+"\n")
 		}
 	}
-	got := jsondoctest.Examples(t, "`tilism key unlock --json`")
+	got := jsondoctest.Examples(t, "`tlmaccess key unlock --json`")
 	if len(got) != len(want) {
 		t.Fatalf("the section holds %d json examples, want %d", len(got), len(want))
 	}

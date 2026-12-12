@@ -39,7 +39,7 @@ func transportFor(ctx context.Context, c Config) (transport, error) {
 	return execTransport{prefix: slices.Clone(c.Cmd)}, nil
 }
 
-// execTransport runs the helper as `prefix... argv...` in tilism's process group, so that the helper can prompt on
+// execTransport runs the helper as `prefix... argv...` in tlmaccess's process group, so that the helper can prompt on
 // /dev/tty and Ctrl-C reaches it. When ctx ends the helper is killed, and the call stops waiting for its output after
 // waitDelay.
 type execTransport struct{ prefix []string }

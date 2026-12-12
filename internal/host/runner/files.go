@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 // Every method requires each path to be absolute and clean (ErrBadPath) and the directory it changes to pass rootowned

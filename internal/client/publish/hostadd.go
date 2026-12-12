@@ -15,17 +15,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -64,7 +64,7 @@ type LookError struct{ Text string }
 
 func (e *LookError) Error() string { return e.Text }
 
-// HostAdd is what `tilism host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release keys,
+// HostAdd is what `tlmaccess host add` asks. Fingerprint accepts a key that nothing else vouches for, and Keys are the release keys,
 // pinned by the binary, that Release is verified against.
 type HostAdd struct {
 	Name, Target, Fingerprint, Release, Service string
@@ -76,7 +76,7 @@ type HostAdd struct {
 // Command is the command line that runs this host add again, with every flag the run was given and no other. It quotes each
 // value for a POSIX shell, so the owner who runs what is printed gets the same run.
 func (a HostAdd) Command() string {
-	words := []string{"tilism", "host", "add", canon.ShellWord(a.Name)}
+	words := []string{"tlmaccess", "host", "add", canon.ShellWord(a.Name)}
 	for _, flag := range []struct{ name, value string }{{"target", a.Target}, {"fingerprint", a.Fingerprint}, {"release", a.Release}, {"service", a.Service}} {
 		if flag.value != "" {
 			words = append(words, "--"+flag.name, canon.ShellWord(flag.value))
@@ -115,7 +115,7 @@ func (a HostAdd) check() error {
 	return nil
 }
 
-// AddHost is `tilism host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1
+// AddHost is `tlmaccess host add NAME`: it pins the server, installs and enrols it, publishes the policy that names it in 1
 // approval, and waits up to 90 seconds for a report that verifies under the host's key document. A server that the head policy
 // already names is never installed or enrolled again, unless its add did not finish. No ssh runs under the owner lock.
 func (p Publisher) AddHost(ctx context.Context, a HostAdd) error {
@@ -306,7 +306,7 @@ func fileHost(data []byte, name string) (policydoc.Host, bool, error) {
 func decodeFile(data []byte) (policy.File, error) {
 	f, found := policy.Decode(data)
 	if len(found) > 0 {
-		return policy.File{}, fmt.Errorf("%s does not read: %s. Run tilism check --offline", policy.FileName, found[0].Message)
+		return policy.File{}, fmt.Errorf("%s does not read: %s. Run tlmaccess check --offline", policy.FileName, found[0].Message)
 	}
 	return f, nil
 }
@@ -564,7 +564,7 @@ func (ad *addition) chooseCA(e hostanchor.Enrolled) error {
 	return nil
 }
 
-// withRootLogin adds the owner's root login on the server to data, the grant that `tilism host setup-root` adds. It rides in
+// withRootLogin adds the owner's root login on the server to data, the grant that `tlmaccess host setup-root` adds. It rides in
 // every publish that adds a server because the grant needs the head's threshold, which every enrolling publish already needs, so
 // it never raises what the publish needs.
 func (ad *addition) withRootLogin(data []byte) ([]byte, error) {
@@ -577,9 +577,9 @@ func (ad *addition) withRootLogin(data []byte) ([]byte, error) {
 }
 
 // sayRootLogin is the 1 line about the owner's root login, which a run says only after its publish is out. The approval
-// signs no login certificate, so the owner's first login is the session that `tilism login` signs.
+// signs no login certificate, so the owner's first login is the session that `tlmaccess login` signs.
 func (ad *addition) sayRootLogin() {
-	say(ad.p.Admin.Out, "%s once it takes this change. Run tilism login to sign in.\n", rootLoginWords(ad.rootLogin, ad.a.Name))
+	say(ad.p.Admin.Out, "%s once it takes this change. Run tlmaccess login to sign in.\n", rootLoginWords(ad.rootLogin, ad.a.Name))
 }
 
 // ErrRootBlocked is an enrol answer whose host's sshd lets neither root nor [names.TilismRootAccount] log in with a key, so
@@ -687,7 +687,7 @@ func (ad *addition) withRootAccount(data []byte) ([]byte, error) {
 	return next, nil
 }
 
-// ErrBreakGlassAccount is a host that only tilism's root account reaches, whose entry would give the break-glass keys of
+// ErrBreakGlassAccount is a host that only tlmaccess's root account reaches, whose entry would give the break-glass keys of
 // policy.yaml to an account that the host did not vouch for.
 var ErrBreakGlassAccount = errors.New("publish: the host has no account that the break-glass keys may go to")
 
@@ -792,9 +792,9 @@ func afterStep(err error, lead, step, rerun string) error {
 	var met string
 	switch {
 	case errors.Is(err, localstate.ErrBusy):
-		met = "met another tilism command's lock. Run it again when that command ends"
+		met = "met another tlmaccess command's lock. Run it again when that command ends"
 	case errors.Is(err, keys.ErrReadKeyLocked):
-		met = "needs the read key, which is locked. Run tilism key unlock, and then run it again"
+		met = "needs the read key, which is locked. Run tlmaccess key unlock, and then run it again"
 	default:
 		return err
 	}

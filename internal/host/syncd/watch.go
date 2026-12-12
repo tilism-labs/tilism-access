@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/spool"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool"
 )
 
 // watch wakes sync when apply may have put a new outbox file of [watched] in place. c holds at most 1 wake, because a

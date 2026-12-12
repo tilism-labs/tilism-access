@@ -9,12 +9,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 var errRequestsForLabel = errors.New("more than 1 new device asks to join under this name, so nothing was answered or asked")
@@ -198,7 +198,7 @@ func (p Publisher) endRequestInTerminal(res RequestResult) error {
 	switch res.End {
 	case DeviceEndJoined:
 		if res.Confirm == nil {
-			return errors.New("the device was published and no confirmation code was made, so the new device can't finish. Run tilism key revoke " + label + " and sign in on it again")
+			return errors.New("the device was published and no confirmation code was made, so the new device can't finish. Run tlmaccess key revoke " + label + " and sign in on it again")
 		}
 		say(p.Admin.Err, "%s is in your policy. Type this confirmation code on the new device: %s\n", label, res.Confirm.Text)
 		return nil

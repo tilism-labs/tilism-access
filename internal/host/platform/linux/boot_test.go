@@ -6,7 +6,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
 )
 
 // Anything but the kernel's own boot_id and uptime format is an error and never a reading, since a wrong boot could

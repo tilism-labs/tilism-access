@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
 )
 
 // KeptAsk is an ask that the agent signed for the routine alias ROLE.HOST and keeps until the CA has answered it. The agent

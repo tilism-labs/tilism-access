@@ -1,5 +1,5 @@
 // Command mkfixture writes the fixture of the install test to a directory that must be empty or not yet exist: the
-// releases v1 and v2 and the keys that sign them. With -tilism it also writes DIR/tilism, a tilism CLI that pins the
+// releases v1 and v2 and the keys that sign them. With -tlmaccess it also writes DIR/tlmaccess, a tlmaccess CLI that pins the
 // fixture's release key.
 package main
 
@@ -10,14 +10,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/e2e/internal/testrelease"
+	"github.com/tilism-labs/tlmaccess/e2e/internal/testrelease"
 )
 
 func main() {
-	withTilism := flag.Bool("tilism", false, "also write DIR/"+testrelease.TilismFile+", a tilism CLI that pins the fixture's release key")
+	withTilism := flag.Bool("tlmaccess", false, "also write DIR/"+testrelease.TilismFile+", a tlmaccess CLI that pins the fixture's release key")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: mkfixture [-tilism] DIR")
+		fmt.Fprintln(os.Stderr, "usage: mkfixture [-tlmaccess] DIR")
 		os.Exit(2)
 	}
 	if err := write(context.Background(), flag.Arg(0), *withTilism); err != nil {

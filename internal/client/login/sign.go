@@ -9,11 +9,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // CertFile is the owner's login certificate in the owner state directory; [SignAndStore] is its only writer.
@@ -64,7 +64,7 @@ func sign(ctx context.Context, a keys.Admin, dir string, s keys.State, head poli
 	if err != nil {
 		return nil, err
 	}
-	_, _ = fmt.Fprintf(a.Err, "tilism: %s\n", g.Asking(fmt.Sprintf("your login to %d servers until %s", Servers(cert.ValidPrincipals), publish.When(Until(cert)))))
+	_, _ = fmt.Fprintf(a.Err, "tlmaccess: %s\n", g.Asking(fmt.Sprintf("your login to %d servers until %s", Servers(cert.ValidPrincipals), publish.When(Until(cert)))))
 	if err := g.SignCert(cert); err != nil {
 		return nil, fmt.Errorf("signing your login: %w", err)
 	}
@@ -83,7 +83,7 @@ func store(a keys.Admin, dir string, s keys.State, cert *ssh.Certificate) error 
 	}
 	// The record only saves `ensure` a read of the head, so a write that fails is said and costs the login nothing.
 	if err := localstate.WriteFile(filepath.Join(dir, localstate.LoginHeadFile), localstate.LoginHeadRecord(s.Head.Version, s.Head.Hash)); err != nil {
-		_, _ = fmt.Fprintf(a.Err, "tilism: your login was signed and saved, but %s could not be written, so tilism ensure reads your policy again next time: %s\n", localstate.LoginHeadFile, names.Plain(err.Error(), 200))
+		_, _ = fmt.Fprintf(a.Err, "tlmaccess: your login was signed and saved, but %s could not be written, so tlmaccess ensure reads your policy again next time: %s\n", localstate.LoginHeadFile, names.Plain(err.Error(), 200))
 	}
 	return nil
 }

@@ -9,13 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/sshsigtest"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-const keyAddHeading = "`tilism key add LABEL --pub FILE --handle FILE --json` and `tilism key add LABEL --signer-cmd CMD --pub FILE --json`"
+const keyAddHeading = "`tlmaccess key add LABEL --pub FILE --handle FILE --json` and `tlmaccess key add LABEL --signer-cmd CMD --pub FILE --json`"
 
 func TestKeyChangeIDIsOfTheWireBytesOfTheKeysOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, keyAddHeading)

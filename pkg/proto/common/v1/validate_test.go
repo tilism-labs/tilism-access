@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
 )
 
 func TestValidateRecordPageStopsAtTheBatchLimit(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/sshdconf"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/sshdconf"
 )
 
 // inspect reads onto a the ways in that an existing account has of its own. Every check runs whatever an earlier one found
@@ -60,7 +60,7 @@ func (e Env) inspect(ctx context.Context, a *Account, name, home string, s surve
 
 // homeLogins is the first of the files in home that log in as the account without sshd's authorized_keys: .k5login,
 // .shosts and .rhosts. Lstat is used so that a link counts, and the content is not read, because any of them is a way
-// in that tilism did not make.
+// in that tlmaccess did not make.
 func (e Env) homeLogins(home string) (string, error) {
 	return e.firstPresent(path.Join(home, ".k5login"), path.Join(home, ".shosts"), path.Join(home, ".rhosts"))
 }

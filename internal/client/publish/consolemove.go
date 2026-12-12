@@ -6,26 +6,26 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // The refusals of [Publisher.PublishConsoleMove], besides the errors of the packages that it calls. None holds key material.
 var (
-	ErrConsoleNoHead = errors.New("publish: this account has no published policy yet, so its console can't move. Run tilism publish first")
+	ErrConsoleNoHead = errors.New("publish: this account has no published policy yet, so its console can't move. Run tlmaccess publish first")
 	// ErrConsolePairFirst is a signed change that waits, for the coordination service or for more admin keys. It is sent as it
 	// was signed, so the move would not ride in it. Its stop is `console-pair-first`.
-	ErrConsolePairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and the console can't move until it is accepted or cancelled. Run tilism publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tilism change cancel to drop it")
+	ErrConsolePairFirst = errors.New("publish: a signed policy waits, for the coordination service or for more of your admin keys, and the console can't move until it is accepted or cancelled. Run tlmaccess publish first, which sends it when it needs no more keys and otherwise says what it waits for, or tlmaccess change cancel to drop it")
 	// ErrConsoleUnchanged is a move to the console that the head already names. Nothing was signed or sent, and the caller
 	// reports it as done.
 	ErrConsoleUnchanged = errors.New("publish: the published policy already names this console")
 	// ErrConsoleMoveDiffers is a compile, or a kept pair, that differs from the head in more than the console. The move signs
 	// the console alone, so the owner publishes the rest first.
-	ErrConsoleMoveDiffers  = errors.New("publish: this publish would change more than the console. Run tilism publish first, and then tilism console move again")
+	ErrConsoleMoveDiffers  = errors.New("publish: this publish would change more than the console. Run tlmaccess publish first, and then tlmaccess console move again")
 	errConsoleURL          = errors.New("publish: a console move needs the console's https origin, such as https://console.example.com")
 	errNoRecoverySignature = errors.New("publish: the recovery key's signature of the console move is missing, so nothing was sent")
 )
@@ -52,7 +52,7 @@ func (m ConsoleMove) vet(head policydoc.Doc, c compiled) error {
 	return onlyConsoleDiffers(head, c.doc)
 }
 
-// CheckConsoleMoveURL is the rule of the URL of a move, which `tilism console move` holds argv to as a usage error before it
+// CheckConsoleMoveURL is the rule of the URL of a move, which `tlmaccess console move` holds argv to as a usage error before it
 // opens anything: a console_url ([keys.CheckConsoleSite]), and not empty.
 func CheckConsoleMoveURL(url string) error {
 	if url == "" {
@@ -87,7 +87,7 @@ func consoleMoveOf(head, saved policydoc.Doc) (*ConsoleMove, error) {
 	return &ConsoleMove{URL: saved.Services.ConsoleURL}, nil
 }
 
-// ConsoleMoveArgs is 1 run of `tilism console move URL`. With JSON, the app's form, the recovery key signs only on a
+// ConsoleMoveArgs is 1 run of `tlmaccess console move URL`. With JSON, the app's form, the recovery key signs only on a
 // ConfirmMove that is the hash that the `confirm-move` stop of the run before it printed.
 type ConsoleMoveArgs struct {
 	URL         string

@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
-// Deny is `tilism deny r-…`: the owner's no to request id, with the note that the agent is shown when note is not nil. A
+// Deny is `tlmaccess deny r-…`: the owner's no to request id, with the note that the agent is shown when note is not nil. A
 // denial is no signed document and can only move the request toward no, so it takes a call token of the read key, no touch
 // and no verified head. The note is checked by [ownerv1.DenyRequestRequest.Validate] before the owner state is opened or any
 // call is made.

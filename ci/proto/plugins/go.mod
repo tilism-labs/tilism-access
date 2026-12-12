@@ -1,4 +1,4 @@
-module github.com/tilism-labs/tilism-access/ci/proto/plugins
+module github.com/tilism-labs/tlmaccess/ci/proto/plugins
 
 go 1.27.0
 

@@ -60,7 +60,7 @@ func checkRecovery(p Publish, sigs [][]byte) error {
 }
 
 // checkRecoverySigs holds the chunk of a recovery's signatures to what a helper takes. A helper that is sent more
-// answers `bad sign-recovery-publish framing` and nothing else, so tilism does not send it.
+// answers `bad sign-recovery-publish framing` and nothing else, so tlmaccess does not send it.
 func checkRecoverySigs(sigs [][]byte) error {
 	if len(sigs) < 1 || len(sigs) > maxRecoverySigs {
 		return fmt.Errorf("%w: the recovery has %d signatures, and a helper takes 1 to %d", ErrShape, len(sigs), maxRecoverySigs)

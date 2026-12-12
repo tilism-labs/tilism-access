@@ -12,15 +12,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (w *world) heldCounts(t *testing.T) map[string]int {
@@ -182,7 +182,7 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 		name string
 		run  func(t *testing.T, w *world) error
 	}{
-		{"tilism publish", func(t *testing.T, w *world) error { return w.publish(t) }},
+		{"tlmaccess publish", func(t *testing.T, w *world) error { return w.publish(t) }},
 		{"publish --json", func(t *testing.T, w *world) error { _, err := w.publishApp(t, ""); return err }},
 	}
 	tests := []struct {
@@ -197,11 +197,11 @@ func TestARefusedLaterPairIsDroppedOnlyWhenTheRefusalIsFinalAndTheSignerKeepsNoB
 	}{
 		{name: "a final refusal and a signer that keeps no baseline", keyFile: true, wantErr: "The signed pair is dropped"},
 		{name: "a final refusal and a signer that keeps a baseline", baseline: true, kept: true, refused: changes.RefusedFinal, wantErr: "won't sign version 2 a second time"},
-		{name: "a refusal that is not final", refusal: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD, kept: true, docsKept: true, refused: changes.RefusedRetrying, wantErr: "tilism change cancel"},
+		{name: "a refusal that is not final", refusal: ownerv1.Refusal_REFUSAL_UNKNOWN_FIELD, kept: true, docsKept: true, refused: changes.RefusedRetrying, wantErr: "tlmaccess change cancel"},
 	}
 	for _, tc := range tests {
 		for _, form := range forms {
-			if tc.keyFile && form.name != "tilism publish" {
+			if tc.keyFile && form.name != "tlmaccess publish" {
 				continue
 			}
 			t.Run(tc.name+", "+form.name, func(t *testing.T) {

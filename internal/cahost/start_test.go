@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 func newCheckWorld(t *testing.T) *world {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
-	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
+	tlnames "github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // A shape says which argument lists a listed program may run with, since a name alone does not bound what a tool does.

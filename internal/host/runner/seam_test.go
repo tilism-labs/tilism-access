@@ -15,11 +15,11 @@ import (
 	"testing"
 )
 
-// This guard keeps host code reaching OS tools, signals and files outside tilism's own trees only through runner.Host, by flagging each call that
+// This guard keeps host code reaching OS tools, signals and files outside tlmaccess's own trees only through runner.Host, by flagging each call that
 // starts a process, signals one or changes a file. It judges names, so it is a tripwire and not a sandbox, and a new exemption needs the same
 // review as a new tool.
 const (
-	modPath   = "github.com/tilism-labs/tilism-access"
+	modPath   = "github.com/tilism-labs/tlmaccess"
 	hostDir   = "internal/host"
 	runnerDir = hostDir + "/runner"
 	modRoot   = "../../.."

@@ -17,11 +17,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
 )
 
 // The remote scripts of [Install] are constants with no text of the host's or the owner's in them. Each runs as 1 word of
@@ -75,7 +75,7 @@ var (
 
 type Release struct {
 	Dir string
-	// Keys are the release keys, which the caller takes from the key pinned in the tilism binary. They are never read from the
+	// Keys are the release keys, which the caller takes from the key pinned in the tlmaccess binary. They are never read from the
 	// release, which would let it vouch for itself.
 	Keys []ssh.PublicKey
 	// Verifier checks the signature of the release's SHA256SUMS, and is required when Dir is set ([ErrNoVerifier]).

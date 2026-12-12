@@ -11,11 +11,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // readState reads the owner state for a command that only looks at it. state.json is replaced as a whole, so such a
@@ -57,7 +57,7 @@ func lastCheck(k Key) string {
 // listVersion is the `v` of `key list --json`. A change to a key, a type or a meaning of it is the next version.
 const listVersion = 1
 
-// keyListing is what `tilism key list` shows, as text and as `key list --json`. It holds public facts only, so no struct
+// keyListing is what `tlmaccess key list` shows, as text and as `key list --json`. It holds public facts only, so no struct
 // embeds [State], [Key] or signer.Config, and a key's signer, storage and file paths can't reach either form.
 type keyListing struct {
 	V         int         `json:"v"`
@@ -156,7 +156,7 @@ func (s State) listing() (keyListing, error) {
 	return l, nil
 }
 
-// List shows the account, the read key and each admin key: `tilism key list`, or its JSON document with asJSON. With no
+// List shows the account, the read key and each admin key: `tlmaccess key list`, or its JSON document with asJSON. With no
 // admin key the text form is refused and the JSON form prints the not-set-up document and no error, so a program can
 // tell an unset device from one that failed.
 func (a Admin) List(asJSON bool) error {
@@ -211,7 +211,7 @@ func (a Admin) Show(label string) error {
 	}
 	k := s.find(label)
 	if k == nil {
-		return fmt.Errorf("no admin key is called %q. Run tilism key list to see them", label)
+		return fmt.Errorf("no admin key is called %q. Run tlmaccess key list to see them", label)
 	}
 	r, err := s.row(*k)
 	if err != nil {
@@ -228,7 +228,7 @@ func (a Admin) Show(label string) error {
 func (a Admin) Check(ctx context.Context, label string) error {
 	return a.LockedState(func(p localstate.Paths, s *State) error {
 		if label != "" && s.find(label) == nil {
-			return fmt.Errorf("no admin key is called %q. Run tilism key list to see them", label)
+			return fmt.Errorf("no admin key is called %q. Run tlmaccess key list to see them", label)
 		}
 		var failed []error
 		for i := range s.Keys {
@@ -386,7 +386,7 @@ func (a Admin) lockedKeyChange(fn func(p localstate.Paths, s *State) error) erro
 		case err != nil:
 			return err
 		case waits:
-			return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, and your keys can't change until it is accepted or cancelled. Run tilism publish to send it, or tilism change cancel to drop it", filepath.Join(p.Owner, localstate.PendingPublishFile))
+			return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, and your keys can't change until it is accepted or cancelled. Run tlmaccess publish to send it, or tlmaccess change cancel to drop it", filepath.Join(p.Owner, localstate.PendingPublishFile))
 		}
 		return fn(p, s)
 	})

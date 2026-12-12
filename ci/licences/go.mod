@@ -1,4 +1,4 @@
-module github.com/tilism-labs/tilism-access/ci/licences
+module github.com/tilism-labs/tlmaccess/ci/licences
 
 go 1.27.0
 

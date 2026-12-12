@@ -1,4 +1,4 @@
-// Package journey runs an end-to-end journey: a named, ordered table of steps that plays 1 person's use of the built tilism
+// Package journey runs an end-to-end journey: a named, ordered table of steps that plays 1 person's use of the built tlmaccess
 // against a real coordinator and real sshd containers, and that names the step that failed.
 package journey
 

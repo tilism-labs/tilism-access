@@ -16,13 +16,13 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (
@@ -118,9 +118,9 @@ func TestPendingAnswersTheOwnerChangesThatLeftTheListing(t *testing.T) {
 	w.co.downLog.Store(true)
 	waiting, got := listing(nil)
 	if lines := strings.Split(strings.TrimSpace(stderr.String()), "\n"); waiting != 0 || len(got) != 0 || reads() != 1 ||
-		len(lines) != 1 || !strings.HasPrefix(lines[0], "tilism: ") {
+		len(lines) != 1 || !strings.HasPrefix(lines[0], "tlmaccess: ") {
 		t.Fatalf("with the activity log down, waiting holds %d, answered %v and stderr %q after %d reads of it, want none, none, "+
-			"1 tilism: line and 1", waiting, got, stderr.String(), reads())
+			"1 tlmaccess: line and 1", waiting, got, stderr.String(), reads())
 	}
 	w.co.downLog.Store(false)
 	detail := "by " + sessionKey
@@ -301,7 +301,7 @@ func TestPendingWhoseSaveIsDroppedPrintsOnlyTheEndsThatWereSaved(t *testing.T) {
 				w.t.Cleanup(func() { _ = lock.Release() })
 			}
 			return err
-		}, "This pending did not keep the head that it followed and the owner changes that it decided, because another tilism command holds the owner lock. The next tilism pending keeps what it read.\n"},
+		}, "This pending did not keep the head that it followed and the owner changes that it decided, because another tlmaccess command holds the owner lock. The next tlmaccess pending keeps what it read.\n"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

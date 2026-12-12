@@ -8,18 +8,18 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
-var errNoPolicy = errors.New("this device follows no published policy, so it can't tell which servers you log in to. Run tilism publish first")
+var errNoPolicy = errors.New("this device follows no published policy, so it can't tell which servers you log in to. Run tlmaccess publish first")
 
-// Login is `tilism login`: it follows the head, signs and keeps the owner's login certificate, and writes the ssh config that
+// Login is `tlmaccess login`: it follows the head, signs and keeps the owner's login certificate, and writes the ssh config that
 // makes ssh use it. A nil Verifier means the one that [publish.Publisher] makes from the ssh-keygen on the PATH, and Exe is an
 // absolute path that [sshconfig.CheckPath] accepts.
 type Login struct {
@@ -86,7 +86,7 @@ func (l Login) writeConfig(owner string, head policydoc.Doc) (sshconfig.Written,
 	return sshconfig.Write(sshconfig.Input{State: owner, Exe: l.Exe, Head: head, Hosts: pins})
 }
 
-// Renew is the signing of `tilism ensure`, whose caller holds the login certificate lock alone, and it reads no network and
+// Renew is the signing of `tlmaccess ensure`, whose caller holds the login certificate lock alone, and it reads no network and
 // takes no owner lock because ensure runs under ssh. It signs only for the stored head that the owner state follows, and a
 // stored head ahead of or behind the state's is [publish.ErrStateOffTheStoredHead]. It returns when the certificate ends.
 func (l Login) Renew(ctx context.Context) (time.Time, error) {

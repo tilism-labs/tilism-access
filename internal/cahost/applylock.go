@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tilism-labs/tilism-access/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
 )
 
 // ErrApplyRuns is an uninstall that found apply's state lock held, and that apply did not run under that lock. Removing the

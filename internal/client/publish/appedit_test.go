@@ -11,18 +11,18 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/tilism-labs/tilism-access/internal/client/changes"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/changes"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/signer/signertest"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
@@ -215,7 +215,7 @@ func (rw *revokeWorld) keepOwedPair(t *testing.T, c ownerchange.Change) {
 	file := filepath.Join(rw.paths.Owner, policyFile)
 	before := readFile(t, file)
 	_, err := rw.publisher().PublishAppEdit(t.Context(), changeID, rw.buildOf(c))
-	if err == nil || !strings.Contains(err.Error(), "The next step is tilism approve "+changeID) || !strings.Contains(err.Error(), "the next tilism approve "+changeID+" or tilism publish posts the revocation") {
+	if err == nil || !strings.Contains(err.Error(), "The next step is tlmaccess approve "+changeID) || !strings.Contains(err.Error(), "the next tlmaccess approve "+changeID+" or tlmaccess publish posts the revocation") {
 		t.Fatalf("PublishAppEdit = %v, want the rerun as the next step and the runs that post the revocation first", err)
 	}
 	rw.co.answerRecords.Store(nil)
@@ -275,7 +275,7 @@ func TestAnOwedPairHasItsRevocationPaidBeforeAnyRunSendsDropsOrCancelsIt(t *test
 		{name: "a rerun of the approval on a head that moved", keep: (*revokeWorld).keepOwedPair,
 			before: func(t *testing.T, rw *revokeWorld) { rw.anotherDevicePublishes(t) }, run: approve, err: ErrRevokedPolicyWaits, revokes: true},
 		{name: "publish --json", keep: (*revokeWorld).keepOwedPair, run: publishJSON, revokes: true, sent: true},
-		{name: "tilism publish", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
+		{name: "tlmaccess publish", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
 			return rw.publish(t)
 		}, revokes: true, sent: true},
 		{name: "a key removal that sends the earlier pair first", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
@@ -287,7 +287,7 @@ func TestAnOwedPairHasItsRevocationPaidBeforeAnyRunSendsDropsOrCancelsIt(t *test
 				return m.earlierPairFirst(t.Context())
 			})
 		}, err: ErrRemovalBuildAgain, revokes: true, sent: true},
-		{name: "tilism change cancel", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
+		{name: "tlmaccess change cancel", keep: (*revokeWorld).keepOwedPair, run: func(t *testing.T, rw *revokeWorld, _ ownerchange.Change) error {
 			digits, err := changes.ParseID(rw.kept(t).ID())
 			if err != nil {
 				t.Fatal(err)
@@ -417,7 +417,7 @@ func TestPublishAppEditSaysWhatBecameOfARevocationThatWentOutWhenThePolicyDidNot
 				t.Errorf("the record revokes %+v, want the key %s that the head the run built on gives the agent", got, rw.botLine)
 			}
 			if kept, err := changes.Read(t.Context(), filepath.Join(rw.paths.Owner, localstate.PendingPublishFile)); err == nil && kept.Revoke != "" {
-				t.Errorf("the kept pair owes the revocation of %q, which went out, want it free for tilism publish", kept.Revoke)
+				t.Errorf("the kept pair owes the revocation of %q, which went out, want it free for tlmaccess publish", kept.Revoke)
 			}
 		})
 	}

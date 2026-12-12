@@ -3,7 +3,7 @@ package freebsd
 import (
 	"context"
 
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
 )
 
 // Processes cannot answer here: FreeBSD has no procfs by default and runner.Kill cannot read a pid's program there.

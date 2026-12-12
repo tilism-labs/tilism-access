@@ -3,13 +3,13 @@ package signin
 import (
 	"errors"
 
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/readauth"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/readauth"
 )
 
 // ErrTerminalSigner is an app form, outside a call into the app, on a device whose admin key the app's helper does not sign
 // for: such a signer shows the owner no window of the change, so the form signs nothing.
-var ErrTerminalSigner = errors.New("signin: this device's admin key signs with no window that shows you the change, so the Tilism Access app can't change your sign-in methods with it. Nothing was signed. Run the tilism signin command in a terminal, which shows you the change before you confirm it")
+var ErrTerminalSigner = errors.New("signin: this device's admin key signs with no window that shows you the change, so the Tilism Access app can't change your sign-in methods with it. Nothing was signed. Run the tlmaccess signin command in a terminal, which shows you the change before you confirm it")
 
 // Approval is how the owner says yes to a change before its touch. The zero Approval is the terminal's screen and y/N, and
 // [SignerWindow] makes the signer's own window, which describes the signed bytes, the screen and the yes.

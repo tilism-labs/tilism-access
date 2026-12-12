@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // Each of these kinds is its own, so that none shares an identity with a principal of [gives].

@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"slices"
 
-	tlinux "github.com/tilism-labs/tilism-access/internal/host/platform/linux"
-	tlnames "github.com/tilism-labs/tilism-access/pkg/names"
+	tlinux "github.com/tilism-labs/tlmaccess/internal/host/platform/linux"
+	tlnames "github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // program is a program root may run, with the argument lists it may run with, and a new entry or form needs a security
@@ -74,7 +74,7 @@ var (
 		{name: "adduser", argv: exact(`-D -s `+shell+` @acct`, `-S -D -H -h `+probeHome+` -s `+nologin+` -G @acct @acct`)},
 		{name: "addgroup", argv: exact(`@acct @acct`, `-S @acct`)},
 		{name: "delgroup", argv: exact(`@acct @acct`)},
-		// Only tilism's own units are started, enabled or shown, the routine CA's is shown, and sshd's is reloaded and asked
+		// Only tlmaccess's own units are started, enabled or shown, the routine CA's is shown, and sshd's is reloaded and asked
 		// about. A scope can hold sshd's listener, so Enforce kills a logind session's scope only when no other root process
 		// in it runs sshd's file.
 		{name: "systemctl", argv: exact(`daemon-reload`, `(?:start|reset-failed) `+ownUnit, `start --no-block `+ownUnit, `(?:enable|disable) --now `+ownUnit,

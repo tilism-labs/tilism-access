@@ -10,27 +10,27 @@ import (
 	"os"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/accounts"
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
-	"github.com/tilism-labs/tilism-access/internal/host/generation"
-	"github.com/tilism-labs/tilism-access/internal/host/loginprobe"
-	"github.com/tilism-labs/tilism-access/internal/host/nss"
-	"github.com/tilism-labs/tilism-access/internal/host/platform"
-	"github.com/tilism-labs/tilism-access/internal/host/regfile"
-	"github.com/tilism-labs/tilism-access/internal/host/render"
-	"github.com/tilism-labs/tilism-access/internal/host/report"
-	"github.com/tilism-labs/tilism-access/internal/host/rootreach"
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
-	"github.com/tilism-labs/tilism-access/internal/host/scratch"
-	"github.com/tilism-labs/tilism-access/internal/host/state"
-	"github.com/tilism-labs/tilism-access/internal/rootgroups"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/internal/tpmkey"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/host/accounts"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation"
+	"github.com/tilism-labs/tlmaccess/internal/host/loginprobe"
+	"github.com/tilism-labs/tlmaccess/internal/host/nss"
+	"github.com/tilism-labs/tlmaccess/internal/host/platform"
+	"github.com/tilism-labs/tlmaccess/internal/host/regfile"
+	"github.com/tilism-labs/tlmaccess/internal/host/render"
+	"github.com/tilism-labs/tlmaccess/internal/host/report"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootreach"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/scratch"
+	"github.com/tilism-labs/tlmaccess/internal/host/state"
+	"github.com/tilism-labs/tlmaccess/internal/rootgroups"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/internal/tpmkey"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // Parts are what the production pipeline is built of besides the state: Run, which runs every program and every file
-// change outside tilism's own trees, the Tools, the OS Family, StoreDir, StateDir, TPM, the chip that holds the host's
+// change outside tlmaccess's own trees, the Tools, the OS Family, StoreDir, StateDir, TPM, the chip that holds the host's
 // delegate key, and Etc, the directory of delegate.json.
 type Parts struct {
 	Run                *runner.Host
@@ -83,7 +83,7 @@ func LoginReader(plat platform.Platform, run *runner.Host) report.Reader {
 }
 
 // UserDatabase lists the host's user database as the C library resolves it through the name service, which is what
-// tilism's accounts and root-reach scans must see.
+// tlmaccess's accounts and root-reach scans must see.
 func UserDatabase(run *runner.Host) func(ctx context.Context) ([]string, bool, error) {
 	return nss.Reader{Runner: run, Host: regfile.FS("/")}.Accounts
 }
@@ -156,7 +156,7 @@ func probe(ctx context.Context, host accounts.Env, store *state.Store, accountBo
 	return loginprobe.Probe(ctx, run, storeDir, krl, sshdConfig)
 }
 
-// ensureProbeAccount makes the probe account when the host lacks it, and records it as tilism's before the step that makes
+// ensureProbeAccount makes the probe account when the host lacks it, and records it as tlmaccess's before the step that makes
 // it runs, which is what lets a later run adopt it.
 func ensureProbeAccount(ctx context.Context, host accounts.Env, store *state.Store) error {
 	l, err := store.Ledger(ctx)

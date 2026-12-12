@@ -6,8 +6,8 @@ import (
 	"net"
 	"os"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/readagent"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/readagent"
 )
 
 // readAgentHandler is the hidden process that [readagent.Start] launches to hold the unlocked read key. It takes the key and
@@ -17,7 +17,7 @@ func readAgentHandler(ctx context.Context, c *Call) error {
 	return serveHolder(ctx, c, "read-agent", keys.ServeReadKey)
 }
 
-// loginAgentHandler is the hidden `tilism login-agent --socket PATH`, which [readagent.StartAt] launches to hold the
+// loginAgentHandler is the hidden `tlmaccess login-agent --socket PATH`, which [readagent.StartAt] launches to hold the
 // owner's login key for ssh.
 func loginAgentHandler(ctx context.Context, c *Call) error {
 	return serveHolder(ctx, c, "login-agent", keys.ServeLoginKey)

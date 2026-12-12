@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/audit/audittest"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator/agenttest"
-	"github.com/tilism-labs/tilism-access/internal/client/policyarchive/archivetest"
-	"github.com/tilism-labs/tilism-access/pkg/auditlog"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit/audittest"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator/agenttest"
+	"github.com/tilism-labs/tlmaccess/internal/client/policyarchive/archivetest"
+	"github.com/tilism-labs/tlmaccess/pkg/auditlog"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 const (

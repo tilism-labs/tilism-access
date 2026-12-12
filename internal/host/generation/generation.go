@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/generation/internal/seam"
-	"github.com/tilism-labs/tilism-access/internal/host/rootowned"
+	"github.com/tilism-labs/tlmaccess/internal/host/generation/internal/seam"
+	"github.com/tilism-labs/tlmaccess/internal/host/rootowned"
 )
 
 const (

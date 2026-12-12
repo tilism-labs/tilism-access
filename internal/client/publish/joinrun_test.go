@@ -16,13 +16,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/cpace"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/cpace"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
 )
 
 // joinTyped is the code that the server of these tests shows, and joinSecret its 8 secret characters, which no document, line
@@ -665,8 +665,8 @@ func TestACAStopKeepsTheJoinAndTheRunAfterItPublishesTheNewChoice(t *testing.T) 
 			if _, _, cancels := w.jc.counts(); res.Stop != tc.stop || res.Gets == nil || !res.Gets.RoutineCA || cancels != 0 || len(w.co.requests) != policies || w.record(t).Approved {
 				t.Fatalf("the answering run is %+v (%v) with %d cancels and %d policies, want the stop %q with gets and none of either", res, res.Cause, cancels, len(w.co.requests)-policies, tc.stop)
 			}
-			if tc.stop == JoinStopNoCAKey && !strings.Contains(res.Cause.Error(), "tilism ca host web1") {
-				t.Errorf("the stop's line is %q, want it to name tilism ca host web1", res.Cause)
+			if tc.stop == JoinStopNoCAKey && !strings.Contains(res.Cause.Error(), "tlmaccess ca host web1") {
+				t.Errorf("the stop's line is %q, want it to name tlmaccess ca host web1", res.Cause)
 			}
 			then := resumeArgs
 			then.CAChoice = tc.then

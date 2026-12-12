@@ -8,14 +8,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// JoinBlock is a block of a sign-in identity as `tilism signin blocks` shows it. The identity and the time are the coordination
+// JoinBlock is a block of a sign-in identity as `tlmaccess signin blocks` shows it. The identity and the time are the coordination
 // service's word.
 type JoinBlock struct {
 	BlockID   string
@@ -46,7 +46,7 @@ func (p Publisher) openBlockSession(ctx context.Context, withReadKey bool) (bloc
 		case err != nil:
 			return err
 		case !later:
-			return errors.New("this device follows no published policy, so it has no sign-in blocks to read or change. Run tilism publish first")
+			return errors.New("this device follows no published policy, so it has no sign-in blocks to read or change. Run tlmaccess publish first")
 		}
 		service, err := s.Service()
 		if err != nil {
@@ -65,7 +65,7 @@ func (p Publisher) openBlockSession(ctx context.Context, withReadKey bool) (bloc
 // ended. It sends only that ID under a call token of the read key, because a block only moves toward no.
 func (p Publisher) BlockMethod(ctx context.Context, methodID string) (JoinBlock, error) {
 	if err := ownerv1.CheckID(methodID); err != nil {
-		return JoinBlock{}, &UsageError{errors.New("--method takes the method_id of a sign-in that tilism status shows, 32 lower-case hexadecimal digits")}
+		return JoinBlock{}, &UsageError{errors.New("--method takes the method_id of a sign-in that tlmaccess status shows, 32 lower-case hexadecimal digits")}
 	}
 	sess, err := p.openBlockSession(ctx, true)
 	if err != nil {
@@ -78,7 +78,7 @@ func (p Publisher) BlockMethod(ctx context.Context, methodID string) (JoinBlock,
 	return joinBlockOf(block), nil
 }
 
-// ListJoinBlocks is `tilism signin blocks --json`: the tenant's blocks, newest first. A list that can't be read is an error
+// ListJoinBlocks is `tlmaccess signin blocks --json`: the tenant's blocks, newest first. A list that can't be read is an error
 // and never an empty list.
 func (p Publisher) ListJoinBlocks(ctx context.Context) ([]JoinBlock, error) {
 	sess, err := p.openBlockSession(ctx, true)
@@ -113,7 +113,7 @@ func (p Publisher) LiftBlock(ctx context.Context, blockID string) error {
 	say(p.Admin.Err, "%s\n", sess.state.Asking("the lift of the block "+blockID+", which lets the sign-in that it holds out sign in to your account again"))
 	err = coordinator.LiftJoinBlock(ctx, sess.service, sess.tenant, p.Admin.CallSigner(ctx, sess.state), blockID)
 	if err != nil {
-		return blockRefusal(err, "the coordination service holds no block with this ID, so nothing was lifted. Run tilism signin blocks --json to list the blocks")
+		return blockRefusal(err, "the coordination service holds no block with this ID, so nothing was lifted. Run tlmaccess signin blocks --json to list the blocks")
 	}
 	return nil
 }
@@ -123,7 +123,7 @@ func blockRefusal(err error, notFound string) error {
 	case connect.CodeOf(err) == connect.CodeNotFound:
 		return errors.New(notFound)
 	case connect.CodeOf(err) == connect.CodeResourceExhausted:
-		return fmt.Errorf("the coordination service holds the most blocks that an account may have, 64, so nothing was blocked. Lift one with tilism signin unblock BLOCK_ID, which tilism signin blocks --json lists: %w", err)
+		return fmt.Errorf("the coordination service holds the most blocks that an account may have, 64, so nothing was blocked. Lift one with tlmaccess signin unblock BLOCK_ID, which tlmaccess signin blocks --json lists: %w", err)
 	case coordinator.Unauthenticated(err):
 		return coordinator.RefusedToken("the call about a sign-in block", "Nothing was changed, and the command can run again", err)
 	}

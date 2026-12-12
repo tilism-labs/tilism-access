@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/ca"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/ca"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 const metricsEvery = 15 * time.Second

@@ -12,20 +12,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/internal/hostcert"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/hostcert"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (a *addWorld) enrolledBy(t *testing.T, pin hosts.Pin) {
@@ -100,7 +100,7 @@ func keyDocBy(t *testing.T, key ssh.PublicKey, by ssh.Signer, at time.Time) *com
 func TestHostAddOnAKnownHost(t *testing.T) {
 	t.Parallel()
 	signed := []string{"sign-host-certs", "sign-publish"}
-	const removeThenAdd = "tilism host remove web1 and then tilism host add web1 --target "
+	const removeThenAdd = "tlmaccess host remove web1 and then tlmaccess host add web1 --target "
 	noKnownHosts := func(t *testing.T, a *addWorld, _ *HostAdd) { enroltest.Write(t, a.owner.KnownHosts, "") }
 	keepsServed := func(t *testing.T, a *addWorld) {
 		a.co.mu.Lock()
@@ -357,7 +357,7 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			wantErr: ErrHostDropped, pin: hosts.PinFirstUse, untouched: true, noLogin: true},
 		{name: "a --service for a host that the head names, which is refused with the way to enrol it again, and nothing is signed", first: hosts.PinFirstUse,
 			prepare: func(_ *testing.T, _ *addWorld, h *HostAdd) { h.Service = "https://coordinator.lan.test:8443" },
-			wantErr: ErrServiceOfKnownHost, advises: "tilism host remove web1 and then tilism host add web1 --target ", pin: hosts.PinFirstUse, untouched: true},
+			wantErr: ErrServiceOfKnownHost, advises: "tlmaccess host remove web1 and then tlmaccess host add web1 --target ", pin: hosts.PinFirstUse, untouched: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -435,8 +435,8 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 func TestTheAddAgainAdviceNamesATargetThatHostAddTakes(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, target, want string }{
-		{"a host with a target", "deploy@web1.example", "tilism host add web1 --target deploy@web1.example"},
-		{"a host reached by its name", "web1", "tilism host add web1 --target USER@HOST"},
+		{"a host with a target", "deploy@web1.example", "tlmaccess host add web1 --target deploy@web1.example"},
+		{"a host reached by its name", "web1", "tlmaccess host add web1 --target USER@HOST"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

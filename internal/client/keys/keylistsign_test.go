@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/gate"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/gate"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func listOf(t *testing.T, ks ...Key) []byte {
@@ -234,7 +234,7 @@ func TestSignKeyListAsksEachRecoveryKeyFileByItsNumberUpTo3Times(t *testing.T) {
 			}
 			sigs, err := w.admin.SignKeyList(t.Context(), State{Keys: ks}, list, pubOf(t, ks[0]))
 			if tc.wantErr != "" {
-				if err == nil || sigs != nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "run tilism publish again") || !KeyListKeyGone(err) || len(w.typed) != 1 {
+				if err == nil || sigs != nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "run tlmaccess publish again") || !KeyListKeyGone(err) || len(w.typed) != 1 {
 					t.Fatalf("SignKeyList = %d signatures, %v, with %d answers left; want none, a KeyListKeyGone error saying %q and to run the publish again, and 1 answer left", len(sigs), err, len(w.typed), tc.wantErr)
 				}
 			} else {
@@ -286,7 +286,7 @@ func TestFirstPublishNoticesTellEachRecoveryKeyFileWhereItBelongs(t *testing.T) 
 		keys []Key
 		want []string
 	}{
-		{"a recovery key in a file", []Key{skKey(w), recoveryKeyOf(w)}, []string{recoveryKeyOf(w).Signer.Path, "offline", "tilism key check recovery-1"}},
+		{"a recovery key in a file", []Key{skKey(w), recoveryKeyOf(w)}, []string{recoveryKeyOf(w).Signer.Path, "offline", "tlmaccess key check recovery-1"}},
 		{"a recovery key that the app holds", []Key{skKey(w), inApp}, nil},
 		{"a security key", []Key{skKey(w), backupKeyOf(w)}, nil},
 	}

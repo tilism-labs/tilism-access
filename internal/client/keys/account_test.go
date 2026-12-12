@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -43,7 +43,7 @@ func (w *world) initWithToken(t *testing.T, token string) error {
 	return m.Init(t.Context(), []string{"owner", "--token-file", file})
 }
 
-const confirmedHeading = "`tilism init owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json`"
+const confirmedHeading = "`tlmaccess init owner --token-file FILE --confirm-tenant T --confirm-url U --confirm-pin P --json`"
 
 func (w *world) initConfirmed(t *testing.T, token string, viaStdin bool, confirmed machine.ConfirmedAccount, extra ...string) error {
 	t.Helper()
@@ -126,7 +126,7 @@ func TestInitOwnerWithAConfirmedAccountRefusals(t *testing.T) {
 func TestInitOwnerWithAConfirmedAccountMatchesJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, confirmedHeading)
 	if len(examples) != 2 {
-		t.Fatalf("the confirmed account section of cmd/tilism/JSON.md holds %d json examples, want 2", len(examples))
+		t.Fatalf("the confirmed account section of cmd/tlmaccess/JSON.md holds %d json examples, want 2", len(examples))
 	}
 	tests := []struct {
 		name     string
@@ -154,7 +154,7 @@ func TestInitOwnerWithAConfirmedAccountMatchesJSONMd(t *testing.T) {
 				t.Fatalf("init owner with a confirmed account = %v, want %v", err, tc.want)
 			}
 			if w.out.String() != tc.example {
-				t.Errorf("init owner printed\n%s\nand the example of cmd/tilism/JSON.md is\n%s", w.out, tc.example)
+				t.Errorf("init owner printed\n%s\nand the example of cmd/tlmaccess/JSON.md is\n%s", w.out, tc.example)
 			}
 			if stored, _ := machine.Read(w.paths.Mode); stored[machine.Owner] != tc.mode || w.prompt.Len() != 0 {
 				t.Errorf("the mode is %q and stderr holds %q, want the mode %q and nothing on stderr", stored[machine.Owner], w.prompt, tc.mode)
@@ -364,7 +364,7 @@ func TestInitOwnerWithNoTokenPrintsTheAnchorFlagsAndWaits(t *testing.T) {
 	w.initOwnerKeys(t)
 	want := "Your keys are ready. To make your account, give your operator these flags for tlmaccess-coordinator tenant create:\n" +
 		"--anchor-key '" + saved[0].Pub + "' --anchor-key '" + saved[1].Pub + "' --anchor-key '" + saved[2].Pub + "' --anchor-recovery-key '" + saved[1].Pub + "' --anchor-recovery-key '" + saved[2].Pub + "' --anchor-read-key '" + w.ownerState(t).ReadKey + "' --anchor-threshold 1\n" +
-		"The operator sends back an account token. Then run: tilism init owner --token-file FILE\n"
+		"The operator sends back an account token. Then run: tlmaccess init owner --token-file FILE\n"
 	if w.out.String() != want {
 		t.Errorf("init owner with no token printed %q, want %q", w.out, want)
 	}
@@ -384,7 +384,7 @@ func TestAnchorFlagsRefuseAnAnchorThatACoordinatorRefuses(t *testing.T) {
 		next   string
 	}{
 		{"a state with no read key", func(s *State) { s.ReadKey = "" }, policydoc.ErrKey, "--state DIR"},
-		{"a state with no recovery key", func(s *State) { s.Keys = s.Keys[:1] }, errAnchorNoRecoveryKey, "Run tilism init owner in a terminal"},
+		{"a state with no recovery key", func(s *State) { s.Keys = s.Keys[:1] }, errAnchorNoRecoveryKey, "Run tlmaccess init owner in a terminal"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := full
@@ -427,7 +427,7 @@ func TestInitOwnerTokenAfterTheKeys(t *testing.T) {
 		before := w.ownerState(t)
 		other := "123e4567-e89b-42d3-a456-426614174001 https://other.example.com " + accountPin
 		err := w.initWithToken(t, other)
-		if !errors.Is(err, machine.ErrUsage) || !strings.Contains(err.Error(), "tilism --state DIR") {
+		if !errors.Is(err, machine.ErrUsage) || !strings.Contains(err.Error(), "tlmaccess --state DIR") {
 			t.Fatalf("a second token = %v, want a usage error that names another state directory", err)
 		}
 		if after := w.ownerState(t); !reflect.DeepEqual(after, before) {

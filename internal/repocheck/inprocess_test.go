@@ -217,11 +217,11 @@ func appCheckAt(loc string) string {
 
 var callUsesAllowed = allowUses(map[string][]string{
 	cliEntry: {
-		"cmd/tilism/archive.go TilismRun os.Getenv", "cmd/tilism/archive.go TilismRun os.Stdin",
-		"cmd/tilism/archive.go TilismRun os.Stdout", "cmd/tilism/archive.go TilismRun os.Stderr",
-		"cmd/tilism/main.go main os.Exit", "cmd/tilism/main.go main os.Args", "cmd/tilism/main.go main os.Getenv",
-		"cmd/tilism/main.go main os.Stdin",
-		"cmd/tilism/main.go main os.Stdout", "cmd/tilism/main.go main os.Stderr",
+		"cmd/tlmaccess/archive.go TilismRun os.Getenv", "cmd/tlmaccess/archive.go TilismRun os.Stdin",
+		"cmd/tlmaccess/archive.go TilismRun os.Stdout", "cmd/tlmaccess/archive.go TilismRun os.Stderr",
+		"cmd/tlmaccess/main.go main os.Exit", "cmd/tlmaccess/main.go main os.Args", "cmd/tlmaccess/main.go main os.Getenv",
+		"cmd/tlmaccess/main.go main os.Stdin",
+		"cmd/tlmaccess/main.go main os.Stdout", "cmd/tlmaccess/main.go main os.Stderr",
 	},
 	notReached: {
 		"internal/client/cmdtab/cacmds.go caUninstallHandler os.Environ",
@@ -247,7 +247,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 	// with --json, or `init --device-token-file FILE ... --json`, which parseInit holds it to before any setup runs. Only
 	// init's other forms reach these, and the commands that a call does not run.
 	refusedAt("internal/client/machine/init.go callFormRefusal") + ", init's forms in a call": {
-		"cmd/tilism/main.go passwdHome os/user.Current",
+		"cmd/tlmaccess/main.go passwdHome os/user.Current",
 		"internal/client/agentdir/sshfiles.go WriteSSHFiles os.Executable",
 		"internal/client/keys/keygen.go Admin.runKeygen os/exec.CommandContext", "internal/client/keys/keygen.go Admin.runKeygen os.Environ",
 		"internal/client/keys/setup.go Admin.execConfig os/exec.LookPath", "internal/client/keys/setup.go Admin.execConfig path/filepath.Abs",
@@ -265,7 +265,7 @@ var callUsesAllowed = allowUses(map[string][]string{
 		"internal/client/secretstore/systemdcreds.go systemdCreds.present os/exec.LookPath",
 	},
 	execTransport: {"internal/signer/transport.go execTransport.run os/exec.CommandContext"},
-	refusedAt("internal/client/cmdtab/cmdtab.go Table.callRefusal") + ", after the skip of Stored under InProcess in cmd/tilism/main.go run": {
+	refusedAt("internal/client/cmdtab/cmdtab.go Table.callRefusal") + ", after the skip of Stored under InProcess in cmd/tlmaccess/main.go run": {
 		"internal/client/localstate/paths.go Resolve path/filepath.Abs",
 	},
 	appCheckAt("internal/client/publish/later.go Publisher.verifier"): {
@@ -307,11 +307,11 @@ func allowUses(reasons map[string][]string) map[string]string {
 	return allowed
 }
 
-// callScope is the code that a call into the app may run: every non-test Go file of each package that cmd/tilism
-// imports, and of cmd/tilism itself. Files of every platform are read, whatever the host.
+// callScope is the code that a call into the app may run: every non-test Go file of each package that cmd/tlmaccess
+// imports, and of cmd/tlmaccess itself. Files of every platform are read, whatever the host.
 func callScope(t *testing.T) []string {
 	t.Helper()
-	dirs := moduleDirs(t, "./cmd/tilism")
+	dirs := moduleDirs(t, "./cmd/tlmaccess")
 	var files []string
 	for _, rel := range repoFiles(t) {
 		if strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && slices.Contains(dirs, path.Dir(rel)) {
@@ -325,7 +325,7 @@ func TestEveryProcessUseThatCmdTilismImportsIsOnTheCallAllowlist(t *testing.T) {
 	tree := openTree(t)
 	files := callScope(t)
 	if len(files) < 300 {
-		t.Fatalf("the scope is %d files, so the go list of cmd/tilism's imports has gone stale", len(files))
+		t.Fatalf("the scope is %d files, so the go list of cmd/tlmaccess's imports has gone stale", len(files))
 	}
 	unused := map[string]bool{}
 	for k := range callUsesAllowed {
@@ -345,7 +345,7 @@ func TestEveryProcessUseThatCmdTilismImportsIsOnTheCallAllowlist(t *testing.T) {
 				delete(unused, u.key())
 				continue
 			}
-			t.Errorf("%s: cmd/tilism's TilismCall can reach this code, and a call runs in the app's process, so it never uses the environment, the directories or executable of the process, its standard streams, loggers or signals, or the PATH, starts a program, or ends the process. Take what it needs from getenv and the streams it is given, or refuse it under signer.InProcess and add %q to callUsesAllowed with the reason", u, u.key())
+			t.Errorf("%s: cmd/tlmaccess's TilismCall can reach this code, and a call runs in the app's process, so it never uses the environment, the directories or executable of the process, its standard streams, loggers or signals, or the PATH, starts a program, or ends the process. Take what it needs from getenv and the streams it is given, or refuse it under signer.InProcess and add %q to callUsesAllowed with the reason", u, u.key())
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(unused)) {

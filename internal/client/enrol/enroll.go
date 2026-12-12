@@ -9,20 +9,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/internal/hostanswer"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/hostanswer"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
 const (
 	// enrollCommand always passes --again, which only lets the same unapplied server be enrolled again after a crash,
 	// because enroll itself refuses anything else.
 	enrollCommand = applyAsRoot + "enroll --again" + rootEnd
-	// ReceiveCommand has the host judge the push on its standard input and print its answer. It is exported for `tilism host
+	// ReceiveCommand has the host judge the push on its standard input and print its answer. It is exported for `tlmaccess host
 	// push`, which runs it over the owner's own ssh config and not over a [Session], because the host is already pinned and
 	// enrolled.
 	ReceiveCommand = applyAsRoot + "receive" + rootEnd
@@ -36,7 +36,7 @@ const (
 	pullDeadline  = 45 * time.Second
 	maxPullOutput = 4 << 10
 	maxAnswer     = hostanchor.MaxEnrolled + 1
-	// rollbackCommand has the host take tilism out of its sshd. Its deadline is [hostanswer.OneShotWait], because the verb
+	// rollbackCommand has the host take tlmaccess out of its sshd. Its deadline is [hostanswer.OneShotWait], because the verb
 	// waits for a run of the apply unit that may be going.
 	rollbackCommand = applyAsRoot + "rollback" + rootEnd
 )
@@ -45,7 +45,7 @@ const (
 // that [hostanswer.DecodeRolledBack] refuses, or an exit status other than 0.
 var ErrNotRolledBack = errors.New("enrol: the host did not confirm its rollback")
 
-// ErrRollbackPending is a host that answered that its rollback is pending: sshd may still serve tilism's drop-in, and every
+// ErrRollbackPending is a host that answered that its rollback is pending: sshd may still serve tlmaccess's drop-in, and every
 // run of the host service tries the reload again.
 var ErrRollbackPending = fmt.Errorf("%w: it answered that the rollback is pending, and sshd may still serve Tilism Access's configuration", ErrNotRolledBack)
 
@@ -167,7 +167,7 @@ func Pull(ctx context.Context, s *Session) error {
 	return nil
 }
 
-// Rollback has the host take tilism out of its sshd over s and returns a nil error only for an answer that decodes as
+// Rollback has the host take tlmaccess out of its sshd over s and returns a nil error only for an answer that decodes as
 // rolled_back with exit status 0, with the host's danger notes ([hostanswer.RollbackNews]) for the caller to show, since no
 // later report holds them. Every other outcome wraps [ErrNotRolledBack] and gives no lines, and a pending rollback is
 // [ErrRollbackPending].

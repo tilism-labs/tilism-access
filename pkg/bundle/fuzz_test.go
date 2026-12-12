@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 var sentinels = []error{ErrNotCanonical, ErrDuplicateKey, ErrUnknownField, ErrMissingField, ErrFieldType, ErrLimit, ErrUnsupported, ErrName, ErrKey, ErrInvalid, ErrScope, ErrQuorum, ErrCap}

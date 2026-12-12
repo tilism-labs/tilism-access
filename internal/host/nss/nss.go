@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/host/runner"
+	"github.com/tilism-labs/tlmaccess/internal/host/runner"
 )
 
 // ErrRead is a lookup that found nothing on a host whose name service for that database is not local, so absence cannot

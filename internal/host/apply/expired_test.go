@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 func expiredRig(t *testing.T, later time.Duration) *rig {

@@ -14,17 +14,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/signer"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 const (
@@ -79,7 +79,7 @@ func takeSigninJoinHandle(owner, confirmed string) (h signinJoinHandle, found bo
 	}
 	defer func() { _ = f.Close() }()
 	if err := decodeStrict(io.LimitReader(f, maxSigninRunFile), &h); err != nil || h.V != 1 || !names.ValidTenant(h.Tenant) {
-		return signinJoinHandle{}, false, fmt.Errorf("the sign-in join's handle file %s is not one that tilism init --join-signin --finish wrote. Move it away", path)
+		return signinJoinHandle{}, false, fmt.Errorf("the sign-in join's handle file %s is not one that tlmaccess init --join-signin --finish wrote. Move it away", path)
 	}
 	if confirmed != h.Tenant {
 		return signinJoinHandle{}, false, errConfirmedOtherTenant
@@ -144,7 +144,7 @@ func (p Publisher) sendSigninJoin(ctx context.Context, rec join.SigninJoinRecord
 	case coordinator.Unauthenticated(err):
 		return p.signinJoinStop(nil, signinStopExpired, errStartAgain)
 	case err != nil:
-		return fmt.Errorf("the join request may not have reached the coordination service (%w). Run tilism init --join-signin --finish --json, which reads whether the service holds it", err)
+		return fmt.Errorf("the join request may not have reached the coordination service (%w). Run tlmaccess init --join-signin --finish --json, which reads whether the service holds it", err)
 	case resp.GetVerdict() == ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED:
 		return fmt.Errorf("the coordination service refused this device's join request (%s), so nothing was sent. Start the sign-in again", resp.GetRefusal())
 	}

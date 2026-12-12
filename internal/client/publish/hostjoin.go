@@ -10,11 +10,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // HostJoin is a server join that the owner's device has verified, which [Publisher.JoinHost] takes through the
@@ -103,7 +103,7 @@ func (ad *addition) readJoinLocally() error {
 }
 
 // checkJoined returns the target of the server's entry at the first confirmed address: root@ADDR for a server that lets root
-// in, and install_user@ADDR for one that only tilism's root account reaches. Such a server with no install user that can be a
+// in, and install_user@ADDR for one that only tlmaccess's root account reaches. Such a server with no install user that can be a
 // target's user is [ErrBreakGlassAccount] in a policy with break-glass keys, and has no target otherwise. A join with no
 // confirmed address has no target.
 func (j HostJoin) checkJoined(rootAccount string, breakGlassKeys bool) (target string, err error) {
@@ -124,7 +124,7 @@ func (j HostJoin) checkJoined(rootAccount string, breakGlassKeys bool) (target s
 	return target, nil
 }
 
-// installTarget is the offer's install user at the first confirmed address, the target of a server that only tilism's root
+// installTarget is the offer's install user at the first confirmed address, the target of a server that only tlmaccess's root
 // account reaches. It is false when the join has no such address or [hostanchor.ValidInstallUser] refuses the user.
 func (j HostJoin) installTarget() (string, bool) {
 	user := j.Offer.InstallUser

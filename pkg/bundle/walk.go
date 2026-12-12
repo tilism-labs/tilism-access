@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
 )
 
 // source gives a walk its records 1 at a time. A walk keeps nothing of a record beyond its slot, so a source that

@@ -38,6 +38,6 @@ func buildInfo() commands.BuildInfo {
 			nilaway = d.Version
 		}
 	}
-	info.Commit = "github.com/tilism-labs/tilism-access/ci/lint, nilaway " + nilaway
+	info.Commit = "github.com/tilism-labs/tlmaccess/ci/lint, nilaway " + nilaway
 	return info
 }

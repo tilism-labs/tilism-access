@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 const (
@@ -76,7 +76,7 @@ func TestModeRemoveOwnerJSONRemovesOnlyTheConfirmedAccount(t *testing.T) {
 }
 
 func TestModeRemoveOwnerDocumentsAreJSONMdsExamples(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism mode remove owner --json [--confirm-tenant T]`")
+	examples := jsondoctest.Examples(t, "`tlmaccess mode remove owner --json [--confirm-tenant T]`")
 	want := []string{removeDoc("false", "null"), removeDoc("false", `"other-account"`)}
 	if len(examples) != len(want) {
 		t.Fatalf("the mode remove section holds %d json examples, want %d", len(examples), len(want))

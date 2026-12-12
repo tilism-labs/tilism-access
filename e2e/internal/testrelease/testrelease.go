@@ -21,9 +21,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/release"
-	"github.com/tilism-labs/tilism-access/packaging"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/release"
+	"github.com/tilism-labs/tlmaccess/packaging"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func Target() release.Target { return release.Target{GOOS: "linux", GOARCH: "amd64"} }
@@ -113,7 +113,7 @@ func Build(ctx context.Context, dir string, o Options) error {
 	return write(dir, files, pub, o.Signer)
 }
 
-// BuildTilism writes the tilism CLI to out, which must not exist yet, built for [Target] from the working directory's
+// BuildTilism writes the tlmaccess CLI to out, which must not exist yet, built for [Target] from the working directory's
 // module with signer's public key pinned in place of the release key.
 func BuildTilism(ctx context.Context, out string, signer ssh.Signer) error {
 	if signer == nil {
@@ -125,7 +125,7 @@ func BuildTilism(ctx context.Context, out string, signer ssh.Signer) error {
 	}
 	switch _, err := os.Lstat(out); {
 	case err == nil:
-		return fmt.Errorf("testrelease: %s exists, and the tilism binary goes only where nothing is", out)
+		return fmt.Errorf("testrelease: %s exists, and the tlmaccess binary goes only where nothing is", out)
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("testrelease: %w", err)
 	}
@@ -140,7 +140,7 @@ func BuildTilism(ctx context.Context, out string, signer ssh.Signer) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(filepath.Dir(overlay)) }()
-	_, err = goTool(ctx, root, "build", "-overlay", overlay, "-buildvcs=false", "-o", out, "./cmd/tilism")
+	_, err = goTool(ctx, root, "build", "-overlay", overlay, "-buildvcs=false", "-o", out, "./cmd/tlmaccess")
 	return err
 }
 

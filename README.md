@@ -15,7 +15,7 @@ and the coordination service are not in it.
 
 | Path | What it is |
 |---|---|
-| `cmd/tilism` | The owner and agent command line tool, also installed as `tlm` |
+| `cmd/tlmaccess` | The owner and agent command line tool, also installed as `tlm` |
 | `cmd/tlmaccess-apply` | Applies owner-signed SSH access to a server, as root and with no network |
 | `cmd/tlmaccess-syncd` | Fetches signed updates and sends status reports, with no root |
 | `cmd/tlmaccess-ca` | The routine CA, which signs agents' everyday certificates inside limits you signed |
@@ -35,7 +35,7 @@ With the Go version that `go.mod` names:
 ## Documentation
 
 How it works, setup guides and the CLI reference are in
-[tilism-access-docs](https://github.com/tilism-labs/tilism-access-docs).
+[tlmaccess-docs](https://github.com/tilism-labs/tlmaccess-docs).
 
 ## Security
 

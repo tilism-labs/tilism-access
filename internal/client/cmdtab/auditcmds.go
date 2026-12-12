@@ -7,17 +7,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/audit"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/audit"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
-// The handlers of `tilism audit`, `audit dismiss` and `audit restart` run under [keys.Admin.LockedState], so a busy lock is
+// The handlers of `tlmaccess audit`, `audit dismiss` and `audit restart` run under [keys.Admin.LockedState], so a busy lock is
 // exit 75 and a locked read key is exit 77 with nothing on stdout.
 
-var errAuditNoPolicy = errors.New("this device follows no published policy, so it has no log to check. Run tilism publish first")
+var errAuditNoPolicy = errors.New("this device follows no published policy, so it has no log to check. Run tlmaccess publish first")
 
 type auditDevice struct {
 	// locked runs fn under the mode lock and then the owner lock.
@@ -80,7 +80,7 @@ func auditUsage(format string, a ...any) error {
 // one.
 func runAudit(ctx context.Context, c *Call, dev auditDevice) error {
 	if len(c.Args) > 0 {
-		return auditUsage("audit takes no arguments. Run tilism help audit for its form")
+		return auditUsage("audit takes no arguments. Run tlmaccess help audit for its form")
 	}
 	return dev.locked(func(paths localstate.Paths, s *keys.State) error {
 		store, state, err := audit.Open(paths.Owner)
@@ -121,7 +121,7 @@ func runEndedEarly(err error) bool {
 // error before the state is read, and an ID that no group has is a failure that changes nothing.
 func runAuditDismiss(c *Call, dev auditDevice) error {
 	if len(c.Args) != 1 || !audit.ValidGroupID(c.Args[0]) {
-		return auditUsage("audit dismiss takes 1 ID, a- and 32 lower-case hex digits, which tilism audit lists. Run tilism help audit dismiss for its form")
+		return auditUsage("audit dismiss takes 1 ID, a- and 32 lower-case hex digits, which tlmaccess audit lists. Run tlmaccess help audit dismiss for its form")
 	}
 	id := c.Args[0]
 	return dev.locked(func(paths localstate.Paths, _ *keys.State) error {
@@ -144,7 +144,7 @@ func runAuditDismiss(c *Call, dev auditDevice) error {
 // refuses again is a failure that drops no head.
 func runAuditRestart(ctx context.Context, c *Call, dev auditDevice) error {
 	if len(c.Args) > 0 {
-		return auditUsage("audit restart takes no arguments. Run tilism help audit restart for its form")
+		return auditUsage("audit restart takes no arguments. Run tlmaccess help audit restart for its form")
 	}
 	return dev.locked(func(paths localstate.Paths, s *keys.State) error {
 		store, state, err := audit.Open(paths.Owner)
@@ -152,7 +152,7 @@ func runAuditRestart(ctx context.Context, c *Call, dev auditDevice) error {
 			return err
 		}
 		if !state.RefusalStands {
-			return errors.New("no refusal stands, so there is nothing to restart. Run tilism audit to see what the check holds")
+			return errors.New("no refusal stands, so there is nothing to restart. Run tlmaccess audit to see what the check holds")
 		}
 		env, err := dev.env(ctx, paths, s, store)
 		if err != nil {
@@ -165,7 +165,7 @@ func runAuditRestart(ctx context.Context, c *Call, dev auditDevice) error {
 		if err != nil {
 			return fmt.Errorf("the restart ended before it stored anything, and the held head is kept: %w", err)
 		}
-		say(c.Stdout, "Restarted the check. Run tilism audit to see what it found.\n")
+		say(c.Stdout, "Restarted the check. Run tlmaccess audit to see what it found.\n")
 		return nil
 	})
 }

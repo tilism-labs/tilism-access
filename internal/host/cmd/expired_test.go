@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/host/apply"
+	"github.com/tilism-labs/tlmaccess/internal/host/apply"
 )
 
 func TestTheAppliedReportSaysExpiredWhenTheRunDoesForItsDocument(t *testing.T) {

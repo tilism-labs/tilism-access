@@ -6,17 +6,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerchange"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerchange"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// ApproveOwnerChange is `tilism approve o-… --json`: it builds the edit of policy.yaml from the verified head and the
+// ApproveOwnerChange is `tlmaccess approve o-… --json`: it builds the edit of policy.yaml from the verified head and the
 // change's fields alone ([ownerchange.Build]) and publishes it behind the publish approval. A service that answers with
 // another change is [ownerchange.StopNotFound], and an error is a stop of [ownerchange.Build] or a failure.
 func (a Approver) ApproveOwnerChange(ctx context.Context, id string) (publish.AppResult, error) {
@@ -40,7 +40,7 @@ func (a Approver) ownerChangeBuild(id string) publish.AppEdit {
 	}
 }
 
-// DenyOwnerChange is `tilism deny o-… --json`: like [Approver.Deny], it takes a call token of the read key and no touch. It
+// DenyOwnerChange is `tlmaccess deny o-… --json`: like [Approver.Deny], it takes a call token of the read key and no touch. It
 // is nil when the service holds the denial or already lists the change as denied. An expired change is
 // [ownerchange.StopExpired], and an unknown one or one in another state is [ownerchange.StopNotFound].
 func (a Approver) DenyOwnerChange(ctx context.Context, id string) error {

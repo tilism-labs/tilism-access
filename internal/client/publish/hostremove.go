@@ -11,23 +11,23 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/enrol"
-	"github.com/tilism-labs/tilism-access/internal/client/hosts"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/pkg/hostreport"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/enrol"
+	"github.com/tilism-labs/tlmaccess/internal/client/hosts"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/pkg/hostreport"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// byHandRollback is what the owner does on a host that can't answer its rollback, to take it out of tilism's hands: the host
+// byHandRollback is what the owner does on a host that can't answer its rollback, to take it out of tlmaccess's hands: the host
 // then serves its own sshd configuration alone.
 const byHandRollback = "remove /etc/ssh/sshd_config.d/10-tlmaccess.conf there, check with sshd -t, reload sshd, and stop the apply timer and sync"
 
-// HostRemove is what `tilism host remove` asks. Force publishes without the server's rollback, for a server that can't be
+// HostRemove is what `tlmaccess host remove` asks. Force publishes without the server's rollback, for a server that can't be
 // reached.
 type HostRemove struct {
 	Name    string
@@ -36,7 +36,7 @@ type HostRemove struct {
 }
 
 func (r HostRemove) Command() string {
-	words := []string{"tilism", "host", "remove", canon.ShellWord(r.Name)}
+	words := []string{"tlmaccess", "host", "remove", canon.ShellWord(r.Name)}
 	if r.Force {
 		words = append(words, "--force")
 	}
@@ -50,7 +50,7 @@ type removal struct {
 	held   bool
 }
 
-// RemoveHost is `tilism host remove NAME`: it has the host roll back over the owner's session, and only once the host answers
+// RemoveHost is `tlmaccess host remove NAME`: it has the host roll back over the owner's session, and only once the host answers
 // rolled_back does it publish the policy without the host and drop the host's record. A failed rollback publishes nothing and
 // changes nothing on this device, and with Force the rollback is skipped. The first refusal is returned, and each but the CA
 // host check comes before any ssh.
@@ -118,7 +118,7 @@ func (p Publisher) readRemoval(ctx context.Context, paths localstate.Paths, name
 	}
 	head, err := p.StoredHead(ctx, paths)
 	if err != nil {
-		return removal{}, fmt.Errorf("the policy that this device last stored can't be read, so nothing was changed. Run tilism login: %w", err)
+		return removal{}, fmt.Errorf("the policy that this device last stored can't be read, so nothing was changed. Run tlmaccess login: %w", err)
 	}
 	rm := removal{head: head.Doc()}
 	rm.record, rm.held = store[name]
@@ -137,7 +137,7 @@ func (p Publisher) checkRemovable(ctx context.Context, paths localstate.Paths, r
 		return err
 	}
 	if !r.Force && !rm.held {
-		return fmt.Errorf("this device holds no pin for %s, so it can't reach it safely, and nothing was changed. Run tilism host add %s on this device, or %s", r.Name, r.Name, HostRemove{Name: r.Name, Force: true}.Command())
+		return fmt.Errorf("this device holds no pin for %s, so it can't reach it safely, and nothing was changed. Run tlmaccess host add %s on this device, or %s", r.Name, r.Name, HostRemove{Name: r.Name, Force: true}.Command())
 	}
 	if rm.head.CAHost.Name != r.Name || rolledBack {
 		return nil
@@ -147,7 +147,7 @@ func (p Publisher) checkRemovable(ctx context.Context, paths localstate.Paths, r
 
 // checkCAGone returns nil only when the host that the head names as its CA host answers [enrol.CAInstalled] that no CA is
 // there. A CA that runs, and a run that fails or does not answer, are refusals, Force included, so that no removal leaves a CA
-// running on a server that tilism no longer manages.
+// running on a server that tlmaccess no longer manages.
 func (p Publisher) checkCAGone(ctx context.Context, r HostRemove) error {
 	owner, err := p.ownerConfigOfStoredHead(ctx)
 	if err != nil {
@@ -163,11 +163,11 @@ func (p Publisher) checkCAGone(ctx context.Context, r HostRemove) error {
 	case errors.Is(err, enrol.ErrNoOwnerBlock):
 		// No block fails every rerun the same way until what the wrapped refusal names changes, so the line leads with
 		// the step that works in every case.
-		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run tilism ca host on another server first, which moves the CA off %s, and then run %s", r.Name, err, r.Name, r.Command())
+		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run tlmaccess ca host on another server first, which moves the CA off %s, and then run %s", r.Name, err, r.Name, r.Command())
 	case err != nil:
-		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run %s again once %s answers, or tilism ca host on another server first, which moves the CA off %s", r.Name, err, r.Command(), r.Name, r.Name)
+		return fmt.Errorf("your policy names %s as your routine CA's server, and whether the CA still runs there could not be read, so nothing was changed: %w. Run %s again once %s answers, or tlmaccess ca host on another server first, which moves the CA off %s", r.Name, err, r.Command(), r.Name, r.Name)
 	case installed:
-		return fmt.Errorf("%s runs your routine CA, and rolling its sshd back leaves the CA running there. Run tilism ca uninstall %s first, and nothing was changed", r.Name, r.Name)
+		return fmt.Errorf("%s runs your routine CA, and rolling its sshd back leaves the CA running there. Run tlmaccess ca uninstall %s first, and nothing was changed", r.Name, r.Name)
 	}
 	say(p.Admin.Out, "%s answered that it runs no routine CA, so it can be removed.\n", r.Name)
 	return nil
@@ -181,7 +181,7 @@ func checkNoPending(paths localstate.Paths, r HostRemove) error {
 		return err
 	}
 	if waits {
-		return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, so nothing was changed. Run tilism publish to send it, or tilism change cancel to drop it, and then run %s", filepath.Join(paths.Owner, localstate.PendingPublishFile), r.Command())
+		return fmt.Errorf("a signed policy waits in %s, for the coordination service or for more of your admin keys, so nothing was changed. Run tlmaccess publish to send it, or tlmaccess change cancel to drop it, and then run %s", filepath.Join(paths.Owner, localstate.PendingPublishFile), r.Command())
 	}
 	return nil
 }
@@ -210,7 +210,7 @@ func (p Publisher) rollBack(ctx context.Context, r HostRemove) error {
 	}
 	advice := fmt.Sprintf("If %s can't be reached, run %s, which publishes without its rollback and leaves it its last access until that expires, or take it out by hand first: %s. %s", r.Name, HostRemove{Name: r.Name, Force: true}.Command(), byHandRollback, notYetApplied)
 	if errors.Is(err, enrol.ErrRollbackPending) {
-		advice = fmt.Sprintf("Run tilism local status on %s, and run %s again once the rollback landed", r.Name, r.Command())
+		advice = fmt.Sprintf("Run tlmaccess local status on %s, and run %s again once the rollback landed", r.Name, r.Command())
 	}
 	return fmt.Errorf("%s was not rolled back, so nothing was published and nothing was changed on this device: %w. %s", r.Name, err, advice)
 }
@@ -318,13 +318,13 @@ func (p Publisher) finishRemoval(ctx context.Context, r HostRemove, rm removal, 
 	if end, ok := certEnd(record.HostCert); ok {
 		say(p.Admin.Out, "Its last host certificate lapses at %s.\n", end.UTC().Format(time.RFC3339))
 	}
-	say(p.Admin.Out, "Tilism Access can't add %s again yet. Run tilism login to rewrite your ssh config without %s.\n", r.Name, r.Name)
+	say(p.Admin.Out, "Tilism Access can't add %s again yet. Run tlmaccess login to rewrite your ssh config without %s.\n", r.Name, r.Name)
 	switch {
 	case rm.head.CAHost.Name == r.Name:
-		say(p.Admin.Out, "Your policy no longer names %s as your routine CA's server, so no routine certificate is signed until tilism ca host on another server moves the CA there.\n", r.Name)
+		say(p.Admin.Out, "Your policy no longer names %s as your routine CA's server, so no routine certificate is signed until tlmaccess ca host on another server moves the CA there.\n", r.Name)
 	case resumed && rm.head.RoutineCA != "" && rm.head.CAHost == (policydoc.CAHost{}):
 		// A resumed run reads the head after the removal, which may already lack the CA host that this host was.
-		say(p.Admin.Out, "Your policy names no server for your routine CA, so no routine certificate is signed until tilism ca host on another server moves the CA there.\n")
+		say(p.Admin.Out, "Your policy names no server for your routine CA, so no routine certificate is signed until tlmaccess ca host on another server moves the CA there.\n")
 	}
 	return nil
 }

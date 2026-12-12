@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // Readmissible reports whether a refusal for reason is one that a later document can change, as one with

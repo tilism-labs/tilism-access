@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/cahost"
-	"github.com/tilism-labs/tilism-access/internal/client/ownerssh"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/cahost"
+	"github.com/tilism-labs/tlmaccess/internal/client/ownerssh"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
 )
 
 func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
@@ -33,11 +33,11 @@ func TestUninstallCAIsNilOnlyForAnExitOfZero(t *testing.T) {
 	}{
 		{name: "exit 0", reply: enroltest.Reply{Text: "removed\n"}},
 		{name: "not Linux with systemd", reply: enroltest.Reply{Status: 4}, wantErr: ErrCAPlatform, refused: true,
-			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform, "run tilism ca host on another server now"}, not: []string{"upgrade"}},
+			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform, "run tlmaccess ca host on another server now"}, not: []string{"upgrade"}},
 		{name: "no tlmaccess-ca on the server", reply: enroltest.Reply{Status: 127}, wantErr: ErrCAPlatform, refused: true,
 			want: []string{"the server refused to remove the CA: it is not Linux with systemd and tlmaccess-ca. " + platform}, not: []string{"upgrade"}},
 		{name: "an account that is not the CA's", reply: enroltest.Reply{Status: 5}, wantErr: ErrCAUserTaken, refused: true,
-			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because Tilism Access never deletes an account that it did not make. Rename or remove that account on web1, and run tilism ca uninstall web1 again"}, not: []string{"repairs"}},
+			want: []string{"the server refused to remove the CA: it has an account called tlmaccess-ca that is not a service account. Nothing was removed on web1, because Tilism Access never deletes an account that it did not make. Rename or remove that account on web1, and run tlmaccess ca uninstall web1 again"}, not: []string{"repairs"}},
 		{name: "a status that the removal does not tell apart", reply: enroltest.Reply{Status: 3, Stderr: "the server says so\n"}, want: []string{"did not finish", `"the server says so"`}},
 		{name: "more than the cap", reply: enroltest.Reply{Text: strings.Repeat("a", maxCAAnswer+1)}, wantErr: ownerssh.ErrTooLong},
 	}

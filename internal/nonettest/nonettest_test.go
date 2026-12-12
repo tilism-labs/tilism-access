@@ -80,7 +80,7 @@ func TestOnlyReviewedThirdPartyPackagesImportNet(t *testing.T) {
 	module := &struct {
 		Path string
 		Main bool
-	}{"github.com/tilism-labs/tilism-access", true}
+	}{"github.com/tilism-labs/tlmaccess", true}
 	ssh := listed{ImportPath: "golang.org/x/crypto/ssh", Imports: []string{"net", "net/netip"}}
 	tests := []struct {
 		name     string
@@ -91,7 +91,7 @@ func TestOnlyReviewedThirdPartyPackagesImportNet(t *testing.T) {
 		{"a third-party package that is not listed", []listed{ssh}, nil, []string{"golang.org/x/crypto/ssh"}},
 		{"a listed package, one of this module and one of the standard library", []listed{
 			ssh,
-			{ImportPath: "github.com/tilism-labs/tilism-access/internal/host/loginprobe", Imports: []string{"net"}, Module: module},
+			{ImportPath: "github.com/tilism-labs/tlmaccess/internal/host/loginprobe", Imports: []string{"net"}, Module: module},
 			{ImportPath: "net/http", Imports: []string{"net"}, Standard: true},
 			{ImportPath: "golang.org/x/sys/unix", Imports: []string{"syscall"}},
 		}, []string{"golang.org/x/crypto/ssh"}, nil},

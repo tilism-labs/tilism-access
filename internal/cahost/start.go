@@ -12,10 +12,10 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/tilism-labs/tilism-access/internal/cacmd"
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/daemon"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/cacmd"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/daemon"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 // Target is the machine that the CA's root modes act on. Its zero value is the machine that the process runs on.
@@ -88,7 +88,7 @@ var (
 	ErrNoTPM    = errors.New("cahost: TPM custody needs the " + tssGroup + " group and the TPM's device, and this machine lacks one")
 	// ErrKeyLost is a start whose key pair is not the one that the server reported. A new key is never made then, because it
 	// would change the CA that the owner's policy names.
-	ErrKeyLost = errors.New("cahost: a key of the pair that this server reported is gone, so run `tilism ca uninstall SERVER`, and then name this server or another as the routine CA again")
+	ErrKeyLost = errors.New("cahost: a key of the pair that this server reported is gone, so run `tlmaccess ca uninstall SERVER`, and then name this server or another as the routine CA again")
 	// ErrTPMKeygen is a usable TPM that failed to make the CA key. No file key is made in its place, because the owner's
 	// tool takes file custody to mean a server with no TPM.
 	ErrTPMKeygen = errors.New("cahost: the TPM failed to make the routine CA key")

@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
 )
 
 func TestStatusEndsAtTheNotKnownStopAndErasesNothing(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism status --json`")
+	examples := jsondoctest.Examples(t, "`tlmaccess status --json`")
 	if len(examples) < 2 {
 		t.Fatal("the status --json section holds no not-known example before its last")
 	}

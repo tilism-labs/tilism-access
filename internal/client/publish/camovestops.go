@@ -1,6 +1,6 @@
 package publish
 
-import "github.com/tilism-labs/tilism-access/internal/signer"
+import "github.com/tilism-labs/tlmaccess/internal/signer"
 
 // The ids of `stop` that `ca host --json` and `ca managed --json` print, besides [stopConfirmMove], [stopDeclined] and
 // [stopOther], which every move form shares.

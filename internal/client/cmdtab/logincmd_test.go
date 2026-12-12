@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
 )
 
 func TestLoginRefusesWhatNoLoginCanBeBeforeItReadsTheOwnerState(t *testing.T) {

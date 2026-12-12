@@ -9,13 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/cahost/calayout"
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
+	"github.com/tilism-labs/tlmaccess/internal/cahost/calayout"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/ownerwarn"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
 )
 
 const (
@@ -24,12 +24,12 @@ const (
 	approvalWait = 10 * time.Minute
 	policyEvery  = 10 * time.Second
 
-	waitAgain = "Run tilism init agent again once your owner has approved."
+	waitAgain = "Run tlmaccess init agent again once your owner has approved."
 )
 
 var errWaitEnded = errors.New("agentdir: the wait for the owner's approval ended")
 
-// Setup is the agent's setup, `tilism init agent`, registered as the setup of [machine.Agent]. It holds the Admin that
+// Setup is the agent's setup, `tlmaccess init agent`, registered as the setup of [machine.Agent]. It holds the Admin that
 // opens the agent's key and speaks to the person.
 type Setup struct {
 	Admin keys.Admin
@@ -44,7 +44,7 @@ type Setup struct {
 //
 //nolint:staticcheck // ST1005: the closing full stop is part of the sentence that the person reads
 var errRunsTheCA = errors.New("This machine runs your routine CA (or what is left of one). The CA must never run where an agent does. " +
-	"Run the agent on another machine, or tilism ca uninstall this server from your owner's device.")
+	"Run the agent on another machine, or tlmaccess ca uninstall this server from your owner's device.")
 
 // refuseCA refuses a machine that runs the routine CA. A check that can't run refuses too, since an agent must not start beside
 // a CA that nobody could rule out.
@@ -62,7 +62,7 @@ func (s Setup) refuseCA() error {
 	return nil
 }
 
-// IsAgentToken reports whether text is an agent's join token, which routes `tilism init --token` with no mode named to this
+// IsAgentToken reports whether text is an agent's join token, which routes `tlmaccess init --token` with no mode named to this
 // setup. A token of another version of the format is an agent's token too, which the setup then refuses by name
 // ([join.ErrTokenVersion]).
 func IsAgentToken(text string) bool {

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
 )
 
 // globals are the flags every command takes, as a function so that no caller can change them.
@@ -89,7 +89,7 @@ func (t Table) refuseOrNoun(p *parsed, rest []string) error {
 		_, err := p.scan(nil, rest[1:], false)
 		return err
 	}
-	return fmt.Errorf("%w %q. Run tilism help to list the commands", ErrUnknownCommand, rest[0])
+	return fmt.Errorf("%w %q. Run tlmaccess help to list the commands", ErrUnknownCommand, rest[0])
 }
 
 // scan reads flags and positionals into p. With stop set it returns at the first positional, which is how the
@@ -131,7 +131,7 @@ func (p *parsed) takeFlag(e *Entry, args []string) (int, error) {
 		p.call.Raw = append(p.call.Raw, tok)
 		return 0, nil
 	case !ok:
-		hint := "tilism help"
+		hint := "tlmaccess help"
 		if e != nil {
 			hint += " " + e.Name
 		}

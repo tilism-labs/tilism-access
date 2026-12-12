@@ -21,7 +21,7 @@ CMD ["/sbin/init"]
 FROM sysvinit AS no-init
 CMD ["sleep", "infinity"]
 
-# The sysvinit host with what a server that `tilism host add` installs on has before the install: sudo, and an
+# The sysvinit host with what a server that `tlmaccess host add` installs on has before the install: sudo, and an
 # account that uses it without a password, which is how the owner's ssh gets root. The account's .ssh directory is root's, so
 # that the test puts authorized_keys there with the owner's key. The password field is "*" and not "!", because sshd refuses a
 # locked account when it runs without PAM, which the test asks of it. The sudo version is the one that cahost.Dockerfile

@@ -18,10 +18,10 @@ import (
 
 	"golang.org/x/crypto/scrypt"
 
-	"github.com/tilism-labs/tilism-access/internal/canon"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/pkg/agentdoc"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/internal/canon"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/pkg/agentdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 const (
@@ -61,7 +61,7 @@ const (
 	marksLock = "marks.lock"
 )
 
-// End is the id of a record's end, as `tilism host join --json` names it. A record with an End is final, and a run for its
+// End is the id of a record's end, as `tlmaccess host join --json` names it. A record with an End is final, and a run for its
 // name says that end again.
 type End string
 

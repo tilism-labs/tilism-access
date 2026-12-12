@@ -3,7 +3,7 @@ package agentdoc
 import (
 	"crypto/sha256"
 
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
 )
 
 // TokenInvite is an [Invite] or a [DeviceInvite] that a joiner trusts by the hash its token carries, and not by a

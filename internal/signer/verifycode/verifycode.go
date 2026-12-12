@@ -2,7 +2,7 @@
 // [sshsig.Verdict]. It is a package of its own so that internal/signer and signertest both read them here.
 package verifycode
 
-import "github.com/tilism-labs/tilism-access/pkg/sshsig"
+import "github.com/tilism-labs/tlmaccess/pkg/sshsig"
 
 // The codes. Good is a signature that verifies, Refused is a check that ran to its end and refused, and None is a check
 // that gave no verdict, which says nothing about the signature.

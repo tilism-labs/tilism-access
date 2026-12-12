@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/sshconfig"
-	"github.com/tilism-labs/tilism-access/internal/ownerwarn"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/sshconfig"
+	"github.com/tilism-labs/tlmaccess/internal/ownerwarn"
 )
 
 type Presence uint8
@@ -37,11 +37,11 @@ type Inputs struct {
 // the refusal of a first publish, so that the 2 never differ.
 //
 //nolint:gosec // G101: a sentence for the person, which names no credential
-const BackupWaiting = "Owner setup is waiting for your 2 recovery keys. Run tilism init owner in a terminal to make them, before your first publish."
+const BackupWaiting = "Owner setup is waiting for your 2 recovery keys. Run tlmaccess init owner in a terminal to make them, before your first publish."
 
 // AgentNotJoined is what a machine says of an agent setup that has no join token yet, in status and in `init agent` that
 // was given none, so that the 2 never differ.
-const AgentNotJoined = "Agent not joined. Ask your owner for a join token (they run tilism agent add NAME on their device), then run tilism init --token."
+const AgentNotJoined = "Agent not joined. Ask your owner for a join token (they run tlmaccess agent add NAME on their device), then run tlmaccess init --token."
 
 // Mismatches returns the half-finished-setup lines, each with its fix, in the order of the modes and then the same-user
 // danger. A non-empty result means status exits 3, and an unknown probe adds no line. A mode file that can't be used
@@ -98,12 +98,12 @@ func wordsOf(p localstate.Paths) map[Mode]words {
 	return map[Mode]words{
 		Owner: {
 			unfinished: func(State) string {
-				return "Owner setup didn't finish. Run tilism init owner, or tilism mode remove owner."
+				return "Owner setup didn't finish. Run tlmaccess init owner, or tlmaccess mode remove owner."
 			},
-			waiting: "Owner setup is waiting for the account token from your operator. Send them the tenant create flags that tilism init owner printed," +
-				" then run tilism init owner --token-file FILE.",
+			waiting: "Owner setup is waiting for the account token from your operator. Send them the tenant create flags that tlmaccess init owner printed," +
+				" then run tlmaccess init owner --token-file FILE.",
 			noBackup: BackupWaiting,
-			stray:    "This machine has owner state but isn't set up as an owner device. Run tilism mode add owner.",
+			stray:    "This machine has owner state but isn't set up as an owner device. Run tlmaccess mode add owner.",
 			left: "Your owner state is still in " + p.Owner + ": revoke this device's keys from another owner device," +
 				" then delete that directory. If Tilism Access added its 2 lines to the top of ~/.ssh/config, they are still there," +
 				" and you delete them yourself:\n  " + include[0] + "\n  " + include[1],
@@ -113,22 +113,22 @@ func wordsOf(p localstate.Paths) map[Mode]words {
 				if s == NotJoined {
 					return AgentNotJoined
 				}
-				return "Agent setup didn't finish. Run tilism init --token with a new token from your owner (tilism agent add NAME), or tilism mode remove agent."
+				return "Agent setup didn't finish. Run tlmaccess init --token with a new token from your owner (tlmaccess agent add NAME), or tlmaccess mode remove agent."
 			},
-			stray: "This machine has an agent key in " + p.Agent + " but isn't set up as an agent. Run tilism mode add agent," +
-				" or ask your owner to revoke it (tilism agent revoke NAME) and then delete that directory.",
-			left: "Its key and certificates are still in " + p.Agent + ": ask your owner to revoke this agent (tilism agent revoke NAME)," +
+			stray: "This machine has an agent key in " + p.Agent + " but isn't set up as an agent. Run tlmaccess mode add agent," +
+				" or ask your owner to revoke it (tlmaccess agent revoke NAME) and then delete that directory.",
+			left: "Its key and certificates are still in " + p.Agent + ": ask your owner to revoke this agent (tlmaccess agent revoke NAME)," +
 				" then delete that directory.",
 		},
 		Server: {
 			unfinished: func(s State) string {
 				if s == WaitingForEnrolment {
-					return "Server waiting for enrolment. Your owner runs tilism host add NAME on their device, or paste a server token with tilism init server."
+					return "Server waiting for enrolment. Your owner runs tlmaccess host add NAME on their device, or paste a server token with tlmaccess init server."
 				}
-				return "Server setup didn't finish. Run tilism init server, or tilism mode remove server."
+				return "Server setup didn't finish. Run tlmaccess init server, or tlmaccess mode remove server."
 			},
-			stray: "The host service here is enrolled but this machine isn't set up as a server. Run tilism mode add server.",
-			left:  "Its trust anchor and host config are still in place: ask your owner to remove this server (tilism host remove NAME).",
+			stray: "The host service here is enrolled but this machine isn't set up as a server. Run tlmaccess mode add server.",
+			left:  "Its trust anchor and host config are still in place: ask your owner to remove this server (tlmaccess host remove NAME).",
 		},
 	}
 }
@@ -138,7 +138,7 @@ func unusable(path string, err error) string {
 	case errors.Is(err, ErrNewer):
 		return fmt.Sprintf("The mode file %s was written by a newer Tilism Access. Upgrade this Tilism Access.", path)
 	case errors.Is(err, ErrUnreadable):
-		return fmt.Sprintf("Tilism Access can't read the mode file %s. Fix its permissions, or delete it and run tilism init.", path)
+		return fmt.Sprintf("Tilism Access can't read the mode file %s. Fix its permissions, or delete it and run tlmaccess init.", path)
 	}
-	return fmt.Sprintf("The mode file %s is damaged. Delete it and run tilism init.", path)
+	return fmt.Sprintf("The mode file %s is damaged. Delete it and run tlmaccess init.", path)
 }

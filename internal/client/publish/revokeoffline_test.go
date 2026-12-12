@@ -10,18 +10,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/held"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
-	"github.com/tilism-labs/tilism-access/internal/enroltest"
-	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
-	"github.com/tilism-labs/tilism-access/pkg/bundle"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/sshsig"
+	"github.com/tilism-labs/tlmaccess/internal/client/held"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/client/secretstore/secretstoretest"
+	"github.com/tilism-labs/tlmaccess/internal/enroltest"
+	"github.com/tilism-labs/tlmaccess/internal/host/spool/wire"
+	"github.com/tilism-labs/tlmaccess/pkg/bundle"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	commonv1 "github.com/tilism-labs/tlmaccess/pkg/proto/common/v1"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
 func (*world) heldNamespace(t *testing.T, sigs [][]byte) string {
@@ -139,13 +139,13 @@ func TestAnOfflineRevocationRefusesWhatItCannotSignFor(t *testing.T) {
 		{"a damaged record", botName, func(t *testing.T, w *revokeWorld) { w.putFollowerRecord(t, []byte("not a record")) }, "can't be read"},
 		{"a head that has lapsed", botName, func(t *testing.T, w *revokeWorld) {
 			w.admin.Now = func() time.Time { return time.Unix(w.headDoc(t).Expires+1, 0) }
-		}, "tilism publish --republish"},
+		}, "tlmaccess publish --republish"},
 		{"a state 1 version ahead", botName, func(t *testing.T, w *revokeWorld) {
 			w.setState(t, func(s *keys.State) { s.Head.Version++ })
-		}, "Run tilism login"},
+		}, "Run tlmaccess login"},
 		{"the same version with another hash", botName, func(t *testing.T, w *revokeWorld) {
 			w.setState(t, func(s *keys.State) { s.Head.Hash = "sha256:" + strings.Repeat("a", 64) })
-		}, "Run tilism login"},
+		}, "Run tlmaccess login"},
 		{"an agent that the head lacks", "nobody", func(*testing.T, *revokeWorld) {}, "has no agent"},
 		{"every signing key that the head dropped", botName, func(t *testing.T, w *revokeWorld) {
 			w.phonePublishes(t, func(d *policydoc.Doc) {
@@ -280,7 +280,7 @@ func TestAHeldRevocationSaysHeldAndIsNeverReportedAsRevoked(t *testing.T) {
 					t.Errorf("the owner was told %q, which says %q of a record that is only held", said, word)
 				}
 			}
-			for _, want := range []string{"is held on this device", "tilism host push delivers it", "tilism publish sends it"} {
+			for _, want := range []string{"is held on this device", "tlmaccess host push delivers it", "tlmaccess publish sends it"} {
 				if !strings.Contains(said, want) {
 					t.Errorf("the owner was told %q, want it to say %q", said, want)
 				}
@@ -304,7 +304,7 @@ func TestAnOnlineRevocationWhoseFollowFailsNamesOfflineAndSignsNothing(t *testin
 	w.co.down.Store(true)
 	asked := w.asked(t)
 	err := w.publisher().RevokeAgent(t.Context(), botName)
-	if err == nil || errors.Is(err, ErrRecordHeld) || !strings.Contains(err.Error(), `tilism agent revoke "bot" --offline signs it on this device`) {
+	if err == nil || errors.Is(err, ErrRecordHeld) || !strings.Contains(err.Error(), `tlmaccess agent revoke "bot" --offline signs it on this device`) {
 		t.Fatalf("RevokeAgent = %v, want a refusal that names --offline", err)
 	}
 	if got := w.asked(t); !slices.Equal(got, asked) || len(w.unposted(t)) != 0 || w.policyYAML(t) != w.original {
@@ -339,13 +339,13 @@ func TestAPublishPostsHeldRecordsFirstAndSettlesThem(t *testing.T) {
 	}{
 		{"stored", 3, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{3}, 0, "", false},
 		{"stored while the kept set does not read", 2, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil) }, []int{2}, 0,
-			"so it holds them and the next tilism status or tilism publish adds them", true},
+			"so it holds them and the next tlmaccess status or tlmaccess publish adds them", true},
 		{"stored while neither the kept set nor its queue takes them", 2, func(w *world) {
 			answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_STORED, nil)
 			for _, path := range []string{filepath.Join(w.paths.Owner, localstate.KeptFile), filepath.Join(w.paths.Owner, "held", "keeping")} {
 				_ = os.WriteFile(path, []byte("not a kept set or a directory\n"), 0o600)
 			}
-		}, []int{2}, 2, "nor hold them to add later, so tilism publish posts again those that it holds", false},
+		}, []int{2}, 2, "nor hold them to add later, so tlmaccess publish posts again those that it holds", false},
 		{"a duplicate of what a run that did not settle posted", 1, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_DUPLICATE, nil) }, []int{1}, 0, "", false},
 		{"a refusal", 2, func(w *world) { answer(w, ownerv1.UploadVerdict_UPLOAD_VERDICT_REFUSED, &refusedQuorum) }, []int{2}, 0,
 			"refused the revocation that this device held", false},

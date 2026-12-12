@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tilism-labs/tilism-access/internal/client/join"
-	"github.com/tilism-labs/tilism-access/internal/client/jsondoc/jsondoctest"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/machine"
-	"github.com/tilism-labs/tilism-access/internal/client/publish"
-	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tlmaccess/internal/client/join"
+	"github.com/tilism-labs/tlmaccess/internal/client/jsondoc/jsondoctest"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/machine"
+	"github.com/tilism-labs/tlmaccess/internal/client/publish"
+	"github.com/tilism-labs/tlmaccess/internal/signer"
 )
 
 var deviceAddArgv = []string{"device", "add", "desktop", "--token-out", "/app/device.token", "--json"}
@@ -91,8 +91,8 @@ func TestDeviceAddWithoutATerminalOrJSONIsExit2(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"add", "a program runs tilism device add desktop --token-out FILE --json"},
-		{"approve", "a program runs tilism device approve desktop --json"},
+		{"add", "a program runs tlmaccess device add desktop --token-out FILE --json"},
+		{"approve", "a program runs tlmaccess device approve desktop --json"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.command, func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestDeviceAddWithoutATerminalOrJSONIsExit2(t *testing.T) {
 }
 
 func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
-	examples := jsondoctest.Examples(t, "`tilism device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`")
+	examples := jsondoctest.Examples(t, "`tlmaccess device add LABEL --token-out FILE --json [--wait-s N] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel]`")
 	invite := publish.DeviceInvite{
 		ID: "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f", Expires: time.Date(2023, 11, 14, 22, 28, 20, 0, time.UTC),
 		Tenant: "0b9c7a0e-5d41-4c1e-9a3b-2f6d8e1c4a77", Version: 7, AnchorCheck: "0668b55b7b6def802a9fc267eb1304d3",
@@ -148,7 +148,7 @@ func TestDeviceAddJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	}
 }
 
-const deviceApproveHeading = "`tilism device approve LABEL --json [--wait-s N] [--invite-id ID | --request-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel | --reject | --not-me]`"
+const deviceApproveHeading = "`tlmaccess device approve LABEL --json [--wait-s N] [--invite-id ID | --request-id ID] [--continue | --code-stdin | --code-file PATH | --scan-stdin | --scan-file PATH | --compare | --swap | --approve | --cancel | --reject | --not-me]`"
 
 func TestDeviceApproveJSONMatchesTheExamplesOfJSONMd(t *testing.T) {
 	examples := jsondoctest.Examples(t, deviceApproveHeading)

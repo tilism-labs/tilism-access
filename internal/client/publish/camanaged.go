@@ -14,25 +14,25 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
-	"github.com/tilism-labs/tilism-access/internal/client/keys"
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
-	"github.com/tilism-labs/tilism-access/internal/client/policy"
-	"github.com/tilism-labs/tilism-access/internal/sigdoc"
-	"github.com/tilism-labs/tilism-access/pkg/hostedca"
-	"github.com/tilism-labs/tilism-access/pkg/names"
-	"github.com/tilism-labs/tilism-access/pkg/policydoc"
-	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
-	"github.com/tilism-labs/tilism-access/pkg/svc"
+	"github.com/tilism-labs/tlmaccess/internal/client/coordinator"
+	"github.com/tilism-labs/tlmaccess/internal/client/keys"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/policy"
+	"github.com/tilism-labs/tlmaccess/internal/sigdoc"
+	"github.com/tilism-labs/tlmaccess/pkg/hostedca"
+	"github.com/tilism-labs/tlmaccess/pkg/names"
+	"github.com/tilism-labs/tlmaccess/pkg/policydoc"
+	ownerv1 "github.com/tilism-labs/tlmaccess/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tlmaccess/pkg/svc"
 )
 
-// The refusals of `tilism ca managed` and of [Publisher.bindHostedCA]. Each text is a sentence to the owner and holds no key
+// The refusals of `tlmaccess ca managed` and of [Publisher.bindHostedCA]. Each text is a sentence to the owner and holds no key
 // material.
 var (
 	// ErrCANotHosted is a coordination service that hosts no routine CA: the release's table has no vendor relay key for
 	// it, or the service answered `unimplemented`. Nothing was signed.
 	ErrCANotHosted = errors.New("publish: your coordination service hosts no routine CA, so there is none to give yours to. " + hostCAAdvice)
-	// ErrCAManagedGrants is a policy.yaml with grants that a routine CA held by Tilism Access can't have, which `tilism ca
+	// ErrCAManagedGrants is a policy.yaml with grants that a routine CA held by Tilism Access can't have, which `tlmaccess ca
 	// managed` lists and refuses until they are dropped.
 	ErrCAManagedGrants = errors.New("publish: nothing was signed and the hosted CA was not asked, because Tilism Access can't hold the routine CA while policy.yaml has these grants")
 	// ErrCAHostedRefused is the hosted CA's own refusal of the bind job, which it gives only for an anchor that no tenant
@@ -46,7 +46,7 @@ var (
 	ErrCAAnchorMoved = errors.New("publish: your admin keys changed while the hosted CA made its key, so nothing was signed. Run this again")
 )
 
-const managedCommand = "tilism ca managed"
+const managedCommand = "tlmaccess ca managed"
 
 // maxBindCalls is how many times a bind that ends `unavailable` is sent again with the same request. The service holds each call
 // for up to 25 seconds and keeps the job for 330, so 12 calls are the whole life of a job.
@@ -60,7 +60,7 @@ const bindMarginShare = 5
 
 const maxListed = 10
 
-// ManagedCA is `tilism ca managed`: a publish that makes the hosted CA of Tilism Access the owner's routine CA, in 1 approval. It
+// ManagedCA is `tlmaccess ca managed`: a publish that makes the hosted CA of Tilism Access the owner's routine CA, in 1 approval. It
 // refuses in this order: [ErrNeedsTerminal], [ErrCAPairFirst], every refused grant at once ([ErrCAManagedGrants]),
 // [ErrCANotHosted] and [ErrCAMoveDiffers]. Only then does it bind, because the bind's key waits in the hosted CA's pending slot
 // for 24 hours whatever happens after it.
@@ -204,10 +204,10 @@ func checkVendorGrants(paths localstate.Paths) error {
 	found, err := policy.VendorFindings(data)
 	switch {
 	case err != nil:
-		return fmt.Errorf("nothing was signed, because %w:\n%s\nFix them and run tilism publish, and then %s again", err, listFindings(found), managedCommand)
+		return fmt.Errorf("nothing was signed, because %w:\n%s\nFix them and run tlmaccess publish, and then %s again", err, listFindings(found), managedCommand)
 	case len(found) > 0:
 		return CAGrantsStop{
-			Err:   fmt.Errorf("%w:\n%s\nDrop them from policy.yaml, run tilism publish, and then %s again", ErrCAManagedGrants, listFindings(found), managedCommand),
+			Err:   fmt.Errorf("%w:\n%s\nDrop them from policy.yaml, run tlmaccess publish, and then %s again", ErrCAManagedGrants, listFindings(found), managedCommand),
 			Found: found,
 		}
 	}
@@ -383,6 +383,6 @@ func (p Publisher) sayManagedChoice(head policydoc.Doc, m CAMove) {
 	case HostedCA:
 		say(p.Admin.Out, "Your routine CA is Tilism Access's hosted CA already. Once this publish is out its old key signs nothing, and the new one signs in its place.\n")
 	default:
-		say(p.Admin.Out, "Your routine CA is on %s now. Once this publish is out %s signs nothing, and tilism ca uninstall %s removes its key.\n", from, from, from)
+		say(p.Admin.Out, "Your routine CA is on %s now. Once this publish is out %s signs nothing, and tlmaccess ca uninstall %s removes its key.\n", from, from, from)
 	}
 }

@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tilism-labs/tilism-access/internal/client/hostjoin"
-	"github.com/tilism-labs/tilism-access/internal/hostanchor"
+	"github.com/tilism-labs/tlmaccess/internal/client/hostjoin"
+	"github.com/tilism-labs/tlmaccess/internal/hostanchor"
 )
 
 func TestABlockedHostsReasonReachesTheOwnerWholeAndTheRefusalSaysTheServiceStays(t *testing.T) {
 	why := strings.Repeat("x", hostanchor.MaxRootLoginWhy)
 	shown := strconv.Quote(why)
-	_, err := rootAccountFor("web1", hostanchor.Enrolled{KRLListing: true, RootLogin: hostanchor.RootBlocked, RootLoginWhy: why}, "tilism host add web1")
+	_, err := rootAccountFor("web1", hostanchor.Enrolled{KRLListing: true, RootLogin: hostanchor.RootBlocked, RootLoginWhy: why}, "tlmaccess host add web1")
 	if err == nil || !strings.Contains(err.Error(), "says that "+shown+". Change that") || !strings.Contains(err.Error(), "The host service stays installed on web1, and that run uses it") {
 		t.Errorf("host add's refusal is %v; want the reason %s and the service that stays", err, shown)
 	}

@@ -5,7 +5,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/tilism-labs/tilism-access/internal/client/localstate"
+	"github.com/tilism-labs/tlmaccess/internal/client/localstate"
 )
 
 // maxQueued is how many answers a reader that reads ahead holds before a question takes them. More lines than questions are
@@ -20,7 +20,7 @@ type Answers struct {
 	asked  bool
 }
 
-// StreamAnswers reads r ahead, in the background, for `tilism console --json`, and returns its answers and a ctx that ends
+// StreamAnswers reads r ahead, in the background, for `tlmaccess console --json`, and returns its answers and a ctx that ends
 // when r does, at its end or an error, or when the returned func is called. The app closes stdin to end a run, so the end of
 // r has to be seen while no question waits.
 func StreamAnswers(ctx context.Context, r io.Reader) (context.Context, *Answers, func()) {
