@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 
+	"github.com/tilism-labs/tilism-access/internal/signer/internal/seam"
 	"github.com/tilism-labs/tilism-access/internal/tty"
 )
 
@@ -52,7 +53,7 @@ func loadFile(ctx context.Context, c Config, ask func(ctx context.Context, promp
 		return nil, err
 	}
 	defer clear(pass)
-	if s, err = ssh.ParsePrivateKeyWithPassphrase(raw, pass); err != nil {
+	if s, err = seam.ParseWithPassphrase(raw, pass); err != nil {
 		return nil, fmt.Errorf("signer: %s: %w", c.Path, err)
 	}
 	return s, nil

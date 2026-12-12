@@ -115,6 +115,8 @@ var testOnlyPackages = []struct{ path, why string }{
 	{"github.com/tilism-labs/tilism-access/pkg/policydoc/policydoctest", "the test document builder is for _test.go files only"},
 	// A production file that imported it would seal recovery key files at 16 rounds, not 100.
 	{"github.com/tilism-labs/tilism-access/internal/client/recoverykey/recoverykeytest", "the cheap seal is for _test.go files only"},
+	// Its key is public, and its CheapOpen would keep every opened key file's private key in memory.
+	{"github.com/tilism-labs/tilism-access/internal/signer/signertest", "the reference helper is for _test.go files only"},
 }
 
 func TestTestOnlyPackagesAreImportedOnlyByTests(t *testing.T) {

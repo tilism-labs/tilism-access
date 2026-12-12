@@ -12,6 +12,7 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
@@ -32,7 +33,7 @@ func newPhaseWorld(t *testing.T) *phaseWorld {
 		}
 		return s, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
 	}
-	w := &phaseWorld{t: t, verifier: newVerifier(t)}
+	w := &phaseWorld{t: t, verifier: signertest.JudgeVerifier(t)}
 	w.recovery, w.recoveryLine = line(1)
 	_, w.mac = line(2)
 	_, w.app = line(3)

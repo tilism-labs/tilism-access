@@ -164,7 +164,7 @@ func TestTheCarryPassListsOnlyWhatADroppedKeySigned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			record := tc.record(t)
-			pass, plan := passOver(t, newVerifier(t), k.change, record)
+			pass, plan := passOver(t, signertest.JudgeVerifier(t), k.change, record)
 			var want []string
 			if tc.listed {
 				want = []string{bundle.RecordID(record.GetObject())}

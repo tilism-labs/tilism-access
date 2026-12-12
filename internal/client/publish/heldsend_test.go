@@ -17,6 +17,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/held"
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/signer"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -387,7 +388,7 @@ func TestAHeldDocumentIsCountedUnderTheThresholdOfTheDocumentItFollows(t *testin
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r, v := newHeldRule(t), newVerifier(t)
+			r, v := newHeldRule(t), signertest.JudgeVerifier(t)
 			prior, head := r.policy(t, 1, tc.from), r.policy(t, 2, tc.to)
 			priorRaw, err := policydoc.Encode(&prior)
 			if err != nil {

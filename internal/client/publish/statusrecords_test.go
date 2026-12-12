@@ -8,6 +8,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/kept"
+	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/names"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
@@ -55,7 +56,7 @@ func TestTheIntakeKeepsWhatEachListedCopyAddsToAKeptRecord(t *testing.T) {
 			hosts: worldServers, signers: []ssh.Signer{a}, again: append([]ssh.Signer{b}, more...), head: roleKeys[1:],
 			keeps: roleKeys[1 : 1+sshsig.MaxSignatures]},
 	}
-	v := newVerifier(t)
+	v := signertest.JudgeVerifier(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

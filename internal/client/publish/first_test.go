@@ -989,7 +989,7 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 		t.Fatal(err)
 	}
 	line := func(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
-	verifier := newVerifier(t)
+	verifier := signertest.JudgeVerifier(t)
 	readSigner, err := ssh.NewSignerFromKey(readPriv)
 	if err != nil {
 		t.Fatal(err)
@@ -1044,37 +1044,6 @@ func newWorld(t *testing.T, fault string, mutate func(*keys.State), opts ...worl
 	}
 	w.writePolicy(t, "hosts: {}\n")
 	return w
-}
-
-// newVerifier uses the scratch directory in TLMACCESS_TEST_SCRATCH, because the verifier insists that every directory
-// above its scratch is closed to other users. Outside the build image the test is skipped and inside it fails, so a
-// container change cannot drop these tests unnoticed.
-func newVerifier(t *testing.T) *sshsig.OpenSSHVerifier {
-	t.Helper()
-	parent := os.Getenv("TLMACCESS_TEST_SCRATCH")
-	if parent == "" {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
-			t.Fatal("TLMACCESS_TEST_SCRATCH is not set in the build image, so the tests of a publish cannot run")
-		}
-		t.Skip("TLMACCESS_TEST_SCRATCH is not set: run the tests through make, which gives the build container a private scratch directory")
-	}
-	scratch, err := os.MkdirTemp(parent, "publish-test-") //nolint:usetesting // t.TempDir is under /tmp, which the verifier refuses
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(scratch) }) //nolint:gosec // scratch is the directory MkdirTemp just made
-	keygen, err := exec.LookPath("ssh-keygen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if keygen, err = filepath.Abs(keygen); err != nil {
-		t.Fatal(err)
-	}
-	v, err := sshsig.NewOpenSSHVerifier(t.Context(), keygen, scratch)
-	if err != nil {
-		t.Fatalf("NewOpenSSHVerifier: %v", err)
-	}
-	return v
 }
 
 func (w *world) writePolicy(t *testing.T, text string) {

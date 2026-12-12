@@ -73,7 +73,7 @@ type deviceAgent struct {
 func startDeviceAgent(t *testing.T) (*deviceAgent, keys.Account) {
 	t.Helper()
 	admin, _ := ed25519Signer(t)
-	a := &deviceAgent{t: t, verifier: newVerifier(t), invite: signedDeviceInvite(t, admin, "desktop"), chain: &deviceChain{versions: map[uint64]policydoc.Signed{}}}
+	a := &deviceAgent{t: t, verifier: signertest.JudgeVerifier(t), invite: signedDeviceInvite(t, admin, "desktop"), chain: &deviceChain{versions: map[uint64]policydoc.Signed{}}}
 	var err error
 	if a.verified, err = agentdoc.VerifyDeviceInvite(t.Context(), a.verifier, []ssh.PublicKey{admin.PublicKey()}, exampleTenant, a.invite.GetPayload(), a.invite.GetSig()); err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func newJoinWorld(t *testing.T, inCall bool) *joinWorld {
 	w.publisher.Admin.Now = func() time.Time { return w.now }
 	if !inCall {
 		w.admin.set(t, signertest.StorageEnv, "se")
-		w.publisher.Verifier = newVerifier(t)
+		w.publisher.Verifier = signertest.JudgeVerifier(t)
 	}
 	return w
 }
@@ -339,7 +339,7 @@ func TestInitDeviceTokenFileMatchesTheExamplesOfJSONMd(t *testing.T) {
 		}, example: 2},
 		{name: "an approved invite whose chain can't be checked", walk: func(t *testing.T, w *walkWorld) {
 			w.put(t, w.withDevice(w.device()))
-			w.publisher.Verifier = noVerdict{Verifier: newVerifier(t), namespace: policydoc.Namespace}
+			w.publisher.Verifier = noVerdict{Verifier: signertest.JudgeVerifier(t), namespace: policydoc.Namespace}
 		}, example: 3},
 		{name: "an approved invite whose wait ended with no head that holds the keys", walk: func(_ *testing.T, w *walkWorld) {
 			w.now = time.Unix(joinExpires, 0).Add(waitGrace)

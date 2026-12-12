@@ -259,7 +259,7 @@ func (w *signinWorld) asKeyFile(t *testing.T) {
 	if err := keys.Save(w.paths.Owner, s); err != nil {
 		t.Fatal(err)
 	}
-	w.ctx, w.publisher.Verifier = t.Context(), newVerifier(t)
+	w.ctx, w.publisher.Verifier = t.Context(), signertest.JudgeVerifier(t)
 }
 
 func (w *signinWorld) stop() string {

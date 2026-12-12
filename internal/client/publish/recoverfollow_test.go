@@ -126,7 +126,7 @@ func linkedHead(t *testing.T) (policydoc.Parsed, func(uint64) (signer.Entry, err
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := newVerifier(t).VerifyAll(t.Context(), []ssh.PublicKey{signer4.PublicKey()}, policydoc.Namespace, raw5, [][]byte{sig}, 1)
+	verified, err := signertest.JudgeVerifier(t).VerifyAll(t.Context(), []ssh.PublicKey{signer4.PublicKey()}, policydoc.Namespace, raw5, [][]byte{sig}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

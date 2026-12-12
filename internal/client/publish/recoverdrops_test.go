@@ -895,6 +895,9 @@ func TestTheKeptIDsAreTestedOnEveryPageBeforeNewDropsAreBuilt(t *testing.T) {
 				}
 				return
 			}
+			// A record built in the same second as the one it replaces has its bytes, and so its ID.
+			a.admin.Now = func() time.Time { return time.Now().Add(time.Minute) }
+			a.old.co.now = a.admin.Now
 			doc := a.dropsWait(t)
 			d, _ := a.recordedDrops(t)
 			var kept []string

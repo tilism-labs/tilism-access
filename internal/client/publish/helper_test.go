@@ -34,7 +34,8 @@ const helperKeyEnv = "TILISM_PUBLISH_TEST_HELPER_KEY"
 const helperKeyOther = "other"
 
 // askpassScript is the 1 SSH_ASKPASS program of the test process. It answers by the key in KEYFILE.pub and not the path, because
-// a recovery opens the backup key both where the test put it and where it copies it to.
+// a recovery opens the backup key both where the test put it and where it copies it to. It starts no other program, because
+// the package's tests ask it about 4,000 times.
 //
 //nolint:gosec // G101: a program that reads the answers and holds none
 const askpassScript = `#!/bin/sh
@@ -43,11 +44,13 @@ case $key in
 *\(*\):\ ) key=${key#*\(}; key=${key%\): } ;;
 *) key=${key%: } ;;
 esac
-id=$(cut -d ' ' -f 2 "$key.pub" | tr '/+' '_-') || exit 1
-answers=$(dirname "$0")/answers
+read -r _ id _ < "$key.pub" || exit 1
+while :; do case $id in */*) id=${id%%/*}_${id#*/} ;; *+*) id=${id%%+*}-${id#*+} ;; *) break ;; esac; done
+answers=${0%/*}/answers
 echo asked >> "$answers/$id.asked"
 [ -f "$answers/$id" ] || exit 1
-exec cat "$answers/$id"
+IFS= read -r answer < "$answers/$id"
+printf '%s\n' "$answer"
 `
 
 var askpassAnswers string
@@ -95,6 +98,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "publish tests:", err)
 		os.Exit(1)
 	}
+	signertest.CheapOpen()
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

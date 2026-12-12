@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -423,7 +422,7 @@ func newWorldAt(t *testing.T, threshold uint64) *world {
 	if co.service, err = svc.New(ts.URL, svc.LeafPin(ts.Certificate().Raw).String(), "", ""); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, out: &bytes.Buffer{}, co: co, logPath: logPath, verifier: newVerifier(t)}
+	w := &world{t: t, out: &bytes.Buffer{}, co: co, logPath: logPath, verifier: signertest.JudgeVerifier(t)}
 	w.admin = keys.New(getenv)
 	w.admin.Terminal, w.admin.In, w.admin.Out, w.admin.Err = true, strings.NewReader("y\n"), w.out, w.out
 	w.admin.Now = func() time.Time { return epoch.Add(time.Duration(w.skew.Load()) * time.Second) }
@@ -450,37 +449,6 @@ func entries[V any](pairs ...policydoc.Entry[V]) policydoc.Entries[V] {
 		panic(err)
 	}
 	return e
-}
-
-// newVerifier is the dual verifier of the build image, with a scratch directory that it accepts, which t.TempDir is not. Outside
-// the image the test is skipped and inside it the test fails, so that a change to the container cannot drop these tests
-// unnoticed.
-func newVerifier(t *testing.T) *sshsig.OpenSSHVerifier {
-	t.Helper()
-	parent := os.Getenv("TLMACCESS_TEST_SCRATCH")
-	if parent == "" {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
-			t.Fatal("TLMACCESS_TEST_SCRATCH is not set in the build image, so the real verifier cannot run")
-		}
-		t.Skip("TLMACCESS_TEST_SCRATCH is not set: run the tests through make, which gives the build container a private scratch directory")
-	}
-	scratch, err := os.MkdirTemp(parent, "approve-test-") //nolint:usetesting // t.TempDir is under /tmp, which the verifier refuses
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(scratch) }) //nolint:gosec // scratch is the directory MkdirTemp just made
-	keygen, err := exec.LookPath("ssh-keygen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if keygen, err = filepath.Abs(keygen); err != nil {
-		t.Fatal(err)
-	}
-	v, err := sshsig.NewOpenSSHVerifier(t.Context(), keygen, scratch)
-	if err != nil {
-		t.Fatalf("NewOpenSSHVerifier: %v", err)
-	}
-	return v
 }
 
 func request(t *testing.T, signer ssh.Signer, mutate func(*agentdoc.Request)) *ownerv1.AccessRequest {

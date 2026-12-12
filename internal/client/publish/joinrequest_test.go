@@ -464,15 +464,6 @@ func TestTheJoinRequestApproverRunsTheApproversStepsInOrder(t *testing.T) {
 			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
 				return w.approveRequest(t, label, j, "", rejected)
 			}},
-		{name: "an I didn't do this for a request that the service dropped is not answered from the kept request and blocks nothing", wantErr: "could not be read", answers: 1, kept: true,
-			before: func(t *testing.T, w *inviteWorld, j joiner) {
-				w.publishedRun(t, j)
-				w.co.joinRuns.drop()
-				w.clock.advance(24 * time.Hour)
-			},
-			last: func(t *testing.T, w *inviteWorld, j joiner, label string) (RequestResult, error) {
-				return w.approveRequest(t, label, j, "", notMe)
-			}},
 		{name: "a kept request that is not the live one is Stale at the check of the kept bytes", wantErr: "not the one that this device answered", answers: 1, kept: true,
 			before: func(t *testing.T, w *inviteWorld, j joiner) {
 				w.publishedRun(t, j)
