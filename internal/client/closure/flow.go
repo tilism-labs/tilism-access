@@ -7,7 +7,6 @@ import (
 	"io"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tilism-labs/tilism-access/internal/client/coordinator"
@@ -17,6 +16,7 @@ import (
 	"github.com/tilism-labs/tilism-access/pkg/policydoc"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 	"github.com/tilism-labs/tilism-access/pkg/readauth"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
@@ -382,11 +382,11 @@ func (r *run) resendFailure(err error) error {
 // means another device closed the account first, and it is asked before the remote check, because it is a remote code too.
 // Any other Connect code of the service's own is the stop `refused`, and any other error is as it is.
 func (r *run) postFailure(err error) error {
-	var ce *connect.Error
+	_, said := wire.Verdict(err)
 	switch {
 	case coordinator.NotKnown(err):
 		return fmt.Errorf("%w: %w", notKnown(r.in.Tenant), err)
-	case errors.As(err, &ce) && ce.IsRemote():
+	case said:
 		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	return err

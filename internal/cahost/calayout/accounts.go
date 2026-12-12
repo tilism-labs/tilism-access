@@ -16,10 +16,10 @@ import (
 const accountFileCap = 8 << 20
 
 type Account struct {
-	UID, GID int
+	UID, GID uint32
 	Shell    string
 	// Groups holds every group that the account is in, its primary group first.
-	Groups    []int
+	Groups    []uint32
 	SharedUID bool
 }
 
@@ -37,10 +37,13 @@ func (l Layout) Lookup(name string) (Account, error) {
 		return Account{}, fmt.Errorf("%w: %s", ErrNoAccount, name)
 	}
 	f := strings.Split(line, ":")
-	uid, uerr := strconv.Atoi(field(f, 2))
-	gid, gerr := strconv.Atoi(field(f, 3))
-	if len(f) != 7 || uerr != nil || gerr != nil || uid < 0 || gid < 0 {
-		return Account{}, fmt.Errorf("calayout: the passwd entry of %s is not 7 fields with a uid and a gid", name)
+	uid, uerr := id(field(f, 2))
+	gid, gerr := id(field(f, 3))
+	if err := errors.Join(uerr, gerr); err != nil {
+		return Account{}, fmt.Errorf("calayout: the passwd entry of %s has no uid and gid: %w", name, err)
+	}
+	if len(f) != 7 {
+		return Account{}, fmt.Errorf("calayout: the passwd entry of %s is not 7 fields", name)
 	}
 	groups, err := l.groupsOf(name, gid)
 	if err != nil {
@@ -49,32 +52,39 @@ func (l Layout) Lookup(name string) (Account, error) {
 	return Account{UID: uid, GID: gid, Shell: f[6], Groups: groups, SharedUID: sharesUID(passwd, uid)}, nil
 }
 
-func sharesUID(passwd []byte, uid int) bool {
+// id reads a uid or gid. The kernel holds them in 32 bits, so a wider one is refused rather than taken for another
+// account's: 4294967296 would be root.
+func id(s string) (uint32, error) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return uint32(n), err
+}
+
+func sharesUID(passwd []byte, uid uint32) bool {
 	n := 0
 	for _, line := range strings.Split(string(passwd), "\n") {
-		if id, err := strconv.Atoi(field(strings.Split(line, ":"), 2)); err == nil && id == uid {
+		if other, err := id(field(strings.Split(line, ":"), 2)); err == nil && other == uid {
 			n++
 		}
 	}
 	return n > 1
 }
 
-func (l Layout) groupsOf(name string, gid int) ([]int, error) {
+func (l Layout) groupsOf(name string, gid uint32) ([]uint32, error) {
 	raw, err := localstate.ReadFile(l.Group, accountFileCap)
 	if err != nil {
 		return nil, fmt.Errorf("calayout: %w", err)
 	}
-	groups := []int{gid}
+	groups := []uint32{gid}
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Split(line, ":")
-		if id, err := strconv.Atoi(field(f, 2)); err == nil && len(f) == 4 && slices.Contains(strings.Split(f[3], ","), name) && id != gid {
-			groups = append(groups, id)
+		if n, err := id(field(f, 2)); err == nil && len(f) == 4 && slices.Contains(strings.Split(f[3], ","), name) && n != gid {
+			groups = append(groups, n)
 		}
 	}
 	return groups, nil
 }
 
-func (l Layout) GroupID(name string) (int, error) {
+func (l Layout) GroupID(name string) (uint32, error) {
 	raw, err := localstate.ReadFile(l.Group, accountFileCap)
 	if err != nil {
 		return 0, fmt.Errorf("calayout: %w", err)
@@ -83,11 +93,11 @@ func (l Layout) GroupID(name string) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("%w: group %s", ErrNoAccount, name)
 	}
-	id, err := strconv.Atoi(field(strings.Split(line, ":"), 2))
-	if err != nil || id < 0 {
-		return 0, fmt.Errorf("calayout: the group entry of %s has no gid", name)
+	n, err := id(field(strings.Split(line, ":"), 2))
+	if err != nil {
+		return 0, fmt.Errorf("calayout: the group entry of %s has no gid: %w", name, err)
 	}
-	return id, nil
+	return n, nil
 }
 
 func entry(file []byte, name string) (string, bool) {

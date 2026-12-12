@@ -76,13 +76,7 @@ func (e OSExec) Run(ctx context.Context, c Command) ([]byte, error) {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
 	if c.As != nil {
-		groups := make([]uint32, len(c.As.Groups))
-		for i, g := range c.As.Groups {
-			groups[i] = uint32(g) //nolint:gosec // G115: lookup read it from a gid that Atoi accepted as not negative
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
-			Uid: uint32(c.As.UID), Gid: uint32(c.As.GID), Groups: groups, //nolint:gosec // G115: as above
-		}}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: c.As.UID, Gid: c.As.GID, Groups: c.As.Groups}}
 	}
 	out, errs := capped.New(stdoutCap), capped.New(stderrCap)
 	cmd.Stdout, cmd.Stderr = out, errs

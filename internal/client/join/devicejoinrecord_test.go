@@ -125,7 +125,7 @@ func TestReadDeviceJoinRefusesALinkAndAReadableFile(t *testing.T) {
 			if err := WriteDeviceJoin(owner, fullDeviceJoinRecord()); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(path, readableByOthers); err != nil {
+			if err := os.Chmod(path, readableByOthers); err != nil { //nolint:gosec // G302: the mode that the row plants
 				t.Fatal(err)
 			}
 		}},

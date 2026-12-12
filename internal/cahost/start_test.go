@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -80,13 +81,14 @@ func TestKeygenRefusesAnExistingUserThatIsNotOursToUse(t *testing.T) {
 		uid    func(w *world) int
 		shell  string
 		shared bool
-		ok     bool
+		want   error
 	}{
-		{"a service account", func(w *world) int { return w.uid }, "/usr/sbin/nologin", false, true},
-		{"a uid in the regular range", func(w *world) int { return w.uid + 5 }, "/usr/sbin/nologin", false, false},
-		{"a login shell", func(w *world) int { return w.uid }, "/bin/bash", false, false},
-		{"root", func(*world) int { return 0 }, "/usr/sbin/nologin", false, false},
-		{"a uid that another account has", func(w *world) int { return w.uid }, "/usr/sbin/nologin", true, false},
+		{"a service account", func(w *world) int { return w.uid }, "/usr/sbin/nologin", false, nil},
+		{"a uid in the regular range", func(w *world) int { return w.uid + 5 }, "/usr/sbin/nologin", false, ErrUserTaken},
+		{"a login shell", func(w *world) int { return w.uid }, "/bin/bash", false, ErrUserTaken},
+		{"root", func(*world) int { return 0 }, "/usr/sbin/nologin", false, ErrUserTaken},
+		{"a uid that another account has", func(w *world) int { return w.uid }, "/usr/sbin/nologin", true, ErrUserTaken},
+		{"a uid past 32 bits, which would wrap to root", func(*world) int { return 1 << 32 }, "/usr/sbin/nologin", false, strconv.ErrRange},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := newWorld(t, t.TempDir(), os.Geteuid(), os.Getegid(), false)
@@ -95,10 +97,10 @@ func TestKeygenRefusesAnExistingUserThatIsNotOursToUse(t *testing.T) {
 			}
 			w.append(w.l.Passwd, fmtAccount(row.uid(w), w.gid, row.shell))
 			_, err := w.keygen()
-			if (err == nil) != row.ok || (!row.ok && (!errors.Is(err, ErrUserTaken) || w.presence() != "")) {
-				t.Errorf("Keygen = %v, and the layout holds %q; want ok %v, and for a refusal ErrUserTaken and nothing written", err, w.presence(), row.ok)
+			if !errors.Is(err, row.want) || (row.want != nil && w.presence() != "") {
+				t.Errorf("Keygen = %v, and the layout holds %q; want %v, and for a refusal nothing written", err, w.presence(), row.want)
 			}
-			if row.ok && slices.Contains(w.calls, "useradd") {
+			if row.want == nil && slices.Contains(w.calls, "useradd") {
 				t.Error("Keygen made an account that was there")
 			}
 		})

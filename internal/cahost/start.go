@@ -120,7 +120,7 @@ func Start(ctx context.Context, s Spec) error {
 	if acct, err = ensureAccount(ctx, ex, l, s.Custody, acct, true); err != nil {
 		return err
 	}
-	ca := owner{acct.UID, acct.GID}
+	ca := owner{int(acct.UID), int(acct.GID)}
 	if err := ensureDir(l.StateDir, 0o700, ca); err != nil {
 		return err
 	}

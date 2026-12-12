@@ -3,13 +3,14 @@
 package syncd
 
 import (
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
+
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 )
 
 // backoff is the wait after a run of failures: t.backoff after the first, doubled after each one after it up to
@@ -38,8 +39,8 @@ func (b *backoff) ready(now time.Time) bool { return !now.Before(b.until) }
 // such as the invalid_argument of a response that does not decode, is not, so sync cannot take its own decode failure
 // for a refusal.
 func coordinatorSaid(err error, codes ...connect.Code) bool {
-	var ce *connect.Error
-	return errors.As(err, &ce) && ce.IsRemote() && slices.Contains(codes, ce.Code())
+	ce, ok := wire.Verdict(err)
+	return ok && slices.Contains(codes, ce.Code())
 }
 
 // failureLevel is Info for the coordinator's unauthenticated to a server that holds a pending join, since that refusal is

@@ -50,10 +50,7 @@ func TestIntegrationSshdHostAddInstallsOverSsh(t *testing.T) {
 	if err := sweep(t, l); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Image(imageSysvinit, "sysvinit.Dockerfile"); err != nil {
-		t.Fatal(err)
-	}
-	tag, err := l.Image(imageHostAdd, "hostadd.Dockerfile")
+	tag, err := l.Image(imageHostAdd, "sysvinit.Dockerfile#hostadd")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -329,7 +329,7 @@ const maxRemoteMessage = 256
 
 // quoteRemote is the 1 owner of what an error from the service puts on the terminal: the code, and the message Go-quoted and
 // clipped to [maxRemoteMessage] bytes. It rebuilds every [connect.Error], because one made from a non-200 status line carries
-// the service's text unmarked, and keeps its code and [connect.Error.IsRemote].
+// the service's text unmarked, and keeps its code and whether [wire.Verdict] reads it as the service's.
 func quoteRemote(err error) error {
 	var e *connect.Error
 	if !errors.As(err, &e) {
@@ -339,7 +339,7 @@ func quoteRemote(err error) error {
 	if msg := e.Message(); msg != "" {
 		quoted = connect.NewError(e.Code(), canon.QuoteUpTo([]byte(msg), maxRemoteMessage))
 	}
-	if e.IsRemote() {
+	if _, said := wire.Verdict(e); said {
 		quoted = quoted.WithRemote()
 	}
 	return quoted

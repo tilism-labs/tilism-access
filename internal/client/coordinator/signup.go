@@ -64,8 +64,8 @@ func signUpFailure(err error) machine.SignUpFailure {
 	if err == nil {
 		return machine.SignUpAnswered
 	}
-	var ce *connect.Error
-	if !errors.As(err, &ce) || !ce.IsRemote() {
+	ce, said := wire.Verdict(err)
+	if !said {
 		return machine.SignUpTransport
 	}
 	if f, ok := remoteFailures[ce.Code()]; ok {
