@@ -16,8 +16,8 @@ func TestAgentJourneyFailuresDoNotPrintTheJoinToken(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the journey's pseudo-terminal is made on Linux only")
 	}
-	const seed = "9f2c41a7e0b35d68c1f4a90e7b2d3c58"
-	const prints = "printf 'tlmaccess-join-v2 %s\\n' '" + seed + "'\n"
+	const seed, deviceSeed = "9f2c41a7e0b35d68c1f4a90e7b2d3c58", "4b7e19c2d05af3862e1c7d94a0b56f31"
+	const prints = "printf 'tlmaccess-join-v2 %s\\n' '" + seed + "'\nprintf 'tlmaccess-device-v1 %s\\n' '" + deviceSeed + "'\n"
 	tilisms := []struct {
 		name string
 		run  func(ctx context.Context, j *agentJourney, contains []string) error
@@ -61,10 +61,10 @@ func TestAgentJourneyFailuresDoNotPrintTheJoinToken(t *testing.T) {
 				switch {
 				case err == nil:
 					t.Fatal("the run returned nil, want the failure")
-				case strings.Contains(err.Error(), seed):
-					t.Errorf("the failure %q holds the join token", err)
-				case !strings.Contains(err.Error(), "[join token]"):
-					t.Errorf("the failure %q shows no marker where the token was, so the row proves nothing", err)
+				case strings.Contains(err.Error(), seed) || strings.Contains(err.Error(), deviceSeed):
+					t.Errorf("the failure %q holds a join token", err)
+				case !strings.Contains(err.Error(), "[join token]") || !strings.Contains(err.Error(), "[device token]"):
+					t.Errorf("the failure %q shows no marker where a token was, so the row proves nothing", err)
 				}
 			})
 		}
