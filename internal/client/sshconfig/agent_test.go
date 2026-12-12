@@ -525,6 +525,7 @@ func TestAnApprovedLoginWithBytesThatSSHReadsAsSyntaxHasNoBlock(t *testing.T) {
 	for i, login := range logins {
 		// The subtest is named by its number, because t.TempDir puts a name into a path, and a path with these bytes is refused.
 		t.Run(fmt.Sprintf("login %d", i), func(t *testing.T) {
+			t.Parallel()
 			a := approvedFixture(t)
 			a.approved = nil
 			if _, err := a.write(); err != nil {

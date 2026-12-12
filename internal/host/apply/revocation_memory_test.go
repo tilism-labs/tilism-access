@@ -34,6 +34,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/host/spool/wire"
 	"github.com/tilism-labs/tilism-access/internal/host/verify"
 	"github.com/tilism-labs/tilism-access/internal/raceflag"
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	commonv1 "github.com/tilism-labs/tilism-access/pkg/proto/common/v1"
 )
@@ -515,6 +516,7 @@ func quarantine(t *testing.T, r *rig) {
 }
 
 func TestTheRevocationPassAtFullRoomsStaysWithinApplysMemoryLimit(t *testing.T) {
+	testtier.Heavy(t)
 	if raceflag.On {
 		t.Skip("make memtest measures the pass without the race detector, where the heap is the same and the run takes a fraction of the time")
 	}

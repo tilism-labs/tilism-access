@@ -30,6 +30,7 @@ func TestADeadlineErrorRedactsBeforeItCutsTheOutput(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			tl := fakeTilism(t, script)
 			tl.Redact = func(text string) string { return strings.ReplaceAll(text, secret, marker) }
 			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)

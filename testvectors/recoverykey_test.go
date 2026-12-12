@@ -87,7 +87,9 @@ func publicKeyOf(t *testing.T, id string, priv any) ssh.PublicKey {
 	return signer.PublicKey()
 }
 
-func typeBreach(t *testing.T, c Case) string {
+// typeBreach is how the key of c breaks the rule that fixes the private key file's type, and empty when the key holds to
+// it, with the key's public key.
+func typeBreach(t *testing.T, c Case) (ssh.PublicKey, string) {
 	t.Helper()
 	var (
 		priv any
@@ -101,10 +103,11 @@ func typeBreach(t *testing.T, c Case) string {
 	if err != nil {
 		t.Fatalf("the file does not open with the passphrase of the manifest: %v", err)
 	}
-	if typ := publicKeyOf(t, c.ID, priv).Type(); !names.RecoveryKeyFile.AllowsType(typ) {
-		return fmt.Sprintf("key type %s, want %s", typ, names.RecoveryKeyFile.Wanted())
+	pub := publicKeyOf(t, c.ID, priv)
+	if !names.RecoveryKeyFile.AllowsType(pub.Type()) {
+		return pub, fmt.Sprintf("key type %s, want %s", pub.Type(), names.RecoveryKeyFile.Wanted())
 	}
-	return ""
+	return pub, ""
 }
 
 func sealHeader(t *testing.T, c Case) (keyHeader, string) {
@@ -122,11 +125,23 @@ func sealHeader(t *testing.T, c Case) (keyHeader, string) {
 func TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3(t *testing.T) {
 	for _, c := range recoveryCases(t, Accept) {
 		t.Run(c.ID, func(t *testing.T) {
-			if breach := typeBreach(t, c); breach != "" {
+			pub, breach := typeBreach(t, c)
+			if breach != "" {
 				t.Error(breach)
 			}
 			if _, breach := sealHeader(t, c); breach != "" {
 				t.Error(breach)
+			}
+			filePub, _, _, _, err := ssh.ParseAuthorizedKey(c.File("pub"))
+			if err != nil {
+				t.Fatalf("public file: %v", err)
+			}
+			recorded, _, _, _, err := ssh.ParseAuthorizedKey([]byte(c.PublicKey))
+			if err != nil {
+				t.Fatalf("recorded public key: %v", err)
+			}
+			if !bytes.Equal(filePub.Marshal(), pub.Marshal()) || !bytes.Equal(recorded.Marshal(), pub.Marshal()) {
+				t.Errorf("public file, recorded key and private key do not share 1 wire form")
 			}
 		})
 	}
@@ -135,7 +150,7 @@ func TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3(t *testing.T) {
 func TestRecoveryKeyRefusalCasesBreakOnlyTheRuleOfTheirReason(t *testing.T) {
 	for _, c := range recoveryCases(t, Refuse) {
 		t.Run(c.ID, func(t *testing.T) {
-			typ := typeBreach(t, c)
+			_, typ := typeBreach(t, c)
 			h, seal := sealHeader(t, c)
 			switch c.Reason {
 			case "Type":

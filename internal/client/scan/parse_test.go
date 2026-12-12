@@ -305,18 +305,21 @@ func TestCollectorReadsAUIDZeroAccountsKeysOnlyDirectlyInARootOnlySSHDirectory(t
 			put("out/getent-passwd", "big:x:1001:4294967295::/home/big:/bin/bash\n")}, bigFile, false, false},
 		{"a uid 0 account's home, in a scan that is not root", []hostEdit{passwd, adminKey}, adminFile, true, true},
 	} {
-		out, calls, _ := runOnFakeHost(t, scriptOn, c.edits...)
-		got := keyFilesOf(t, out)[c.file]
-		switch {
-		case c.read != (got.keys == 1 && got.err == ""):
-			t.Errorf("%s: %s is %+v, want it read: %v", c.name, c.file, got, c.read)
-		case !c.read && !strings.Contains(got.err, "uid 0"):
-			t.Errorf("%s: %s is %+v, want the error of a uid 0 account's file that is not read", c.name, c.file, got)
-		case catted(calls, c.file) != c.bare:
-			t.Errorf("%s: a bare cat of %s ran: %v, want %v", c.name, c.file, catted(calls, c.file), c.bare)
-		case slices.ContainsFunc(calls, func(r call) bool { return r.name == "setpriv" || r.name == "chroot" }):
-			t.Errorf("%s: the collector ran setpriv or chroot, and no account here may be dropped to", c.name)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, calls, _ := runOnFakeHost(t, scriptOn, c.edits...)
+			got := keyFilesOf(t, out)[c.file]
+			switch {
+			case c.read != (got.keys == 1 && got.err == ""):
+				t.Errorf("%s: %s is %+v, want it read: %v", c.name, c.file, got, c.read)
+			case !c.read && !strings.Contains(got.err, "uid 0"):
+				t.Errorf("%s: %s is %+v, want the error of a uid 0 account's file that is not read", c.name, c.file, got)
+			case catted(calls, c.file) != c.bare:
+				t.Errorf("%s: a bare cat of %s ran: %v, want %v", c.name, c.file, catted(calls, c.file), c.bare)
+			case slices.ContainsFunc(calls, func(r call) bool { return r.name == "setpriv" || r.name == "chroot" }):
+				t.Errorf("%s: the collector ran setpriv or chroot, and no account here may be dropped to", c.name)
+			}
+		})
 	}
 }
 

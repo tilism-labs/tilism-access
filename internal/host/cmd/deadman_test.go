@@ -21,7 +21,7 @@ func TestARunThatOutlivesItsHardBoundExitsAndOneThatEndsFirstNeverDoes(t *testin
 		wantExit bool
 	}{
 		{"a run that outlives the bound", 50 * time.Millisecond, true, true},
-		{"a run that ends before the bound", 2 * time.Second, false, false},
+		{"a run that ends before the bound", time.Second, false, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			r := newRig(t).enrolled(testTenant)
@@ -42,7 +42,7 @@ func TestARunThatOutlivesItsHardBoundExitsAndOneThatEndsFirstNeverDoes(t *testin
 				select {
 				case code = <-exited:
 					exitedAtBound = true
-				case <-time.After(row.bound + time.Second):
+				case <-time.After(row.bound + 100*time.Millisecond): // past the bound, which started before the run did
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("the run neither ended nor exited itself")

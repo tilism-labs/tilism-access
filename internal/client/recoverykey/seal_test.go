@@ -30,7 +30,7 @@ func newP256(t *testing.T) (*ecdsa.PrivateKey, []byte) {
 	return k, scalar
 }
 
-func TestSealWritesAFileThatTheReaderAndSSHKeygenRead(t *testing.T) {
+func TestSealWritesAFileThatTheReaderXCryptoAndSSHKeygenRead(t *testing.T) {
 	k, scalar := newP256(t)
 	pub, err := ssh.NewPublicKey(&k.PublicKey)
 	if err != nil {
@@ -40,9 +40,20 @@ func TestSealWritesAFileThatTheReaderAndSSHKeygenRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
+	h, err := readHeader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opts bcryptOptions
+	if err := ssh.Unmarshal([]byte(h.KdfOpts), &opts); err != nil || opts.Rounds != 100 {
+		t.Errorf("the sealed file asks for %d rounds (%v), want 100", opts.Rounds, err)
+	}
 	got, err := Check(file, ssh.MarshalAuthorizedKey(pub))
 	if err != nil || !bytes.Equal(got.Marshal(), pub.Marshal()) {
 		t.Fatalf("Check gave %v, %v, want the sealed key", got, err)
+	}
+	if opened, err := ssh.ParseRawPrivateKeyWithPassphrase(file, []byte(sealPassphrase)); err != nil || !k.Equal(opened) {
+		t.Errorf("x/crypto opened %T (%v), want the sealed key", opened, err)
 	}
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {

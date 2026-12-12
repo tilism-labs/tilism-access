@@ -195,25 +195,28 @@ func TestAnalyseNeverReadsAsCleanAboutWhatItDidNotSee(t *testing.T) {
 		{"a mount list that only mount -p gives, with tabs between its fields",
 			[]hostEdit{drop("files/proc/self/mounts"), put("out/mount-p", "/dev/ada0p2\t/\tufs\trw\t1 1\n/dev/ada1p1\t/data\tufs\trw\t2 2\n")}, []string{otherSetuid + "|", `"/data"`}, nil},
 	} {
-		out, _, _ := runOnFakeHost(t, scriptOn, c.edits...)
-		h, err := Parse(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := said(Analyse(h, nil, testNow))
-		has := func(text string) bool {
-			return slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, text) })
-		}
-		for _, w := range c.want {
-			if !has(w) {
-				t.Errorf("%s: the report lacks %q in\n%q", c.name, w, got)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, _, _ := runOnFakeHost(t, scriptOn, c.edits...)
+			h, err := Parse(out)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		for _, w := range c.wantNot {
-			if has(w) {
-				t.Errorf("%s: the report holds %q in\n%q", c.name, w, got)
+			got := said(Analyse(h, nil, testNow))
+			has := func(text string) bool {
+				return slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, text) })
 			}
-		}
+			for _, w := range c.want {
+				if !has(w) {
+					t.Errorf("%s: the report lacks %q in\n%q", c.name, w, got)
+				}
+			}
+			for _, w := range c.wantNot {
+				if has(w) {
+					t.Errorf("%s: the report holds %q in\n%q", c.name, w, got)
+				}
+			}
+		})
 	}
 }
 

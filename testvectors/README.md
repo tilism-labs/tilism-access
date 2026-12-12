@@ -521,8 +521,7 @@ only on an accept. A refusal carries a `reason`, a short code of this family and
 - `Type` is an encrypted file of an `ssh-ed25519` key, which rule 2 of "The private key file" refuses.
 - `Unencrypted` is a file whose cipher is `none`, which rule 3 of "The private key file" refuses.
 
-`TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3`, `TestRecoveryKeyPublicFileIsThePublicKeyOfThePrivateFile` and
-`TestRecoveryKeyRefusalCasesBreakOnlyTheRuleOfTheirReason` in this package open each file with `x/crypto/ssh` and read
+`TestRecoveryKeyAcceptCasesHoldTheFormOfRules2And3` and `TestRecoveryKeyRefusalCasesBreakOnlyTheRuleOfTheirReason` in this package open each file with `x/crypto/ssh` and read
 the header of the `openssh-key-v1` format, so they hold the cases to the spec without a second reader. A reader's own
 tests join the family with the first code that reads the file.
 

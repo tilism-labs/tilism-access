@@ -14,11 +14,13 @@ import (
 
 	"github.com/tilism-labs/tilism-access/internal/canon"
 	"github.com/tilism-labs/tilism-access/internal/sigdoc"
+	"github.com/tilism-labs/tilism-access/internal/testtier"
 	"github.com/tilism-labs/tilism-access/pkg/bundle"
 	"github.com/tilism-labs/tilism-access/pkg/sshsig"
 )
 
 func TestTheWalkForReadmissionHoldsNoRecordItHasPassed(t *testing.T) {
+	testtier.Heavy(t)
 	const records, bound = 250_000, 8 << 20
 	rev := bundle.Revocation{Tenant: testTenant, Role: "delegated:x", Scope: "tenant", TS: 1,
 		Add: bundle.NewList(bundle.Target{CA: newKey(t, "fake ca").line, Serial: 1})}

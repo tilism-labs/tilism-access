@@ -12,11 +12,9 @@ import (
 	"math/big"
 
 	"golang.org/x/crypto/ssh"
-)
 
-// sealRounds is the bcrypt rounds that [Seal] writes, as `ssh-keygen -a 100` does. It is the cost of a guess at the
-// passphrase of a file that was copied off the device.
-const sealRounds = 100
+	"github.com/tilism-labs/tilism-access/internal/client/recoverykey/internal/seam"
+)
 
 var (
 	// ErrEmptyPassphrase is a passphrase of no bytes, which a writer refuses because the passphrase is all that protects the
@@ -34,10 +32,9 @@ type privateSection struct {
 	Comment        string
 }
 
-// Seal writes the recovery key file of the P-256 key whose private key is scalar, its 32 bytes in big-endian order, encrypted
-// under passphrase, with comment as the comment of the key. It refuses an empty passphrase with [ErrEmptyPassphrase] and a
-// scalar that is no P-256 key with [ErrScalar], and it never returns a file that [Check] refuses. The caller zeroes scalar
-// and passphrase.
+// Seal writes the recovery key file of the P-256 key whose private key is scalar, encrypted under passphrase with aes256-ctr
+// under bcrypt at [seam.SealRounds] rounds. It refuses an empty passphrase with [ErrEmptyPassphrase] and a scalar that is no
+// P-256 key with [ErrScalar], and it never returns a file that [Check] refuses. The caller zeroes scalar and passphrase.
 func Seal(scalar, passphrase []byte, comment string) ([]byte, error) {
 	if len(passphrase) == 0 {
 		return nil, ErrEmptyPassphrase
@@ -67,7 +64,7 @@ func Seal(scalar, passphrase []byte, comment string) ([]byte, error) {
 	for pad := byte(1); len(section)%aes.BlockSize != 0; pad++ {
 		section = append(section, pad)
 	}
-	derived := bcryptPbkdf(passphrase, salt, sealRounds, 32+aes.BlockSize)
+	derived := bcryptPbkdf(passphrase, salt, int(seam.SealRounds), 32+aes.BlockSize)
 	defer clear(derived)
 	block, err := aes.NewCipher(derived[:32])
 	if err != nil {
@@ -75,14 +72,13 @@ func Seal(scalar, passphrase []byte, comment string) ([]byte, error) {
 	}
 	cipher.NewCTR(block, derived[32:]).XORKeyStream(section, section) //nolint:gosec // G407: the IV is bcrypt_pbkdf output beside the key, as the OpenSSH key format derives it
 
-	opts := ssh.Marshal(bcryptOptions{Salt: string(salt), Rounds: sealRounds})
+	opts := ssh.Marshal(bcryptOptions{Salt: string(salt), Rounds: seam.SealRounds})
 	body := ssh.Marshal(header{
 		CipherName: cipherName, KdfName: kdfName, KdfOpts: string(opts), NumKeys: 1,
 		Rest: ssh.Marshal(keySection{PubKey: pub.Marshal(), Private: section}),
 	})
 	file := pem.EncodeToMemory(&pem.Block{Type: pemLabel, Bytes: append([]byte(authMagic), body...)})
-	// A backup of the Seal test that holds what x/crypto writes to the reader: a change of it fails here, before any file
-	// reaches an owner.
+	// A change of what this writes fails the reader's rules here, before any file reaches an owner.
 	if _, err := Check(file, ssh.MarshalAuthorizedKey(pub)); err != nil {
 		return nil, fmt.Errorf("recoverykey: the file that was written is not a recovery key file: %w", err)
 	}

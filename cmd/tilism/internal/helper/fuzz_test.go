@@ -22,7 +22,9 @@ func FuzzAnswerNeverPanics(f *testing.F) {
 		if err != nil || json.Unmarshal(raw, &g) != nil || json.Unmarshal(g.Request, &req) != nil {
 			f.Fatalf("%s: not a golden: %v", path, err)
 		}
-		f.Add(uint16(len(calls)), req.Stdin) //nolint:gosec // G115: fewer than 65,536 goldens
+		if !testing.Short() || len(calls)%64 == 0 {
+			f.Add(uint16(len(calls)), req.Stdin) //nolint:gosec // G115: fewer than 65,536 goldens
+		}
 		calls = append(calls, g.Request)
 	}
 	f.Fuzz(func(t *testing.T, which uint16, stdin []byte) {
@@ -40,7 +42,7 @@ func FuzzPolicyChangeNamesEveryDifferingGrantHostAndRole(f *testing.F) {
 	for _, path := range files {
 		raw, _ := os.ReadFile(path) //nolint:gosec // G304: a golden that the glob above found under testvectors/describe
 		var g struct{ Request request }
-		if json.Unmarshal(raw, &g) == nil && g.Request.Policy != nil {
+		if json.Unmarshal(raw, &g) == nil && g.Request.Policy != nil && !slices.ContainsFunc(docs, func(d []byte) bool { return string(d) == string(g.Request.Policy.Document) }) {
 			docs = append(docs, g.Request.Policy.Document)
 		}
 	}

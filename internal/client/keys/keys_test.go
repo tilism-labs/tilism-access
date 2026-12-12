@@ -25,6 +25,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/gate"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	"github.com/tilism-labs/tilism-access/internal/client/machine"
+	"github.com/tilism-labs/tilism-access/internal/client/recoverykey/recoverykeytest"
 	"github.com/tilism-labs/tilism-access/internal/client/secretstore/secretstoretest"
 	"github.com/tilism-labs/tilism-access/internal/signer"
 	"github.com/tilism-labs/tilism-access/internal/signer/signertest"
@@ -60,6 +61,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(signertest.Serve(args, os.Stdin, os.Stdout, os.Stderr))
 	}
+	recoverykeytest.CheapSeal()
 	os.Exit(m.Run())
 }
 

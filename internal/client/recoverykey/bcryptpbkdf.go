@@ -10,8 +10,8 @@ import (
 	"golang.org/x/crypto/blowfish" //nolint:staticcheck // SA1019: bcrypt_pbkdf is defined over Blowfish, and the file format that OpenSSH reads leaves no other cipher
 )
 
-// bcryptPbkdf is bcrypt_pbkdf(3) of OpenBSD, a copy of golang.org/x/crypto/ssh/internal/bcrypt_pbkdf, because x/crypto runs it at a fixed 16 rounds and
-// [Seal] must write 100. The caller passes a non-empty password and salt and at least 1 round, so this takes no failure.
+// bcryptPbkdf is bcrypt_pbkdf(3) of OpenBSD, copied from golang.org/x/crypto/ssh/internal/bcrypt_pbkdf so that [Seal] can write 100 rounds. The
+// caller passes a non-empty password and salt and at least 1 round, which [Seal] holds, so this takes no failure.
 func bcryptPbkdf(password, salt []byte, rounds, keyLen int) []byte {
 	const blockSize = 32
 	numBlocks := (keyLen + blockSize - 1) / blockSize
