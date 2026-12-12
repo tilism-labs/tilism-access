@@ -29,7 +29,7 @@ func Keygen(ctx context.Context, t Target) (hostreport.CAKeys, error) {
 	if acct, err = ensureAccount(ctx, ex, l, custody, acct, exists); err != nil {
 		return hostreport.CAKeys{}, err
 	}
-	if err := ensureDir(l.StateDir, 0o700, owner{acct.UID, acct.GID}); err != nil {
+	if err := ensureDir(l.StateDir, 0o700, owner{int(acct.UID), int(acct.GID)}); err != nil {
 		return hostreport.CAKeys{}, err
 	}
 	stdin, err := json.Marshal(cacmd.KeyFiles{Custody: custody, CAKeyFile: l.CAKeyFile(), RelayKeyFile: l.RelayKeyFile(), StateDir: l.StateDir})

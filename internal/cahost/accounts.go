@@ -20,7 +20,7 @@ func judge(l Layout, a Account) error {
 	switch {
 	case a.UID == 0:
 		return fmt.Errorf("%w: %s has uid 0", ErrUserTaken, User)
-	case a.UID >= first && a.UID <= last:
+	case int(a.UID) >= first && int(a.UID) <= last:
 		return fmt.Errorf("%w: %s has uid %d, which is in the range %d to %d of regular accounts", ErrUserTaken, User, a.UID, first, last)
 	case !linux.IsNologinShell(a.Shell):
 		return fmt.Errorf("%w: %s has the login shell %q", ErrUserTaken, User, a.Shell)

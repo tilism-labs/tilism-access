@@ -103,7 +103,7 @@ func tlsConfig(s *svc.Service, onRoot func(*x509.Certificate), opts ...Option) (
 	case s.RootFromHandshake():
 		// The root is not known until the server has sent it, so Go's verification is off and checkHandshakeRoot verifies
 		// the chain itself, on every handshake.
-		cfg.InsecureSkipVerify = true
+		cfg.InsecureSkipVerify = true //nolint:gosec // G402: VerifyConnection checks the chain against the pin
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
 			root, err := checkHandshakeRoot(pin, s.ServerName(), cs, now(cfg))
 			if err == nil && onRoot != nil {
@@ -124,7 +124,7 @@ func tlsConfig(s *svc.Service, onRoot func(*x509.Certificate), opts ...Option) (
 	default:
 		// A leaf pin has no chain for Go to verify, so the check below is the only guard and must be set: a config that
 		// skips verification and has no VerifyConnection accepts anything.
-		cfg.InsecureSkipVerify = true
+		cfg.InsecureSkipVerify = true //nolint:gosec // G402: VerifyConnection checks the leaf against the pin
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error { return checkLeaf(pin, cs, now(cfg)) }
 	}
 	if o.clientKey != nil {

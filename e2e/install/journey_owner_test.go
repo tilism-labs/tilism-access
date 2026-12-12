@@ -224,10 +224,7 @@ func (j *ownerJourney) useTilism(bin, home string, extra ...string) error {
 }
 
 func (j *ownerJourney) startHost() {
-	if _, err := j.lab.Image(imageSysvinit, "sysvinit.Dockerfile"); err != nil {
-		j.t.Fatal(err)
-	}
-	j.host, j.address = j.startServer(journeyHost, imageHostAdd, "hostadd.Dockerfile", lab.Sysvinit)
+	j.host, j.address = j.startServer(journeyHost, imageHostAdd, "sysvinit.Dockerfile#hostadd", lab.Sysvinit)
 	j.host.waitFor("syslogd and cron are running", "sh", "-c", "ps -C syslogd >/dev/null && ps -C cron >/dev/null")
 	j.host.waitFor("sshd is running", "sh", "-c", "pgrep -x sshd >/dev/null || /etc/init.d/ssh start >/dev/null 2>&1; pgrep -x sshd >/dev/null")
 }

@@ -52,8 +52,8 @@ func TestStatusPrintsTheSealedReportAsRootAndOnlyStatusJSONWithout(t *testing.T)
 		}
 	}
 	t.Cleanup(func() {
-		_ = os.Chmod(r.path("state"), spool.StateMode)
-		_ = os.Chmod(r.path("outbox"), spool.OutboxMode)
+		_ = os.Chmod(r.path("state"), spool.StateMode)   //nolint:gosec // G302: the spool modes the test took away
+		_ = os.Chmod(r.path("outbox"), spool.OutboxMode) //nolint:gosec // G302: as above
 	})
 	b, err := canon.Encode(&spool.Status{Running: true, Started: testNow.Unix()})
 	if err != nil {

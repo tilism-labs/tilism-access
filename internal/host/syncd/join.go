@@ -168,9 +168,9 @@ func (r *joinRelay) register(ctx context.Context, now time.Time, c *joinCode) {
 	cctx, cancel := context.WithTimeout(ctx, r.t.call)
 	defer cancel()
 	resp, err := c.api.RegisterHostJoin(cctx, &ownerv1.RegisterHostJoinRequest{Sid: c.offer.SID, Ya: c.offer.YA, Offer: c.offer.Offer, PollSecretHash: hash[:]})
-	var ce *connect.Error
+	ce, said := wire.Verdict(err)
 	switch {
-	case errors.As(err, &ce) && ce.IsRemote() && !slices.Contains(registerRetries, ce.Code()):
+	case said && !slices.Contains(registerRetries, ce.Code()):
 		c.over = true
 		r.log.Warn("the coordinator refused to register the join code, so sync relays it no more", "err", logText(err))
 		return

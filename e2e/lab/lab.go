@@ -88,7 +88,8 @@ func (l *Lab) Sweep(ctx context.Context) error {
 }
 
 // Image builds the image of service from the Dockerfile at dockerfile in the build context, once, and returns its tag. A
-// second call for the same service waits for the first and returns its answer.
+// dockerfile of the form file#stage builds that stage of file. A second call for the same service waits for the first and
+// returns its answer.
 func (l *Lab) Image(service, dockerfile string) (string, error) {
 	l.mu.Lock()
 	img := l.images[service]
@@ -111,7 +112,12 @@ func (l *Lab) build(service, dockerfile string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
 	defer cancel()
 	tag := "tilism-e2e/" + service + ":latest"
-	res, err := docker(ctx, tarball, "build", "--progress=plain", "-f", dockerfile, "-t", tag, "-")
+	file, stage, _ := strings.Cut(dockerfile, "#")
+	args := []string{"build", "--progress=plain", "-f", file, "-t", tag}
+	if stage != "" {
+		args = append(args, "--target", stage)
+	}
+	res, err := docker(ctx, tarball, append(args, "-")...)
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("lab: build %s: %w\n%s", service, err, res.Combined())

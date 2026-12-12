@@ -78,7 +78,7 @@ func removeDirIfThere(dir string) error {
 func checkStateDir(l Layout, acct Account, exists bool) error {
 	ca := owner{-1, -1}
 	if exists {
-		ca = owner{acct.UID, acct.GID}
+		ca = owner{int(acct.UID), int(acct.GID)}
 	}
 	d, _, err := openOwnedDir(l.StateDir, ca)
 	switch {

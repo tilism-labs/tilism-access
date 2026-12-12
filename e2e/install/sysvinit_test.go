@@ -107,7 +107,7 @@ func TestIntegrationSshdInstallWithoutSystemd(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &sysvSuite{lab: l, v1: fx.V1}
-	s.host = s.start(t, imageSysvinit, "sysvinit.Dockerfile")
+	s.host = s.start(t, imageSysvinit, "sysvinit.Dockerfile#sysvinit")
 
 	rows := []struct {
 		name string
@@ -299,7 +299,7 @@ func (h *sysvHost) snapshot() string {
 // refusesWhereNoInitRuns starts a container whose PID 1 is not an init, though /sbin/init, cron and start-stop-daemon
 // are there, so only the check of what runs as PID 1 can refuse it.
 func (s *sysvSuite) refusesWhereNoInitRuns(t *testing.T) {
-	h := s.start(t, imageNoInit, "no-init.Dockerfile")
+	h := s.start(t, imageNoInit, "sysvinit.Dockerfile#no-init")
 	h.requireRefused(releaseDir, "PID 1 is not the sysvinit of /sbin/init")
 	h.requireNothingInstalled()
 }

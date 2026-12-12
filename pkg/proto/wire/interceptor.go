@@ -2,6 +2,7 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"connectrpc.com/connect/v2"
@@ -54,6 +55,14 @@ func (s validatingServerStream) Receive(msg any) error {
 func NewClient(httpClient connecthttp.HTTPClient, baseURL string, extra ...connect.ClientInterceptor) *connect.Client {
 	interceptors := append([]connect.ClientInterceptor{validateResponses}, extra...)
 	return connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, ClientOptions()...), interceptors...)
+}
+
+// Verdict is the error that the service itself answered a call with, if err holds one. Connect marks every error of a call
+// remote, the client's own too, such as an answer that does not decode or a dropped connection, but those keep their local
+// cause, which never crosses the wire.
+func Verdict(err error) (*connect.Error, bool) {
+	e, ok := errors.AsType[*connect.Error](err)
+	return e, ok && e.IsRemote() && errors.Unwrap(e) == nil
 }
 
 func validateResponses(next connect.ClientFunc) connect.ClientFunc {

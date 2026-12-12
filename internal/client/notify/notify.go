@@ -21,6 +21,7 @@ import (
 	"github.com/tilism-labs/tilism-access/internal/client/keys"
 	"github.com/tilism-labs/tilism-access/internal/client/localstate"
 	ownerv1 "github.com/tilism-labs/tilism-access/pkg/proto/owner/v1"
+	"github.com/tilism-labs/tilism-access/pkg/proto/wire"
 	"github.com/tilism-labs/tilism-access/pkg/svc"
 )
 
@@ -171,11 +172,8 @@ func (n Notifier) run(ctx context.Context, op operation) error {
 // that steps 1 to 5 refused. Keeping a refused call's `ts` would hold out a device whose fast clock was corrected, and a
 // client-made invalid_argument after an undecodable 200 answer counts like a lost answer.
 func counted(err error) bool {
-	var e *connect.Error
-	if err == nil || !errors.As(err, &e) || !e.IsRemote() {
-		return true
-	}
-	return !slices.Contains(storedNothing, e.Code())
+	e, said := wire.Verdict(err)
+	return !said || !slices.Contains(storedNothing, e.Code())
 }
 
 var storedNothing = []connect.Code{connect.CodeUnauthenticated, connect.CodeUnimplemented, connect.CodeInvalidArgument, connect.CodeOutOfRange, connect.CodeFailedPrecondition}

@@ -2,7 +2,7 @@
 # SHA-256. Ubuntu's maude package is 3.2, which Tamarin 1.12 refuses. Build with
 #   docker build -f models/Dockerfile.tamarin -t tlmaccess-tamarin models
 # and run a model with models/run-tamarin.sh.
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip libgmp10 \
     && rm -rf /var/lib/apt/lists/*
 ARG TAMARIN_URL=https://github.com/tamarin-prover/tamarin-prover/releases/download/1.12.0/tamarin-prover-1.12.0-linux64-ubuntu.tar.gz

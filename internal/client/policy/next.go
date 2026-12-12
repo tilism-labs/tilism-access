@@ -91,7 +91,7 @@ func nextReadKeys(s keys.State, head policydoc.List[policydoc.ReadKey], removed 
 	if len(s.Removing) == 0 && !s.ReadKeyStaged {
 		return head
 	}
-	next := make([]policydoc.ReadKey, 0, head.Len()+1)
+	next := make([]policydoc.ReadKey, 0, head.Len())
 	held := false
 	for _, r := range head.All() {
 		own := names.SameKey(r.Key, s.ReadKey)

@@ -166,7 +166,7 @@ type fileSink struct {
 func (s *fileSink) write() {
 	err := localstate.WriteFile(s.path, s.m.snapshot().render())
 	if err == nil {
-		err = os.Chmod(s.path, metricsMode)
+		err = os.Chmod(s.path, metricsMode) //nolint:gosec // G302: node_exporter reads it as another user
 	}
 	switch {
 	case err != nil && !s.failing:
