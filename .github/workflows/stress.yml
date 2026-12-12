@@ -1,0 +1,26 @@
+# The stress tier: every test under -race, with the heavy ones that `make check` skips (-short), then the memory tests that no
+# -race run can hold (make memtest), on the code that merged. It needs about an hour of a 4-CPU VM, which would spend
+# a third of a private repo's monthly hosted minutes each week, so it runs on self-hosted one-job VMs (label tla-ci-gh).
+# Those take only push, schedule and dispatch jobs, never a pull request's.
+name: stress
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "7 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stress
+  cancel-in-progress: false
+jobs:
+  stress:
+    runs-on: tla-ci-gh
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make stress PROJECT=tla-ci
+      - run: make memtest PROJECT=tla-ci

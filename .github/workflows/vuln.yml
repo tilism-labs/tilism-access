@@ -1,0 +1,25 @@
+# govulncheck, apart from the check tier, with the same `make vuln` and pinned toolchain as a local run. It reports only advisories that
+# the code can reach. On a PR it runs but is not a required check: a new advisory in the Go standard library turns
+# every PR red until the toolchain bump lands (Forgejo PR #1858 waited on exactly that, 2026-12-11). A red run on main
+# or on the daily schedule is the signal for that bump, and release.yml calls this workflow, so a release cannot ship
+# with a reachable advisory.
+name: vuln
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  govulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make vuln PROJECT=gh

@@ -1,0 +1,31 @@
+# The e2e-vm tier: a disposable QEMU guest per TestT3 test, which installs the build and logs the owner in, for each
+# guest OS that e2e/internal/vm pins. The hosted runner has KVM but its device node is root's, so the first step opens
+# it to the runner user, as GitHub's own docs for Android emulators do. The marker step is integration-sshd.yml's.
+# fail-fast is off so that 1 red OS does not hide the other's result.
+name: e2e-vm
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "7 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [debian-13, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: KVM and marker
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo install -D -m 0644 /dev/null /etc/tla-ci/marker
+      - run: make e2e-vm PROJECT=gh OS=${{ matrix.os }}

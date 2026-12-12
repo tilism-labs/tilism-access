@@ -1,0 +1,23 @@
+# The integration-sshd tier: each OpenSSH row's real sshd under its init in a container, and the sysvinit install. Its
+# containers get root's reach on the host, so it runs only on a throwaway VM: a GitHub-hosted runner, which is deleted
+# after the job. The Makefile refuses any host without /etc/tla-ci/marker, and the first step writes it, because this
+# VM is exactly the one-job machine that the marker stands for. It runs nightly, on v* tags and by hand.
+name: integration-sshd
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "7 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration-sshd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo install -D -m 0644 /dev/null /etc/tla-ci/marker
+      - run: make integration-sshd PROJECT=gh

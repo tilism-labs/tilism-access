@@ -1,0 +1,44 @@
+# The integration-root tier: the TestRoot* tests as root in a container of a rootless Docker daemon, so that the
+# container's root is the runner user and reaches nothing of the host's. The hosted image's daemon is rootful, so the
+# job starts a rootless one beside it and points DOCKER_HOST at it. Ubuntu 24.04 lets only AppArmor-profiled programs
+# make user namespaces, and the tarball's rootlesskit has no profile, hence the sysctl. runc puts each container in a
+# systemd scope, which needs the runner user's own manager with the controllers delegated, as image/rootless-docker.sh
+# does on the self-hosted persistent runners. It runs nightly, on v* tags and by hand. The marker step is integration-sshd.yml's.
+name: integration-root
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: "7 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration-root:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo install -D -m 0644 /dev/null /etc/tla-ci/marker
+      - name: rootless daemon
+        env:
+          EXTRAS: https://download.docker.com/linux/static/stable/x86_64/docker-rootless-extras-29.1.3.tgz
+          SHA256: 32dc3dd0d8b512ccf30a7efe84d360b5ade65ac4fec92a2a5ad0fe791da6ab0d
+        run: |
+          sudo apt-get install -y -q uidmap slirp4netns
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/x.tgz" "$EXTRAS"
+          echo "$SHA256  $RUNNER_TEMP/x.tgz" | sha256sum -c --quiet -
+          tar -xzf "$RUNNER_TEMP/x.tgz" -C "$RUNNER_TEMP"
+          sudo install -D -m 0644 /dev/stdin /etc/systemd/system/user@.service.d/delegate.conf <<< $'[Service]\nDelegate=cpu cpuset io memory pids'
+          sudo systemctl daemon-reload && sudo loginctl enable-linger "$USER" && sudo systemctl restart "user@$UID.service"
+          export XDG_RUNTIME_DIR=/run/user/$UID DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID/bus
+          export PATH=$RUNNER_TEMP/docker-rootless-extras:$PATH
+          nohup dockerd-rootless.sh >"$RUNNER_TEMP/dockerd.log" 2>&1 &
+          host=unix://$XDG_RUNTIME_DIR/docker.sock
+          timeout 60 sh -c "until docker -H $host info >/dev/null 2>&1; do sleep 1; done" || { cat "$RUNNER_TEMP/dockerd.log"; exit 1; }
+          echo "DOCKER_HOST=$host" >> "$GITHUB_ENV"
+      - run: make integration-root PROJECT=gh

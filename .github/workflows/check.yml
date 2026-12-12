@@ -1,0 +1,31 @@
+# The check tier on GitHub-hosted runners: the same `make check` that Forgejo runs, in the same pinned build image
+# (ci/compose.yaml), minus vuln, which vuln.yml runs on its own so that a new standard-library advisory does not block
+# unrelated PRs. A PR's run sets TEST_SKIP_UNREACHED, so ci/test-pkgs.sh and ci/check-needed.sh trim it to what the
+# diff reaches. They diff against refs/remotes/origin/main, which fetch-depth 0 provides. Pushes to main run it all.
+# The check's memory settings were sized for 4.6 GB VMs, so they fit a private repo's 8 GB runner too.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check
+        env:
+          SKIP: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: >-
+          make check PROJECT=gh TEST_SKIP_UNREACHED="$SKIP"
+          CHECK_CHECKS="test cross lint cache-isolation anyuid licences tidy proto offline"

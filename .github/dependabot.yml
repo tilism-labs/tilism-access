@@ -1,0 +1,25 @@
+# .github/dependabot.yml for tilism-access: weekly version updates, 1 grouped PR per ecosystem. Security updates
+# (on since 2026-12-11) come on their own, outside this schedule. The docker entry keeps the golang image digest in
+# ci/build.Dockerfile current, which is half of a toolchain bump; the go.mod toolchain line is the other half.
+# The 4 tool modules under ci/ pin linters and generators, so they ride along in the same weekly group.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: ["/", "/ci/licences", "/ci/lint", "/ci/proto/buf", "/ci/proto/plugins"]
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /ci
+    schedule:
+      interval: weekly
+# tilism-access-docs gets the same file with 1 npm entry at "/" and the github-actions entry.
