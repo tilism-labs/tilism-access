@@ -85,7 +85,7 @@ func (ad *addition) known(ctx context.Context, f followed) error {
 // pinKnown is [addition.known] for a host that this device holds no record of, and it asks a person only once the head's
 // certificate is known to be missing, because a person's answer is worth less than an admin's signature. A key that a
 // --fingerprint or known_hosts vouches for passes over a certificate that [vouchedPassesOver] names, and a key that only a
-// person's answer would pin is refused. A served key document that a dropped key signed gives way to a kept one that verifies
+// person's answer would pin is refused. A served key document that does not count ([uncounted]) gives way to a kept one that verifies
 // under the head, and without one only a vouching pin is recorded.
 func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	name := ad.a.Name
@@ -114,7 +114,7 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	// The document that a `tlmaccess status` or a recovery kept for the host is the floor, so that the pin never lowers it.
 	floor := f.s.HostKeyDocs[name]
 	doc, kept, err := enrol.ReadKeyDoc(ctx, ad.keyDocRead(f, floor))
-	if errors.Is(err, enrol.ErrKeyDocUncounted) {
+	if uncounted(err) {
 		if held, heldErr := enrol.KeptDoc(ctx, enrol.KeptTrust{Verifier: f.verifier, Head: f.head.Doc()}, floor, name); heldErr == nil {
 			doc, kept, err = held, floor, nil
 		}
@@ -122,7 +122,7 @@ func (ad *addition) pinKnown(ctx context.Context, f followed) error {
 	switch {
 	case err == nil:
 		record = keyDocRecord(ad.seen.Key, pinned, doc, kept)
-	case pinned.VouchesAlone() && errors.Is(err, enrol.ErrKeyDocUncounted):
+	case pinned.VouchesAlone() && uncounted(err):
 		record = unreportedRecord(ad.seen.Key, pinned, floor, ad.p.Admin.Now())
 	default:
 		return err
@@ -154,10 +154,17 @@ func (ad *addition) enrolUnfinished(ctx context.Context, f followed, vouched hos
 }
 
 // vouchedPassesOver is whether err, a refusal of [Publisher.PinFromHostCert], says only that the head does not vouch for the
-// host now: [ErrNoHeadReport], [hostcert.ErrCertSigner] or [enrol.ErrKeyDocUncounted]. A certificate that an admin key signed
-// for another key, or a bad or malformed key document that an admin key signed, is never passed over.
+// host now: [ErrNoHeadReport], [hostcert.ErrCertSigner] or [uncounted]. A certificate that an admin key signed for another
+// key, or a bad or malformed key document that an admin key signed, is never passed over.
 func vouchedPassesOver(err error) bool {
-	return errors.Is(err, ErrNoHeadReport) || errors.Is(err, hostcert.ErrCertSigner) || errors.Is(err, enrol.ErrKeyDocUncounted)
+	return errors.Is(err, ErrNoHeadReport) || errors.Is(err, hostcert.ErrCertSigner) || uncounted(err)
+}
+
+// uncounted is whether err says that the service holds no key document of the host that counts under the head. It is asked
+// only once the service served the host's grants, so a document was stored, and a service that answers none holds one that
+// stopped counting, as after a full recovery (spec/proto.md, `GetHostKey`, and spec/hostreport.md, rule 9).
+func uncounted(err error) bool {
+	return errors.Is(err, enrol.ErrKeyDocUncounted) || errors.Is(err, enrol.ErrNoKeyDoc)
 }
 
 // unreportedRecord is the record of a host whose pin vouches by its own check and whose key document a key that the head

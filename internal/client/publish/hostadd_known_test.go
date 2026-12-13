@@ -240,6 +240,20 @@ func TestHostAddOnAKnownHost(t *testing.T) {
 			},
 			pin: hosts.PinFingerprint, cert: true, noReportKey: true, asked: signed, policies: 1, wantOut: "signed by a key that the policy dropped",
 			floor: func(_ *testing.T, a *addWorld) uint64 { return uint64(a.admin.Now().Unix()) }}, //nolint:gosec // G115: the clock is positive
+		{name: "no record, a service that holds no key document that counts, as after a full recovery, and the --fingerprint of its key, which pins by the fingerprint with no report key and a floor at the pin",
+			first: hosts.PinKnownHosts, in: "y\n",
+			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
+				a.later(time.Minute)
+				a.co.mu.Lock()
+				a.co.hostKeys = map[string]*commonv1.Signed{"web1": nil}
+				a.co.mu.Unlock()
+				// The service still holds web1's document, which takes its grants, and answers not_found only because it does not count.
+				a.co.needsHostKey.Store(false)
+				a.asDevice2(t)
+				h.Fingerprint = a.fingerprint()
+			},
+			pin: hosts.PinFingerprint, cert: true, noReportKey: true, asked: signed, policies: 1,
+			floor: func(_ *testing.T, a *addWorld) uint64 { return uint64(a.admin.Now().Unix()) }}, //nolint:gosec // G115: the clock is positive
 		{name: "no record, a kept document that counts, a served one that a key the head dropped signed, and the --fingerprint of its key, which takes the kept document's report key and floor",
 			first: hosts.PinKnownHosts, in: "y\n",
 			prepare: func(t *testing.T, a *addWorld, h *HostAdd) {
