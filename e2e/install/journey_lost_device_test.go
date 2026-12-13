@@ -45,6 +45,9 @@ const (
 	// promptCarry is the question of [Publisher.carryChoice] (carry.go) about the records that a change signs again. It
 	// starts after the count, "Keep the 1 revocation" or "Keep the 2 revocations", so that the rule holds for any count.
 	promptCarry = "that this change signs again? Answer y to keep them all, n to drop them all, or c to choose. [Y/n/c] "
+	// promptRetire is the question of review.go about retiring the records of the account's offers. It starts after the
+	// count, "Retire all 1 records?", so that the rule holds for any count. The journey checks no owner record.
+	promptRetire = " records? [a]ll, [c]hoose one by one or [n]o: "
 	// deviceTokenNotice ends what `device add` says after it prints the token, so a run that has reached it has printed
 	// the whole token.
 	deviceTokenNotice = "The token is a secret that works once.\n" //nolint:gosec // G101: a sentence that tlmaccess prints, not a credential
@@ -501,6 +504,7 @@ func (j *lostDeviceJourney) recoverOnFresh(ctx context.Context) error {
 		{Prompt: promptOwnerLost, Max: 1, Reply: func([]byte) (string, error) { return "y", nil }},
 		journey.Typed(promptRevoke, "y"),
 		journey.Typed(promptCarry, "y"),
+		journey.Typed(promptRetire, "n"),
 		journey.Typed(promptSign, "y"),
 		journey.Typed(promptInclude, "n"),
 	}, "init", "--recover", "--key", backup, "--confirm-tenant", acct.Tenant, "--confirm-url", acct.URL, "--confirm-pin", acct.Pin)
