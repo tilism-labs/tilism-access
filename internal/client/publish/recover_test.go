@@ -1079,7 +1079,7 @@ func TestARecoveryEndsByNamingEachServerWhoseKeyDocumentItDropsAndTheStepsOnce(t
 	}
 }
 
-func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneIsNot(t *testing.T) {
+func TestAServerWhoseKeyDocumentCannotBeReadOrStoppedCountingIsNamedToBeAddedAgainAndOneWithNoneIsNot(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -1087,10 +1087,16 @@ func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneI
 		want []keyDocHost
 	}{
 		{name: "the service is down for the read", fail: func(co *coordinatorFake) { co.down.Store(true) }, want: []keyDocHost{{name: "web1", unread: true}}},
-		{name: "the service holds no document for the server", fail: func(co *coordinatorFake) {
+		// A document that stopped counting still holds the server's grants, and GetHostKey answers not_found for it.
+		{name: "the service holds no document that counts, and serves the server's grants", fail: func(co *coordinatorFake) {
 			co.mu.Lock()
 			defer co.mu.Unlock()
 			co.hostKeys["web1"] = nil
+		}, want: []keyDocHost{{name: "web1"}}},
+		{name: "the service holds no document and no grants for the server, whose add did not finish", fail: func(co *coordinatorFake) {
+			co.mu.Lock()
+			defer co.mu.Unlock()
+			co.hostKeys["web1"], co.chains["web1"] = nil, nil
 		}},
 	}
 	for _, tc := range tests {
@@ -1107,7 +1113,7 @@ func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneI
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := pinCall{service: service, s: &s, read: readKey.Read, head: h.old.followed(t), verifier: h.old.verifier}
+			c := pinCall{paths: h.old.paths, service: service, s: &s, read: readKey.Read, head: h.old.followed(t), verifier: h.old.verifier}
 			tc.fail(h.old.co)
 			got := p.hostsToAddAgain(t.Context(), c, []string{"web1"})
 			if !slices.Equal(got, tc.want) {
@@ -1115,8 +1121,12 @@ func TestAServerWhoseKeyDocumentCannotBeReadIsNamedToBeAddedAgainAndOneWithNoneI
 			}
 			var out bytes.Buffer
 			tellUnpinned(&out, []string{"web1"}, got)
-			if has := strings.Contains(out.String(), "Tilism Access couldn't read its record, so add it again to be sure that it can report"); has != (len(tc.want) > 0) {
-				t.Errorf("the end says that Tilism Access could not read the record = %v, want %v:\n%s", has, len(tc.want) > 0, out.String())
+			unread := len(tc.want) > 0 && tc.want[0].unread
+			if has := strings.Contains(out.String(), "Tilism Access couldn't read its record, so add it again to be sure that it can report"); has != unread {
+				t.Errorf("the end says that Tilism Access could not read the record = %v, want %v:\n%s", has, unread, out.String())
+			}
+			if has := strings.Contains(out.String(), "tlmaccess host remove NAME"); has != (len(tc.want) > 0) {
+				t.Errorf("the end names the step that adds the server again = %v, want %v:\n%s", has, len(tc.want) > 0, out.String())
 			}
 		})
 	}
