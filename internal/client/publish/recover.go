@@ -462,18 +462,29 @@ type keyDocHost struct {
 
 // hostsToAddAgain are the hosts of candidates whose host key document the recovery leaves with a signer that is no admin key
 // of the head it ends on, so that the coordinator refuses their reports until the owner adds them again. A host whose document
-// can't be read is named with unread set.
+// can't be read is named with unread set. The service answers none for a document that stopped counting, and it serves grants
+// only for a host whose document it stored (spec/proto.md, `GetHostKey` and `PublishGrants`), so none with grants is named and
+// none without, a host whose add did not finish, is not.
 func (p Publisher) hostsToAddAgain(ctx context.Context, c pinCall, candidates []string) []keyDocHost {
 	var again []keyDocHost
 	for _, name := range candidates {
 		read := enrol.KeyDocRead{Service: c.service, Tenant: c.s.Tenant, Host: name, Read: c.read, Verifier: c.verifier, Head: c.head.Doc(), Kept: c.s.HostKeyDocs[name], Now: p.Admin.Now()}
 		_, kept, err := enrol.ReadKeyDoc(ctx, read)
+		if errors.Is(err, enrol.ErrNoKeyDoc) {
+			switch _, err := p.ServedHeadGrants(ctx, c.paths, c.service, c.s, c.read, c.head.Doc(), name); {
+			case err == nil:
+				again = append(again, keyDocHost{name: name})
+			case !errors.Is(err, ErrNoGrants):
+				again = append(again, keyDocHost{name: name, unread: true})
+			}
+			continue
+		}
 		switch {
 		case errors.Is(err, enrol.ErrKeyDocUnverified):
 			again = append(again, keyDocHost{name: name})
 		case err == nil && c.distrust != nil && checkKeyDocSigner(kept, c.distrust) != nil:
 			again = append(again, keyDocHost{name: name})
-		case err != nil && !errors.Is(err, enrol.ErrNoKeyDoc):
+		case err != nil:
 			again = append(again, keyDocHost{name: name, unread: true})
 		}
 	}
