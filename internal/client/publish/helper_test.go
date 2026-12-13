@@ -29,7 +29,7 @@ const helperArg = "-publish.signertest-helper"
 
 const helperSettingsFile = "signertest.json"
 
-const helperKeyEnv = "TILISM_PUBLISH_TEST_HELPER_KEY"
+const helperKeyEnv = "TLMACCESS_PUBLISH_TEST_HELPER_KEY"
 
 const helperKeyOther = "other"
 

@@ -1,7 +1,7 @@
 //go:build unix
 
 // Package syncd is tlmaccess-syncd, the host's unprivileged sync process and the only host component that talks to the
-// coordinator. It moves signed bytes and verifies nothing, and never opens state/, /etc/tilism-access or the host key.
+// coordinator. It moves signed bytes and verifies nothing, and never opens state/, /etc/tlmaccess or the host key.
 package syncd
 
 import (

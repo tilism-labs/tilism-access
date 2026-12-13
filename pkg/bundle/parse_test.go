@@ -32,7 +32,7 @@ func newVerifier(t *testing.T, keygen string) *sshsig.OpenSSHVerifier {
 	t.Helper()
 	parent := os.Getenv("TLMACCESS_TEST_SCRATCH")
 	if parent == "" {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+		if os.Getenv("TLMACCESS_BUILD_IMAGE") == "1" {
 			t.Fatal("TLMACCESS_TEST_SCRATCH is not set in the build image, so the tests of Parse cannot run")
 		}
 		t.Skip("TLMACCESS_TEST_SCRATCH is not set: run the tests through make, which gives the build container a private scratch directory")

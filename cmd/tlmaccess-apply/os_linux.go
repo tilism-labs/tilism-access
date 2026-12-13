@@ -13,8 +13,8 @@ import (
 
 // The OS family whose root-reaching groups the scan judges by is fixed by the build, and no document can change it.
 const (
-	spoolBase = "/var/lib/tilism-access"
-	syncUser  = "tilism-access"
+	spoolBase = "/var/lib/tlmaccess"
+	syncUser  = "tlmaccess"
 	unitDir   = "/etc/systemd/system"
 	family    = rootgroups.Linux
 )

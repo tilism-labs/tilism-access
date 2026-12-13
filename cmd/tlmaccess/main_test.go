@@ -61,7 +61,7 @@ func TestTheRecoveryPublisherRemovesSignInMethodsWithSignin(t *testing.T) {
 
 func TestHelpFollowsTheStoredModes(t *testing.T) {
 	dir := t.TempDir()
-	if err := machine.Write(filepath.Join(dir, "tilism", "mode"), machine.Stored{machine.Server: machine.Done}); err != nil {
+	if err := machine.Write(filepath.Join(dir, "tlmaccess", "mode"), machine.Stored{machine.Server: machine.Done}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

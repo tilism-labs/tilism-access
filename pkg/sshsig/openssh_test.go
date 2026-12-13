@@ -297,7 +297,7 @@ func TestVerifyKeepsOnlyTheFirstOutputCapBytesAndNeverRefusesForMore(t *testing.
 }
 
 func TestVerifyGivesSSHKeygenNoEnvironment(t *testing.T) {
-	t.Setenv("TILISM_CANARY", "present")
+	t.Setenv("TLMACCESS_CANARY", "present")
 	seen := filepath.Join(t.TempDir(), "env")
 	v := newVerifierFor(t, standInKeygen(t, "export -p > "+seen))
 	signer, msg := ed25519Signer(t), []byte("environment")
@@ -308,7 +308,7 @@ func TestVerifyGivesSSHKeygenNoEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(got), "TILISM_CANARY") {
+	if strings.Contains(string(got), "TLMACCESS_CANARY") {
 		t.Errorf("ssh-keygen received the caller's environment:\n%s", got)
 	}
 }

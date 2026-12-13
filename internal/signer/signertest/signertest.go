@@ -30,22 +30,22 @@ import (
 
 const (
 	// FaultEnv names how the helper misbehaves. Empty means it follows the protocol.
-	FaultEnv = "TILISM_SIGNERTEST_FAULT"
+	FaultEnv = "TLMACCESS_SIGNERTEST_FAULT"
 	// LogEnv is a file that gets one line per call, the arguments after the prefix.
-	LogEnv = "TILISM_SIGNERTEST_LOG"
+	LogEnv = "TLMACCESS_SIGNERTEST_LOG"
 	// HeartbeatEnv is a file that the grandchild of the hang faults appends a byte to every 20 ms, and
 	// HeartbeatEnv+".pid" holds its process ID, so that a test can tell whether it is still alive.
-	HeartbeatEnv = "TILISM_SIGNERTEST_HEARTBEAT"
+	HeartbeatEnv = "TLMACCESS_SIGNERTEST_HEARTBEAT"
 	// StorageEnv is the storage that `pub` declares after the key. Empty means it declares none, as a helper that
 	// predates the declaration does.
-	StorageEnv = "TILISM_SIGNERTEST_STORAGE"
+	StorageEnv = "TLMACCESS_SIGNERTEST_STORAGE"
 	// SealPubEnv is what `seal-pub` answers, verbatim. Empty means the helper holds no seal key and answers `unknown command`.
-	SealPubEnv = "TILISM_SIGNERTEST_SEAL_PUB"
+	SealPubEnv = "TLMACCESS_SIGNERTEST_SEAL_PUB"
 	// StateEnv is a directory where the helper keeps its record of an approved publish and the log of its approvals. Empty
 	// means it keeps no record and never skips an approval.
-	StateEnv = "TILISM_SIGNERTEST_STATE"
+	StateEnv = "TLMACCESS_SIGNERTEST_STATE"
 	// roleEnv is set on the grandchild only.
-	roleEnv = "TILISM_SIGNERTEST_ROLE"
+	roleEnv = "TLMACCESS_SIGNERTEST_ROLE"
 )
 
 const (

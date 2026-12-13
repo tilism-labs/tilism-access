@@ -71,7 +71,7 @@ func TestInstallScriptLooksForToolsWhereApplyDoes(t *testing.T) {
 }
 
 func TestScriptsNameTheFilesOfASysvinitHostAlike(t *testing.T) {
-	const initDest, cronDest, cronPaused = "/etc/init.d/tlmaccess-syncd", "/etc/cron.d/tilism-access", "/etc/cron.d/.tilism-access.paused"
+	const initDest, cronDest, cronPaused = "/etc/init.d/tlmaccess-syncd", "/etc/cron.d/tlmaccess", "/etc/cron.d/.tlmaccess.paused"
 	rows := []row{
 		{linuxInstall, "INIT_RELEASE=", "INIT_RELEASE=" + path.Base(sysv)},
 		{linuxInstall, "CRON_RELEASE=", "CRON_RELEASE=" + path.Base(cron)},

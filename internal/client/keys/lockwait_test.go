@@ -58,7 +58,7 @@ func TestWaitForTheOwnerLockDoesNotHoldTheModeLock(t *testing.T) {
 	shared := t.TempDir()
 	admin := func(config string) Admin {
 		return Admin{Getenv: func(k string) string {
-			return map[string]string{"XDG_CONFIG_HOME": config, "TILISM_STATE": shared}[k]
+			return map[string]string{"XDG_CONFIG_HOME": config, "TLMACCESS_STATE": shared}[k]
 		}}
 	}
 	waiter, other := admin(t.TempDir()), admin(t.TempDir())

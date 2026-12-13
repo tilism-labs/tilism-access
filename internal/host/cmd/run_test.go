@@ -304,7 +304,7 @@ func TestARollbackWhoseReloadWaitsIsPendingAndFails(t *testing.T) {
 		name, mark, named string
 	}{
 		{"a reload that has not landed", "", ""},
-		{"a foreign file at the drop-in path", `{"pending":true,"foreign":"/etc/ssh/sshd_config.d/tilism.conf"}`, "/etc/ssh/sshd_config.d/tilism.conf"},
+		{"a foreign file at the drop-in path", `{"pending":true,"foreign":"/etc/ssh/sshd_config.d/tlmaccess.conf"}`, "/etc/ssh/sshd_config.d/tlmaccess.conf"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t).enrolled(testTenant)

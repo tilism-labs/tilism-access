@@ -17,7 +17,7 @@ import (
 // ConfirmEnv is the confirmation code that the owner gives the helper in `read-join-confirm`, for a test that stands in for
 // the owner; empty is an owner who cancels. A real helper never takes the code from its environment, an argument, a file or
 // stdin, because `tlmaccess` names all of them.
-const ConfirmEnv = "TILISM_SIGNERTEST_CONFIRM"
+const ConfirmEnv = "TLMACCESS_SIGNERTEST_CONFIRM"
 
 const (
 	readJoinConfirmCmd     = "read-join-confirm"

@@ -36,7 +36,7 @@ func TestHostInstallCommandRefusesAnUnknownOSADeviceWithNoAccountAndOneWithNoSto
 			if tt.tenant != "" {
 				state.CoordinatorURL, state.CoordinatorPin = testAccount.URL, testAccount.Pin
 			}
-			if err := keys.Save(filepath.Join(dir, "tilism", "owner"), state); err != nil {
+			if err := keys.Save(filepath.Join(dir, "tlmaccess", "owner"), state); err != nil {
 				t.Fatal(err)
 			}
 			var out, errOut bytes.Buffer

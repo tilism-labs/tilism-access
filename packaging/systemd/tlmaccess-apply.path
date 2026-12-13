@@ -2,7 +2,7 @@
 Description=Tilism Access: runs tlmaccess-apply when tlmaccess-syncd fetches an update
 
 [Path]
-PathChanged=/var/lib/tilism-access/inbox
+PathChanged=/var/lib/tlmaccess/inbox
 Unit=tlmaccess-apply.service
 # A flooding sync trips this and the path unit stays failed (status says so): updates then come with the timer, at
 # most a minute late, rather than keep root apply running back to back. systemd below 250 warns about these 2 lines

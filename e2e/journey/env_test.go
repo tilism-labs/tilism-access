@@ -18,10 +18,10 @@ func TestNewTilismRefusesAFakeInTheTestProcess(t *testing.T) {
 
 func TestChildEnvIsBuiltFromTheAllowlist(t *testing.T) {
 	home := "/work/home"
-	environ := []string{"PATH=/bin", "HOME=/home/dev", "TILISM_STATE=/home/dev/state", "SSH_ASKPASS=/dev/askpass", "LANG=C", "SECRET=x", "TERM=xterm"}
+	environ := []string{"PATH=/bin", "HOME=/home/dev", "TLMACCESS_STATE=/home/dev/state", "SSH_ASKPASS=/dev/askpass", "LANG=C", "SECRET=x", "TERM=xterm"}
 	own := []string{
 		"PATH=/bin", "LANG=C", "TERM=dumb", "HOME=" + home, "XDG_CONFIG_HOME=" + home + "/config",
-		"TILISM_STATE=" + home + "/owner", "TILISM_AGENT_DIR=" + home + "/agent",
+		"TLMACCESS_STATE=" + home + "/owner", "TLMACCESS_AGENT_DIR=" + home + "/agent",
 	}
 	for _, c := range []struct {
 		name    string

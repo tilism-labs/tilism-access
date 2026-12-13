@@ -49,7 +49,7 @@ func buildScratch(t *testing.T) string {
 	t.Helper()
 	p := os.Getenv("TLMACCESS_TEST_SCRATCH")
 	if p == "" {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+		if os.Getenv("TLMACCESS_BUILD_IMAGE") == "1" {
 			t.Fatal("TLMACCESS_TEST_SCRATCH is not set in the build image")
 		}
 		t.Skip("TLMACCESS_TEST_SCRATCH is not set: run the tests through make")

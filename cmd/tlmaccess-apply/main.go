@@ -62,7 +62,7 @@ func exists(path string) bool {
 // shipped binary embeds.
 func env() cmd.Env {
 	run := runner.New()
-	paths := cmd.Paths{Etc: "/etc/tilism-access", Base: spoolBase}
+	paths := cmd.Paths{Etc: "/etc/tlmaccess", Base: spoolBase}
 	chip := tpmkey.Hardware{}
 	return cmd.Env{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,

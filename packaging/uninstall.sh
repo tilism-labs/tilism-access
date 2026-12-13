@@ -1,6 +1,6 @@
 #!/bin/sh
 # uninstall.sh removes the Tilism Access host service: under systemd the 4 units of apply and sync, disabled, and under
-# sysvinit cron's file and sync's init script, and on both the 2 binaries of apply and sync. It keeps /etc/tilism-access, the
+# sysvinit cron's file and sync's init script, and on both the 2 binaries of apply and sync. It keeps /etc/tlmaccess, the
 # spool and the sync account, which are the host's record of what was applied and who may log in, and it touches no sshd
 # configuration. Every server holds the routine CA's account and key pair from its enrol on, and while no CA runs here the
 # script removes them with the CA's own uninstall, and then the CA's unit and binary. While a CA runs, it keeps all of them,
@@ -31,8 +31,8 @@ UNIT_DIR=/etc/systemd/system
 # (TestScriptsInstallWhereTheUnitsRun).
 SBIN=/usr/sbin
 INIT_DEST=/etc/init.d/tlmaccess-syncd
-CRON_DEST=/etc/cron.d/tilism-access
-CRON_PAUSED=/etc/cron.d/.tilism-access.paused
+CRON_DEST=/etc/cron.d/tlmaccess
+CRON_PAUSED=/etc/cron.d/.tlmaccess.paused
 # DROPIN is the drop-in that Tilism Access links into sshd on Linux (drop_in of internal/host/platform/linux/profiles/auto.json).
 DROPIN=/etc/ssh/sshd_config.d/10-tlmaccess.conf
 
@@ -162,4 +162,4 @@ else
 	ca_remove
 fi
 
-say "removed what ran the service and its binaries, and kept /etc/tilism-access, /var/lib/tilism-access and the tilism-access account"
+say "removed what ran the service and its binaries, and kept /etc/tlmaccess, /var/lib/tlmaccess and the tlmaccess account"

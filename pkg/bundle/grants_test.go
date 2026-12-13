@@ -586,7 +586,7 @@ func TestSudoCommandsAreLiteralAbsolutePaths(t *testing.T) {
 }
 
 func TestReservedNamesAreEveryNameTheHostServiceOwns(t *testing.T) {
-	for _, name := range []string{"toor", "tlmaccess-probe", "tilism-access", "_tilism-access", "sync", "shutdown", "halt", "operator"} {
+	for _, name := range []string{"toor", "tlmaccess-probe", "tlmaccess", "_tlmaccess", "sync", "shutdown", "halt", "operator"} {
 		t.Run(name, func(t *testing.T) {
 			g := baseGrants()
 			g.Accounts = put(g.Accounts, name, Account{})

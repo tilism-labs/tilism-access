@@ -59,7 +59,7 @@ func EndsAtLogout(getenv func(string) string, goos string) bool {
 // directory ([SocketPath]) on every system, not how long the holder lasts ([EndsAtLogout]).
 func inSessionDir(getenv func(string) string) bool { return filepath.IsAbs(getenv("XDG_RUNTIME_DIR")) }
 
-// SocketPath is the socket of the holder of the read key pub, in $XDG_RUNTIME_DIR/tilism when that is absolute and otherwise
+// SocketPath is the socket of the holder of the read key pub, in $XDG_RUNTIME_DIR/tlmaccess when that is absolute and otherwise
 // in ownerDir/run ([ErrSocketDir]), named from the key so that 2 owner state directories never share a holder. A nil pub or a
 // path too long for a unix socket is refused before any bind.
 func SocketPath(getenv func(string) string, ownerDir string, pub ssh.PublicKey) (string, error) {
@@ -68,7 +68,7 @@ func SocketPath(getenv func(string) string, ownerDir string, pub ssh.PublicKey) 
 	}
 	var dir string
 	if inSessionDir(getenv) {
-		dir = filepath.Join(getenv("XDG_RUNTIME_DIR"), "tilism")
+		dir = filepath.Join(getenv("XDG_RUNTIME_DIR"), "tlmaccess")
 	} else {
 		var err error
 		if dir, err = ownerRunDir(ownerDir); err != nil {

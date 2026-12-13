@@ -44,7 +44,7 @@ import (
 )
 
 const (
-	helperEnv = "TILISM_APPROVE_TEST_HELPER"
+	helperEnv = "TLMACCESS_APPROVE_TEST_HELPER"
 	tenant    = "123e4567-e89b-42d3-a456-426614174000"
 	reqID     = "0123456789abcdef0123456789abcdef"
 	reason    = "rotate the logs of s1"

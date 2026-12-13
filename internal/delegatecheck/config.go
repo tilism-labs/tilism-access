@@ -23,7 +23,7 @@ var limits = canon.Limits{MaxBytes: MaxConfig, MaxDepth: 4, MaxKey: 16, MaxStrin
 	MaxValues: 3 + maxRules*valuesPerRule, MaxHeld: 16 * MaxConfig}
 
 // Config is the owner's local checks as a file: the rules, and the time window when there is one. The host reads it from
-// /etc/tilism-access/delegate.json as canonical JSON, and the approver reads the same 2 sections from its own config as
+// /etc/tlmaccess/delegate.json as canonical JSON, and the approver reads the same 2 sections from its own config as
 // JSON.
 type Config struct {
 	Rules       []RuleConfig `bundle:"rules,max=256"`

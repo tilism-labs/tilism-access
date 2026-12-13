@@ -1,5 +1,5 @@
 # Targets run in the build image through ci/compose.yaml, on a developer machine and in CI alike, so a host needs
-# only Docker, make and git. Inside the image (make shell, TILISM_BUILD_IMAGE=1) they run directly, but that shell
+# only Docker, make and git. Inside the image (make shell, TLMACCESS_BUILD_IMAGE=1) they run directly, but that shell
 # has no network, so vuln, get, and download on an empty module cache only work from the host. --build rebuilds the
 # image when ci/ changed, so a stale local image cannot pass what CI would fail.
 # The compose project name comes from this checkout's path, so checkouts never share an image or a build cache
@@ -17,7 +17,7 @@ CREATE_SHARED := docker volume create $(TLA_GOMOD_VOLUME)
 endif
 # --build, unless `make check` has built the images itself (see check below) and empties it for its checks.
 BUILD ?= --build
-ifeq ($(TILISM_BUILD_IMAGE),)
+ifeq ($(TLMACCESS_BUILD_IMAGE),)
 RUN := $(COMPOSE) run $(BUILD) --rm build
 RUN_WRITE := $(COMPOSE) run $(BUILD) --rm write
 RUN_DOWNLOAD := $(COMPOSE) run $(BUILD) --rm download
@@ -169,7 +169,7 @@ e2e-journeys:
 	@test -f "$(COORDINATOR_BIN)" && test -x "$(COORDINATOR_BIN)" || { echo "make e2e-journeys stops: COORDINATOR_BIN=$(COORDINATOR_BIN) is not an executable file"; exit 2; }
 	@test -f "$(COORDINATOR_ROLES_SQL)" || { echo "make e2e-journeys stops: set COORDINATOR_ROLES_SQL to the coordinator's deploy/postgres/roles.sql, which the journeys' Postgres runs"; exit 2; }
 	$(MAKE) e2e-journeys-build
-	set -e; for b in dist/e2e/journeys/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TILISM_BIN="$(CURDIR)/dist/e2e/journeys/fixture/tlmaccess" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/journeys/fixture" dist/e2e/journeys/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/journeys/rootcheck -prefix TestJourney; done
+	set -e; for b in dist/e2e/journeys/*.test; do COORDINATOR_BIN="$(abspath $(COORDINATOR_BIN))" COORDINATOR_ROLES_SQL="$(abspath $(COORDINATOR_ROLES_SQL))" TLA_REQUIRE_COORDINATOR=1 TLMACCESS_BIN="$(CURDIR)/dist/e2e/journeys/fixture/tlmaccess" TLA_RELEASE_DIR="$(CURDIR)/dist/e2e/journeys/fixture" dist/e2e/journeys/test2json -p "$$(basename "$$b" .test)" "$$b" -test.v=test2json -test.run '^TestJourney' -test.count=1 -test.timeout=45m | dist/e2e/journeys/rootcheck -prefix TestJourney; done
 
 ## e2e-journeys-build: build what make e2e-journeys runs into dist/e2e/journeys, on any machine, and run none of it
 e2e-journeys-build:

@@ -86,7 +86,7 @@ func TestProbeWhoseAccountStepHangsIsInconclusiveAtItsBound(t *testing.T) {
 }
 
 func TestTheAccountStepAdoptsAnAccountWhoseOnlyKeyFileIsTheLiveGenerationsAndRefusesAKeyInTheDefaultFile(t *testing.T) {
-	const storeDir = "/etc/tilism-access"
+	const storeDir = "/etc/tlmaccess"
 	const live = storeDir + "/current/keys/%u"
 	for _, row := range []struct {
 		name      string
@@ -123,10 +123,10 @@ func TestTheAccountStepAdoptsAnAccountWhoseOnlyKeyFileIsTheLiveGenerationsAndRef
 			}
 			env := accountsEnv(Parts{Tools: tools, Platform: v.New(prof, fstest.MapFS{}, fstest.MapFS{})}, gens)
 			host := fstest.MapFS{
-				"etc/nsswitch.conf":                    {Data: []byte("passwd: files\n")},
-				"etc/shadow":                           {Data: []byte("build:*:20411:0:99999:7:::\n")},
-				"etc/ssh/sshd_config":                  {Data: []byte("AuthorizedKeysFile " + row.patterns + "\n")},
-				"etc/tilism-access/current/keys/build": {Data: []byte("cert-authority,principals=\"build\" ssh-ed25519 AAAA routine\n")},
+				"etc/nsswitch.conf":                {Data: []byte("passwd: files\n")},
+				"etc/shadow":                       {Data: []byte("build:*:20411:0:99999:7:::\n")},
+				"etc/ssh/sshd_config":              {Data: []byte("AuthorizedKeysFile " + row.patterns + "\n")},
+				"etc/tlmaccess/current/keys/build": {Data: []byte("cert-authority,principals=\"build\" ssh-ed25519 AAAA routine\n")},
 			}
 			maps.Copy(host, row.home)
 			env.Runner, env.Host = f, host

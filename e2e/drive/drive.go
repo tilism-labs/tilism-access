@@ -23,8 +23,8 @@ import (
 
 const (
 	// SyncAccount is the account of tlmaccess-syncd, whose uid must own what sync writes.
-	SyncAccount = "tilism-access"
-	SpoolDir    = "/var/lib/tilism-access"
+	SyncAccount = "tlmaccess"
+	SpoolDir    = "/var/lib/tlmaccess"
 	HostKeyPub  = "/etc/ssh/ssh_host_ed25519_key.pub"
 )
 

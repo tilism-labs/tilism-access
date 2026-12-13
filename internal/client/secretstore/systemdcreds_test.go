@@ -74,7 +74,7 @@ func TestSystemdCredsRunIsBounded(t *testing.T) {
 				if got, want := stub.record(t, "stdin"), canary; got != want {
 					t.Errorf("the child's stdin is %d bytes, want the key's %d", len(got), len(want))
 				}
-				if got, want := stub.record(t, "argv"), "--user\nencrypt\n--name=tilism-access-key\n-\n-\n"; got != want {
+				if got, want := stub.record(t, "argv"), "--user\nencrypt\n--name=tlmaccess-key\n-\n-\n"; got != want {
 					t.Errorf("the child's argv is %d bytes, want the constant %q", len(got), want)
 				}
 			}},

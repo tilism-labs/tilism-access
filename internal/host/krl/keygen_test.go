@@ -23,7 +23,7 @@ func keygen(t *testing.T) string {
 	t.Helper()
 	path, err := exec.LookPath("ssh-keygen")
 	if err != nil {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+		if os.Getenv("TLMACCESS_BUILD_IMAGE") == "1" {
 			t.Fatal("ssh-keygen is not in the build image")
 		}
 		t.Skip("no ssh-keygen")

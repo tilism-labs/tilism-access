@@ -62,8 +62,8 @@ type Runner interface {
 	CreateFile(path string, mode os.FileMode) (*os.File, error)
 }
 
-// Paths are Etc, /etc/tilism-access, which holds the report key, and Base, the spool directory /var/lib/tilism-access
-// (/var/db/tilism-access on FreeBSD).
+// Paths are Etc, /etc/tlmaccess, which holds the report key, and Base, the spool directory /var/lib/tlmaccess
+// (/var/db/tlmaccess on FreeBSD).
 type Paths struct{ Etc, Base string }
 
 func (p Paths) State() string { return p.Base + "/state" }

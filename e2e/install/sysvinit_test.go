@@ -21,9 +21,9 @@ import (
 
 const (
 	initScript  = "/etc/init.d/tlmaccess-syncd"
-	cronFile    = "/etc/cron.d/tilism-access"
+	cronFile    = "/etc/cron.d/tlmaccess"
 	initRelease = "tlmaccess-syncd.sysvinit"
-	cronRelease = "tilism-access.cron"
+	cronRelease = "tlmaccess.cron"
 	releaseDir  = "/opt/release"
 
 	imageSysvinit = "install-sysvinit"
@@ -37,7 +37,7 @@ const (
 var imageFiles embed.FS
 
 const presentScript = `for p in "$@"; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi; done
-getent passwd tilism-access
+getent passwd tlmaccess
 ls -d /usr/sbin/.tlmaccess-install.* /etc/rc?.d/*tlmaccess-syncd 2>/dev/null
 true`
 
@@ -64,15 +64,15 @@ grep -rIh . /var/log | tail -n 30
 start-stop-daemon --status --pidfile /run/tlmaccess-syncd.pid --exec /usr/sbin/tlmaccess-syncd; echo "status exit $?"
 readlink /proc/$(cat /run/tlmaccess-syncd.pid)/exe; echo "readlink exit $?"
 echo "by hand:"
-timeout 5 setpriv --reuid tilism-access --regid tilism-access --clear-groups /usr/sbin/tlmaccess-syncd -base /var/lib/tilism-access
+timeout 5 setpriv --reuid tlmaccess --regid tlmaccess --clear-groups /usr/sbin/tlmaccess-syncd -base /var/lib/tlmaccess
 echo "exit $?"
 true`
 
 const syncIDsScript = `pid=$(ps -o pid= -C tlmaccess-syncd | tr -d ' ')
 echo "$pid"
 grep -E '^(Uid|Gid|Groups):' "/proc/$pid/status"
-id -u tilism-access
-id -g tilism-access`
+id -u tlmaccess
+id -g tlmaccess`
 
 const snapshotScript = `set -eu
 for p in "$@"; do
@@ -252,7 +252,7 @@ func (h *sysvHost) putRelease(dir, src string) {
 
 func (h *sysvHost) requireNothingInstalled() {
 	h.t.Helper()
-	args := []string{"sh", "-c", presentScript, "sh", etcDir, baseDir, applyBin, syncBin, caBin, initScript, cronFile, "/etc/cron.d/.tilism-access.paused"}
+	args := []string{"sh", "-c", presentScript, "sh", etcDir, baseDir, applyBin, syncBin, caBin, initScript, cronFile, "/etc/cron.d/.tlmaccess.paused"}
 	if left := strings.TrimSpace(h.must(args...)); left != "" {
 		h.t.Errorf("install.sh left:\n%s", left)
 	}
@@ -389,7 +389,7 @@ func (s *sysvSuite) putsCronBackWhenAnApplyRunOutlastsTheWait(t *testing.T) {
 	if after := h.snapshot(); after != before {
 		t.Errorf("the refused install changed what it owns:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
-	if res := h.exec("test", "-e", "/etc/cron.d/.tilism-access.paused"); res.Exit == 0 {
+	if res := h.exec("test", "-e", "/etc/cron.d/.tlmaccess.paused"); res.Exit == 0 {
 		t.Error("cron's file is still paused")
 	}
 	if got := h.exec(initScript, "status"); got.Exit != 0 {

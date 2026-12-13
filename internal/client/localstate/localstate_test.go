@@ -30,19 +30,19 @@ func TestResolveFindsTheConfigBaseAndLetsFlagsAndEnvironmentOverrideTheDirectori
 		err   error
 	}{
 		{"XDG_CONFIG_HOME names the base", map[string]string{"XDG_CONFIG_HOME": "/x/cfg", "HOME": "/h"}, [2]string{},
-			Paths{Mode: "/x/cfg/tilism/mode", ModeLock: "/x/cfg/tilism/mode.lock", Owner: "/x/cfg/tilism/owner", Agent: "/x/cfg/tilism-agent"}, nil},
+			Paths{Mode: "/x/cfg/tlmaccess/mode", ModeLock: "/x/cfg/tlmaccess/mode.lock", Owner: "/x/cfg/tlmaccess/owner", Agent: "/x/cfg/tlmaccess-agent"}, nil},
 		{"HOME gives .config when XDG_CONFIG_HOME is unset", map[string]string{"HOME": "/h"}, [2]string{},
-			Paths{Mode: "/h/.config/tilism/mode", ModeLock: "/h/.config/tilism/mode.lock", Owner: "/h/.config/tilism/owner", Agent: "/h/.config/tilism-agent"}, nil},
+			Paths{Mode: "/h/.config/tlmaccess/mode", ModeLock: "/h/.config/tlmaccess/mode.lock", Owner: "/h/.config/tlmaccess/owner", Agent: "/h/.config/tlmaccess-agent"}, nil},
 		{"a relative XDG_CONFIG_HOME is ignored", map[string]string{"XDG_CONFIG_HOME": "cfg", "HOME": "/h"}, [2]string{},
-			Paths{Mode: "/h/.config/tilism/mode", ModeLock: "/h/.config/tilism/mode.lock", Owner: "/h/.config/tilism/owner", Agent: "/h/.config/tilism-agent"}, nil},
-		{"the environment overrides the default directories", map[string]string{"HOME": "/h", "TILISM_STATE": "/s", "TILISM_AGENT_DIR": "/a"}, [2]string{},
-			Paths{Mode: "/h/.config/tilism/mode", ModeLock: "/h/.config/tilism/mode.lock", Owner: "/s", Agent: "/a"}, nil},
-		{"a flag beats the environment", map[string]string{"HOME": "/h", "TILISM_STATE": "/s", "TILISM_AGENT_DIR": "/a"}, [2]string{"/fs", "/fa"},
-			Paths{Mode: "/h/.config/tilism/mode", ModeLock: "/h/.config/tilism/mode.lock", Owner: "/fs", Agent: "/fa"}, nil},
+			Paths{Mode: "/h/.config/tlmaccess/mode", ModeLock: "/h/.config/tlmaccess/mode.lock", Owner: "/h/.config/tlmaccess/owner", Agent: "/h/.config/tlmaccess-agent"}, nil},
+		{"the environment overrides the default directories", map[string]string{"HOME": "/h", "TLMACCESS_STATE": "/s", "TLMACCESS_AGENT_DIR": "/a"}, [2]string{},
+			Paths{Mode: "/h/.config/tlmaccess/mode", ModeLock: "/h/.config/tlmaccess/mode.lock", Owner: "/s", Agent: "/a"}, nil},
+		{"a flag beats the environment", map[string]string{"HOME": "/h", "TLMACCESS_STATE": "/s", "TLMACCESS_AGENT_DIR": "/a"}, [2]string{"/fs", "/fa"},
+			Paths{Mode: "/h/.config/tlmaccess/mode", ModeLock: "/h/.config/tlmaccess/mode.lock", Owner: "/fs", Agent: "/fa"}, nil},
 		{"a relative directory is made absolute, because state.json records paths below it", map[string]string{"HOME": "/h"}, [2]string{"rel/state", "rel/agent"},
-			Paths{Mode: "/h/.config/tilism/mode", ModeLock: "/h/.config/tilism/mode.lock", Owner: filepath.Join(wd, "rel/state"), Agent: filepath.Join(wd, "rel/agent")}, nil},
-		{"the agent directory of the owner state directory is refused", map[string]string{"HOME": "/h", "TILISM_STATE": "/d", "TILISM_AGENT_DIR": "/d/"}, [2]string{}, Paths{}, ErrSameDirectory},
-		{"a flag that names the owner directory of the environment is refused", map[string]string{"HOME": "/h", "TILISM_STATE": "/d"}, [2]string{"", "/d"}, Paths{}, ErrSameDirectory},
+			Paths{Mode: "/h/.config/tlmaccess/mode", ModeLock: "/h/.config/tlmaccess/mode.lock", Owner: filepath.Join(wd, "rel/state"), Agent: filepath.Join(wd, "rel/agent")}, nil},
+		{"the agent directory of the owner state directory is refused", map[string]string{"HOME": "/h", "TLMACCESS_STATE": "/d", "TLMACCESS_AGENT_DIR": "/d/"}, [2]string{}, Paths{}, ErrSameDirectory},
+		{"a flag that names the owner directory of the environment is refused", map[string]string{"HOME": "/h", "TLMACCESS_STATE": "/d"}, [2]string{"", "/d"}, Paths{}, ErrSameDirectory},
 		{"no HOME and no XDG_CONFIG_HOME is refused", map[string]string{}, [2]string{}, Paths{}, ErrNoConfigDir},
 		{"a relative HOME is refused", map[string]string{"HOME": "h"}, [2]string{}, Paths{}, ErrNoConfigDir},
 	}
@@ -231,7 +231,7 @@ func TestOwnerStateIsPresentOnlyWhenItsFileIs(t *testing.T) {
 }
 
 func TestASecondWriterIsRefusedUntilTheFirstReleases(t *testing.T) {
-	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tilism", "mode.lock"), Owner: filepath.Join(t.TempDir(), "owner"), Agent: filepath.Join(t.TempDir(), "agent")}
+	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tlmaccess", "mode.lock"), Owner: filepath.Join(t.TempDir(), "owner"), Agent: filepath.Join(t.TempDir(), "agent")}
 	first, err := LockMode(p)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +295,7 @@ func TestReleaseEndsTheLockWhileAnotherDescriptorSharesTheFile(t *testing.T) {
 }
 
 func TestTheLoginCertificateLockIsOneLockWhoeverTakesIt(t *testing.T) {
-	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tilism", "mode.lock"), Owner: t.TempDir()}
+	p := Paths{ModeLock: filepath.Join(t.TempDir(), "tlmaccess", "mode.lock"), Owner: t.TempDir()}
 	held, err := TryEnsure(p.Owner)
 	if err != nil {
 		t.Fatal(err)

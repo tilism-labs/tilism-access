@@ -40,9 +40,9 @@ func skipWithoutPTY(t *testing.T) {
 func TestRunGivesTheChildTheScrubbedEnvironment(t *testing.T) {
 	skipWithoutPTY(t)
 	t.Setenv("SSH_AUTH_SOCK", "/canary/agent.sock")
-	t.Setenv("TILISM_STATE", "/canary/state")
+	t.Setenv("TLMACCESS_STATE", "/canary/state")
 	t.Setenv("TERM", "xterm-256color")
-	tl := fakeTilism(t, `echo "sock=${SSH_AUTH_SOCK-unset}"; echo "home=$HOME"; echo "state=$TILISM_STATE"; echo "term=$TERM"; echo "dir=$(pwd -P)"`)
+	tl := fakeTilism(t, `echo "sock=${SSH_AUTH_SOCK-unset}"; echo "home=$HOME"; echo "state=$TLMACCESS_STATE"; echo "term=$TERM"; echo "dir=$(pwd -P)"`)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	res, err := tl.Run(ctx, nil)

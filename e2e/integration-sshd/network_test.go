@@ -133,7 +133,7 @@ func ownAddress(t *testing.T, c *lab.Container) netip.Addr {
 func TestIntegrationSshdRunKeepsTheImagesEntrypointAndTakesTheEnvironmentAndMemoryLimit(t *testing.T) {
 	citier.Require(t)
 	l, tag := networkImage(t)
-	c, err := l.Run(t.Context(), l.Name(t.Name()), tag, lab.Env("TILISM_E2E_VAR=value"), lab.Memory("256m"))
+	c, err := l.Run(t.Context(), l.Name(t.Name()), tag, lab.Env("TLMACCESS_E2E_VAR=value"), lab.Memory("256m"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestIntegrationSshdRunKeepsTheImagesEntrypointAndTakesTheEnvironmentAndMemo
 		argv []string
 		out  string
 	}{
-		{[]string{"printenv", "TILISM_E2E_VAR"}, "value"},
+		{[]string{"printenv", "TLMACCESS_E2E_VAR"}, "value"},
 		{[]string{"cat", "/sys/fs/cgroup/memory.max"}, "268435456"},
 		{[]string{"cat", "/proc/1/comm"}, "init"},
 		{[]string{"ip", "route"}, ""},

@@ -7,7 +7,7 @@
 # Default-Stop:      0 1 6
 # Short-Description: Tilism Access sync
 # Description:       Fetches signed updates and sends status reports for Tilism Access, as its own user and never as
-#                    root. Apply is cron's (/etc/cron.d/tilism-access).
+#                    root. Apply is cron's (/etc/cron.d/tlmaccess).
 ### END INIT INFO
 #
 # sysvinit script for hosts with no systemd. It is installed as /etc/init.d/tlmaccess-syncd.
@@ -29,7 +29,7 @@ PIDFILE=/run/tlmaccess-syncd.pid
 case "${1:-}" in
 start)
 	echo "Starting tlmaccess-syncd"
-	start-stop-daemon --start --oknodo --quiet --background --no-close --make-pidfile --pidfile "$PIDFILE" --chuid tilism-access:tilism-access --exec "$DAEMON" -- -base /var/lib/tilism-access 2>&1 >/dev/null | logger -t tlmaccess-syncd -p daemon.notice >/dev/null 2>&1 &
+	start-stop-daemon --start --oknodo --quiet --background --no-close --make-pidfile --pidfile "$PIDFILE" --chuid tlmaccess:tlmaccess --exec "$DAEMON" -- -base /var/lib/tlmaccess 2>&1 >/dev/null | logger -t tlmaccess-syncd -p daemon.notice >/dev/null 2>&1 &
 	;;
 stop)
 	echo "Stopping tlmaccess-syncd"

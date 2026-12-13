@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	keyringApplication = "tilism-access"
+	keyringApplication = "tlmaccess"
 	itemLabel          = "Tilism Access key"
 	passphraseLen      = 32
 	promptTimeout      = 2 * time.Minute

@@ -176,10 +176,10 @@ func TestACallsOutputIsWholeOrTheCallFails(t *testing.T) {
 }
 
 func TestACallHandsItsCommandOnlyTheRequestsEnvironment(t *testing.T) {
-	const name = "TILISM_CALL_TEST_ENV"
-	t.Setenv("TILISM_CALL_TEST_OUTER", "outer")
+	const name = "TLMACCESS_CALL_TEST_ENV"
+	t.Setenv("TLMACCESS_CALL_TEST_OUTER", "outer")
 	e := &entry{run: fakeRun(func(_ context.Context, _ []string, getenv func(string) string, stdout, _ io.Writer) int {
-		_, _ = io.WriteString(stdout, getenv(name)+"|"+getenv("TILISM_CALL_TEST_OUTER"))
+		_, _ = io.WriteString(stdout, getenv(name)+"|"+getenv("TLMACCESS_CALL_TEST_OUTER"))
 		return 0
 	}), sign: noSigner(t)}
 	if a := ask(t, e, `{"args":["pending"],"env":{"`+name+`":"inner"}}`); a.Stdout != "inner|" {
@@ -473,7 +473,7 @@ func TestEachFirstCommandLoadsItsSignerThroughTheCallback(t *testing.T) {
 		{name: "pending with a key file, which is not opened", args: []string{"pending", "--json"}, cfg: signer.Config{Kind: signer.KindFile, Path: "/no/such/key"}, exit: 1, stderr: refused},
 		{name: "pending with a helper command", args: []string{"pending", "--json"}, cfg: signer.Config{Kind: signer.KindExec, Cmd: []string{"/no/such/helper"}, Pub: signertest.Pub()}, exit: 1, stderr: refused},
 		{name: "pending with a read key of its own", args: []string{"pending", "--json"}, cfg: callbackCfg, ownReadKey: true, exit: 1, stderr: "this device's tokens are signed by its read key, which a call does not open"},
-		{name: "a relative TILISM_STATE", args: []string{"key", "list", "--json"}, cfg: callbackCfg, env: map[string]string{"TILISM_STATE": "owner"}, exit: cmdtab.ExitUsage, stderr: "TILISM_STATE is relative"},
+		{name: "a relative TLMACCESS_STATE", args: []string{"key", "list", "--json"}, cfg: callbackCfg, env: map[string]string{"TLMACCESS_STATE": "owner"}, exit: cmdtab.ExitUsage, stderr: "TLMACCESS_STATE is relative"},
 		{name: "deny of a change, which change cancel runs", args: []string{"deny", "c-" + strings.Repeat("ab", 16)}, cfg: callbackCfg, exit: 1, stderr: "no change waits on this device"},
 		{name: "a command that a call does not run", args: []string{"scan", "host"}, cfg: callbackCfg, exit: cmdtab.ExitUsage, stderr: "a call into the app runs only init, status, pending, audit, audit dismiss, audit restart, approve, deny, notifications register, notifications unregister, publish, signin add, signin remove, signin providers, console move, host join, device add, device approve, device pending, signin block, signin blocks, signin unblock, key list, key review, key break-glass, key revoke, change cancel, restore dismiss, state remove-retired,"},
 		{name: "notifications register on a staged read key, which asks no key", args: []string{"notifications", "register", "--apns-token", "0a1b", "--environment", "production"}, cfg: callbackCfg, exit: 1, stderr: "not in a published policy yet"},

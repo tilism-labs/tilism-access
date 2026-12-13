@@ -29,7 +29,7 @@ ENV GOTOOLCHAIN=local \
     GOPATH=/cache/gocache/gopath \
     GOLANGCI_LINT_CACHE=/cache/gocache/golangci-lint \
     HOME=/tmp \
-    TILISM_BUILD_IMAGE=1
+    TLMACCESS_BUILD_IMAGE=1
 
 USER 1000:1000
 WORKDIR /src

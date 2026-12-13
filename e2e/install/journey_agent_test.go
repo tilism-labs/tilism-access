@@ -186,7 +186,7 @@ func writeAskpass(dir string) (string, error) {
 // distinctState is an error when the owner's and the agent's environments share the home or a state directory, which would
 // make them 1 machine.
 func distinctState(owner, agent []string) error {
-	for _, name := range []string{"HOME", "TILISM_STATE", "TILISM_AGENT_DIR"} {
+	for _, name := range []string{"HOME", "TLMACCESS_STATE", "TLMACCESS_AGENT_DIR"} {
 		if vo, va := envValue(owner, name), envValue(agent, name); vo == va {
 			return fmt.Errorf("the owner's and the agent's Tilism Access both have %s=%s, and they must be 2 machines", name, vo)
 		}
@@ -221,7 +221,7 @@ func (j *agentJourney) runAgent(ctx context.Context, want int, contains []string
 	return runTilism(ctx, j.agent, want, contains, append(rules, j.agentSecrets()...), args...)
 }
 
-func (j *agentJourney) agentDir() string { return envValue(j.agent.Environ(), "TILISM_AGENT_DIR") }
+func (j *agentJourney) agentDir() string { return envValue(j.agent.Environ(), "TLMACCESS_AGENT_DIR") }
 
 // hostAddWeb is [ownerJourney.hostAddPinned] for web1, which every journey of the owner that enrols web1 runs.
 func (j *ownerJourney) hostAddWeb(ctx context.Context) error {
@@ -981,7 +981,7 @@ func TestSSHAsTakesTheAccountFromStandardOutputAlone(t *testing.T) {
 
 func TestTheOwnerAndTheAgentMustNotShareState(t *testing.T) {
 	env := func(home, state, agentDir string) []string {
-		return []string{"HOME=" + home, "TILISM_STATE=" + state, "TILISM_AGENT_DIR=" + agentDir}
+		return []string{"HOME=" + home, "TLMACCESS_STATE=" + state, "TLMACCESS_AGENT_DIR=" + agentDir}
 	}
 	owner := env("/home/o", "/home/o/state", "/home/o/agent")
 	for _, c := range []struct {

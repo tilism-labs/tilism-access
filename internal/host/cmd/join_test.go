@@ -706,7 +706,7 @@ func TestJoinWithACodeFileAndNoTerminalAsksNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			j := newJoinRig(t)
 			j.term = nil
-			must(t, os.Mkdir(j.paths.Etc, 0o755)) //nolint:gosec // G301: /etc/tilism-access as install makes it, which a join's code file may go in
+			must(t, os.Mkdir(j.paths.Etc, 0o755)) //nolint:gosec // G301: /etc/tlmaccess as install makes it, which a join's code file may go in
 			path := filepath.Join(j.paths.Etc, "code")
 			var mode os.FileMode
 			j.onWait = func() {
@@ -746,7 +746,7 @@ func TestJoinDeclinesAnAnswerFromAnotherAccountThanExpectAccountNames(t *testing
 			said := j.term.text
 			if !c.terminal {
 				j.term, said = nil, j.errOut.String
-				must(t, os.Mkdir(j.paths.Etc, 0o755)) //nolint:gosec // G301: /etc/tilism-access as install makes it, which a join's code file may go in
+				must(t, os.Mkdir(j.paths.Etc, 0o755)) //nolint:gosec // G301: /etc/tlmaccess as install makes it, which a join's code file may go in
 				args = append(args, "--code-out", filepath.Join(j.paths.Etc, "code"))
 			}
 			code := j.runJoin(args...)

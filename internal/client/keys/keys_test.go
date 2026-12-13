@@ -32,12 +32,12 @@ import (
 	"github.com/tilism-labs/tlmaccess/internal/sshsigtest"
 )
 
-const helperEnv = "TILISM_SIGNERTEST_HELPER"
+const helperEnv = "TLMACCESS_SIGNERTEST_HELPER"
 
 const (
 	readHelperWord   = "read"
-	readHelperLogEnv = "TILISM_KEYSTEST_READ_HELPER_LOG"
-	readHelperKeyEnv = "TILISM_KEYSTEST_READ_HELPER_KEY"
+	readHelperLogEnv = "TLMACCESS_KEYSTEST_READ_HELPER_LOG"
+	readHelperKeyEnv = "TLMACCESS_KEYSTEST_READ_HELPER_KEY"
 	touchHelperWord  = "touch"
 )
 

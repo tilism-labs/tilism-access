@@ -84,7 +84,7 @@ func lockedReadKeyOwner(t *testing.T) func(string) string {
 		Tenant: "123e4567-e89b-42d3-a456-426614174000", CoordinatorURL: "https://127.0.0.1:9",
 		CoordinatorPin: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 	}
-	if err := keys.Save(filepath.Join(dir, "tilism", "owner"), state); err != nil {
+	if err := keys.Save(filepath.Join(dir, "tlmaccess", "owner"), state); err != nil {
 		t.Fatal(err)
 	}
 	return getenv

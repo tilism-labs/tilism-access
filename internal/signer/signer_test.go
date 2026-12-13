@@ -22,7 +22,7 @@ import (
 	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-const helperEnv = "TILISM_SIGNERTEST_HELPER"
+const helperEnv = "TLMACCESS_SIGNERTEST_HELPER"
 
 // TestMain makes the test binary the helper process: Config.Cmd names the binary and "--", and what follows is the
 // helper's own arguments.
