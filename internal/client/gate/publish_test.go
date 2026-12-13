@@ -16,7 +16,7 @@ import (
 	"github.com/tilism-labs/tlmaccess/pkg/sshsig"
 )
 
-const helperEnv = "TILISM_GATE_TEST_HELPER"
+const helperEnv = "TLMACCESS_GATE_TEST_HELPER"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(helperEnv) == "1" {

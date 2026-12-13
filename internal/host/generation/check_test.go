@@ -265,7 +265,7 @@ func TestOnlyAnSshdThatExitedNonZeroRefusedTheConfiguration(t *testing.T) {
 func requireSSHKeygen(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+		if os.Getenv("TLMACCESS_BUILD_IMAGE") == "1" {
 			t.Fatal("ssh-keygen is not in the build image")
 		}
 		t.Skip("no ssh-keygen")

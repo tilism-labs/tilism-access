@@ -1,4 +1,4 @@
 # Tilism Access: one apply pass a minute, as root, for FreeBSD and OPNsense. It is the file of
-# tilism-access.cron with the directory that these 2 keep tlmaccess-apply in, which is not the one of a Linux host. Apply's
+# tlmaccess.cron with the directory that these 2 keep tlmaccess-apply in, which is not the one of a Linux host. Apply's
 # stderr goes to syslog through logger, and its stdout is dropped.
 * * * * * root /usr/local/sbin/tlmaccess-apply run 2>&1 >/dev/null | /usr/bin/logger -t tlmaccess-apply -p daemon.notice

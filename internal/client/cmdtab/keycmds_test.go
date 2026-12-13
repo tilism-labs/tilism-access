@@ -135,7 +135,7 @@ func TestKeyAddTakesThePublicKeyFileOfItsFlag(t *testing.T) {
 		}
 		return ""
 	}
-	owner := filepath.Join(dir, "tilism", "owner")
+	owner := filepath.Join(dir, "tlmaccess", "owner")
 	first := keys.Key{Label: "laptop", Pub: publicKeyLine(t), Storage: "device", Kind: "device"}
 	if err := keys.Save(owner, keys.State{Keys: []keys.Key{first}}); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestKeyUnlockExitCodes(t *testing.T) {
 				Keys:    []keys.Key{{Label: "mac", Pub: publicKeyLine(t)}},
 				ReadKey: publicKeyLine(t), ReadKeyStore: "passphrase",
 			}
-			owner := filepath.Join(dir, "tilism", "owner")
+			owner := filepath.Join(dir, "tlmaccess", "owner")
 			if err := keys.Save(owner, state); err != nil {
 				t.Fatal(err)
 			}

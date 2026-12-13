@@ -48,7 +48,7 @@ func TestChangeCancelTakesOnlyItsOwnID(t *testing.T) {
 				}
 				return ""
 			}
-			owner := filepath.Join(dir, "tilism", "owner")
+			owner := filepath.Join(dir, "tlmaccess", "owner")
 			if err := keys.Save(owner, keys.State{Keys: []keys.Key{{Label: "laptop", Pub: publicKeyLine(t), Storage: "device", Kind: "device"}}}); err != nil {
 				t.Fatal(err)
 			}

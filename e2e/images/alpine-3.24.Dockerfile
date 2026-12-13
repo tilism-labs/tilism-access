@@ -14,8 +14,8 @@ RUN set -eu; \
 COPY files/alpine/inittab /etc/inittab
 COPY files/layout.sh /tmp/layout.sh
 RUN set -eu; \
-    addgroup -S tilism-access; \
-    adduser -S -D -H -h /nonexistent -s /sbin/nologin -G tilism-access tilism-access; \
+    addgroup -S tlmaccess; \
+    adduser -S -D -H -h /nonexistent -s /sbin/nologin -G tlmaccess tlmaccess; \
     sh /tmp/layout.sh; \
     rm /tmp/layout.sh
 CMD ["/sbin/init"]

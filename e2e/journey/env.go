@@ -28,10 +28,10 @@ func fakeEnv(name string) bool {
 	case "SSH_SK_PROVIDER", "SSH_SK_HELPER", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES":
 		return true
 	}
-	return strings.HasPrefix(name, "TILISM_SIGNERTEST_")
+	return strings.HasPrefix(name, "TLMACCESS_SIGNERTEST_")
 }
 
-// OwnerDir is the owner state directory of a tlmaccess child whose home is home (TILISM_STATE). A journey reads the files there
+// OwnerDir is the owner state directory of a tlmaccess child whose home is home (TLMACCESS_STATE). A journey reads the files there
 // that the owner's tool made and writes the 1 file that the owner writes, policy.yaml.
 func OwnerDir(home string) string { return filepath.Join(home, "owner") }
 
@@ -56,8 +56,8 @@ func childEnv(environ []string, home string, extra []string) ([]string, error) {
 		childTerm,
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(home, "config"),
-		"TILISM_STATE="+OwnerDir(home),
-		"TILISM_AGENT_DIR="+filepath.Join(home, "agent"),
+		"TLMACCESS_STATE="+OwnerDir(home),
+		"TLMACCESS_AGENT_DIR="+filepath.Join(home, "agent"),
 	)
 	for _, kv := range extra {
 		if name, _, ok := strings.Cut(kv, "="); !ok || !slices.Contains(passable, name) {

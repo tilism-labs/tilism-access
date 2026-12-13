@@ -29,7 +29,7 @@ func TestBadArgumentsExitTwo(t *testing.T) {
 
 func TestRunAsRootIsRefusedBeforeTheSpoolIsOpened(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run(t.Context(), []string{"-base", "/nonexistent/tilism-access"}, &out, &errOut, 0); code != 2 || !strings.Contains(errOut.String(), "refusing to run as root") {
+	if code := run(t.Context(), []string{"-base", "/nonexistent/tlmaccess"}, &out, &errOut, 0); code != 2 || !strings.Contains(errOut.String(), "refusing to run as root") {
 		t.Errorf("as root it exited %d with %q, want 2 and the refusal", code, errOut.String())
 	}
 }

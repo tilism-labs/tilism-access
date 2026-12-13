@@ -1,13 +1,13 @@
 #!/bin/sh
 # rc.d script for Tilism Access on FreeBSD. At start it runs one detached apply pass, so that a
 # change that was waiting on its dead-man deadline when the host went down is undone before anyone depends on it, and it
-# starts sync. The every-minute apply pass is cron's (/etc/cron.d/tilism-access).
+# starts sync. The every-minute apply pass is cron's (/etc/cron.d/tlmaccess).
 #
 # daemon(8) runs as root and supervises sync. The uid drop is chroot's, because it has to chroot first, and `-G` is
 # required, or sync keeps daemon's supplementary groups. `proccontrol -m nonewprivs` needs FreeBSD 14.0, and on an older
 # release the chain fails closed. Inside the chroot the spool directory is `/`, and sync refuses to start without `-base`.
 #
-# PROVIDE: tilism_access
+# PROVIDE: tlmaccess
 # REQUIRE: LOGIN sshd
 
 . /etc/rc.subr
@@ -17,20 +17,20 @@
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
 
-name="tilism_access"
-rcvar="tilism_access_enable"
-pidfile="/var/run/tilism_access.pid"
+name="tlmaccess"
+rcvar="tlmaccess_enable"
+pidfile="/var/run/tlmaccess.pid"
 procname="/usr/sbin/daemon"
-start_cmd="tilism_access_start"
+start_cmd="tlmaccess_start"
 
-tilism_access_start()
+tlmaccess_start()
 {
 	# Detached, because apply may wait on the network, and boot does not. Its output goes to syslog under its own tag, as
 	# cron's pass does, so a failed boot pass is not lost.
 	daemon -S -T tlmaccess-apply /usr/local/sbin/tlmaccess-apply run
-	daemon -r -R 5 -S -T tlmaccess-syncd -P "$pidfile" limits -v 1g -n 64 -c 0 proccontrol -m nonewprivs -s enable chroot -u _tilism-access -g _tilism-access -G _tilism-access /var/db/tilism-access /bin/tlmaccess-syncd -base /
+	daemon -r -R 5 -S -T tlmaccess-syncd -P "$pidfile" limits -v 1g -n 64 -c 0 proccontrol -m nonewprivs -s enable chroot -u _tlmaccess -g _tlmaccess -G _tlmaccess /var/db/tlmaccess /bin/tlmaccess-syncd -base /
 }
 
 load_rc_config $name
-: "${tilism_access_enable:=NO}"
+: "${tlmaccess_enable:=NO}"
 run_rc_command "$1"

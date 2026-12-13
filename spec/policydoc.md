@@ -71,7 +71,7 @@ Every rule below refers to these grammars. Each is a byte-level rule, not a Unic
 | Address | An IPv4 or IPv6 address in the single spelling that a standard textual printer writes: no zone, no leading zeros, lower-case hexadecimal, compressed IPv6, and no IPv4-mapped IPv6 form. |
 | Target | A user, then exactly 1 `@`, then a host. The user is an account name, and the host is a lower-case host name or an address. A host is never bracketed and carries no zone or port, so every reader splits a target the same way. The first byte can never be a hyphen, so a target is never read as an option. |
 | From list | 1 to 200 bytes. A comma-separated list in which each item is an address, or a prefix in `address/length` form. A prefix is written in its one spelling, has its host bits clear, is not an IPv4-mapped IPv6 prefix, and is never of the full length of its address family. A single host is therefore a bare address and never a prefix of 32 or 128 bits. |
-| Reserved name | One of `toor`, `tlmaccess-probe`, `tilism-access`, `_tilism-access`, `sync`, `shutdown`, `halt`, `operator`. |
+| Reserved name | One of `toor`, `tlmaccess-probe`, `tlmaccess`, `_tlmaccess`, `sync`, `shutdown`, `halt`, `operator`. |
 
 ### Key lines
 

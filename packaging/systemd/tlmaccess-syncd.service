@@ -5,11 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=exec
-ExecStart=/usr/sbin/tlmaccess-syncd -base /var/lib/tilism-access
+ExecStart=/usr/sbin/tlmaccess-syncd -base /var/lib/tlmaccess
 Restart=always
 RestartSec=5
-User=tilism-access
-Group=tilism-access
+User=tlmaccess
+Group=tlmaccess
 Environment=GOMEMLIMIT=24MiB GOMAXPROCS=2
 # Its own uid, writes only its inbox side and sync/; never sees state or the host key.
 ProtectSystem=strict
@@ -26,8 +26,8 @@ MemoryMax=64M
 # one mount for the spool: sync renames sync/.x into inbox/, which fails across two bind mounts (EXDEV). The spool's
 # own owners and modes keep it to inbox/ and sync/ (outbox 0750 and etc 0755 are root's; state and the routine CA's ca/,
 # which holds its private keys, are inaccessible below).
-ReadWritePaths=/var/lib/tilism-access
-InaccessiblePaths=-/etc/tilism-access -/var/lib/tilism-access/state -/var/lib/tilism-access/ca
+ReadWritePaths=/var/lib/tlmaccess
+InaccessiblePaths=-/etc/tlmaccess -/var/lib/tlmaccess/state -/var/lib/tlmaccess/ca
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

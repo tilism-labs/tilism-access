@@ -55,8 +55,8 @@ func TestBuiltReleaseVerifiesUnderItsOwnKey(t *testing.T) {
 		got = append(got, f.Name)
 	}
 	want := []string{
-		"install.sh", "tilism-access.cron", "tlmaccess-apply-linux-amd64", "tlmaccess-apply.path", "tlmaccess-apply.service",
-		"tlmaccess-apply.timer", "tlmaccess-ca-linux-amd64", "tlmaccess-ca.service", "tlmaccess-syncd-linux-amd64", "tlmaccess-syncd.service", "tlmaccess-syncd.sysvinit", "uninstall.sh",
+		"install.sh", "tlmaccess-apply-linux-amd64", "tlmaccess-apply.path", "tlmaccess-apply.service",
+		"tlmaccess-apply.timer", "tlmaccess-ca-linux-amd64", "tlmaccess-ca.service", "tlmaccess-syncd-linux-amd64", "tlmaccess-syncd.service", "tlmaccess-syncd.sysvinit", "tlmaccess.cron", "uninstall.sh",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the release lists %v, want %v", got, want)

@@ -8,7 +8,7 @@ set -eu
 # account, and below 1000, where FreeBSD keeps the accounts of services. 683 is free in FreeBSD's ports UIDs and GIDs files
 # and in the base system's master.passwd and group (read on 2026-11-18). It is provisional.
 SYNC_ID=683
-SYNC_NAME=_tilism-access
+SYNC_NAME=_tlmaccess
 
 refuse() {
 	echo "Tilism Access: $*, so the package is not installed" >&2

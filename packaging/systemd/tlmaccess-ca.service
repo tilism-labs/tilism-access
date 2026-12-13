@@ -20,7 +20,7 @@ Group=tlmaccess-ca
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/tilism-access/ca
+ReadWritePaths=/var/lib/tlmaccess/ca
 # /run/tlmaccess-ca holds only status.json, the head that the CA holds, which apply reads without reaching the private state
 # directory. systemd removes it when the unit stops, so the file is there only while the CA runs.
 RuntimeDirectory=tlmaccess-ca

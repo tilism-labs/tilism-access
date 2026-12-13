@@ -29,8 +29,8 @@
 #      `tlmaccess-apply run`
 #   8. sync enabled and restarted
 #   9. sync checked to stay up, and under sysvinit cron's file put back and in place, which is what runs apply from then on
-# Step 4 comes before step 8 because sync's unit has InaccessiblePaths=-/etc/tilism-access, and systemd skips a missing path
-# for the life of the process, so a sync that started first would see /etc/tilism-access for good.
+# Step 4 comes before step 8 because sync's unit has InaccessiblePaths=-/etc/tlmaccess, and systemd skips a missing path
+# for the life of the process, so a sync that started first would see /etc/tlmaccess for good.
 set -eu
 
 # This runs as root, and the caller's environment is not ours to trust: LD_PRELOAD or SYSTEMD_* would reach useradd,
@@ -48,9 +48,9 @@ export LC_ALL=C
 umask 022
 
 NAMESPACE=tlmaccess-release
-ACCOUNT=tilism-access
-ETC=/etc/tilism-access
-BASE=/var/lib/tilism-access
+ACCOUNT=tlmaccess
+ETC=/etc/tlmaccess
+BASE=/var/lib/tlmaccess
 # SBIN is packaging.LinuxSbin, which a unit test holds the scripts and the ExecStart lines to
 # (TestScriptsInstallWhereTheUnitsRun).
 SBIN=/usr/sbin
@@ -66,10 +66,10 @@ CA_DEST=$SBIN/tlmaccess-ca
 # (TestScriptsNameTheFilesOfASysvinitHostAlike).
 INIT_RELEASE=tlmaccess-syncd.sysvinit
 INIT_DEST=/etc/init.d/tlmaccess-syncd
-CRON_RELEASE=tilism-access.cron
-CRON_DEST=/etc/cron.d/tilism-access
+CRON_RELEASE=tlmaccess.cron
+CRON_DEST=/etc/cron.d/tlmaccess
 # CRON_PAUSED is where an installed cron file waits while apply must not start: cron skips a name with a dot.
-CRON_PAUSED=/etc/cron.d/.tilism-access.paused
+CRON_PAUSED=/etc/cron.d/.tlmaccess.paused
 
 # The longest a first run of apply may take on sysvinit, in seconds: cmd.RunTimeout, the limit that the apply unit has
 # (TestSysvinitInstallBoundsItsFirstRunByTheUnitsTimeout).

@@ -12,7 +12,7 @@ import (
 
 // keyringTestEnv turns on the tests that talk to a real Secret Service, which are the only tests of dbus.go's wire
 // shapes, its peer check and its prompt handling.
-const keyringTestEnv = "TILISM_KEYRING_TEST"
+const keyringTestEnv = "TLMACCESS_KEYRING_TEST"
 
 func TestSecretServiceSealsAndOpensAKeyInARealKeyring(t *testing.T) {
 	if os.Getenv(keyringTestEnv) != "1" {

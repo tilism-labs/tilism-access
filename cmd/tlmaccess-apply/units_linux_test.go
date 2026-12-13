@@ -11,7 +11,7 @@ import (
 	"github.com/tilism-labs/tlmaccess/packaging"
 )
 
-const etcDir = "/etc/tilism-access"
+const etcDir = "/etc/tlmaccess"
 
 func TestTheUnitsNameThePathsAndAccountThisBinaryUses(t *testing.T) {
 	profile, err := platform.DecodeProfile(linux.OS(func(string) bool { return false }).Variants[0].Profile)

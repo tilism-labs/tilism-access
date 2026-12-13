@@ -18,11 +18,11 @@ const (
 	rollbackNote = `echo "Tilism Access: run 'tlmaccess host remove', or 'sudo tlmaccess-apply rollback' on this host, ` +
 		`then remove the package again." >&2`
 
-	rcd     = "freebsd/tilism_access"
-	syshook = "opnsense/99-tilism-access"
+	rcd     = "freebsd/tlmaccess"
+	syshook = "opnsense/99-tlmaccess"
 	sysv    = "linux/tlmaccess-syncd.sysvinit"
-	cron    = "cron/tilism-access.cron"
-	cronBSD = "cron/tilism-access.freebsd.cron"
+	cron    = "cron/tlmaccess.cron"
+	cronBSD = "cron/tlmaccess.freebsd.cron"
 	install = "freebsd/+PRE_INSTALL"
 	remove  = "freebsd/+PRE_DEINSTALL"
 

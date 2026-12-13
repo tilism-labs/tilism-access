@@ -118,8 +118,8 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 	withChecklist.Restore = []publish.RestoreItem{{ID: "servers", Name: ptr("db1")}, {ID: "ca"}}
 	withRetired := head13()
 	withRetired.Retired = []publish.RetiredDir{
-		{Dir: "/home/me/.config/tilism/owner-retired-20261123T110800Z", Since: time.Date(2026, 11, 23, 11, 8, 0, 0, time.UTC), Removable: true},
-		{Dir: "/home/me/.config/tilism/owner-retired-20261124T090000Z", Since: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)},
+		{Dir: "/home/me/.config/tlmaccess/owner-retired-20261123T110800Z", Since: time.Date(2026, 11, 23, 11, 8, 0, 0, time.UTC), Removable: true},
+		{Dir: "/home/me/.config/tlmaccess/owner-retired-20261124T090000Z", Since: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)},
 	}
 	signInsUnlisted := head13()
 	signInsUnlisted.SignInsUnlisted = "The coordination service didn't list the sign-ins: down"
@@ -160,8 +160,8 @@ func TestStatusJSONPrintsTheDocumentOfWhatStatusDecided(t *testing.T) {
 			`"recovery":null,"removing":{"label":"mac","keep":["ipad"]},"restore":[{"id":"servers","name":"db1"},{"id":"ca","name":null}],"retired":[],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"the retired state directories, each with the time in its name", withRetired, `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],` +
-			`"retired":[{"dir":"/home/me/.config/tilism/owner-retired-20261123T110800Z","since":"2026-11-23T11:08:00Z","removable":true},` +
-			`{"dir":"/home/me/.config/tilism/owner-retired-20261124T090000Z","since":"2026-11-24T09:00:00Z","removable":false}],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
+			`"retired":[{"dir":"/home/me/.config/tlmaccess/owner-retired-20261123T110800Z","since":"2026-11-23T11:08:00Z","removable":true},` +
+			`{"dir":"/home/me/.config/tlmaccess/owner-retired-20261124T090000Z","since":"2026-11-24T09:00:00Z","removable":false}],"sign_ins":{"listed":true,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
 		{"sign-ins that the service didn't list are null", signInsUnlisted, `{"v":2,"set_up":true,"account":` + accountDoc + `,"checked_at":"` + checkedAt + `","policy":{"version":13,"hash":"` + headHash + `"},` +
 			`"devices":[{"label":"mac","fingerprint":"` + macPrint + `"},{"label":"phone","fingerprint":"` + phonePrint + `"}],"servers":[],"kept_change":null,"waiting_for":[],"retry":null,"recovery":null,"removing":null,"restore":[],` +
 			`"retired":[],"sign_ins":{"listed":false,"entries":[]},"sign_in":{"listed":false,"providers_on":null,"methods":[],"warning":false},"console":null,"sign_outs":{"listed":false,"entries":[]},"routine_ca":null,"stop":null}`},
@@ -188,7 +188,7 @@ func TestStatusJSONExits(t *testing.T) {
 	lapsed := head13(web1Current())
 	lapsed.Expired = "The policy expired at 2027-01-14T08:00:00Z. Run tlmaccess publish --republish."
 	// A lapsed head prints a null policy, so its document lists no retired directory whatever status found.
-	lapsed.Retired = []publish.RetiredDir{{Dir: "/home/me/.config/tilism/owner-retired-20261123T110800Z", Removable: true}}
+	lapsed.Retired = []publish.RetiredDir{{Dir: "/home/me/.config/tlmaccess/owner-retired-20261123T110800Z", Removable: true}}
 	lapsedRemoving := lapsed
 	lapsedRemoving.Removing = &publish.Removing{Label: "mac"}
 	lapsedRemovingDoc := strings.Replace(lapsedDoc, `"removing":null`, `"removing":{"label":"mac","keep":[]}`, 1)

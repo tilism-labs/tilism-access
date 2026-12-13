@@ -57,7 +57,7 @@ func TestAccountCloseDocumentIsJSONMdsExample(t *testing.T) {
 	res := closure.Result{Followed: true, Tenant: "123e4567-e89b-42d3-a456-426614174000", Version: 7, Hash: "sha256:" + strings.Repeat("cd", 32),
 		CreatedAt: time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC), Methods: []closure.Method{{Kind: "google", Name: "owner@example.test"}},
 		Servers: 3, Agents: 1, Devices: 2, Threshold: 1, SignedBy: []string{"mac"}, Met: true, Signs: "mac", Closes: true,
-		Signed: []string{"mac"}, Deleted: true, Ended: &publish.EndReport{Ended: true, Removed: []string{"/home/me/.config/tilism/owner-ended-20261126T020000Z"}}}
+		Signed: []string{"mac"}, Deleted: true, Ended: &publish.EndReport{Ended: true, Removed: []string{"/home/me/.config/tlmaccess/owner-ended-20261126T020000Z"}}}
 	examples := jsondoctest.Examples(t, "`tlmaccess account close --confirm-tenant T --json [--confirm-head HASH]`")
 	if len(examples) != 1 {
 		t.Fatalf("the account close section holds %d json examples, want 1", len(examples))

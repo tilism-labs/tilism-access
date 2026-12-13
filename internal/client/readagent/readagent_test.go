@@ -337,7 +337,7 @@ func TestSocketPathUsesTheSessionDirectoryAndFitsASocket(t *testing.T) {
 		wantDir  string
 		wantFail string
 	}{
-		{"an absolute XDG_RUNTIME_DIR", "/run/user/1000", "/home/a/owner", "/run/user/1000/tilism", ""},
+		{"an absolute XDG_RUNTIME_DIR", "/run/user/1000", "/home/a/owner", "/run/user/1000/tlmaccess", ""},
 		{"no XDG_RUNTIME_DIR", "", "/home/a/owner", "/home/a/owner/run", ""},
 		{"no absolute directory at all", "", "owner", "", "absolute"},
 		{"a path over the socket limit", "", long, "", "--state"},

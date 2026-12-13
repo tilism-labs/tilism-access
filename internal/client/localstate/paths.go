@@ -133,8 +133,8 @@ type Paths struct {
 	Agent    string
 }
 
-// Resolve finds the paths from the environment: --state and --agent-dir win over TILISM_STATE and TILISM_AGENT_DIR,
-// which win over the defaults below $XDG_CONFIG_HOME/tilism or $HOME/.config/tilism. An XDG_CONFIG_HOME that is empty
+// Resolve finds the paths from the environment: --state and --agent-dir win over TLMACCESS_STATE and TLMACCESS_AGENT_DIR,
+// which win over the defaults below $XDG_CONFIG_HOME/tlmaccess or $HOME/.config/tlmaccess. An XDG_CONFIG_HOME that is empty
 // or relative is ignored.
 func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, error) {
 	config := getenv("XDG_CONFIG_HOME")
@@ -145,7 +145,7 @@ func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, er
 		}
 		config = filepath.Join(home, ".config")
 	}
-	base := filepath.Join(config, "tilism")
+	base := filepath.Join(config, "tlmaccess")
 	named := chosen(getenv, ownerFlag, agentFlag)
 	// A path is made absolute here because state.json records paths below the owner directory, and a relative one would
 	// name another file when a later command runs from another directory.
@@ -153,7 +153,7 @@ func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, er
 	if err != nil {
 		return Paths{}, fmt.Errorf("localstate: %w", err)
 	}
-	agent, err := filepath.Abs(cmp.Or(named[1].path, filepath.Join(config, "tilism-agent")))
+	agent, err := filepath.Abs(cmp.Or(named[1].path, filepath.Join(config, "tlmaccess-agent")))
 	if err != nil {
 		return Paths{}, fmt.Errorf("localstate: %w", err)
 	}
@@ -166,7 +166,7 @@ func Resolve(getenv func(string) string, ownerFlag, agentFlag string) (Paths, er
 type namedPath struct{ path, from string }
 
 // chosen are the owner state directory and the agent directory, as [Resolve] takes them from the flags --state and
-// --agent-dir or else from TILISM_STATE and TILISM_AGENT_DIR, before any default.
+// --agent-dir or else from TLMACCESS_STATE and TLMACCESS_AGENT_DIR, before any default.
 func chosen(getenv func(string) string, ownerFlag, agentFlag string) [2]namedPath {
 	pick := func(flag, flagName, env string) namedPath {
 		if flag != "" {
@@ -174,7 +174,7 @@ func chosen(getenv func(string) string, ownerFlag, agentFlag string) [2]namedPat
 		}
 		return namedPath{getenv(env), env}
 	}
-	return [2]namedPath{pick(ownerFlag, "--state", "TILISM_STATE"), pick(agentFlag, "--agent-dir", "TILISM_AGENT_DIR")}
+	return [2]namedPath{pick(ownerFlag, "--state", "TLMACCESS_STATE"), pick(agentFlag, "--agent-dir", "TLMACCESS_AGENT_DIR")}
 }
 
 // Relative names the flag or the environment variable that gives [Resolve] a relative owner state directory or agent

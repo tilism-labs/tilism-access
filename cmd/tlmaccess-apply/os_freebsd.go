@@ -10,8 +10,8 @@ import (
 // The systemd unit directory is none, because FreeBSD has no systemd and install-units refuses. The OS family whose
 // root-reaching groups the scan judges by is fixed by the build, and no document can change it.
 const (
-	spoolBase = "/var/db/tilism-access"
-	syncUser  = "_tilism-access"
+	spoolBase = "/var/db/tlmaccess"
+	syncUser  = "_tlmaccess"
 	unitDir   = ""
 	family    = rootgroups.FreeBSD
 )

@@ -28,7 +28,7 @@ RuntimeDirectoryPreserve=yes
 # reach; it is not containment (the process is root). Narrowing its capability set is a phase-2 item.
 ProtectHome=no
 ProtectSystem=strict
-ReadWritePaths=/etc /home /var/log /var/mail /var/spool/mail /var/lib/tilism-access
+ReadWritePaths=/etc /home /var/log /var/mail /var/spool/mail /var/lib/tlmaccess
 ReadOnlyPaths=-/etc/pam.d -/etc/security -/etc/systemd -/etc/cron.d -/etc/cron.daily -/etc/cron.hourly -/etc/cron.weekly -/etc/cron.monthly -/etc/crontab -/etc/ld.so.preload -/etc/ld.so.conf -/etc/ld.so.conf.d -/etc/profile -/etc/profile.d -/etc/environment -/etc/sudoers -/etc/ssh/sshd_config -/etc/init.d -/etc/udev -/etc/apt -/etc/modprobe.d -/etc/modules-load.d -/etc/sysctl.d -/etc/sudo.conf -/etc/logrotate.d -/etc/logrotate.conf -/etc/update-motd.d -/etc/ld.so.cache -/etc/nsswitch.conf -/etc/polkit-1/rules.d -/etc/rc.local -/etc/default -/etc/bash.bashrc
 # No network (R56): no IP traffic, and no socket families but AF_UNIX (the login probe's socketpair and the control
 # sockets of the tools apply runs). The denial probe in every run checks that this holds.

@@ -17,7 +17,7 @@ import (
 // SealKeyEnv is the private half of the seal key that `open-seal` opens with, and empty means the helper answers `unknown
 // command`. `seal-pub` answers [SealPubEnv] and not this key's public half, so a test can give a helper whose answer has
 // moved from its key.
-const SealKeyEnv = "TILISM_SIGNERTEST_SEAL_KEY"
+const SealKeyEnv = "TLMACCESS_SIGNERTEST_SEAL_KEY"
 
 // SealKeySetting is k as [SealKeyEnv] holds it: the hexadecimal of its scalar.
 func SealKeySetting(k *ecdh.PrivateKey) string { return hex.EncodeToString(k.Bytes()) }

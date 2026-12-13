@@ -25,7 +25,7 @@ const (
 	BinaryName   = "tlmaccess-ca"
 	// StateDir is the CA user's directory on a machine. It sits in the host service's spool directory, because apply makes
 	// it from inside its own unit, whose sandbox writes there and not in the rest of /var/lib.
-	StateDir = "/var/lib/tilism-access/ca"
+	StateDir = "/var/lib/tlmaccess/ca"
 )
 
 // Layout is where the CA lives on a machine, and the operating system's files that the install reads.

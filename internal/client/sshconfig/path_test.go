@@ -14,7 +14,7 @@ func TestCheckPathRefusesWhatSSHExpands(t *testing.T) {
 		path string
 		ok   bool
 	}{
-		{"an ordinary path", "/home/a/.config/tilism/owner/ssh/config", true},
+		{"an ordinary path", "/home/a/.config/tlmaccess/owner/ssh/config", true},
 		{"a space", "/home/a b/ssh/config", true},
 		{"a byte above ASCII", "/home/é/ssh/config", true},
 		{"a relative path", "ssh/config", false},

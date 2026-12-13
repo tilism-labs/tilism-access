@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	envTilismBin  = "TILISM_BIN"
+	envTilismBin  = "TLMACCESS_BIN"
 	envReleaseDir = "TLA_RELEASE_DIR"
 	envRolesSQL   = "COORDINATOR_ROLES_SQL"
 )

@@ -48,7 +48,7 @@ COPY files/upstream/sshd.service /etc/systemd/system/sshd.service
 COPY files/layout.sh /tmp/layout.sh
 RUN set -eu; \
     systemctl enable sshd.service; \
-    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tilism-access; \
+    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tlmaccess; \
     sh /tmp/layout.sh; \
     rm /tmp/layout.sh
 CMD ["/sbin/init"]

@@ -67,10 +67,10 @@ func reopen(t *testing.T, dir string) *Store {
 
 func content(tag string) Files {
 	return Files{
-		"10-tilism.conf": {Data: []byte("conf " + tag), Mode: 0o644},
-		"revoked.krl":    {Data: []byte("krl " + tag), Mode: 0o644},
-		"keys/root":      {Data: []byte("root " + tag), Mode: 0o644},
-		"keys/sub/x":     {Data: []byte("x " + tag), Mode: 0o640},
+		"10-tlmaccess.conf": {Data: []byte("conf " + tag), Mode: 0o644},
+		"revoked.krl":       {Data: []byte("krl " + tag), Mode: 0o644},
+		"keys/root":         {Data: []byte("root " + tag), Mode: 0o644},
+		"keys/sub/x":        {Data: []byte("x " + tag), Mode: 0o640},
 	}
 }
 

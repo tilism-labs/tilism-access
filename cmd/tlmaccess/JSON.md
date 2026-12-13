@@ -2508,7 +2508,7 @@ has no document to print, and it needs no network and no key.
    other DIR is held to item 4's checks of what it is, and then the command takes the mode lock, the state directory's
    own lock, and DIR's own lock and the lock of the login certificate in it, each without a wait, so a held one is exit
    75 before anything changes. DIR's locks are the ones that a command
-   run on DIR itself, through `--state` or `TILISM_STATE`, takes, so nothing writes a state into DIR while it goes.
+   run on DIR itself, through `--state` or `TLMACCESS_STATE`, takes, so nothing writes a state into DIR while it goes.
    Under them it holds DIR to status's test of `removable`, against the head that this device stores, which status
    judged against, so a state that changed since status read it is never removed.
 6. Then it ends what the retired state kept of its device's keys outside its directory, as the swap does, other than
@@ -2542,7 +2542,7 @@ coordination service and the account's other devices are not told.
   "v": 1,
   "tenant": "123e4567-e89b-42d3-a456-426614174000",
   "ended": true,
-  "removed": ["/home/me/.config/tilism/owner-retired-20261123T110800Z", "/home/me/.config/tilism/owner-ended-20261124T120000Z"],
+  "removed": ["/home/me/.config/tlmaccess/owner-retired-20261123T110800Z", "/home/me/.config/tlmaccess/owner-ended-20261124T120000Z"],
   "kept": [],
   "agent_joined": false,
   "failed": []
@@ -2603,7 +2603,7 @@ coordination service and the account's other devices are not told.
    listed in `kept`, because the owner ended this account and no other, and that directory can hold the other account's
    recovery keys. A directory that can't be read to the end is in `failed`, not `kept`, because nothing was judged, and
    the ended directories that hold a `state.json` stay with it, so a rerun takes it up.
-10. The agent directory (`--agent-dir`, by default `~/.config/tilism-agent`) stays, with its mode, because an agent is
+10. The agent directory (`--agent-dir`, by default `~/.config/tlmaccess-agent`) stays, with its mode, because an agent is
     its own identity with its own key. `agent_joined` says whether an agent may still be joined, so that the app can say
     so.
 11. A rerun after a stop at any point finishes the job. A stop before the rename changed nothing. A stop after it leaves
@@ -2642,7 +2642,7 @@ form alone, and it takes no app code.
   "signs": "mac",
   "signed": ["mac"],
   "deleted": true,
-  "ended": {"v": 1, "tenant": "123e4567-e89b-42d3-a456-426614174000", "ended": true, "removed": ["/home/me/.config/tilism/owner-ended-20261126T020000Z"], "kept": [], "agent_joined": false, "failed": []},
+  "ended": {"v": 1, "tenant": "123e4567-e89b-42d3-a456-426614174000", "ended": true, "removed": ["/home/me/.config/tlmaccess/owner-ended-20261126T020000Z"], "kept": [], "agent_joined": false, "failed": []},
   "stop": null
 }
 ```
@@ -3477,10 +3477,10 @@ exit 0 again by the done check of step 1, which comes before the refusals of ste
 From the build of the keep choice the same holds with `--keep`, `--keep-none` and `--drop-carry` among the flags (step 1).
 
 With `--fresh-state` the run recovers into a new state directory, so that the state directory, which the Mac app and the
-terminal share as `~/.config/tilism/owner` through `TILISM_STATE`, keeps its path. It is for a device whose state directory
+terminal share as `~/.config/tlmaccess/owner` through `TLMACCESS_STATE`, keeps its path. It is for a device whose state directory
 holds the state of a device that the account removed, as after the `new-key` stop (rule 12), and the app may pass it on
 every run of the recovery, because a rerun with the same flags goes on from where the last one ended. After the rules of the
-flags in step 1, the run reads the state directory, the default one or the one that `--state` or `TILISM_STATE` names, and
+flags in step 1, the run reads the state directory, the default one or the one that `--state` or `TLMACCESS_STATE` names, and
 its parent:
 
 1. A state directory that holds no `state.json`, one that does not exist yet included, or that holds the state of this
@@ -3503,7 +3503,7 @@ its parent:
    account never published, such as a terminal recovery in progress on this device, counts as removed and is retired too,
    with its files kept in the retired directory.
 4. Once the head passes, and while the run holds the mode lock, the state directory's own lock, which a command of another
-   config base that shares it through `TILISM_STATE` takes, and the lock of the login certificate in it, which `tlmaccess
+   config base that shares it through `TLMACCESS_STATE` takes, and the lock of the login certificate in it, which `tlmaccess
    ensure` takes, the run reads the state directory's `state.json` again and holds it to items 2 and 3 again, because a
    command of another config base may have written it since the first read, and a state that fails them is the
    `state-in-use` stop with nothing renamed. Then it marks the owner mode started, renames the state directory to its

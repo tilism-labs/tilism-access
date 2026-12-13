@@ -31,7 +31,7 @@ const (
 // reservedNames are the names that no document may use for an account, a group, a role, an agent or a principal's
 // account, including system accounts whose primary group is root's, which would hand a role on them the files that group
 // owns. "root" is not here, since an account may be named root.
-var reservedNames = []string{BSDRootAccount, ProbeAccount, "tilism-access", "_tilism-access", "sync", "shutdown", "halt", "operator"}
+var reservedNames = []string{BSDRootAccount, ProbeAccount, "tlmaccess", "_tlmaccess", "sync", "shutdown", "halt", "operator"}
 
 // Reserved reports whether name is one that no document may give an account.
 func Reserved(name string) bool { return slices.Contains(reservedNames, name) }

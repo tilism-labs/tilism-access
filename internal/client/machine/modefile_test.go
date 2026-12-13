@@ -40,7 +40,7 @@ func TestReadRefusesAModeFileItCannotUse(t *testing.T) {
 }
 
 func TestWriteThenReadKeepsTheModesInCanonicalJSON(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tilism", "mode")
+	path := filepath.Join(t.TempDir(), "tlmaccess", "mode")
 	if got, err := Read(path); err != nil || len(got) != 0 {
 		t.Fatalf("Read of a missing file = %v, %v; want no modes", got, err)
 	}

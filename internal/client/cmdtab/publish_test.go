@@ -38,7 +38,7 @@ func TestPublishRefusesWhatItCannotUseBeforeItReadsTheOwnerState(t *testing.T) {
 			var out, errOut bytes.Buffer
 			env := Env{Admin: keys.New(getenv), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut}
 			code := Dispatch(t.Context(), Commands(), env, tc.args)
-			if _, err := os.Stat(filepath.Join(dir, "tilism")); code != ExitUsage || !strings.Contains(errOut.String(), tc.say) || err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "tlmaccess")); code != ExitUsage || !strings.Contains(errOut.String(), tc.say) || err == nil {
 				t.Errorf("publish %v exited %d saying %q, and the state directory was looked at: %v, want exit %d and %q", tc.args, code, errOut.String(), err, ExitUsage, tc.say)
 			}
 		})

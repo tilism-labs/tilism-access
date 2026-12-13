@@ -56,7 +56,7 @@ var packagingFiles = []struct {
 	{"", "install.sh", 0o755},
 	{"", "uninstall.sh", 0o755},
 	{"linux", "tlmaccess-syncd.sysvinit", 0o755},
-	{"cron", "tilism-access.cron", 0o644},
+	{"cron", "tlmaccess.cron", 0o644},
 }
 
 // Build writes a release to dir, which must be empty or not yet exist. The binaries are built for [Target] with

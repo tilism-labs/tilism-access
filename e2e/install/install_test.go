@@ -33,9 +33,9 @@ import (
 )
 
 const (
-	account  = "tilism-access"
-	etcDir   = "/etc/tilism-access"
-	baseDir  = "/var/lib/tilism-access"
+	account  = "tlmaccess"
+	etcDir   = "/etc/tlmaccess"
+	baseDir  = "/var/lib/tlmaccess"
 	sbinDir  = packaging.LinuxSbin
 	unitDir  = "/etc/systemd/system"
 	applyBin = sbinDir + "/tlmaccess-apply"
@@ -92,7 +92,7 @@ func TestE2eVMInstallOnDebian(t *testing.T) {
 		{"an existing account unlike the sync account is refused", s.refusesAnAccountUnlikeTheSyncAccount},
 		{"an account that install made and then refused is removed again", s.removesTheAccountItMadeAndRefuses},
 		{"the install is what apply and sync open", s.installsWhatApplyAndSyncOpen},
-		{"sync never sees /etc/tilism-access or state", s.hidesTheTrustAnchorFromSync},
+		{"sync never sees /etc/tlmaccess or state", s.hidesTheTrustAnchorFromSync},
 		{"the account cannot reach root or apply", s.givesTheAccountNoPower},
 		{"a second run changes nothing", s.changesNothingOnASecondRun},
 		{"the caller's environment does not reach what install.sh runs", s.keepsTheCallersEnvironmentFromWhatItRuns},
@@ -486,7 +486,7 @@ func (s *suite) upgradesAfterTheStartersCheck(t *testing.T) {
 		t.Errorf("the sync that runs (pid %s) is not the new release's, so the restart did not take", pid)
 	}
 	if got := lstat(t, etcDir).Ino; got != etcBefore {
-		t.Error("/etc/tilism-access was made again")
+		t.Error("/etc/tlmaccess was made again")
 	}
 	if got := readFile(t, recordFor); got != recordBefore {
 		t.Errorf("state/readme-inode is %q after the upgrade, was %q", got, recordBefore)
@@ -497,7 +497,7 @@ func (s *suite) upgradesAfterTheStartersCheck(t *testing.T) {
 func (s *suite) uninstallRefusesWhileTilismIsLinked(t *testing.T) {
 	const dropIn = "/etc/ssh/sshd_config.d/10-tlmaccess.conf"
 	before := snapshotPaths(t, installedPaths(t))
-	if err := os.Symlink(filepath.Join(t.TempDir(), "tilism.conf"), dropIn); err != nil {
+	if err := os.Symlink(filepath.Join(t.TempDir(), "tlmaccess.conf"), dropIn); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

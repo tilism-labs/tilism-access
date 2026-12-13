@@ -21,7 +21,7 @@ import (
 const (
 	credsProgram = "systemd-creds"
 	// bindingName is the name that a credential is bound to, so that a blob made here does not decrypt under another name.
-	bindingName = "tilism-access-key"
+	bindingName = "tlmaccess-key"
 	// minCredsVersion is the first systemd whose `systemd-creds --user` encrypts under the user's own key.
 	minCredsVersion = 256
 	credsDeadline   = 10 * time.Second

@@ -35,7 +35,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, euid int)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(stderr, "%s\n\nUsage: %s -base SPOOLDIR | --version\n", description, name)
 	}
-	base := fs.String("base", "", "the spool directory, /var/lib/tilism-access (/var/db/tilism-access on FreeBSD)")
+	base := fs.String("base", "", "the spool directory, /var/lib/tlmaccess (/var/db/tlmaccess on FreeBSD)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, euid int)
 		return 2
 	case euid == 0:
 		// Sync is the network side: as root it could read the host key and write state/, which its own uid keeps it from.
-		_, _ = fmt.Fprintf(stderr, "%s: refusing to run as root; run it as its own user, tilism-access\n", name)
+		_, _ = fmt.Fprintf(stderr, "%s: refusing to run as root; run it as its own user, tlmaccess\n", name)
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))

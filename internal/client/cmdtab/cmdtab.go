@@ -231,8 +231,8 @@ func Dispatch(ctx context.Context, t Table, env Env, args []string) int {
 }
 
 // callRefusal is why a call into the app ([signer.InProcess]) does not run what p holds, or nil when it runs it. A call
-// runs only a command marked [Entry.InCall], and refuses a relative --state, --agent-dir, TILISM_STATE or
-// TILISM_AGENT_DIR, which would resolve against the app's working directory. Dispatch asks it before any handler or help,
+// runs only a command marked [Entry.InCall], and refuses a relative --state, --agent-dir, TLMACCESS_STATE or
+// TLMACCESS_AGENT_DIR, which would resolve against the app's working directory. Dispatch asks it before any handler or help,
 // so nothing of a call resolves a path first.
 func (t Table) callRefusal(env Env, p *parsed, args []string) error {
 	if p.entry == nil || !p.entry.InCall {

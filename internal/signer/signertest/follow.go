@@ -32,7 +32,7 @@ func NeedVerifier(t testing.TB) {
 	if os.Getenv(ScratchEnv) != "" {
 		return
 	}
-	if os.Getenv("TILISM_BUILD_IMAGE") == "1" {
+	if os.Getenv("TLMACCESS_BUILD_IMAGE") == "1" {
 		t.Fatalf("%s is not set in the build image, so the helper can't verify a follow entry", ScratchEnv)
 	}
 	t.Skipf("%s is not set: run the tests through make", ScratchEnv)

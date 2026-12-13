@@ -20,7 +20,7 @@ func newLocked(t *testing.T) locked {
 		t.Skip("root can write everything, so no tree is clean for it. Run as an unprivileged user")
 	}
 	home := t.TempDir()
-	l := locked{home: home, config: filepath.Join(home, ".config"), state: filepath.Join(home, ".config", "tilism", "owner")}
+	l := locked{home: home, config: filepath.Join(home, ".config"), state: filepath.Join(home, ".config", "tlmaccess", "owner")}
 	if err := os.MkdirAll(l.state, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -144,7 +144,7 @@ func Commands() Table {
 		{Name: "restore dismiss", Sets: Owner, Args: "ID [NAME]", Summary: "hide, on this device, an item of status's restore list that you need no step for, until a later removal takes it again",
 			Example: "tlmaccess restore dismiss devices ipad", InCall: true, Handler: restoreDismissHandler},
 		{Name: "state remove-retired", Sets: Owner, Args: "DIR", Summary: "remove a state directory that a recovery retired, once it holds no key that your account still uses",
-			Example: "tlmaccess state remove-retired /home/me/.config/tilism/owner-retired-20261123T110800Z", InCall: true, Handler: stateRemoveRetiredHandler},
+			Example: "tlmaccess state remove-retired /home/me/.config/tlmaccess/owner-retired-20261123T110800Z", InCall: true, Handler: stateRemoveRetiredHandler},
 		{Name: "state end-account", Sets: Owner, Summary: "end the account whose owner state this device holds, and remove that state, its old setups and what they kept of their keys",
 			Flags:   []Flag{{Name: "confirm-tenant", Kind: String, Value: "T", Help: "the tenant of the account to end, which must be the owner state's, or empty (--confirm-tenant=) for a state that holds no account"}},
 			Output:  "state end-account --json (cmd/tlmaccess/JSON.md)",

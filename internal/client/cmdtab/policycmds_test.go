@@ -32,7 +32,7 @@ func TestCheckOfflineJudgesTheFileOfTheOwnerStateOrOfItsFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	readKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(readSSH)))
-	owner := filepath.Join(dir, "tilism", "owner")
+	owner := filepath.Join(dir, "tlmaccess", "owner")
 	if err := keys.Save(owner, keys.State{ReadKey: readKey, Keys: []keys.Key{{Label: "laptop", Pub: publicKeyLine(t), Storage: "device", Kind: "device"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestCheckDismissHidesAShellEscapeUntilItsCommandChanges(t *testing.T) {
 		}
 		return ""
 	}
-	owner := filepath.Join(dir, "tilism", "owner")
+	owner := filepath.Join(dir, "tlmaccess", "owner")
 	if err := keys.Save(owner, keys.State{Keys: []keys.Key{{Label: "laptop", Pub: publicKeyLine(t), Storage: "device", Kind: "device"}}}); err != nil {
 		t.Fatal(err)
 	}
