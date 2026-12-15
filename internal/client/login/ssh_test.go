@@ -167,7 +167,7 @@ func TestOwnerSSHLogsInAsTheOnlyAccountTheGrantsGiveWhenTheTargetsUserIsNotOne(t
 	web := newSSHServer(t, "web1", ca)
 	w := newWorld(t, func(d *policydoc.Doc) {
 		d.Hosts = entries(hostEntry("web1", policydoc.Host{Target: "root@127.0.0.1", Port: web.port}))
-		d.Grants = policydoc.NewList(owner("aarajh", "*"))
+		d.Grants = policydoc.NewList(owner("alice", "*"))
 	})
 	w.pin(map[string]*sshServer{"web1": web})
 	if err := w.run(MaxLife); err != nil {
@@ -179,19 +179,19 @@ func TestOwnerSSHLogsInAsTheOnlyAccountTheGrantsGiveWhenTheTargetsUserIsNotOne(t
 	if code, out := sshAs(t, sshconfig.ConfigPath(w.paths.Owner), "web1", "true"); code != 0 {
 		t.Fatalf("ssh web1 exited %d: %s", code, out)
 	}
-	if got, want := web.loggedIn(), []string{"aarajh"}; !slices.Equal(got, want) {
+	if got, want := web.loggedIn(), []string{"alice"}; !slices.Equal(got, want) {
 		t.Errorf("the server has logged in %v, want %v", got, want)
 	}
 
 	w = newWorld(t, func(d *policydoc.Doc) {
 		d.Hosts = entries(hostEntry("web1", policydoc.Host{Target: "root@127.0.0.1", Port: web.port}))
-		d.Grants = policydoc.NewList(owner("aarajh", "*"), owner("deploy", "web1"))
+		d.Grants = policydoc.NewList(owner("alice", "*"), owner("deploy", "web1"))
 	})
 	w.pin(map[string]*sshServer{"web1": web})
 	if err := w.run(MaxLife); err != nil {
 		t.Fatal(err)
 	}
-	if want := "web1: your access covers aarajh and deploy there, so ssh web1 needs a user, such as ssh aarajh@web1.\n"; !strings.Contains(w.out.String(), want) {
+	if want := "web1: your access covers alice and deploy there, so ssh web1 needs a user, such as ssh alice@web1.\n"; !strings.Contains(w.out.String(), want) {
 		t.Errorf("login said %q, want it to hold %q", w.out.String(), want)
 	}
 	if config, err := os.ReadFile(sshconfig.ConfigPath(w.paths.Owner)); err != nil || strings.Contains(string(config), "    User ") {

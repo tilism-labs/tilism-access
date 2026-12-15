@@ -106,7 +106,7 @@ func newWorld(t *testing.T, edits ...func(*policydoc.Doc)) *world {
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(adminKey), Label: "mac", Kind: signer.StorageSoftware}),
 		AdminThreshold: 1,
 		Hosts: entries(
-			hostEntry("s1", policydoc.Host{Target: "aaraj@s1.example.test"}),
+			hostEntry("s1", policydoc.Host{Target: "alice@s1.example.test"}),
 			hostEntry("s2", policydoc.Host{Target: "owner@s2.example.test", RootAccount: "tlmroot"}),
 		),
 		Grants: policydoc.NewList(owner("ops", "*"), owner("root", "*")),

@@ -310,7 +310,7 @@ func TestAJoinRunStopsOrEndsAtTheIdOfEachRefusal(t *testing.T) {
 		{name: "a Ta that is not the server's", args: answerArgs, setup: func(_ *testing.T, w *serverJoinWorld) { w.jc.badTa = true }, end: "mismatch", answered: true},
 		{name: "a code that the server's side does not match", args: answerArgs, typed: "4F7K-AB12-CD34", end: "wrong-code", answered: true},
 		{name: "a server whose sshd lets no root login in", args: answerArgs, offer: func(o *hostanchor.Offer) {
-			o.RootLogin, o.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers aarajh"
+			o.RootLogin, o.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers alice"
 		}, end: JoinEndRootBlocked, answered: true},
 		{name: "a server with no KRL listing", args: answerArgs, offer: func(o *hostanchor.Offer) { o.KRLListing = false },
 			end: JoinOfferRefused, reason: JoinReasonKRLListing, answered: true},
@@ -618,12 +618,12 @@ func TestACancelEndsOnlyAJoinBeforeTheApproval(t *testing.T) {
 				t.Fatalf("the answering run is %+v (%v), want joined", res, res.Cause)
 			}
 		}, end: JoinEndJoined},
-		{name: "a join that ended with a detail", offer: func(o *hostanchor.Offer) { o.RootLogin, o.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers aarajh" },
+		{name: "a join that ended with a detail", offer: func(o *hostanchor.Offer) { o.RootLogin, o.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers alice" },
 			setup: func(t *testing.T, w *serverJoinWorld) {
 				if res := w.join(t, answerArgs, joinTyped+"\n"); res.End != JoinEndRootBlocked {
 					t.Fatalf("the answering run is %+v (%v), want root-blocked", res, res.Cause)
 				}
-			}, end: JoinEndRootBlocked, detail: `It says "AllowUsers aarajh". Add tlmaccess-root there, then add web1 again.`, cancels: 1},
+			}, end: JoinEndRootBlocked, detail: `It says "AllowUsers alice". Add tlmaccess-root there, then add web1 again.`, cancels: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

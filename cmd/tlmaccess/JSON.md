@@ -6054,11 +6054,11 @@ design (#395):
     "verified": true, "hostname": "\"db2\"", "suggested_name": "db2", "addrs": ["10.0.0.12"],
     "fingerprint": "SHA256:mU8+Z5mR4ub1b1BpemOxa35dDXwY0UAX4KZTm3GdrMI",
     "os": "linux", "arch": "amd64", "build": "v0.2.0",
-    "root_login": "account", "install_user": "\"aarajh\"", "delegation": true,
+    "root_login": "account", "install_user": "\"alice\"", "delegation": true,
     "ca_custody": "tpm", "ca_fingerprint": "SHA256:aBjoQVgYpvDotFmrBMh2yYwfQItikhlVj1SWpUIaXrs"
   },
   "gets": {
-    "root_account": "tlmaccess-root", "break_glass_account": "\"aarajh\"", "delegation": true, "host_cert": true,
+    "root_account": "tlmaccess-root", "break_glass_account": "\"alice\"", "delegation": true, "host_cert": true,
     "root_login": "tlmaccess-root", "routine_ca": true, "ca_moves_from": null
   },
   "waiting_for": ["report"], "end": null, "reason": null, "detail": null, "stop": null
@@ -6166,7 +6166,7 @@ The rules, each of which holds for version 2:
    `offer-refused` with the `reason` `host-key-in-use`, where it names SERVER, the host that `hosts.json` pins that key
    for, and `addr-taken`, stop and end alike (rule 8), where it names the address and the host that holds it, such as
    "10.0.0.12 is held by web1.", so that no id's words name ADDR. It is null at every other end and stop. For
-   `root-blocked` it is, for example, `It lets only "aarajh" log in (AllowUsers, sshd_config line 12). Add
+   `root-blocked` it is, for example, `It lets only "alice" log in (AllowUsers, sshd_config line 12). Add
    tlmaccess-root there, then add db2 again.`, which is printed in the JSON string with its quotes escaped.
    `stop` is the id of a stop in the list below, which is a run that did not finish and changed nothing more on the
    server, and the words say what to try. `stop` is 1 id on exit 1 and null at every other exit, and a stop prints this

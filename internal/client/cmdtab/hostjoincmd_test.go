@@ -43,10 +43,10 @@ func TestHostJoinJSONMatchesTheExampleOfJSONMd(t *testing.T) {
 		Server: "db2", Handle: "4F7K", AccountCheck: "X7RM-2KQ9-H4TW-8NCE", Answered: true, Waiting: publish.JoinWaitReport,
 		Offer: &publish.JoinOffer{Verified: true, SuggestedName: "db2", Offer: hostanchor.Offer{
 			Hostname: "db2", Addrs: []string{"10.0.0.12"}, HostPub: key, OS: "linux", Arch: "amd64", Build: "v0.2.0",
-			RootLogin: hostanchor.RootAccount, InstallUser: "aarajh", DelegatePub: key,
+			RootLogin: hostanchor.RootAccount, InstallUser: "alice", DelegatePub: key,
 			CA: hostreport.CAKeys{Custody: hostreport.CustodyTPM, Pub: ca, RelayPub: key},
 		}},
-		Gets: &publish.JoinGets{RootAccount: "tlmaccess-root", BreakGlassAccount: "aarajh", Delegation: true, HostCert: true,
+		Gets: &publish.JoinGets{RootAccount: "tlmaccess-root", BreakGlassAccount: "alice", Delegation: true, HostCert: true,
 			RootLogin: "tlmaccess-root", RoutineCA: true},
 	}
 	var out bytes.Buffer

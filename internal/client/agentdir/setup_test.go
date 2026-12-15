@@ -163,7 +163,7 @@ func (s *ownerSide) baseDoc(t *testing.T, version uint64) *policydoc.Doc {
 		Tenant: testTenant, Version: version, Expires: time.Now().Add(24 * time.Hour).Unix(),
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(s.admin.PublicKey()), Label: "mac", Kind: "software"}),
 		AdminThreshold: 1, ReadKeys: policydoc.NewList(s.read),
-		Hosts: mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+		Hosts: mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}}),
 	}
 }
 

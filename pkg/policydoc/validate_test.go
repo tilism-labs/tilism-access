@@ -293,10 +293,10 @@ func TestParseDraftRefusesWhatTheFormatForbids(t *testing.T) {
 			r.SudoAs = ents(Entry[List[string]]{Name: "admin", Value: NewList("/usr/bin/id")})
 		})), ErrName, "run-as user"},
 		{"a role whose account is the owner's account on a host with a root account", with(func(d *Doc) {
-			roleWith(func(r *Role) { r.Account = "aaraj" })(d)
+			roleWith(func(r *Role) { r.Account = "alice" })(d)
 		}), ErrName, "account"},
 		{"a run-as user that is the owner's account on a host with a root account", with(func(d *Doc) {
-			roleWith(func(r *Role) { r.SudoAs = ents(Entry[List[string]]{Name: "aaraj", Value: NewList("/usr/bin/id")}) })(d)
+			roleWith(func(r *Role) { r.SudoAs = ents(Entry[List[string]]{Name: "alice", Value: NewList("/usr/bin/id")}) })(d)
 		}), ErrName, "run-as user"},
 		{"a run-as user that is root", with(roleWith(func(r *Role) {
 			r.SudoAs = ents(Entry[List[string]]{Name: "root", Value: NewList("/usr/bin/id")})
@@ -474,7 +474,7 @@ func TestARoleMayTakeTheTargetUserOnAHostWithNoRootAccount(t *testing.T) {
 	s2, _ := d.Hosts.Get("s2")
 	s2.RootAccount = ""
 	d.Hosts = put(d.Hosts, "s2", s2)
-	roleWith(func(r *Role) { r.Account = "aaraj" })(&d)
+	roleWith(func(r *Role) { r.Account = "alice" })(&d)
 	if _, err := Encode(&d); err != nil {
 		t.Errorf("Encode: %v", err)
 	}
@@ -522,13 +522,13 @@ func TestSplitTargetAndOwnerAccount(t *testing.T) {
 		ok          bool
 		owner       string
 	}{
-		{"a host name", "aaraj@s2.example.test", "", "aaraj", "s2.example.test", true, ""},
+		{"a host name", "alice@s2.example.test", "", "alice", "s2.example.test", true, ""},
 		{"an address", "_svc@2001:db8::5", "", "_svc", "2001:db8::5", true, ""},
 		{"no at sign", "s2.example.test", "", "", "", false, ""},
 		{"2 at signs", "a@b@s2.example.test", "adm", "", "", false, ""},
-		{"a user that is not an account name", "Aaraj@s2.example.test", "", "", "", false, ""},
-		{"a host name in upper case", "aaraj@S2.example.test", "", "", "", false, ""},
-		{"a root account and a user", "aaraj@s2.example.test", "adm", "aaraj", "s2.example.test", true, "aaraj"},
+		{"a user that is not an account name", "Alice@s2.example.test", "", "", "", false, ""},
+		{"a host name in upper case", "alice@S2.example.test", "", "", "", false, ""},
+		{"a root account and a user", "alice@s2.example.test", "adm", "alice", "s2.example.test", true, "alice"},
 		{"a root account and no target", "", "adm", "", "", false, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

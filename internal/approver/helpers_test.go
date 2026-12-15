@@ -68,7 +68,7 @@ func baseDoc() policydoc.Doc {
 		Tenant: tenant, Version: 1, Expires: epoch.Unix() + 7200,
 		AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(6), Label: "laptop", Kind: "software"}),
 		AdminThreshold: 1,
-		Hosts:          entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+		Hosts:          entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}}),
 		Agents:         entries(policydoc.Entry[policydoc.Agent]{Name: "agent-m", Value: policydoc.Agent{Key: keyLine(1)}}),
 		Delegations: entries(policydoc.Entry[policydoc.Delegation]{Name: "ops", Value: policydoc.Delegation{
 			Keys: policydoc.NewList(keyLine(3)), Quorum: 1, Expires: epoch.Unix() + 9000,

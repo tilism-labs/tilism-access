@@ -167,7 +167,7 @@ func TestAddJoinedHostWritesExactlyTheConfirmedEntry(t *testing.T) {
 		addrs              []string
 		wantErr            error
 	}{
-		{name: "addresses and a target", file: "# my servers\nhosts:\n  web1: {target: root@web1.example.com}\n", addrs: []string{"10.0.0.12", "2001:db8::12"}, target: "aarajh@10.0.0.12"},
+		{name: "addresses and a target", file: "# my servers\nhosts:\n  web1: {target: root@web1.example.com}\n", addrs: []string{"10.0.0.12", "2001:db8::12"}, target: "alice@10.0.0.12"},
 		{name: "addresses and no target", file: "hosts: {}\n", addrs: []string{"10.0.0.12"}},
 		{name: "a server that the file names", file: "hosts:\n  db2: {addrs: [10.0.0.12]}\n", addrs: []string{"10.0.0.12"}, wantErr: ErrHostExists},
 	} {

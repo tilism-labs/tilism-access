@@ -88,10 +88,10 @@ func baseDoc() Doc {
 		Hosts: ents(
 			Entry[Host]{Name: "s1", Value: Host{
 				Names: NewList("s1-alias"), Addrs: NewList("192.0.2.10", "2001:db8::10"), Port: 2222, Tags: NewList("web"),
-				Target: "aaraj@s1.example.test", Strict: true, Sudo: true,
+				Target: "alice@s1.example.test", Strict: true, Sudo: true,
 				Roles: ents(Entry[Role]{Name: "logs", Value: Role{Account: "logs", Groups: NewList("adm")}}),
 			}},
-			Entry[Host]{Name: "s2", Value: Host{Addrs: NewList("192.0.2.11"), Tags: NewList("db", "web"), RootAccount: "admin", Target: "aaraj@s2.example.test"}},
+			Entry[Host]{Name: "s2", Value: Host{Addrs: NewList("192.0.2.11"), Tags: NewList("db", "web"), RootAccount: "admin", Target: "alice@s2.example.test"}},
 		),
 		Agents: ents(
 			Entry[Agent]{Name: "agent-m", Value: Agent{Key: keyN(10), From: "192.0.2.4/31,198.51.100.7"}},

@@ -138,8 +138,8 @@ func TestLocalPasswdIsTheFirstLineOfTheLocalFile(t *testing.T) {
 		name, file, want string
 		found            bool
 	}{
-		{"a line after blanks, before another of the same name", " \taarajh:x:1000:1000::/home/aarajh:/bin/bash\naarajh:x:0:0::/:/bin/sh\n", "aarajh:x:1000:1000::/home/aarajh:/bin/bash", true},
-		{"a file that names another account whose name starts the same", "aarajh2:x:1001:1001::/home/aarajh2:/bin/bash\n", "", false},
+		{"a line after blanks, before another of the same name", " \talice:x:1000:1000::/home/alice:/bin/bash\nalice:x:0:0::/:/bin/sh\n", "alice:x:1000:1000::/home/alice:/bin/bash", true},
+		{"a file that names another account whose name starts the same", "alice2:x:1001:1001::/home/alice2:/bin/bash\n", "", false},
 		{"no file", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,7 +147,7 @@ func TestLocalPasswdIsTheFirstLineOfTheLocalFile(t *testing.T) {
 			if tc.file != "" {
 				host["etc/passwd"] = &fstest.MapFile{Data: []byte(tc.file)}
 			}
-			got, found, err := reader(host, nil, 0).LocalPasswd("aarajh")
+			got, found, err := reader(host, nil, 0).LocalPasswd("alice")
 			if got != tc.want || found != tc.found || err != nil {
 				t.Errorf("LocalPasswd = %q, %v, %v; want %q, %v", got, found, err, tc.want, tc.found)
 			}

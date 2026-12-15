@@ -74,9 +74,9 @@ func TestOwnerSessionsDialTheTargetsUser(t *testing.T) {
 		grants   []policydoc.Grant
 		userLine string
 	}{
-		{name: "the owner's 1 account is the config's User", grants: []policydoc.Grant{ownerGrant("aarajh")},
-			userLine: "    User aarajh\n"},
-		{name: "the owner's several accounts leave the config no User", grants: []policydoc.Grant{ownerGrant("aarajh"), ownerGrant("deploy")}},
+		{name: "the owner's 1 account is the config's User", grants: []policydoc.Grant{ownerGrant("alice")},
+			userLine: "    User alice\n"},
+		{name: "the owner's several accounts leave the config no User", grants: []policydoc.Grant{ownerGrant("alice"), ownerGrant("deploy")}},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {

@@ -28,28 +28,28 @@ func TestABlocksUserIsAnAccountThatTheOwnersGrantsGiveThere(t *testing.T) {
 			name: "the target's user is not granted and 1 other account is",
 			setup: func(f *fixture) {
 				f.add("web1", targetOf("root@web1.example.test"))
-				f.grants = []policydoc.Grant{ownerGrant("aarajh", "web1")}
+				f.grants = []policydoc.Grant{ownerGrant("alice", "web1")}
 			},
-			users: map[string]string{"web1": "aarajh"},
+			users: map[string]string{"web1": "alice"},
 		},
 		{
 			name: "the target's user is not granted and several others are",
 			setup: func(f *fixture) {
 				f.add("web1", targetOf("root@web1.example.test"))
-				f.grants = []policydoc.Grant{ownerGrant("deploy", "web1"), ownerGrant("aarajh", "web1"), ownerGrant("zed", "web1")}
+				f.grants = []policydoc.Grant{ownerGrant("deploy", "web1"), ownerGrant("alice", "web1"), ownerGrant("zed", "web1")}
 			},
 			users: map[string]string{"web1": ""},
-			notes: []string{"web1: your access covers aarajh, deploy and zed there, so ssh web1 needs a user, such as ssh aarajh@web1."},
+			notes: []string{"web1: your access covers alice, deploy and zed there, so ssh web1 needs a user, such as ssh alice@web1."},
 		},
 		{
 			name: "a grant on every host gives each its account, and a grant on 1 host does not leak to another",
 			setup: func(f *fixture) {
 				f.add("web1", targetOf("root@web1.example.test"))
 				f.add("web2", targetOf("root@web2.example.test"))
-				f.grants = []policydoc.Grant{ownerGrant("aarajh", "*"), ownerGrant("deploy", "web2")}
+				f.grants = []policydoc.Grant{ownerGrant("alice", "*"), ownerGrant("deploy", "web2")}
 			},
-			users: map[string]string{"web1": "aarajh", "web2": ""},
-			notes: []string{"web2: your access covers aarajh and deploy there, so ssh web2 needs a user, such as ssh aarajh@web2."},
+			users: map[string]string{"web1": "alice", "web2": ""},
+			notes: []string{"web2: your access covers alice and deploy there, so ssh web2 needs a user, such as ssh alice@web2."},
 		},
 		{
 			name:  "no grant covers the host, so the block keeps the target's user",

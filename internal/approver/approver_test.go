@@ -224,7 +224,7 @@ func TestPassRefusesWhatTheScopeTheClockTheKeysAndTheChecksDoNotAllow(t *testing
 		{name: "a certificate that would outlive the delegation", policy: ops(func(d *policydoc.Delegation) { d.Expires = epoch.Unix() + 1000 }), want: reasonScope},
 		{name: "a command that the scope does not list", policy: ops(func(d *policydoc.Delegation) { d.Scope.Commands = policydoc.NewList("uptime") }), req: func(r *agentdoc.Request) { r.Command = "id" }, want: reasonScope},
 		{name: "no command for an account that reaches root", policy: func(d *policydoc.Doc) {
-			d.Hosts = entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test", RootAccount: "deploy"}})
+			d.Hosts = entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test", RootAccount: "deploy"}})
 		}, want: reasonScope},
 		{name: "a signature by a key that no agent has", signer: 5, want: reasonUnverified},
 		{name: "an agent whose key the owner replaced", policy: func(d *policydoc.Doc) {
