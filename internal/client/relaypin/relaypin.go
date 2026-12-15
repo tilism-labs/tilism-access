@@ -23,7 +23,14 @@ type Row struct {
 
 // releaseRows are the rows of this release, 1 for each production deployment that hosts a CA. A test deployment gets no row,
 // because a release that trusted its relay key would let whoever holds that key anchor the owner's routine CA.
-var releaseRows = []Row{}
+var releaseRows = []Row{
+	// The beta's coordination service, whose hosted CA holds the private key of this line.
+	{
+		URL: "https://api.access.tilism.dev:8443",
+		Pin: "ca-sha256:483825b670f05d3ae939411327b46dfd6aa3c4ac788275c22e087744deeec31d",
+		Key: "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBMLoBT97Y6VQ4PzoFGruDeD10Ruvfcv0st6l77CwoM8TLmzRD5EXi92nsb+GNHRzXEb1DVoM+d33Gut8BWa+05Bd0g+ndHKwSSYVAE3QVi3JYG41P6LTsGIYzBjr/u2Ngg== tlmaccess-vendor-relay",
+	},
+}
 
 // Release is the table of this release. A release whose rows don't make a table has an empty one, which pins nothing.
 func Release() Table {
