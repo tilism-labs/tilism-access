@@ -113,7 +113,7 @@ func TestCompileHoldsEachFieldToItsSourceOfRecord(t *testing.T) {
 		want policydoc.Doc
 	}{
 		{"a file with no servers holds nothing of its own", "hosts: {}\n", withSources(policydoc.Doc{})},
-		{"the example of policy-file.md", readExample(t), withSources(policydoc.Doc{
+		{"the worked example", readExample(t), withSources(policydoc.Doc{
 			Hosts: ents(t,
 				policydoc.Entry[policydoc.Host]{Name: "db1", Value: policydoc.Host{Target: "ops@db1.example.test", Sudo: true, Port: 2222, Tags: policydoc.NewList("db"), RootAccount: "rescue"}},
 				policydoc.Entry[policydoc.Host]{Name: "web1", Value: policydoc.Host{Target: "ops@web1.example.test", Sudo: true, Tags: policydoc.NewList("web")}},

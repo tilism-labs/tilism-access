@@ -7,7 +7,7 @@ import (
 )
 
 func TestLocalNetworkHint(t *testing.T) {
-	const refused = `Get "https://192.168.1.20:8443/v1/policy": dial tcp 192.168.1.20:8443: connect: no route to host`
+	const refused = `Get "https://10.0.0.20:8443/v1/policy": dial tcp 10.0.0.20:8443: connect: no route to host`
 	tests := []struct {
 		name, goos, err string
 		terminal, want  bool
@@ -16,7 +16,7 @@ func TestLocalNetworkHint(t *testing.T) {
 		{"mac, in Terminal", "darwin", refused, true, false},
 		{"linux", "linux", refused, false, false},
 		{"a public address", "darwin", `dial tcp 203.0.113.5:443: connect: no route to host`, false, false},
-		{"another error", "darwin", `dial tcp 192.168.1.20:8443: connect: connection refused`, false, false},
+		{"another error", "darwin", `dial tcp 10.0.0.20:8443: connect: connection refused`, false, false},
 		{"ipv6 unique local", "darwin", `dial tcp [fd00::5]:8443: connect: no route to host`, false, true},
 	}
 	for _, tc := range tests {

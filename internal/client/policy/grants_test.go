@@ -171,7 +171,7 @@ func TestCompileGrantsFollowsTheTableForEachSource(t *testing.T) {
 		file string
 		want map[string][]byte
 	}{
-		{"the example of policy-file.md", readExample(t), map[string][]byte{
+		{"the worked example", readExample(t), map[string][]byte{
 			"web1": wantGrants(t, "web1", func(g *bundle.Grants) {
 				g.BreakGlass, g.RoutineSyncHours = bundle.NewList(emergencyKey), 24
 				g.Agents = ents(t, agentOf("build-agent", buildAgentKey))
@@ -273,7 +273,7 @@ func grantHeld(doc policydoc.Doc, host policydoc.Host, g policydoc.Grant, hg Hos
 
 func TestCompileGrantsHoldsEachSourceOnExactlyTheHostsThatItCovers(t *testing.T) {
 	files := map[string]string{
-		"the example of policy-file.md":                            readExample(t),
+		"the worked example": readExample(t),
 		"each kind of source on hosts that it covers only in part": variantsFile,
 		"lines for root on hosts with and without a root account":  rootAccountFile,
 	}

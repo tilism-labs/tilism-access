@@ -5,21 +5,20 @@
 # owner of the e2e lab is notified and not the author of the last merge. Nothing closes the issue; whoever fixes the
 # night closes it, and the next red night opens a new one.
 #
-# The workflow passes SERVER, REPO, TOKEN (the job's own token), SHA, RUN_URL, and the result of each job as
+# The workflow passes SERVER, REPO, TOKEN (the job's own token), SHA, RUN_URL, NIGHTLY_OWNER (the account to notify), and the result of each job as
 # INTEGRATION_SSHD_RESULT, E2E_VM_RESULT and STRESS_RESULT. The token goes to curl in a config on stdin, so it is in no command line. A
 # failure of the API stops the script with 1 line on stderr and a non-zero exit, so that a run that could not report
 # shows it; the run is red already.
 set -uo pipefail
 
 title='Nightly integration-sshd/e2e-vm is red'
-owner=tlmaccess-architect
 
 fail() {
 	echo "nightly-report: $*" >&2
 	exit 1
 }
 
-for v in SERVER REPO TOKEN SHA RUN_URL INTEGRATION_SSHD_RESULT E2E_VM_RESULT STRESS_RESULT; do
+for v in SERVER REPO TOKEN SHA RUN_URL NIGHTLY_OWNER INTEGRATION_SSHD_RESULT E2E_VM_RESULT STRESS_RESULT; do
 	[[ -n ${!v:-} ]] || fail "$v is not set"
 done
 
@@ -40,7 +39,7 @@ failed=()
 names=$(printf '%s, ' "${failed[@]}")
 names=${names%, }
 
-body="The nightly run failed in ${names} on commit ${SHA:0:12}: ${RUN_URL}"$'\n\n'"@${owner}"
+body="The nightly run failed in ${names} on commit ${SHA:0:12}: ${RUN_URL}"$'\n\n'"@${NIGHTLY_OWNER}"
 
 open=$(api GET "issues?state=open&type=issues&limit=50&q=Nightly") || fail "could not list the open issues"
 number=$(jq -r --arg t "$title" '[.[] | select(.title == $t)] | sort_by(.number) | .[0].number // empty' <<<"$open") ||
