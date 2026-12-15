@@ -53,7 +53,7 @@ var opensTerminal = map[string]string{
 }
 
 var execExempt = map[string]string{
-	"pkg/sshsig/openssh.go": "runs the ssh-keygen path runner.Host resolved, with a fixed argv and LC_ALL=C: a public package cannot import a host one (host-service.md, \"Root exec allowlist\")",
+	"pkg/sshsig/openssh.go": "runs the ssh-keygen path runner.Host resolved, with a fixed argv and LC_ALL=C: a public package cannot import a host one (the root exec allowlist)",
 }
 
 // rawCallExempt lists the files that may make a raw system call and import unsafe, with the 1 call each may make, which

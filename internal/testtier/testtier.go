@@ -9,6 +9,6 @@ import "testing"
 func Heavy(t testing.TB) {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("heavy: runs in nightly.yml and at the release tag (build-sheets.md, Heavy tests)")
+		t.Skip("heavy: runs in nightly.yml and at the release tag")
 	}
 }

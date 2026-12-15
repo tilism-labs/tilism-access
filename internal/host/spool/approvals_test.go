@@ -58,7 +58,7 @@ func TestTheApprovalsCapFitsTheLargestFile(t *testing.T) {
 		t.Errorf("MaxCert = %d, but pkg/proto/owner/v1 says MaxCert is %d", MaxCert, ownerv1.MaxCert)
 	}
 	if ApprovalsCap != 1_412_118 {
-		t.Errorf("ApprovalsCap = %d, but host-service.md says 1,412,118", ApprovalsCap)
+		t.Errorf("ApprovalsCap = %d, but the host service's design says 1,412,118", ApprovalsCap)
 	}
 	var a Approvals
 	for i := range MaxApprovals {
