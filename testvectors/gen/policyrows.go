@@ -38,10 +38,10 @@ func basePolicy(m *docMaterial) policydoc.Doc {
 		Hosts: ents(
 			canon.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{
 				Names: policydoc.NewList("s1-alias"), Addrs: policydoc.NewList("192.0.2.10", "2001:db8::10"), Port: 2222, Tags: policydoc.NewList("web"),
-				Target: "aaraj@s1.example.test", Strict: true, Sudo: true,
+				Target: "alice@s1.example.test", Strict: true, Sudo: true,
 				Roles: ents(canon.Entry[policydoc.Role]{Name: "logs", Value: policydoc.Role{Account: "logs", Groups: policydoc.NewList("adm")}}),
 			}},
-			canon.Entry[policydoc.Host]{Name: "s2", Value: policydoc.Host{Addrs: policydoc.NewList("192.0.2.11"), Tags: policydoc.NewList("db", "web"), RootAccount: "admin", Target: "aaraj@s2.example.test"}},
+			canon.Entry[policydoc.Host]{Name: "s2", Value: policydoc.Host{Addrs: policydoc.NewList("192.0.2.11"), Tags: policydoc.NewList("db", "web"), RootAccount: "admin", Target: "alice@s2.example.test"}},
 		),
 		Agents: ents(
 			canon.Entry[policydoc.Agent]{Name: "agent-m", Value: policydoc.Agent{Key: m.key("rsa-2048"), From: "192.0.2.4/31,198.51.100.7"}},
@@ -134,7 +134,7 @@ func s1Target(target string) func(*docMaterial) ([]byte, error) {
 func addressTargets() func(*docMaterial) ([]byte, error) {
 	return policy(func(_ *docMaterial, d *policydoc.Doc) error {
 		setTarget(d, "s1", "_svc@2001:db8::5")
-		setTarget(d, "s2", "aaraj@192.0.2.11")
+		setTarget(d, "s2", "alice@192.0.2.11")
 		return nil
 	})
 }
@@ -207,9 +207,9 @@ func policyFamily() docFamily {
 			{id: "policy-refuse-other-namespace", signer: "ed25519", ns: "tlmaccess-grants", reason: "Namespace", build: base},
 			{id: "policy-refuse-bad-tenant", signer: "ed25519", ns: ns, reason: "Name", build: policy(func(_ *docMaterial, d *policydoc.Doc) error { d.Tenant = "a1.example.test"; return nil })},
 			{id: "policy-accept-target-address", signer: "ed25519", ns: ns, build: addressTargets()},
-			{id: "policy-refuse-target-bracketed-address", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@[2001:db8::10]")},
-			{id: "policy-refuse-target-zone", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@fe80::1%eth0")},
-			{id: "policy-refuse-target-port", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("aaraj@s1.example.test:2222")},
+			{id: "policy-refuse-target-bracketed-address", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("alice@[2001:db8::10]")},
+			{id: "policy-refuse-target-zone", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("alice@fe80::1%eth0")},
+			{id: "policy-refuse-target-port", signer: "ed25519", ns: ns, reason: "Name", build: s1Target("alice@s1.example.test:2222")},
 			// The reserved CA host name as a host's alias, so that a ca_host of that name never names a server.
 			{id: "policy-refuse-host-reserved-ca-name", signer: "ed25519", ns: ns, reason: "Name", build: policy(func(_ *docMaterial, d *policydoc.Doc) error {
 				h, _ := d.Hosts.Get("s2")

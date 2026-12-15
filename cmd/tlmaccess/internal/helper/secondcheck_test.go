@@ -8,7 +8,7 @@ import (
 )
 
 func TestAJoinConfirmationIsRefusedUnlessTheSecondCheckAccepts(t *testing.T) {
-	raw, err := os.ReadFile(goldens + "/join_confirm/1735a71f187aed63.json")
+	raw, err := os.ReadFile(goldens + "/join_confirm/639bf31fc44bbb56.json")
 	var g golden
 	if err != nil || json.Unmarshal(raw, &g) != nil {
 		t.Fatalf("the golden does not read: %v", err)
