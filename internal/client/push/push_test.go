@@ -300,7 +300,7 @@ func TestHostPushSkipsWhatTheAnswerSaysIsApplied(t *testing.T) {
 func TestHostPushRunsSSHWithTheOptionsAndEnvironmentOfTheOwnersTool(t *testing.T) {
 	saved := scantest.FakeSSH(t, "printf '%s\\n' '"+okAnswer+"'")
 	w := newWorld(t, "web1")
-	w.grants = []policydoc.Grant{{Who: policydoc.OwnerWho, As: "aarajh", On: "web1"}}
+	w.grants = []policydoc.Grant{{Who: policydoc.OwnerWho, As: "alice", On: "web1"}}
 	p := w.pusher("SSH_ASKPASS=/shell/askpass", "SSH_ASKPASS_REQUIRE=force", "LD_PRELOAD=/shell/preload.so")
 	in, err := w.prepare(p, []string{"web1"})
 	if err != nil {
@@ -318,8 +318,8 @@ func TestHostPushRunsSSHWithTheOptionsAndEnvironmentOfTheOwnersTool(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), "\n    User aarajh\n") || strings.Contains(string(config), "    User ops\n") {
-		t.Errorf("the config that the push wrote does not give web1 the owner's User aarajh:\n%s", config)
+	if !strings.Contains(string(config), "\n    User alice\n") || strings.Contains(string(config), "    User ops\n") {
+		t.Errorf("the config that the push wrote does not give web1 the owner's User alice:\n%s", config)
 	}
 	env := saved("env")
 	for _, forbidden := range []string{"SSH_ASKPASS=", "LD_PRELOAD=", "SSH_ASKPASS_REQUIRE=force"} {

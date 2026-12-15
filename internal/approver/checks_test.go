@@ -129,7 +129,7 @@ func modeOf(mode os.FileMode) func(*testing.T, string) string {
 func TestPassAppliesTheOwnersChecks(t *testing.T) {
 	tagged := func(tags ...string) func(*policydoc.Doc) {
 		return func(d *policydoc.Doc) {
-			d.Hosts = entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test", Tags: policydoc.NewList(tags...)}})
+			d.Hosts = entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test", Tags: policydoc.NewList(tags...)}})
 		}
 	}
 	rule := func(edit func(*RuleConfig)) []RuleConfig {

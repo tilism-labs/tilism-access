@@ -53,7 +53,7 @@ func (r *rig) answered() (hostanchor.Enrolled, error) {
 
 func TestEnrollRecordsTheAnchorPointsSyncAndPrintsBothHostKeys(t *testing.T) {
 	r := newRig(t)
-	r.sudoUser, r.judged = "aarajh", EnrolFacts{RootLogin: hostanchor.RootAccount, InstallUser: "aarajh", KRLListing: true}
+	r.sudoUser, r.judged = "alice", EnrolFacts{RootLogin: hostanchor.RootAccount, InstallUser: "alice", KRLListing: true}
 	if code := r.run(anchor(t, testTenant), "enroll"); code != 0 {
 		t.Fatalf("enroll exited %d: %s", code, r.errOut.String())
 	}
@@ -68,8 +68,8 @@ func TestEnrollRecordsTheAnchorPointsSyncAndPrintsBothHostKeys(t *testing.T) {
 	if keyLine(got.HostPub) != keyLine(pubKey(t, "sshd")) || keyLine(got.ReportPub) != keyLine(key.PublicKey()) {
 		t.Errorf("enroll printed host_pub %s and report_pub %s; want sshd's host key and the report key in etc", keyLine(got.HostPub), keyLine(got.ReportPub))
 	}
-	if r.judgedFor != "aarajh" || got.RootLogin != hostanchor.RootAccount || got.InstallUser != "aarajh" || !got.KRLListing {
-		t.Errorf("enroll printed %+v after a judgement for %q; want the judgement of the host for the sudo user aarajh", got, r.judgedFor)
+	if r.judgedFor != "alice" || got.RootLogin != hostanchor.RootAccount || got.InstallUser != "alice" || !got.KRLListing {
+		t.Errorf("enroll printed %+v after a judgement for %q; want the judgement of the host for the sudo user alice", got, r.judgedFor)
 	}
 	if !strings.Contains(r.read(r.path("etc", "sync.json")), `"tenant":"`+testTenant+`"`) || r.read(r.path("state", "enrolment.json")) == "" {
 		t.Errorf("sync.json is %q and enrolment.json %q; want both written for the anchor", r.read(r.path("etc", "sync.json")), r.read(r.path("state", "enrolment.json")))

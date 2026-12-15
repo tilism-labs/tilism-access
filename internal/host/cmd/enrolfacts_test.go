@@ -25,7 +25,7 @@ import (
 )
 
 func TestEnrolJudgeAnswersOnlyWhatTheHostShowed(t *testing.T) {
-	const person = "aarajh:x:1000:1000::/home/aarajh:/bin/bash"
+	const person = "alice:x:1000:1000::/home/alice:/bin/bash"
 	shells := fstest.MapFS{"bin/bash": {Mode: 0o755}, "usr/sbin/nologin": {Mode: 0o755}}
 	errKRL := errors.New("the KRL check's scratch can't be made")
 	for _, tc := range []struct {
@@ -38,15 +38,15 @@ func TestEnrolJudgeAnswersOnlyWhatTheHostShowed(t *testing.T) {
 		wantErr  error
 	}{
 		{name: "a host whose sshd lets root in, enrolled from a local account",
-			want: EnrolFacts{RootLogin: hostanchor.RootDirect, InstallUser: "aarajh", KRLListing: true}},
+			want: EnrolFacts{RootLogin: hostanchor.RootDirect, InstallUser: "alice", KRLListing: true}},
 		{name: "a sudo user that only a directory serves", notLocal: true, want: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}},
-		{name: "a sudo user whose local line a directory's entry of the same name wins over", resolved: "aarajh:*:1000:1000::/home/aarajh:/bin/bash",
+		{name: "a sudo user whose local line a directory's entry of the same name wins over", resolved: "alice:*:1000:1000::/home/alice:/bin/bash",
 			want: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}},
-		{name: "a sudo user with a service uid", entry: "aarajh:x:33:33::/var/www:/bin/bash", want: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}},
-		{name: "a sudo user whose login shell ends every login", entry: "aarajh:x:1000:1000::/home/aarajh:/usr/sbin/nologin",
+		{name: "a sudo user with a service uid", entry: "alice:x:33:33::/var/www:/bin/bash", want: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}},
+		{name: "a sudo user whose login shell ends every login", entry: "alice:x:1000:1000::/home/alice:/usr/sbin/nologin",
 			want: EnrolFacts{RootLogin: hostanchor.RootDirect, KRLListing: true}},
 		{name: "a host whose ssh-keygen lists no KRL", krl: fmt.Errorf("%w: list an empty list", generation.ErrNoKRLListing),
-			want: EnrolFacts{RootLogin: hostanchor.RootDirect, InstallUser: "aarajh"}},
+			want: EnrolFacts{RootLogin: hostanchor.RootDirect, InstallUser: "alice"}},
 		{name: "a host whose scratch for the KRL check can't be made", krl: errKRL, wantErr: errKRL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestEnrolJudgeAnswersOnlyWhatTheHostShowed(t *testing.T) {
 				shell:       lockout.Checker{Config: sshdconf.Reader{FS: shells}}.ShellProblem,
 				krlListing:  func(context.Context) error { return tc.krl },
 			}
-			got, err := j.judge(t.Context(), "aarajh")
+			got, err := j.judge(t.Context(), "alice")
 			if got != tc.want || !errors.Is(err, tc.wantErr) || (err == nil) != (tc.wantErr == nil) {
 				t.Errorf("judge = %+v, %v; want %+v, %v", got, err, tc.want, tc.wantErr)
 			}
@@ -96,8 +96,8 @@ func TestEnrolJudgesRootLoginForEveryConnectionAtOnce(t *testing.T) {
 		wantErr   bool
 	}{
 		{name: "PermitRootLogin without-password and an AllowUsers that lists root, with no Match block, Ubuntu 26.04's stock PAM files and a root whose shadow entry lets it in",
-			conf: "PermitRootLogin without-password\nAllowUsers aarajh flam root\n", usePAM: "yes", pam: stockPAM(t),
-			sshd: map[string]string{"root": "permitrootlogin without-password\nallowusers aarajh\nallowusers flam\nallowusers root\n"}, want: hostanchor.RootDirect},
+			conf: "PermitRootLogin without-password\nAllowUsers alice bob root\n", usePAM: "yes", pam: stockPAM(t),
+			sshd: map[string]string{"root": "permitrootlogin without-password\nallowusers alice\nallowusers bob\nallowusers root\n"}, want: hostanchor.RootDirect},
 		{name: "a Match User block that lets root in where the global line does not, which sshd -T judges",
 			conf: "PermitRootLogin no\nMatch User root\n\tPermitRootLogin prohibit-password\n", want: hostanchor.RootDirect},
 		{name: "a PermitRootLogin no with a Match Address block that lets root in from loopback only",

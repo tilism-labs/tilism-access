@@ -353,7 +353,7 @@ func newWorldAt(t *testing.T, threshold uint64) *world {
 		AdminKeys:      policydoc.NewList(admins...),
 		AdminThreshold: threshold,
 		Hosts: entries(
-			policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}},
+			policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}},
 			policydoc.Entry[policydoc.Host]{Name: "s2", Value: policydoc.Host{Target: "owner@s2.example.test", RootAccount: "tlmroot"}},
 		),
 		Agents: entries(policydoc.Entry[policydoc.Agent]{Name: "agent-m", Value: policydoc.Agent{Key: keyLine(edSigner(1).PublicKey())}}),

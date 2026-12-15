@@ -67,7 +67,7 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 		{name: "a server that this device holds an old record of under another key", root: hostanchor.RootDirect, oldRecord: true,
 			target: "root@" + joinAddrs[0]},
 		{name: "a server that only Tilism Access's root account reaches, with no break-glass keys", root: hostanchor.RootAccount,
-			rootAccount: names.TilismRootAccount, target: "aarajh@" + joinAddrs[0]},
+			rootAccount: names.TilismRootAccount, target: "alice@" + joinAddrs[0]},
 		{name: "a server that only Tilism Access's root account reaches, with no install user and no break-glass keys",
 			root: hostanchor.RootAccount, rootAccount: names.TilismRootAccount, noInstallUser: true},
 	} {
@@ -82,7 +82,7 @@ func TestJoinHostPublishesTheServerPinnedByItsCode(t *testing.T) {
 				replaced = "This replaces this device's old record of web1, which pinned " + ssh.FingerprintSHA256(oldKey.PublicKey()) + "."
 			}
 			j := a.joinOf(t)
-			j.Offer.RootLogin, j.Offer.InstallUser = tc.root, "aarajh"
+			j.Offer.RootLogin, j.Offer.InstallUser = tc.root, "alice"
 			if tc.noInstallUser {
 				j.Offer.InstallUser = ""
 			}
@@ -123,7 +123,7 @@ func TestJoinHostRefusesBeforeTheApproval(t *testing.T) {
 	}{
 		{name: "an offer whose ssh-keygen lists no KRL", change: func(j *HostJoin) { j.Offer.KRLListing = false }, want: enrol.ErrNoKRLListing},
 		{name: "an offer whose root login is blocked", want: ErrRootBlocked, change: func(j *HostJoin) {
-			j.Offer.RootLogin, j.Offer.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers lists only aarajh"
+			j.Offer.RootLogin, j.Offer.RootLoginWhy = hostanchor.RootBlocked, "AllowUsers lists only alice"
 		}},
 		{name: "Tilism Access's root account and break-glass keys, with no install user", prepare: breakGlass, want: ErrBreakGlassAccount,
 			change: func(j *HostJoin) { j.Offer.RootLogin = hostanchor.RootAccount }},
@@ -131,7 +131,7 @@ func TestJoinHostRefusesBeforeTheApproval(t *testing.T) {
 			change: func(j *HostJoin) { j.Offer.RootLogin, j.Offer.InstallUser = hostanchor.RootAccount, "root" }},
 		{name: "Tilism Access's root account and break-glass keys, with no confirmed address", prepare: breakGlass, want: ErrBreakGlassAccount,
 			change: func(j *HostJoin) {
-				j.Offer.RootLogin, j.Offer.InstallUser, j.Addrs = hostanchor.RootAccount, "aarajh", nil
+				j.Offer.RootLogin, j.Offer.InstallUser, j.Addrs = hostanchor.RootAccount, "alice", nil
 			}},
 		{name: "a build below the floor", change: func(j *HostJoin) { j.Offer.Build = "v0.0.9@3f2a9c1" }, want: ErrOldBuild},
 		{name: "a name that policy.yaml has", want: ErrNameTaken,

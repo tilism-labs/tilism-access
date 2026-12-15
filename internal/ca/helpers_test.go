@@ -57,7 +57,7 @@ func headDoc() policydoc.Doc {
 		AdminThreshold: 1,
 		RoutineCA:      keyLine(caKey), RoutineCAOperator: names.OperatorCustomer,
 		CAHost: policydoc.CAHost{Name: "ca.example.test", RelayKey: keyLine(relayKey)},
-		Hosts:  entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+		Hosts:  entries(policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}}),
 		Agents: entries(
 			policydoc.Entry[policydoc.Agent]{Name: "agent-m", Value: policydoc.Agent{Key: keyLine(agentM), From: "192.0.2.4/31,198.51.100.7"}},
 			policydoc.Entry[policydoc.Agent]{Name: "agent-n", Value: policydoc.Agent{Key: keyLine(agentN)}},

@@ -219,7 +219,7 @@ func TestPendingKeepsAnApprovalAfterTheAskAheadOfTheServicesEnds(t *testing.T) {
 			grants := []policydoc.Grant{{Who: "agent-m", As: "logs", On: "s1"}}
 			for n := 1; n <= twelve; n++ {
 				if n > 2 {
-					hosts = append(hosts, policydoc.Entry[policydoc.Host]{Name: fmt.Sprintf("s%d", n), Value: policydoc.Host{Target: fmt.Sprintf("aaraj@s%d.example.test", n)}})
+					hosts = append(hosts, policydoc.Entry[policydoc.Host]{Name: fmt.Sprintf("s%d", n), Value: policydoc.Host{Target: fmt.Sprintf("alice@s%d.example.test", n)}})
 				}
 				grants = append(grants, policydoc.Grant{Who: "agent-m", As: "metrics", On: fmt.Sprintf("s%d", n)})
 			}

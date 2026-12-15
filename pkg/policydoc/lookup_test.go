@@ -370,9 +370,9 @@ func TestDelegateAllowsFollowsRunAsChainsToRoot(t *testing.T) {
 
 func TestDelegateAllowsHoldsTheOwnersAccountOnAHostWithARootAccount(t *testing.T) {
 	d := baseDoc()
-	delegationWith(func(x *Delegation) { x.Scope.Commands, x.Scope.Accounts = List[string]{}, NewList("aaraj") })(&d)
+	delegationWith(func(x *Delegation) { x.Scope.Commands, x.Scope.Accounts = List[string]{}, NewList("alice") })(&d)
 	for host, want := range map[string]error{"s2": ErrScope, "s1": nil} {
-		err := DelegateAllows(d, "ops", "agent-m", host, "aaraj", "", time.Hour, now)
+		err := DelegateAllows(d, "ops", "agent-m", host, "alice", "", time.Hour, now)
 		if !errors.Is(err, want) {
 			t.Errorf("on %s DelegateAllows = %v; want %v", host, err, want)
 		}

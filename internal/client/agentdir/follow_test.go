@@ -155,7 +155,7 @@ func newWorld(t *testing.T, versions uint64, edit func(d *policydoc.Doc)) *world
 			Tenant: testTenant, Version: v, Expires: w.now.Add(24 * time.Hour).Unix(),
 			AdminKeys:      policydoc.NewList(policydoc.AdminKey{Key: keyLine(admin.PublicKey()), Label: "mac", Kind: "software"}),
 			AdminThreshold: 1,
-			Hosts:          mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+			Hosts:          mustEntries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}}),
 			Agents: mustEntries(t,
 				policydoc.Entry[policydoc.Agent]{Name: "a", Value: policydoc.Agent{Key: keyLine(other)}},
 				policydoc.Entry[policydoc.Agent]{Name: "b", Value: policydoc.Agent{Key: keyLine(key.PublicKey())}}),

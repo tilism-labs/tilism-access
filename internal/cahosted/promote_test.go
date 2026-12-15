@@ -62,7 +62,7 @@ func chain(t *testing.T, versions ...version) []policydoc.Signed {
 			AdminKeys: policydoc.NewList(keys...), AdminThreshold: uint64(len(admins)),
 			RoutineCA: orStr(v.caLine, lineN(v.ca)), RoutineCAOperator: v.operator,
 			CAHost: policydoc.CAHost{Name: orStr(v.host, names.HostedCAHost), RelayKey: lineN(orInt(v.relay, vendorRelay))},
-			Hosts:  entries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "aaraj@s1.example.test"}}),
+			Hosts:  entries(t, policydoc.Entry[policydoc.Host]{Name: "s1", Value: policydoc.Host{Target: "alice@s1.example.test"}}),
 			Agents: entries(t, policydoc.Entry[policydoc.Agent]{Name: "agent-m", Value: policydoc.Agent{Key: lineN(stranger)}}),
 			Roles:  entries(t, policydoc.Entry[policydoc.Role]{Name: "deploy", Value: policydoc.Role{Account: "deploy"}}),
 			Grants: policydoc.NewList(policydoc.Grant{Who: "agent-m", As: "deploy", On: "s1", TTL: 1800}),

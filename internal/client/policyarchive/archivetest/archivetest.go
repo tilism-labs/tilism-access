@@ -176,7 +176,7 @@ func hostEntries(names []string) []policydoc.Entry[policydoc.Host] {
 	}
 	out := make([]policydoc.Entry[policydoc.Host], 0, len(names))
 	for _, n := range names {
-		out = append(out, policydoc.Entry[policydoc.Host]{Name: n, Value: policydoc.Host{Target: "aaraj@" + n + ".example.test"}})
+		out = append(out, policydoc.Entry[policydoc.Host]{Name: n, Value: policydoc.Host{Target: "alice@" + n + ".example.test"}})
 	}
 	return out
 }
